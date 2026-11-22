@@ -1,0 +1,13 @@
+tag: qwen3.8-27b-q4kxl
+family: qwen3.8
+served_by: llamacpp
+gguf: null
+mmproj: null
+license: Apache-2.0
+thinking: {mode: chat_template_kwargs, kwarg: enable_thinking, leak_markers: ["<think>", "</think>"]}
+bbox: {field: bbox_2d, scale: "0-1000"}
+sampling: {temperature: 0.0, top_p: 0.95, top_k: 20, seed: 0}
+n_ctx_slot_min: null
+baseline: {secs_per_page: 11.7, image_tokens_page_144dpi: null}
+config_overrides: {}
+notes: "Reference profile. secs_per_page from docs/BASELINES.md (vlm_markdown, 144 dpi, no thinking)."

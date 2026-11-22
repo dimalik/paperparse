@@ -1,0 +1,44 @@
+as_of: 2026-11-20
+aliases:
+  fable: anthropic/claude-fable-5-2
+  opus: anthropic/claude-opus-5-5
+  sonnet: anthropic/claude-sonnet-5-5
+  astra: openai/gpt-6.2-astra
+  sol: openai/gpt-6.2-sol
+  argon: google/gemini-4-argon
+  flash: google/gemini-3.8-flash
+  mock: mock/mock-1
+entries:
+  - {provider: anthropic, model: claude-fable-5-2, in_usd_per_mtok: 8, out_usd_per_mtok: 40,
+     batch_in_usd_per_mtok: 4, batch_out_usd_per_mtok: 20,
+     image: {method: patch, patch: 28, max_tokens: 4784, max_side_px: 2576},
+     verified: true, note: "30-day retention required, no ZDR"}
+  - {provider: anthropic, model: claude-opus-5-5, in_usd_per_mtok: 4, out_usd_per_mtok: 20,
+     batch_in_usd_per_mtok: 2, batch_out_usd_per_mtok: 10,
+     image: {method: patch, patch: 28, max_tokens: 4784, max_side_px: 2576}, verified: true}
+  - {provider: anthropic, model: claude-sonnet-5-5, in_usd_per_mtok: 2, out_usd_per_mtok: 10,
+     batch_in_usd_per_mtok: 1, batch_out_usd_per_mtok: 5,
+     image: {method: patch, patch: 28, max_tokens: 4784, max_side_px: 2576}, verified: true}
+  - {provider: openai, model: gpt-6.2-astra, in_usd_per_mtok: 8, out_usd_per_mtok: 40,
+     batch_in_usd_per_mtok: 4, batch_out_usd_per_mtok: 20,
+     image: {method: patch, patch: 32, max_tokens: 2500},
+     verified: false, note: "image-token rule not confirmed for this model"}
+  - {provider: openai, model: gpt-6.2-sol, in_usd_per_mtok: 2, out_usd_per_mtok: 10,
+     batch_in_usd_per_mtok: 1, batch_out_usd_per_mtok: 5,
+     image: {method: patch, patch: 32, max_tokens: 2500},
+     verified: false, note: "image-token rule not confirmed for this model"}
+  - {provider: google, model: gemini-4-argon, in_usd_per_mtok: 2, out_usd_per_mtok: 10,
+     batch_in_usd_per_mtok: 1, batch_out_usd_per_mtok: 5,
+     image: {method: fixed, tokens: 560}, valid_to: 2026-11-30,
+     verified: true, note: "media_resolution medium"}
+  - {provider: google, model: gemini-4-argon, in_usd_per_mtok: 4, out_usd_per_mtok: 20,
+     batch_in_usd_per_mtok: 2, batch_out_usd_per_mtok: 10,
+     image: {method: fixed, tokens: 560}, valid_from: 2026-12-01,
+     verified: true, note: "media_resolution medium; price after 1 Dec 2026"}
+  - {provider: google, model: gemini-3.8-flash, in_usd_per_mtok: 0.75, out_usd_per_mtok: 3.75,
+     batch_in_usd_per_mtok: 0.375, batch_out_usd_per_mtok: 1.875,
+     image: {method: fixed, tokens: 560}, valid_to: 2026-12-31,
+     verified: true, note: "price changes 1 Jan 2027; add the new entry then"}
+  - {provider: mock, model: mock-1, in_usd_per_mtok: 1, out_usd_per_mtok: 1,
+     batch_in_usd_per_mtok: 0.5, batch_out_usd_per_mtok: 0.5,
+     image: {method: fixed, tokens: 1000}, verified: true}
