@@ -1,0 +1,11 @@
+bench/gold/*/review/
+bench/reports/
+cache/
+*.egg-info/
+papers/
+*.pyc
+__pycache__/
+.pytest_cache/
+reviews/
+runs/
+.venv/

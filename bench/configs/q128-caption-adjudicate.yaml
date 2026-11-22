@@ -1,0 +1,5 @@
+# PKG-128 caption adjudication: a rule figure_caption / table_caption that the first-pass VLM
+# calls running text (and lists in no float) is asked once more on a crop with the caption
+# question; that answer is final. Everything else is the default (5f9090104a7c behaviour).
+page_layout:
+  caption_policy: adjudicate

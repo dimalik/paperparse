@@ -1,0 +1,6 @@
+# PKG-45 restatement of milestone 0 (v1-dev / v1-test / v1-gen, config 194170e6b1a4):
+# the v1 default config; the two keys added by PKG-44 at their old values, which
+# reproduce the v1 documents byte for byte. Replay only (--cache-mode ro).
+citations:
+  group_mentions: false
+  numeric_gate: document

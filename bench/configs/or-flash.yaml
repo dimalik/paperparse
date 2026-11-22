@@ -1,0 +1,9 @@
+# Side-test (not a tuning run): the q60-eq-anchor config (default 016536ce7c73) on
+# OpenRouter qwen/qwen3.8-flash. Backend keys are excluded from config_hash.
+llm:
+  provider: openrouter
+  model: qwen/qwen3.8-flash
+  context_size: 1000000
+  budget_usd: 2.2  # per process; folds A and B run concurrently (2 x 2.2 + smoke < $4.50 total)
+equations:
+  number_anchor: line_end

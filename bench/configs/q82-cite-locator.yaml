@@ -1,0 +1,4 @@
+# PKG-82 L: a numeric bracket whose numbers are followed by a pinpoint ([7, Theorem 5],
+# [3, p. 14]) is a numeric marker of those numbers (on top of numeric_ranges: true)
+citations:
+  numeric_locator: true

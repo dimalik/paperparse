@@ -1,0 +1,4 @@
+# PKG-82 R: a range of reference numbers cites every number in it (inside one bracket or
+# between two brackets); numbers mapped by printed label
+citations:
+  numeric_ranges: true

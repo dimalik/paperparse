@@ -1,0 +1,5 @@
+# PKG-87 column check: a size-agnostic gutter search proposes column regions inside
+# single-column pieces; the model answers `columns` or `across` per region from the page
+# image, and only regions answered `columns` are re-zoned
+layout:
+  column_check: vlm

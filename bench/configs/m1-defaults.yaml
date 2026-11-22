@@ -1,0 +1,29 @@
+# PKG-85 restatement of milestone 1 (`q60-eq-anchor` / `m1-test` / `m1-gen`, config
+# 016536ce7c73): every key whose default changed or that was added since milestone 1, at
+# the value that reproduces the milestone-1 behaviour. Replay only (--cache-mode ro).
+# The keys added after milestone 1 are part of today's config dump, so the hash of this
+# config is not 016536ce7c73 itself; with those keys removed from the dump it is (checked
+# by ~/dev/paperparse-recovery/pkg85-work/scripts/m1hash.py before the replays).
+# PKG-128 added page_layout.caption_policy (default protected = the milestone-1 behaviour):
+# the full-dump hash of this file is 94fcd208ce81 since then (57dfcb39ecdf without that key;
+# both pinned in tests/test_config.py).
+tables:
+  truncation_retry: same    # PKG-69 (key added, default flipped to double)
+  output: cells             # PKG-70 (key added, default cells)
+  invalid_requery: false    # PKG-48 behaviour T (key added, default false)
+equations:
+  number_rows: false        # PKG-66 (key added, default flipped to true)
+# PKG-89: keys added after milestone 1 whose default was flipped since PKG-85
+references:
+  split_view: text          # PKG-52 (key added, default text); flipped to image by PKG-86
+citations:
+  numeric_ranges: false     # PKG-82 R (key added, default flipped to true)
+  numeric_locator: false    # PKG-82 L (key added, default flipped to true)
+# PKG-126: keys added after milestone 1 whose default was flipped since PKG-89
+cont_interposed: keep       # PKG-123 (key added, default keep); flipped to outside by PKG-126
+layout:
+  column_check: "off"       # PKG-87 (key added, default off); flipped to vlm by PKG-126
+# PKG-127: keys added after milestone 1 whose default was flipped since PKG-126
+inline_math:
+  source: "off"             # PKG-116 (key added, default off); flipped to proposal by PKG-127
+  proposal_model: null      # PKG-116 (key added, default none); chandra-2 since PKG-127

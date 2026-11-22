@@ -1,0 +1,8 @@
+# PKG-45 restatement of the four dev baselines (rebase-*, config 6bd30dca73f0 of PKG-39):
+# the values of that config where today's defaults differ; keys added later keep their
+# defaults (PKG-44 keys at their old values). Replay only (--cache-mode ro).
+insights:
+  think: true
+citations:
+  group_mentions: false
+  numeric_gate: document

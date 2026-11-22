@@ -1,0 +1,4 @@
+# PKG-101 behaviour R: one re-ask of an author answer cut at max_tokens, twice the budget
+# (measured on top of behaviour M, accepted: metadata.name_marks script is the default)
+metadata:
+  truncation_retry: double

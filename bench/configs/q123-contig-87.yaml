@@ -1,0 +1,5 @@
+# PKG-123 with PKG-87: cont_interposed (q123-contig.yaml) together with the column check
+# (q87-column-check.yaml); the candidate "column check + contiguous continuation"
+cont_interposed: outside
+layout:
+  column_check: vlm

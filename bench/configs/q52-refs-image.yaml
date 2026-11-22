@@ -1,0 +1,3 @@
+# PKG-52: bibliography split from the page image (one call per bibliography page)
+references:
+  split_view: image

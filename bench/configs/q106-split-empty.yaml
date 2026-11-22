@@ -1,0 +1,4 @@
+# PKG-106 invariant I-e: re-ask a bibliography page whose image-split answer is complete
+# (I-p holds) but lists no entry; the second answer stands when it holds I-p
+references:
+  split_empty_retry: true

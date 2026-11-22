@@ -1,0 +1,18 @@
+\begin{thebibliography}{10}
+\providecommand{\url}[1]{\texttt{#1}}
+\providecommand{\urlprefix}{URL }
+
+\bibitem{ciresan}
+Ciresan, D.C., Gambardella, L.M., Giusti, A., Schmidhuber, J.: Deep neural
+  networks segment neuronal membranes in electron microscopy images. In: NIPS.
+  pp. 2852--2860 (2012)
+
+\bibitem{hypercolumns}
+Hariharan, B., Arbel{\'a}ez, P., Girshick, R., Malik, J.: Hypercolumns for object
+  segmentation and fine-grained localization (2014), arXiv:1411.5752 [cs.CV]
+
+\bibitem{szegedy}
+Szegedy, C., Liu, W., Jia, Y., Sermanet, P., Reed, S., Anguelov, D., Erhan, D.,
+  Vanhoucke, V., Rabinovich, A.: Going deeper with convolutions (2014),
+  arXiv:1409.4842 [cs.CV]
+\end{thebibliography}

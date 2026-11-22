@@ -1,0 +1,7 @@
+# PKG-116 inline-math overlay: LaTeX for inline math ranges from cached OCR-model page
+# transcripts (proposals under inline_math.proposal_dir, default cache/proposals), accepted
+# only through the text-layer guard; Block.text unchanged. Phase A replays merge this with
+# the offline transport and the proposal directory of the run.
+inline_math:
+  source: proposal
+  proposal_model: chandra-2

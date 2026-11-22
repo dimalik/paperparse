@@ -1,0 +1,6 @@
+# Model-transfer check (PKG-71, not a tuning run): current default config on OpenRouter qwen/qwen3.8-flash.
+llm:
+  provider: openrouter
+  model: qwen/qwen3.8-flash
+  context_size: 1000000
+  budget_usd: 0.6

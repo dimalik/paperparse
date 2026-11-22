@@ -1,0 +1,5 @@
+# PKG-67: where a run-in title ends is asked in its own request (`runin_head`, one per page
+# with honoured run-in flags); the VLM head is grounded as a prefix of the block's
+# text-layer text; the leading style run stays the fallback
+page_layout:
+  runin_extent: vlm

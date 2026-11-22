@@ -1,0 +1,630 @@
+# Benchmark paper manifest (PKG-20261116-09-bench-acquire; DESIGN §16.1, §16.8).
+# expected_title is a substring compared after squashing (NFKC, casefold, alnum only).
+# Reserves (core: false) are activated in listed order by the replacement rule in
+# paperparse.bench.acquire (same style first). Reserve split/tags are placeholders:
+# an activated reserve inherits the split of the core paper it replaces (see
+# bench/ACQUIRE-STATUS.md and bench/active.yaml, the authoritative active set).
+# Reserves with split: gen only replace gen papers; the other reserves only replace
+# dev/test papers. Optional arxiv_version pins a version (default: the latest at first
+# acquisition, recorded in papers/<id>/meta.json).
+# Generalization set (split: gen, PKG-20261116-33): venues, fields and layouts absent
+# from dev; built unattended into bench/gold_gen/ and never inspected (addendum §27.1).
+papers:
+  # ---- core (18) ----
+  - paper_id: vaswani2017-attention
+    arxiv_id: "1706.03762"
+    expected_title: "Attention Is All You Need"
+    style: neurips
+    columns: 1
+    split: dev
+    tags: [numeric_cites, tables, math]
+    venue_pdf_url: https://proceedings.neurips.cc/paper_files/paper/2017/file/3f5ee243547dee91fbd053c1c4a845aa-Paper.pdf
+    core: true
+  - paper_id: devlin2019-bert
+    arxiv_id: "1810.04805"
+    expected_title: "BERT: Pre-training of Deep Bidirectional Transformers"
+    style: acl
+    columns: 2
+    split: dev
+    tags: [author_year, footnotes, appendix, tables]
+    venue_pdf_url: https://aclanthology.org/N19-1423.pdf
+    core: true
+  - paper_id: peters2018-elmo
+    arxiv_id: "1802.05365"
+    expected_title: "Deep contextualized word representations"
+    style: acl
+    columns: 2
+    split: dev
+    tags: [author_year, tables]
+    venue_pdf_url: https://aclanthology.org/N18-1202.pdf
+    core: true
+  - paper_id: reimers2019-sbert
+    arxiv_id: "1908.10084"
+    expected_title: "Sentence-BERT"
+    style: acl
+    columns: 2
+    split: dev
+    tags: [author_year, tables, footnotes]
+    venue_pdf_url: https://aclanthology.org/D19-1410.pdf
+    core: true
+  - paper_id: strubell2019-energy
+    arxiv_id: "1906.02243"
+    expected_title: "Energy and Policy Considerations for Deep Learning in NLP"
+    style: acl
+    columns: 2
+    split: dev
+    tags: [many_footnotes, tables]
+    venue_pdf_url: https://aclanthology.org/P19-1355.pdf
+    core: true
+  - paper_id: lewis2020-bart
+    arxiv_id: "1910.13461"
+    expected_title: "BART: Denoising Sequence-to-Sequence Pre-training"
+    style: acl
+    columns: 2
+    split: test
+    tags: [author_year, tables]
+    venue_pdf_url: https://aclanthology.org/2020.acl-main.703.pdf
+    core: true
+  - paper_id: he2016-resnet
+    arxiv_id: "1512.03385"
+    expected_title: "Deep Residual Learning for Image Recognition"
+    style: ieee
+    columns: 2
+    split: dev
+    tags: [numeric_cites, tables, figures]
+    venue_pdf_url: https://openaccess.thecvf.com/content_cvpr_2016/papers/He_Deep_Residual_Learning_CVPR_2016_paper.pdf
+    core: true
+  - paper_id: ren2015-fasterrcnn
+    arxiv_id: "1506.01497"
+    expected_title: "Faster R-CNN"
+    style: ieee
+    columns: 2
+    split: test
+    tags: [numeric_cites, heavy_tables, multispan, footnotes]
+    core: true
+  - paper_id: ioffe2015-batchnorm
+    arxiv_id: "1502.03167"
+    expected_title: "Batch Normalization"
+    style: icml
+    columns: 2
+    split: dev
+    tags: [math, author_year]
+    venue_pdf_url: https://proceedings.mlr.press/v37/ioffe15.pdf
+    core: true
+  - paper_id: finn2017-maml
+    arxiv_id: "1703.03400"
+    expected_title: "Model-Agnostic Meta-Learning"
+    style: icml
+    columns: 2
+    split: dev
+    tags: [algorithms, math, appendix]
+    venue_pdf_url: https://proceedings.mlr.press/v70/finn17a/finn17a.pdf
+    core: true
+  - paper_id: chen2020-simclr
+    arxiv_id: "2002.05709"
+    expected_title: "A Simple Framework for Contrastive Learning of Visual Representations"
+    style: icml
+    columns: 2
+    split: dev
+    tags: [heavy_tables, figures, appendix]
+    venue_pdf_url: https://proceedings.mlr.press/v119/chen20j/chen20j.pdf
+    core: true
+  - paper_id: tan2019-efficientnet
+    arxiv_id: "1905.11946"
+    expected_title: "EfficientNet"
+    style: icml
+    columns: 2
+    split: test
+    tags: [tables, figures]
+    venue_pdf_url: https://proceedings.mlr.press/v97/tan19a/tan19a.pdf
+    core: true
+  - paper_id: chen2016-xgboost
+    arxiv_id: "1603.02754"
+    expected_title: "XGBoost: A Scalable Tree Boosting System"
+    style: acm
+    columns: 2
+    split: dev
+    tags: [algorithms, numeric_cites, footnotes]
+    core: true
+  - paper_id: kingma2015-adam
+    arxiv_id: "1412.6980"
+    expected_title: "Adam: A Method for Stochastic Optimization"
+    style: iclr
+    columns: 1
+    split: dev
+    tags: [heavy_math, author_year, appendix]
+    core: true
+  - paper_id: ho2020-ddpm
+    arxiv_id: "2006.11239"
+    expected_title: "Denoising Diffusion Probabilistic Models"
+    style: neurips
+    columns: 1
+    split: test
+    tags: [heavy_math, appendix]
+    venue_pdf_url: https://proceedings.neurips.cc/paper/2020/file/4c5bcfec8584af0d967f1ab10179ca4b-Paper.pdf
+    core: true
+  - paper_id: dosovitskiy2021-vit
+    arxiv_id: "2010.11929"
+    expected_title: "An Image is Worth 16x16 Words"
+    style: iclr
+    columns: 1
+    split: dev
+    tags: [heavy_tables, multispan, long_appendix]
+    core: true
+  - paper_id: hu2022-lora
+    arxiv_id: "2106.09685"
+    expected_title: "LoRA: Low-Rank Adaptation of Large Language Models"
+    style: iclr
+    columns: 1
+    split: test
+    tags: [multispan, footnotes, appendix]
+    core: true
+  - paper_id: ronneberger2015-unet
+    arxiv_id: "1505.04597"
+    expected_title: "U-Net: Convolutional Networks for Biomedical Image Segmentation"
+    style: lncs
+    columns: 1
+    split: test
+    tags: [figures, numeric_cites]
+    core: true
+
+  # ---- reserves (8), in activation order ----
+  - paper_id: lewis2020-rag
+    arxiv_id: "2005.11401"
+    expected_title: "Retrieval-Augmented Generation for Knowledge-Intensive NLP Tasks"
+    style: neurips
+    columns: 1
+    split: dev
+    tags: []
+    core: false
+  - paper_id: kingma2014-vae
+    arxiv_id: "1312.6114"
+    expected_title: "Auto-Encoding Variational Bayes"
+    style: iclr
+    columns: 1
+    split: dev
+    tags: []
+    core: false
+  - paper_id: he2017-maskrcnn
+    arxiv_id: "1703.06870"
+    expected_title: "Mask R-CNN"
+    style: ieee
+    columns: 2
+    split: dev
+    tags: []
+    core: false
+  - paper_id: liu2019-roberta
+    arxiv_id: "1907.11692"
+    expected_title: "RoBERTa: A Robustly Optimized BERT Pretraining Approach"
+    style: acl
+    columns: 2
+    split: dev
+    tags: []
+    core: false
+  - paper_id: goodfellow2014-gan
+    arxiv_id: "1406.2661"
+    expected_title: "Generative Adversarial Nets"
+    style: neurips
+    columns: 1
+    split: dev
+    tags: []
+    core: false
+  - paper_id: schulman2017-ppo
+    arxiv_id: "1707.06347"
+    expected_title: "Proximal Policy Optimization Algorithms"
+    style: iclr
+    columns: 1
+    split: dev
+    tags: []
+    core: false
+  - paper_id: mikolov2013-word2vec
+    arxiv_id: "1301.3781"
+    expected_title: "Efficient Estimation of Word Representations in Vector Space"
+    style: iclr
+    columns: 1
+    split: dev
+    tags: []
+    core: false
+  - paper_id: perozzi2014-deepwalk
+    arxiv_id: "1403.6652"
+    expected_title: "DeepWalk: Online Learning of Social Representations"
+    style: acm
+    columns: 2
+    split: dev
+    tags: []
+    core: false
+  # ---- generalization set: core (10) ----
+  - paper_id: howard2018-ulmfit
+    arxiv_id: "1801.06146"
+    expected_title: "Universal Language Model Fine-tuning for Text Classification"
+    style: acl
+    columns: 2
+    split: gen
+    tags: []
+    venue_pdf_url: https://aclanthology.org/P18-1031.pdf
+    core: true
+  - paper_id: jain2019-attnexpl
+    arxiv_id: "1902.10186"
+    expected_title: "Attention is not Explanation"
+    style: acl
+    columns: 2
+    split: gen
+    tags: []
+    venue_pdf_url: https://aclanthology.org/N19-1357.pdf
+    core: true
+  - paper_id: chen2018-neuralode
+    arxiv_id: "1806.07366"
+    expected_title: "Neural Ordinary Differential Equations"
+    style: neurips
+    columns: 1
+    split: gen
+    tags: []
+    core: true
+  - paper_id: arjovsky2017-wgan
+    arxiv_id: "1701.07875"
+    expected_title: "Wasserstein GAN"
+    style: icml
+    columns: 1
+    split: gen
+    tags: []
+    venue_pdf_url: https://proceedings.mlr.press/v70/arjovsky17a/arjovsky17a.pdf
+    core: true
+  - paper_id: gal2016-dropout
+    arxiv_id: "1506.02142"
+    expected_title: "Dropout as a Bayesian Approximation"
+    style: icml
+    columns: 2
+    split: gen
+    tags: []
+    venue_pdf_url: https://proceedings.mlr.press/v48/gal16.pdf
+    core: true
+  - paper_id: lin2017-focal
+    arxiv_id: "1708.02002"
+    expected_title: "Focal Loss for Dense Object Detection"
+    style: ieee
+    columns: 2
+    split: gen
+    tags: []
+    core: true
+  - paper_id: grover2016-node2vec
+    arxiv_id: "1607.00653"
+    expected_title: "node2vec: Scalable Feature Learning for Networks"
+    style: acm
+    columns: 2
+    split: gen
+    tags: []
+    core: true
+  - paper_id: preskill2018-nisq
+    arxiv_id: "1801.00862"
+    expected_title: "Quantum Computing in the NISQ era and beyond"
+    style: journal
+    columns: 1
+    split: gen
+    tags: []
+    core: true
+  - paper_id: chernozhukov2018-dml
+    arxiv_id: "1608.00060"
+    expected_title: "Double/Debiased Machine Learning for Treatment and Structural Parameters"
+    style: journal
+    columns: 1
+    split: gen
+    tags: []
+    core: true
+  - paper_id: abbott2016-gw
+    arxiv_id: "1602.03837"
+    expected_title: "Observation of Gravitational Waves from a Binary Black Hole Merger"
+    style: revtex
+    columns: 2
+    split: gen
+    tags: []
+    core: true
+  # ---- generalization set: reserves (4), used in this order, same style first ----
+  - paper_id: cheng2016-widedeep
+    arxiv_id: "1606.07792"
+    expected_title: "Wide & Deep Learning for Recommender Systems"
+    style: acm
+    columns: 2
+    split: gen
+    tags: []
+    core: false
+  - paper_id: howard2017-mobilenets
+    arxiv_id: "1704.04861"
+    expected_title: "MobileNets"
+    style: ieee
+    columns: 2
+    split: gen
+    tags: []
+    core: false
+  - paper_id: sellam2020-bleurt
+    arxiv_id: "2004.04696"
+    expected_title: "BLEURT"
+    style: acl
+    columns: 2
+    split: gen
+    tags: []
+    core: false
+  - paper_id: aad2012-higgs
+    arxiv_id: "1207.7214"
+    expected_title: "Observation of a new particle in the search for the Standard Model Higgs boson"
+    style: revtex
+    columns: 2
+    split: gen
+    tags: []
+    core: false
+  # ---- dev2: open probe fold B (PKG-20261117-57, protocol v2) ----
+  # Chosen from source properties only; every replaced candidate and its reason is in
+  # bench/dev2-selection.md. arXiv PDF only. Only the papers in use are listed (all core),
+  # so the replacement rule never re-activates a rejected candidate.
+  - paper_id: khan2026-isac-privacy
+    arxiv_id: "2611.21494"
+    arxiv_version: 1
+    expected_title: "Location Privacy for ISAC Systems: Rate, Sensing, and Privacy Tradeoff"
+    style: ieee
+    columns: 2
+    split: dev2
+    tags: [eq10, eqm, nonml, ieee2]
+    core: true
+  - paper_id: chou2026-double-dots
+    arxiv_id: "2611.21609"
+    arxiv_version: 1
+    expected_title: "Double quantum dots as dynamical impurities in one-dimensional transport"
+    style: revtex
+    columns: 2
+    split: dev2
+    tags: [app, eq10, eqm, nonml, phys2]
+    core: true
+  - paper_id: dospolova2026-gaussian-regularity
+    arxiv_id: "2611.21460"
+    arxiv_version: 1
+    expected_title: "Regularity of Gaussian processes, metric entropy and the Wills functional"
+    style: journal
+    columns: 1
+    split: dev2
+    tags: [app, eq10, nonml, journal1]
+    core: true
+  - paper_id: zhao2026-intrusion-fewshot
+    arxiv_id: "2611.21473"
+    arxiv_version: 1
+    expected_title: "Network Intrusion Detection Adaptability under Spurious Labels: A Noise-Aware Few-Shot Class-Incremental Learning Framework"
+    style: ieee
+    columns: 2
+    split: dev2
+    tags: [app, eq10, eqm, nonml, t3, tm, ts, ieee2]
+    core: true
+  - paper_id: srinivasan2026-se-agents
+    arxiv_id: "2611.21515"
+    arxiv_version: 1
+    expected_title: "Beyond Leaderboard Ranks: Selecting Software Engineering Agents Under Budget Constraints"
+    style: ieee
+    columns: 2
+    split: dev2
+    tags: [nonml, t3, tm, ts, ieee2]
+    core: true
+  - paper_id: sarvghadi2026-wake-on-radio
+    arxiv_id: "2611.21248"
+    arxiv_version: 1
+    expected_title: "Adaptive Wake-on-Radio Communication for Batteryless IoT Systems"
+    style: lncs
+    columns: 1
+    split: dev2
+    tags: [lncs_acm, nonml]
+    core: true
+  - paper_id: zarate2026-specialist-memory
+    arxiv_id: "2611.21598"
+    arxiv_version: 1
+    expected_title: "Mitigating Catastrophic Forgetting with Physics-Indexed Specialist Memory: the Evolutionary Neuroplastic Agent"
+    style: ieee
+    columns: 2
+    split: dev2
+    tags: [h5, ieee2, t3, ts]
+    core: true
+  - paper_id: viqueira2026-quantum-rnn
+    arxiv_id: "2611.21552"
+    arxiv_version: 1
+    expected_title: "Benchmarking memory and nonlinear processing capacity of quantum recurrent neural networks for time series prediction"
+    style: revtex
+    columns: 2
+    split: dev2
+    tags: [app, eq10, nonml, phys2, t3, ts]
+    core: true
+  - paper_id: belov2026-trion-spectrum
+    arxiv_id: "2611.21475"
+    arxiv_version: 1
+    expected_title: "Energy spectrum of trions in semiconductors"
+    style: revtex
+    columns: 2
+    split: dev2
+    tags: [eq10, eqm, h5, nonml, phys2, t3, tm]
+    core: true
+  # ---- dev2 completion (PKG-20261117-64): same rules, see bench/dev2-selection.md ----
+  - paper_id: tian2026-gpu-nvmeof
+    arxiv_id: "2611.21288"
+    arxiv_version: 1
+    expected_title: "GNoF: A Low-SM-Overhead GPU-Native NVMe-over-Fabrics Completion Path for Data-Intensive GPU Workloads"
+    style: journal
+    columns: 2
+    split: dev2
+    tags: [app, h5, nonml, other, t3, tm]
+    core: true
+  - paper_id: garg2026-ai-caregivers
+    arxiv_id: "2611.23147"
+    arxiv_version: 1
+    expected_title: "AI Companions for Young Adult Caregivers: Practical Advice, Emotional Depth, and the Limits of Metric Evaluation"
+    style: acm
+    columns: 1
+    split: dev2
+    tags: [app, h5, lncs_acm, t3, tm, ts]
+    core: true
+  - paper_id: chaouch2026-functional-arch
+    arxiv_id: "2611.20972"
+    arxiv_version: 1
+    expected_title: "FARCH: A Functional ARCH Model for Calibrated Prediction Bands"
+    style: journal
+    columns: 1
+    split: dev2
+    tags: [eq10, eqm, journal1, nonml, t3]
+    core: true
+  - paper_id: kessler2026-competition-cutoff
+    arxiv_id: "2611.16887"
+    arxiv_version: 1
+    expected_title: "Diversification under Global Competition: A Cutoff-Induced Localization Mechanism"
+    style: revtex
+    columns: 1
+    split: dev2
+    tags: [app, eq10, journal1, nonml]
+    core: true
+  # ---- dev2 third wave (PKG-20261118-90): table-heavy / new classes, see bench/dev2-selection.md ----
+  - paper_id: haberle2026-omegacat-jwst
+    arxiv_id: "2611.23150"
+    arxiv_version: 1
+    expected_title: "oMEGACat-JWST I.: Project description and photometric data release"
+    style: journal
+    columns: 2
+    split: dev2
+    tags: [newcls, nonml, t4]
+    core: true
+  - paper_id: zhang2026-quarkdb
+    arxiv_id: "2611.20807"
+    arxiv_version: 1
+    expected_title: "QuarkDB: A Hybrid Database System for Quantum Data Management"
+    style: ieee
+    columns: 2
+    split: dev2
+    tags: [nonml, t4, tm2]
+    core: true
+  - paper_id: ye2026-intentgr
+    arxiv_id: "2611.22788"
+    arxiv_version: 1
+    expected_title: "IntentGR: Enhancing Intent for End-to-End Personalized Generative Retrieval in Search"
+    style: acm
+    columns: 2
+    split: dev2
+    tags: [eq2c, h5, newcls, t4, tm2]
+    core: true
+  - paper_id: tesfay2026-medicaid-quality
+    arxiv_id: "2611.20276"
+    arxiv_version: 1
+    expected_title: "Medicaid Quality Disparities: Domain-Specific Performance Analysis and Approaches for State-Level Improvement"
+    style: journal
+    columns: 1
+    split: dev2
+    tags: [newcls, nonml, t4, tm2]
+    core: true
+  - paper_id: vartziotis2026-token-energy
+    arxiv_id: "2611.20873"
+    arxiv_version: 1
+    expected_title: "Re-Reading Is Not Free: Token Traces and Cache-Aware Energy Estimation for LLM Agents in Software Engineering"
+    style: ieee
+    columns: 2
+    split: dev2
+    tags: [eq2c, h5, nonml, t4, tm2]
+    core: true
+  # PKG-20261119-107: fold C (split shadow, blind, never opened); source properties only
+  - paper_id: kim2026-reflectrec
+    arxiv_id: "2611.23969"
+    arxiv_version: 1
+    expected_title: "ReflectRec: Cycle-Consistency Preference Verification for LLM-based Recommendation"
+    style: acl
+    columns: 2
+    split: shadow
+    tags: [g1, t4]
+    core: true
+  - paper_id: xu2026-mirage-multihop
+    arxiv_id: "2611.24058"
+    arxiv_version: 1
+    expected_title: "MIRAGE: A Framework for Multi-hop Reasoning under Dynamic Knowledge Injection"
+    style: acl
+    columns: 2
+    split: shadow
+    tags: [g1, t4]
+    core: true
+  - paper_id: wu2026-galaxy-novel-view
+    arxiv_id: "2611.24723"
+    arxiv_version: 1
+    expected_title: "Multi-Band Galaxy Novel-View Synthesis with Radiative Gaussian Fields"
+    style: ieee
+    columns: 2
+    split: shadow
+    tags: [g1]
+    core: true
+  - paper_id: singh2026-action-forecasting
+    arxiv_id: "2611.24840"
+    arxiv_version: 1
+    expected_title: "Does the Action Matter? Probing Action-Conditioned Semantic Forecasting as a World Model for Autonomous Driving"
+    style: ieee
+    columns: 2
+    split: shadow
+    tags: [g1, t4]
+    core: true
+  - paper_id: zhang2026-query-decomposition
+    arxiv_id: "2611.20511"
+    arxiv_version: 1
+    expected_title: "Optimizing Query Decomposition for Reliable Validation"
+    style: acm
+    columns: 2
+    split: shadow
+    tags: [g2, t4]
+    core: true
+  - paper_id: madau2026-lrds-geometry
+    arxiv_id: "2611.22316"
+    arxiv_version: 1
+    expected_title: "Lord/Egg of the LRDs: One geometry for its many faces"
+    style: journal
+    columns: 2
+    split: shadow
+    tags: [g2]
+    core: true
+  - paper_id: morakile2026-bent-tailed
+    arxiv_id: "2611.22378"
+    arxiv_version: 1
+    expected_title: "Bent-tailed radio galaxies as tracers of the intrafilament medium"
+    style: journal
+    columns: 2
+    split: shadow
+    tags: [g2, t4]
+    core: true
+  - paper_id: banerjee2026-pa30-infrared
+    arxiv_id: "2611.24734"
+    arxiv_version: 1
+    expected_title: "Infrared spectrum of the Type Iax supernova remnant Pa30"
+    style: journal
+    columns: 2
+    split: shadow
+    tags: [g2]
+    core: true
+  - paper_id: uranishi2026-bouldering-cues
+    arxiv_id: "2611.22093"
+    arxiv_version: 1
+    expected_title: "Projected Route Cues for Bouldering: Effects of Circular, Linear, and Combined Highlighting on Route Observation and Climbing"
+    style: journal
+    columns: 1
+    split: shadow
+    tags: [g3, t4]
+    core: true
+  - paper_id: zhang2026-stochastic-burgers
+    arxiv_id: "2611.22112"
+    arxiv_version: 1
+    expected_title: "Weak error estimates of a spectral Galerkin approximation to the stochastic Burgers equation driven by rough white noise"
+    style: journal
+    columns: 1
+    split: shadow
+    tags: [g3]
+    core: true
+  - paper_id: yan2026-fpca-minimax
+    arxiv_id: "2611.24228"
+    arxiv_version: 1
+    expected_title: "Functional Principal Component Analysis: Minimax Optimality from Sparse to Dense Designs and Beyond"
+    style: journal
+    columns: 1
+    split: shadow
+    tags: [g3]
+    core: true
+  - paper_id: roenby2026-interfacial-momentum
+    arxiv_id: "2611.24866"
+    arxiv_version: 1
+    expected_title: "Consistent interfacial flow numerics - Part II: The momentum convection term"
+    style: journal
+    columns: 1
+    split: shadow
+    tags: [g3, t4]
+    core: true

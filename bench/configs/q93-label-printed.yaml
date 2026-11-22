@@ -1,0 +1,3 @@
+# PKG-93: the label printed in front of a heading's title is stored as Section.number
+sections:
+  number_label: printed

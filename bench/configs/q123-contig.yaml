@@ -1,0 +1,5 @@
+# PKG-123 (amendment a): an `other` block that the model orders between the two halves of a
+# VLM continuation link (A -> B) is moved, page-locally, out of the paragraph: behind its
+# end when the paragraph closes on the page, in front of it when it runs on to the next page
+# (stage flow; no request, role or text changes)
+cont_interposed: outside
