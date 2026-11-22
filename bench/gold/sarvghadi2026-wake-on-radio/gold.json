@@ -1,0 +1,1041 @@
+{
+ "paper_id": "sarvghadi2026-wake-on-radio",
+ "arxiv_id": "2611.21248",
+ "html_source_url": "https://arxiv.org/html/2611.21248v1",
+ "title": "Adaptive Wake-on-Radio Communication for Batteryless IoT Systems",
+ "authors": [
+  {
+   "name": "Hooman Sarvghadi",
+   "emails": [
+    "hooman.sarvghadi@tu-braunschweig.de"
+   ]
+  },
+  {
+   "name": "Juan Felipe Gutiérrez Gómez",
+   "emails": [
+    "juan-felipe.gutierrez-gomez@tu-braunschweig.de"
+   ]
+  },
+  {
+   "name": "Negar Halakou",
+   "emails": [
+    "negar.halakou@tu-braunschweig.de"
+   ]
+  },
+  {
+   "name": "Nasrin Razmi",
+   "emails": [
+    "n.razmi@tu-braunschweig.de"
+   ]
+  },
+  {
+   "name": "Andrés Gómez",
+   "emails": [
+    "andres.gomez@tu-braunschweig.de"
+   ]
+  }
+ ],
+ "elements": [
+  {
+   "id": "abstract1.1",
+   "kind": "abstract",
+   "section_path": [],
+   "level": null,
+   "number": null,
+   "text": "Batteryless Internet of Things (IoT) systems powered by energy harvesting require communication mechanisms that dynamically adapt to fluctuating energy availability while maintaining ultra-low-power operation. This paper presents a Wake-on-Radio (WoR) communication framework for low-power intermittent IoT systems in which the node’s communication state adapts to its stored energy. The framework uses a batteryless IoT node that integrates a photovoltaic harvester, a ￼ capacitor, two voltage supervisors, and a microcontroller. The voltage supervisors drive an energy-aware finite state machine that switches the node between Shutdown, Low-Power Listening (LPL), Transmit, and Receive modes. The proposed system employs the integrated WoR capability of the transceiver, eliminating the need for additional wake-up hardware. For the evaluated traffic conditions and an LPL wake-up rate of ￼, the measured power consumption is approximately ￼ in the Shutdown mode, ￼ during LPL, ￼ for reception, and ￼ for transmission. System-level experiments under solar-harvesting operation validate the proposed framework, demonstrating reliable bidirectional communication with no packet losses observed across repeated runs at a harvested input power of ￼.",
+   "fragments": [
+    "Batteryless Internet of Things (IoT) systems powered by energy harvesting require communication mechanisms that dynamically adapt to fluctuating energy availability while maintaining ultra-low-power operation.",
+    "This paper presents a Wake-on-Radio (WoR) communication framework for low-power intermittent IoT systems in which the node’s communication state adapts to its stored energy.",
+    "The framework uses a batteryless IoT node that integrates a photovoltaic harvester, a",
+    "capacitor, two voltage supervisors, and a microcontroller.",
+    "The voltage supervisors drive an energy-aware finite state machine that switches the node between Shutdown, Low-Power Listening (LPL), Transmit, and Receive modes.",
+    "The proposed system employs the integrated WoR capability of the transceiver, eliminating the need for additional wake-up hardware.",
+    "For the evaluated traffic conditions and an LPL wake-up rate of",
+    "the measured power consumption is approximately",
+    "System-level experiments under solar-harvesting operation validate the proposed framework, demonstrating reliable bidirectional communication with no packet losses observed across repeated runs at a harvested input power of"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1",
+   "kind": "heading",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": 1,
+   "number": "1",
+   "text": "Introduction",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "In batteryless systems, sensing and communication can only be performed when sufficient energy has been harvested and stored in a local energy buffer ￻[1]￻. In such systems, communication is particularly challenging because device activity is driven by harvested energy rather than by a predetermined schedule. As a result, nodes wake up, transmit, and receive at unpredictable times depending on their available energy. Successful wireless communication requires overlap between transmission and receiver availability, which is difficult to guarantee in independently powered batteryless devices ￻[2]￻.",
+   "fragments": [
+    "In batteryless systems, sensing and communication can only be performed when sufficient energy has been harvested and stored in a local energy buffer",
+    "In such systems, communication is particularly challenging because device activity is driven by harvested energy rather than by a predetermined schedule.",
+    "As a result, nodes wake up, transmit, and receive at unpredictable times depending on their available energy.",
+    "Successful wireless communication requires overlap between transmission and receiver availability, which is difficult to guarantee in independently powered batteryless devices"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "A conventional approach for improving reception probability is to increase receiver availability through longer listening windows or continuous channel monitoring. However, this comes at a substantial energy cost and can significantly limit the operating lifetime of batteryless devices between energy-harvesting cycles. Wake-on-Radio (WoR) addresses this challenge by enabling asynchronous packet detection while maintaining a very low receiver duty cycle. Although WoR improves the likelihood of successful communication, its effectiveness depends on the trade-off between listening frequency, preamble duration, and communication energy cost. This paper investigates this trade-off and experimentally evaluates an energy-adaptive WoR communication framework on a Texas Instruments (TI) CC26X2R1 platform for ultra-low-power batteryless Internet of Things (IoT) systems.",
+   "fragments": [
+    "A conventional approach for improving reception probability is to increase receiver availability through longer listening windows or continuous channel monitoring.",
+    "However, this comes at a substantial energy cost and can significantly limit the operating lifetime of batteryless devices between energy-harvesting cycles.",
+    "Wake-on-Radio (WoR) addresses this challenge by enabling asynchronous packet detection while maintaining a very low receiver duty cycle.",
+    "Although WoR improves the likelihood of successful communication, its effectiveness depends on the trade-off between listening frequency, preamble duration, and communication energy cost.",
+    "This paper investigates this trade-off and experimentally evaluates an energy-adaptive WoR communication framework on a Texas Instruments (TI) CC26X2R1 platform for ultra-low-power batteryless Internet of Things (IoT) systems."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2",
+   "kind": "heading",
+   "section_path": [
+    "Background and Related Works"
+   ],
+   "level": 1,
+   "number": "2",
+   "text": "Background and Related Works",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Background and Related Works"
+   ],
+   "level": null,
+   "number": null,
+   "text": "WoR is an energy-efficient communication technique in which a receiver remains in a low-power sleep state for most of the time and periodically wakes for brief channel-sniffing intervals. Upon detecting a valid radio signal or preamble, typically through RSSI-based sensing, the receiver stays active to receive the incoming packet ￻[7]￻. To ensure reliable communication in this asynchronous scheme, the transmitter sends a preamble whose duration is at least the receiver wake-up interval, thereby ensuring overlap with a sniffing window and enabling reliable packet detection ￻[8]￻.",
+   "fragments": [
+    "WoR is an energy-efficient communication technique in which a receiver remains in a low-power sleep state for most of the time and periodically wakes for brief channel-sniffing intervals.",
+    "Upon detecting a valid radio signal or preamble, typically through RSSI-based sensing, the receiver stays active to receive the incoming packet",
+    "To ensure reliable communication in this asynchronous scheme, the transmitter sends a preamble whose duration is at least the receiver wake-up interval, thereby ensuring overlap with a sniffing window and enabling reliable packet detection"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Background and Related Works"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Prior work has studied WoR and Wake-up-Radio (WuR) -based communication for low-power wireless sensor networks and batteryless IoT systems. In this context, Mosavat et al. ￻[3]￻ proposed a comprehensive wake-up receiver (WuR)-based communication framework for batteryless devices, demonstrating the effectiveness of dedicated WuR hardware for energy-efficient communication. Their system employs an FH101RF wake-up receiver alongside a separate radio transceiver. Similarly, an asynchronous WoR -based Medium Access Control (MAC) protocol on TI CC430 hardware used native radio-core WoR and overhearing avoidance to achieve a 0.78% duty cycle and up to 97% energy reduction, but it did not adapt communication behavior to varying energy availability ￻[7]￻. Geissdoerfer et al. ￻[4]￻ introduced Bonito, a communication protocol for intermittently powered batteryless devices that learns their charging-time distributions and coordinates future wake-up times.",
+   "fragments": [
+    "Prior work has studied WoR and Wake-up-Radio (WuR) -based communication for low-power wireless sensor networks and batteryless IoT systems.",
+    "In this context, Mosavat et al.",
+    "proposed a comprehensive wake-up receiver (WuR)-based communication framework for batteryless devices, demonstrating the effectiveness of dedicated WuR hardware for energy-efficient communication.",
+    "Their system employs an FH101RF wake-up receiver alongside a separate radio transceiver.",
+    "Similarly, an asynchronous WoR -based Medium Access Control (MAC) protocol on TI CC430 hardware used native radio-core WoR and overhearing avoidance to achieve a 0.78% duty cycle and up to 97% energy reduction, but it did not adapt communication behavior to varying energy availability",
+    "introduced Bonito, a communication protocol for intermittently powered batteryless devices that learns their charging-time distributions and coordinates future wake-up times."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Background and Related Works"
+   ],
+   "level": null,
+   "number": null,
+   "text": "For batteryless IoT systems, wake-up receiver-based frameworks with supercapacitor storage and adaptive measurement throttling have demonstrated long-term outdoor operation under variable harvested-energy conditions, achieving 47.83–97.36% system availability ￻[5]￻. Adaptive duty-cycle optimization has also been studied for neighbor discovery under fixed energy budgets using WoR and WuR techniques ￻[6]￻. Beyond RF-based communication, energy-aware batteryless architectures have also been explored using alternative communication technologies. A batteryless Visible Light Communication (VLC) -based IoT node has been proposed where a solar panel operates simultaneously as an energy harvester and optical receiver, enabling communication tasks to be coordinated with the energy-harvesting process ￻[9]￻. Nevertheless, the wake-up receiver-based approaches described above ￻[3, 5]￻ depend on dedicated hardware alongside the main transceiver, and Babatunde et al. ￻[2]￻ similarly combine low-power wake-up radios with TDMA-style scheduling. Bonito ￻[4]￻ avoids additional hardware but requires a learned timing model and inter-node coordination that must survive power failures. This work instead uses the integrated on-chip WoR capability of a single transceiver for both Low-Power Listening (LPL) and packet exchange, and selects communication states locally from the stored-energy level, without dedicated hardware, inter-node synchronization, or continuous voltage sampling.",
+   "fragments": [
+    "For batteryless IoT systems, wake-up receiver-based frameworks with supercapacitor storage and adaptive measurement throttling have demonstrated long-term outdoor operation under variable harvested-energy conditions, achieving 47.83–97.36% system availability",
+    "Adaptive duty-cycle optimization has also been studied for neighbor discovery under fixed energy budgets using WoR and WuR techniques",
+    "Beyond RF-based communication, energy-aware batteryless architectures have also been explored using alternative communication technologies.",
+    "A batteryless Visible Light Communication (VLC) -based IoT node has been proposed where a solar panel operates simultaneously as an energy harvester and optical receiver, enabling communication tasks to be coordinated with the energy-harvesting process",
+    "Nevertheless, the wake-up receiver-based approaches described above",
+    "depend on dedicated hardware alongside the main transceiver, and Babatunde et al.",
+    "similarly combine low-power wake-up radios with TDMA-style scheduling.",
+    "avoids additional hardware but requires a learned timing model and inter-node coordination that must survive power failures.",
+    "This work instead uses the integrated on-chip WoR capability of a single transceiver for both Low-Power Listening (LPL) and packet exchange, and selects communication states locally from the stored-energy level, without dedicated hardware, inter-node synchronization, or continuous voltage sampling."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3",
+   "kind": "heading",
+   "section_path": [
+    "System Design and Implementation"
+   ],
+   "level": 1,
+   "number": "3",
+   "text": "System Design and Implementation",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "System Design and Implementation"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We consider a batteryless IoT node powered by harvested solar energy and buffered by a capacitor. Since the stored energy varies with harvesting conditions, the node must detect its energy state and adapt communication with minimal processing overhead. The proposed hardware framework is illustrated in Fig. ￺1￺(a). It consists of a photovoltaic panel, an e-peas AEM10941 energy-harvesting evaluation board, TPS3840DL35DBVR and TPS3840PL43DBVR voltage supervisors with ￼ hysteresis, a ￼ capacitor, and a TI CC2652R1 LaunchPad as the Microcontroller Unit (MCU) . The AEM10941 performs Maximum Power Point Tracking (MPPT), charges the capacitor, and supplies a regulated voltage to the MCU . The capacitor voltage ￼ is monitored by both supervisors, whose outputs are connected to two General-Purpose Input/Outputs (GPIOs) through ￼ pull-up resistors, with an N-channel MOSFET in the signal path of the second supervisor.",
+   "fragments": [
+    "We consider a batteryless IoT node powered by harvested solar energy and buffered by a capacitor.",
+    "Since the stored energy varies with harvesting conditions, the node must detect its energy state and adapt communication with minimal processing overhead.",
+    "The proposed hardware framework is illustrated in Fig.",
+    "It consists of a photovoltaic panel, an e-peas AEM10941 energy-harvesting evaluation board, TPS3840DL35DBVR and TPS3840PL43DBVR voltage supervisors with",
+    "capacitor, and a TI CC2652R1 LaunchPad as the Microcontroller Unit (MCU)",
+    "The AEM10941 performs Maximum Power Point Tracking (MPPT), charges the capacitor, and supplies a regulated voltage to the MCU",
+    "is monitored by both supervisors, whose outputs are connected to two General-Purpose Input/Outputs (GPIOs) through",
+    "pull-up resistors, with an N-channel MOSFET in the signal path of the second supervisor."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "System Design and Implementation"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The proposed Finite State Machine (FSM) , shown in Fig. ￺1￺(b), adapts the communication mode according to stored energy, using voltage-supervisor thresholds, while the LPL wake-up rate is fixed at design time. The node remains OFF while the capacitor charges and, when ￼, enters Shutdown mode. When ￼, it enters LPL , periodically performing WoR channel sniffing; if ￼, it returns to Shutdown for recharging. In LPL , ￼ triggers a packet transmission, after which the node returns to LPL . Detection of an incoming packet similarly switches the node to receive mode before returning to LPL . If ￼, the system enters OFF mode until ￼. This hardware-assisted control provides energy-aware communication without continuous MCU voltage sampling, reducing computational and energy overhead.",
+   "fragments": [
+    "The proposed Finite State Machine (FSM) , shown in Fig.",
+    "(b), adapts the communication mode according to stored energy, using voltage-supervisor thresholds, while the LPL wake-up rate is fixed at design time.",
+    "The node remains OFF while the capacitor charges and, when",
+    "it enters LPL , periodically performing WoR channel sniffing; if",
+    "it returns to Shutdown for recharging.",
+    "triggers a packet transmission, after which the node returns to LPL",
+    "Detection of an incoming packet similarly switches the node to receive mode before returning to LPL",
+    "the system enters OFF mode until",
+    "This hardware-assisted control provides energy-aware communication without continuous MCU voltage sampling, reducing computational and energy overhead."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4",
+   "kind": "heading",
+   "section_path": [
+    "Results and Discussion"
+   ],
+   "level": 1,
+   "number": "4",
+   "text": "Results and Discussion",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Results and Discussion"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We evaluate the proposed framework by first quantifying the communication energy cost for different wake-up rates. This characterization guides the wake-up configuration that minimizes node power under each harvesting condition. The wake-up rate is varied over 2, 4, 8, 16, and 32 Hz, while all other communication parameters fixed. Experiments are conducted with a 255-byte payload at an input voltage of 2.5 V. Each measurement lasts ￼ s, during which the transmitter generates ￼ communication events. Across repeated runs, all transmitted packets were correctly received by the peer, with no losses observed. For each wake-up configuration, we measure the average LPL power and the energy per transmitted and received packet. Table ￺1￺ summarizes the measured packet-level energy and average background power for the wake-up rate configurations. Higher wake-up rates reduce packet-level energy by shortening the required preamble duration, while increasing the average LPL power due to more frequent channel-sniffing.",
+   "fragments": [
+    "We evaluate the proposed framework by first quantifying the communication energy cost for different wake-up rates.",
+    "This characterization guides the wake-up configuration that minimizes node power under each harvesting condition.",
+    "The wake-up rate is varied over 2, 4, 8, 16, and 32 Hz, while all other communication parameters fixed.",
+    "Experiments are conducted with a 255-byte payload at an input voltage of 2.5 V.",
+    "s, during which the transmitter generates",
+    "Across repeated runs, all transmitted packets were correctly received by the peer, with no losses observed.",
+    "For each wake-up configuration, we measure the average LPL power and the energy per transmitted and received packet.",
+    "summarizes the measured packet-level energy and average background power for the wake-up rate configurations.",
+    "Higher wake-up rates reduce packet-level energy by shortening the required preamble duration, while increasing the average LPL power due to more frequent channel-sniffing."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Results and Discussion"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Figures ￺2￺b and ￺2￺c present the distributions of the energy characteristics, including packet energy for transmit and receive states and steady-state power for LPL and Shutdown modes. The transmission energy per packet remains nearly constant across measurements, whereas the reception energy shows a wider spread due to variations in packet reception duration. In contrast, LPL mode consumes substantially higher steady-state power than Shutdown mode. Consequently, the optimal wake-up configuration depends not only on the packet-level energy but also on the communication activity, i.e., how frequently packets are transmitted or received and how long the node remains in each steady-state operating mode. The Empirical Cumulative Distribution Function (ECDF) (ECDF) in Fig. ￺2(a)￺ further demonstrates the spread of the reception energy.",
+   "fragments": [
+    "c present the distributions of the energy characteristics, including packet energy for transmit and receive states and steady-state power for LPL and Shutdown modes.",
+    "The transmission energy per packet remains nearly constant across measurements, whereas the reception energy shows a wider spread due to variations in packet reception duration.",
+    "In contrast, LPL mode consumes substantially higher steady-state power than Shutdown mode.",
+    "Consequently, the optimal wake-up configuration depends not only on the packet-level energy but also on the communication activity, i.e., how frequently packets are transmitted or received and how long the node remains in each steady-state operating mode.",
+    "The Empirical Cumulative Distribution Function (ECDF) (ECDF) in Fig.",
+    "further demonstrates the spread of the reception energy."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Results and Discussion"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The system-level experimental setup is shown in Fig. ￺3(a)￺. The complete batteryless communication platform is powered solely by a photovoltaic panel, while an oscilloscope monitors the capacitor voltage, regulated supply voltage, voltage supervisor outputs, and communication events during system operation. An auxiliary MCU running the same firmware acts as the peer, transmitting packets and verifying successful packet reception by the batteryless MCU . Fig. ￺3(b)￺ shows the end-to-end operation of the proposed batteryless energy-adaptive communication system powered by a solar panel, under illumination conditions that provide approximately ￼ of harvested power. Initially, the storage capacitor charges until its voltage ￼ reaches the harvester start-up threshold. At this point, the regulated MCU supply voltage ￼ is enabled, and the system powers on. After power-up, the node enters Shutdown mode to conserve energy while the capacitor continues charging. As ￼ exceeds the threshold of ￼, the voltage supervisor output is driven high and the node enters LPL mode, where the radio periodically samples the channel. When ￼ further exceeds the threshold of ￼, the second voltage supervisor activates, ￼ is asserted, indicating sufficient energy for transmission. The node then transmits a packet and returns to LPL mode. Between transmissions, multiple packet receptions are observed, demonstrating bidirectional communication powered solely by harvested energy, with all transmitted packets correctly received across the repeated runs. Each communication event produces a corresponding discharge of the storage capacitor, visible as a temporary drop in ￼. Following every transmission or reception, harvested solar energy recharges the capacitor until the next communication event, resulting in characteristic charge–discharge cycles. Finally, when the solar panel is disconnected, harvesting stops and the capacitor gradually discharges until the available energy is insufficient to sustain system operation.",
+   "fragments": [
+    "The system-level experimental setup is shown in Fig.",
+    "The complete batteryless communication platform is powered solely by a photovoltaic panel, while an oscilloscope monitors the capacitor voltage, regulated supply voltage, voltage supervisor outputs, and communication events during system operation.",
+    "An auxiliary MCU running the same firmware acts as the peer, transmitting packets and verifying successful packet reception by the batteryless MCU",
+    "shows the end-to-end operation of the proposed batteryless energy-adaptive communication system powered by a solar panel, under illumination conditions that provide approximately",
+    "Initially, the storage capacitor charges until its voltage",
+    "reaches the harvester start-up threshold.",
+    "At this point, the regulated MCU supply voltage",
+    "is enabled, and the system powers on.",
+    "After power-up, the node enters Shutdown mode to conserve energy while the capacitor continues charging.",
+    "the voltage supervisor output is driven high and the node enters LPL mode, where the radio periodically samples the channel.",
+    "further exceeds the threshold of",
+    "the second voltage supervisor activates,",
+    "is asserted, indicating sufficient energy for transmission.",
+    "The node then transmits a packet and returns to LPL mode.",
+    "Between transmissions, multiple packet receptions are observed, demonstrating bidirectional communication powered solely by harvested energy, with all transmitted packets correctly received across the repeated runs.",
+    "Each communication event produces a corresponding discharge of the storage capacitor, visible as a temporary drop in",
+    "Following every transmission or reception, harvested solar energy recharges the capacitor until the next communication event, resulting in characteristic charge–discharge cycles.",
+    "Finally, when the solar panel is disconnected, harvesting stops and the capacitor gradually discharges until the available energy is insufficient to sustain system operation."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.p4.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Results and Discussion"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Throughout the experiment, the regulated MCU supply voltage remains nearly constant despite large variations in ￼, demonstrating stable MCU operation while communication adapts to the available harvested energy. One limitation of the proposed framework is that higher harvested input power makes the storage capacitor recharge more rapidly after each transmission. Consequently, the node may spend less time in the LPL mode before the next transmission event. This reflects a threshold-design tradeoff between transmission activity and receiver availability. Future work should jointly optimize voltage thresholds and capacitor sizing to improve receiver availability under varying harvested power conditions.",
+   "fragments": [
+    "Throughout the experiment, the regulated MCU supply voltage remains nearly constant despite large variations in",
+    "demonstrating stable MCU operation while communication adapts to the available harvested energy.",
+    "One limitation of the proposed framework is that higher harvested input power makes the storage capacitor recharge more rapidly after each transmission.",
+    "Consequently, the node may spend less time in the LPL mode before the next transmission event.",
+    "This reflects a threshold-design tradeoff between transmission activity and receiver availability.",
+    "Future work should jointly optimize voltage thresholds and capacitor sizing to improve receiver availability under varying harvested power conditions."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5",
+   "kind": "heading",
+   "section_path": [
+    "Conclusions"
+   ],
+   "level": 1,
+   "number": "5",
+   "text": "Conclusions",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Conclusions"
+   ],
+   "level": null,
+   "number": null,
+   "text": "This paper presented an energy-adaptive WoR framework for batteryless IoT nodes based on the TI CC2652R1 platform. The proposed framework employs a harvested-energy-driven FSM algorithm to switch between Shutdown, LPL , Transmit, and Receive modes without requiring continuous voltage sampling. System-level experiments powered solely by a photovoltaic panel demonstrated stable operation and bidirectional communication under fluctuating harvested energy. Future work will investigate adaptive wake-up rate control based on harvested energy to better balance transmission and receiver availability, and extend the framework to multi-node batteryless IoT networks.",
+   "fragments": [
+    "This paper presented an energy-adaptive WoR framework for batteryless IoT nodes based on the TI CC2652R1 platform.",
+    "The proposed framework employs a harvested-energy-driven FSM algorithm to switch between Shutdown, LPL , Transmit, and Receive modes without requiring continuous voltage sampling.",
+    "System-level experiments powered solely by a photovoltaic panel demonstrated stable operation and bidirectional communication under fluctuating harvested energy.",
+    "Future work will investigate adaptive wake-up rate control based on harvested energy to better balance transmission and receiver availability, and extend the framework to multi-node batteryless IoT networks."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "Sx1",
+   "kind": "heading",
+   "section_path": [
+    "Acknowledgment"
+   ],
+   "level": 1,
+   "number": null,
+   "text": "Acknowledgment",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "Sx1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Acknowledgment"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The authors thank Bhakti Patil for contributions to an earlier version. Claude was used only for minor language edits and limited figure graphics.",
+   "fragments": [
+    "The authors thank Bhakti Patil for contributions to an earlier version.",
+    "Claude was used only for minor language edits and limited figure graphics."
+   ],
+   "in_appendix": false
+  }
+ ],
+ "tables": [
+  {
+   "id": "S4.T1",
+   "label": "Table 1",
+   "caption": "Measured node power and energy across wake-up rates.",
+   "n_rows": 7,
+   "n_cols": 7,
+   "header_rows": 0,
+   "cells": [
+    {
+     "r": 0,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 0,
+     "c": 1,
+     "rs": 1,
+     "cs": 2,
+     "text": "Per-Event Energy",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 3,
+     "rs": 1,
+     "cs": 2,
+     "text": "LPL Power",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 5,
+     "rs": 1,
+     "cs": 2,
+     "text": "Whole-Capture Node Power",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 1,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼ [Hz]",
+     "has_math": true,
+     "is_header": true
+    },
+    {
+     "r": 1,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼ [￼J]",
+     "has_math": true,
+     "is_header": true
+    },
+    {
+     "r": 1,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼ [￼J]",
+     "has_math": true,
+     "is_header": true
+    },
+    {
+     "r": 1,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼ [￼W]",
+     "has_math": true,
+     "is_header": true
+    },
+    {
+     "r": 1,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼ [￼W]",
+     "has_math": true,
+     "is_header": true
+    },
+    {
+     "r": 1,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼ [￼W]",
+     "has_math": true,
+     "is_header": true
+    },
+    {
+     "r": 1,
+     "c": 6,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼ [￼W]",
+     "has_math": true,
+     "is_header": true
+    },
+    {
+     "r": 2,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "2",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "10914",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "5222",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "32.71",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "39.99",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "1875",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 6,
+     "rs": 1,
+     "cs": 1,
+     "text": "1015",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "4",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "5497",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "3052",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "69.13",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "74.17",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "1094",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 6,
+     "rs": 1,
+     "cs": 1,
+     "text": "645",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "8",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "2965",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "1670",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "142.03",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "148.72",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "714",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 6,
+     "rs": 1,
+     "cs": 1,
+     "text": "472",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "16",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "1700",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "1131",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "294.89",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "309.27",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "627",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 6,
+     "rs": 1,
+     "cs": 1,
+     "text": "531",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "32",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "1062",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "786",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "662.23",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "712.63",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "872",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 6,
+     "rs": 1,
+     "cs": 1,
+     "text": "868",
+     "has_math": false,
+     "is_header": false
+    }
+   ],
+   "in_appendix": false,
+   "nested": false
+  }
+ ],
+ "figures": [
+  {
+   "id": "S3.F1",
+   "label": "Figure 1",
+   "caption": "Overview of the proposed system. (a) Hardware architecture of the energy-harvesting node. (b) FSM describing the energy-adaptive operating modes.",
+   "in_appendix": false
+  },
+  {
+   "id": "S4.F2",
+   "label": "Figure 2",
+   "caption": "(a) Empirical cumulative distribution function (ECDF) of RX duration. (b) Measured energy for a transmitted and received packet. (c) The steady-state power for LPL and Shutdown modes.",
+   "in_appendix": false
+  },
+  {
+   "id": "S4.F3",
+   "label": "Figure 3",
+   "caption": "Experimental setup and measured voltage signals from the capacitor, voltage supervisor outputs, and load voltage at a solar input power of ￼.",
+   "in_appendix": false
+  }
+ ],
+ "footnotes": [],
+ "equations": [],
+ "references": [
+  {
+   "id": "bib.bib1",
+   "index": 0,
+   "label": "[1]",
+   "raw": "Gomez, A.: Demo Abstract: On-Demand Communication with the Batteryless MiroCard. In: Proceedings of the 18th ACM Conference on Embedded Networked Sensor Systems (SenSys ’20), pp. 629–630. ACM, New York, NY, USA (2020).",
+   "title": null,
+   "year": "2020",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib2",
+   "index": 1,
+   "label": "[2]",
+   "raw": "Babatunde, S., Alsubhi, A., Hester, J., Sorber, J.: Greentooth: Robust and energy efficient wireless networking for batteryless devices. ACM Transactions on Sensor Networks 20(3), 1–31 (2024)",
+   "title": null,
+   "year": "2024",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib3",
+   "index": 2,
+   "label": "[3]",
+   "raw": "Mosavat, S., Göpfert, J., Renner, B.-C., Marrón, P.J., Zella, M.: CATO: Wake-Up reCeiver-bAsed communicaTiOn for Batteryless Devices. Sensors 25(22), 6813 (2025).",
+   "title": null,
+   "year": "2025",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib4",
+   "index": 3,
+   "label": "[4]",
+   "raw": "Geissdoerfer, K., Zimmerling, M.: Learning to Communicate Effectively Between Battery-free Devices. In: 19th USENIX Symposium on Networked Systems Design and Implementation (NSDI 22), pp. 419–435. USENIX Association, Renton, WA (2022)",
+   "title": null,
+   "year": "2022",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib5",
+   "index": 4,
+   "label": "[5]",
+   "raw": "Mosavat, S., Zella, M., Handte, M., Golkowski, A.J., Marrón, P.J.: Experience: ARISTOTLE: wAke-up ReceIver-based, STar tOpology baTteryLEss sensor network. In: Proceedings of the 22nd International Conference on Information Processing in Sensor Networks, pp. 177–190 (2023)",
+   "title": null,
+   "year": "2023",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib6",
+   "index": 5,
+   "label": "[6]",
+   "raw": "Loreti, P., Bracciale, L.: Optimized neighbor discovery for opportunistic networks of energy constrained IoT devices. IEEE Transactions on Mobile Computing 19(6), 1387–1400 (2019)",
+   "title": null,
+   "year": "2019",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib7",
+   "index": 6,
+   "label": "[7]",
+   "raw": "Maharajan, R.: Wake On Radio Based Medium Access Control Protocol for Wireless Sensor Networks. In: IAS Global Conference on Emerging Technologies, pp. 562–568. IEEE (2022)",
+   "title": null,
+   "year": "2022",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib8",
+   "index": 7,
+   "label": "[8]",
+   "raw": "Gallego, M.I.V.: Smarter Radios for Energy Efficiency in Wireless Sensor Networks. PhD thesis, Université de Grenoble (2013)",
+   "title": null,
+   "year": "2013",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib9",
+   "index": 8,
+   "label": "[9]",
+   "raw": "Gutiérrez, J.F., Nguyen, N., Quintero, J.M., Gomez, A.: Solar Panel-Based Visible Light Communication for Batteryless Systems. In: International Conference on Applications in Electronics Pervading Industry, Environment and Society, pp. 230–235. Springer (2025)",
+   "title": null,
+   "year": "2025",
+   "first_author_surname": null,
+   "fields_source": "html"
+  }
+ ],
+ "citations": [
+  {
+   "id": "cit1",
+   "context_before": "harvested and stored in a local energy buffer",
+   "ref_ids": [
+    "bib.bib1"
+   ],
+   "element_id": "S1.p1.1"
+  },
+  {
+   "id": "cit2",
+   "context_before": "difficult to guarantee in independently powered batteryless devices",
+   "ref_ids": [
+    "bib.bib2"
+   ],
+   "element_id": "S1.p1.1"
+  },
+  {
+   "id": "cit3",
+   "context_before": "receiver stays active to receive the incoming packet",
+   "ref_ids": [
+    "bib.bib7"
+   ],
+   "element_id": "S2.p1.1"
+  },
+  {
+   "id": "cit4",
+   "context_before": "a sniffing window and enabling reliable packet detection",
+   "ref_ids": [
+    "bib.bib8"
+   ],
+   "element_id": "S2.p1.1"
+  },
+  {
+   "id": "cit5",
+   "context_before": "IoT systems. In this context, Mosavat et al.",
+   "ref_ids": [
+    "bib.bib3"
+   ],
+   "element_id": "S2.p2.1"
+  },
+  {
+   "id": "cit6",
+   "context_before": "not adapt communication behavior to varying energy availability",
+   "ref_ids": [
+    "bib.bib7"
+   ],
+   "element_id": "S2.p2.1"
+  },
+  {
+   "id": "cit7",
+   "context_before": ". Geissdoerfer et al.",
+   "ref_ids": [
+    "bib.bib4"
+   ],
+   "element_id": "S2.p2.1"
+  },
+  {
+   "id": "cit8",
+   "context_before": "under variable harvested-energy conditions, achieving 47.83–97.36% system availability",
+   "ref_ids": [
+    "bib.bib5"
+   ],
+   "element_id": "S2.p3.1"
+  },
+  {
+   "id": "cit9",
+   "context_before": "fixed energy budgets using WoR and WuR techniques",
+   "ref_ids": [
+    "bib.bib6"
+   ],
+   "element_id": "S2.p3.1"
+  },
+  {
+   "id": "cit10",
+   "context_before": "tasks to be coordinated with the energy-harvesting process",
+   "ref_ids": [
+    "bib.bib9"
+   ],
+   "element_id": "S2.p3.1"
+  },
+  {
+   "id": "cit11",
+   "context_before": ". Nevertheless, the wake-up receiver-based approaches described above",
+   "ref_ids": [
+    "bib.bib3",
+    "bib.bib5"
+   ],
+   "element_id": "S2.p3.1"
+  },
+  {
+   "id": "cit12",
+   "context_before": "alongside the main transceiver, and Babatunde et al.",
+   "ref_ids": [
+    "bib.bib2"
+   ],
+   "element_id": "S2.p3.1"
+  },
+  {
+   "id": "cit13",
+   "context_before": "combine low-power wake-up radios with TDMA-style scheduling. Bonito",
+   "ref_ids": [
+    "bib.bib4"
+   ],
+   "element_id": "S2.p3.1"
+  }
+ ],
+ "urls": [],
+ "conversion_errors": 0
+}

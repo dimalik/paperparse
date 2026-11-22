@@ -1,0 +1,2517 @@
+{
+ "paper_id": "kessler2026-competition-cutoff",
+ "arxiv_id": "2611.16887",
+ "html_source_url": "https://arxiv.org/html/2611.16887v1",
+ "title": "Diversification under Global Competition: A Cutoff-Induced Localization Mechanism",
+ "authors": [
+  {
+   "name": "David A. Kessler",
+   "emails": []
+  },
+  {
+   "name": "Nadav M. Shnerb",
+   "emails": []
+  }
+ ],
+ "elements": [
+  {
+   "id": "abstract1.1",
+   "kind": "abstract",
+   "section_path": [],
+   "level": null,
+   "number": null,
+   "text": "Niche differentiation promotes biological diversity but does not necessarily eliminate competition for shared limiting resources. What determines the extent of diversity when evolutionary diversification takes place under such constraints? We investigate this question using a simple, analytically tractable model combining mutations in continuous trait space, local competition, and global competition for shared resources. We show that, without an establishment threshold, the population spreads indefinitely in trait space even as its total abundance approaches a finite limit. In contrast, an arbitrarily small establishment threshold allows a stable localized distribution. Together with mortality induced by global competition, the threshold creates bistability, and global feedback drives the system exponentially close to the Maxwell point, where an isolated invasion front is stationary. The resulting soliton has height ￼ and width ￼. Simulations with discrete individuals reveal an archipelago of fluctuating clusters whose spatial extent eventually reaches statistical saturation, unlike the continuous deterministic soliton. Nevertheless, an effective cutoff ￼ reproduces the observed scaling of the population mass deficit. Remarkably, both occupied trait-site richness and effective species richness exhibit approximately the same scaling as the deterministic soliton width. Thus, deterministic cutoff theory captures global diversity scaling despite failing to reproduce the community’s spatial organization.",
+   "fragments": [
+    "Niche differentiation promotes biological diversity but does not necessarily eliminate competition for shared limiting resources.",
+    "What determines the extent of diversity when evolutionary diversification takes place under such constraints?",
+    "We investigate this question using a simple, analytically tractable model combining mutations in continuous trait space, local competition, and global competition for shared resources.",
+    "We show that, without an establishment threshold, the population spreads indefinitely in trait space even as its total abundance approaches a finite limit.",
+    "In contrast, an arbitrarily small establishment threshold allows a stable localized distribution.",
+    "Together with mortality induced by global competition, the threshold creates bistability, and global feedback drives the system exponentially close to the Maxwell point, where an isolated invasion front is stationary.",
+    "The resulting soliton has height",
+    "Simulations with discrete individuals reveal an archipelago of fluctuating clusters whose spatial extent eventually reaches statistical saturation, unlike the continuous deterministic soliton.",
+    "reproduces the observed scaling of the population mass deficit.",
+    "Remarkably, both occupied trait-site richness and effective species richness exhibit approximately the same scaling as the deterministic soliton width.",
+    "Thus, deterministic cutoff theory captures global diversity scaling despite failing to reproduce the community’s spatial organization."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1",
+   "kind": "heading",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": 1,
+   "number": "I",
+   "text": "Introduction",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The coexistence of what Darwin called “endless forms most beautiful and most wonderful” is a source of wonder, but also poses a scientific puzzle: how can such an extraordinary diversity be sustained in a world of limited resources? One of the central answers offered by evolutionary ecology is niche differentiation: species with different traits may specialize in exploiting different resources, thereby reducing competition among themselves ￻[1, 2]￻. Yet in many ecological systems, niche differentiation does not eliminate competition for shared resources. Two tree species specializing in different nutrients still compete for water, sunlight, and space; in general, species occupying distinct niches may remain dependent on common limiting resources. What, then, determines the species richness that can be sustained under such conditions? Under what circumstances can evolutionary diversification continue despite competition for shared resources?",
+   "fragments": [
+    "The coexistence of what Darwin called “endless forms most beautiful and most wonderful” is a source of wonder, but also poses a scientific puzzle: how can such an extraordinary diversity be sustained in a world of limited resources?",
+    "One of the central answers offered by evolutionary ecology is niche differentiation: species with different traits may specialize in exploiting different resources, thereby reducing competition among themselves",
+    "Yet in many ecological systems, niche differentiation does not eliminate competition for shared resources.",
+    "Two tree species specializing in different nutrients still compete for water, sunlight, and space; in general, species occupying distinct niches may remain dependent on common limiting resources.",
+    "What, then, determines the species richness that can be sustained under such conditions?",
+    "Under what circumstances can evolutionary diversification continue despite competition for shared resources?"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Ecological limits to diversification need not arise from a shortage of available niches. Storch and Okie argued that, although the addition of species may increase total community abundance by allowing more complete utilization of resources, this increase is ultimately constrained by finite resource and energy availability. Consequently, as species richness grows, individual populations tend to become smaller and more vulnerable to extinction, potentially limiting diversity even when niche space remains unsaturated ￻[3]￻. A complementary perspective was provided by Tilman, who showed that the establishment of new species depends on the resources left available by resident species within a habitat, as well as on the stochastic survival of initially rare colonists ￻[4]￻.",
+   "fragments": [
+    "Ecological limits to diversification need not arise from a shortage of available niches.",
+    "Storch and Okie argued that, although the addition of species may increase total community abundance by allowing more complete utilization of resources, this increase is ultimately constrained by finite resource and energy availability.",
+    "Consequently, as species richness grows, individual populations tend to become smaller and more vulnerable to extinction, potentially limiting diversity even when niche space remains unsaturated",
+    "A complementary perspective was provided by Tilman, who showed that the establishment of new species depends on the resources left available by resident species within a habitat, as well as on the stochastic survival of initially rare colonists"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Theoretical studies have also shown how trait-dependent competition can lead to differentiation and clustering in niche space ￻[2, 5]￻. Yet the emergence of distinct niches does not, by itself, determine how far diversification can proceed when populations occupying different niches remain constrained by shared resources. This raises a more specific question: how do global competition for shared resources and the ability of initially small populations to establish themselves in previously unoccupied niches jointly determine the extent of diversification in trait space?",
+   "fragments": [
+    "Theoretical studies have also shown how trait-dependent competition can lead to differentiation and clustering in niche space",
+    "Yet the emergence of distinct niches does not, by itself, determine how far diversification can proceed when populations occupying different niches remain constrained by shared resources.",
+    "This raises a more specific question: how do global competition for shared resources and the ability of initially small populations to establish themselves in previously unoccupied niches jointly determine the extent of diversification in trait space?"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.p4.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Here we introduce a simple, analytically tractable model of evolutionary diversification. Mutations allow a population to spread along a continuous axis of ecological traits; local competition limits the density of individuals with similar traits, while global competition for shared resources constrains the total population size. We examine how these ingredients determine the extent of ecological diversity, represented in the model by the width of the trait distribution. In the simplest version of the dynamics, the population continues to spread indefinitely in trait space even though its total mass approaches a finite limit. Consequently, an ever wider range of niches is occupied at progressively lower average density.",
+   "fragments": [
+    "Here we introduce a simple, analytically tractable model of evolutionary diversification.",
+    "Mutations allow a population to spread along a continuous axis of ecological traits; local competition limits the density of individuals with similar traits, while global competition for shared resources constrains the total population size.",
+    "We examine how these ingredients determine the extent of ecological diversity, represented in the model by the width of the trait distribution.",
+    "In the simplest version of the dynamics, the population continues to spread indefinitely in trait space even though its total mass approaches a finite limit.",
+    "Consequently, an ever wider range of niches is occupied at progressively lower average density."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.p5.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The unbounded spreading predicted by the deterministic continuum model relies on the assumption that reproduction remains possible at arbitrarily low local densities. In real populations, reproduction at low densities may be suppressed by an ecological Allee effect ￻[6]￻; moreover, even in the absence of such an effect, demographic discreteness limits the validity of the continuum description and generates an effective cutoff ￻[7, 8]￻. We therefore begin by examining the deterministic consequences of a sharp establishment threshold, below which reproduction is suppressed, and subsequently investigate what changes when demographic fluctuations are treated explicitly. We show that even an arbitrarily small threshold qualitatively changes the dynamics, allowing a stable localized trait distribution. The analytical tractability of the model enables us to construct the family of stationary localized solutions, determine their conditions of existence, and examine which branch is dynamically selected. Physically, the establishment cutoff, together with the mortality imposed by global competition, creates bistability between empty and populated states. Global competition then provides feedback that nearly balances the invasion of empty niches against the retreat of populated ones, driving the system exceptionally close to the Maxwell point at which an isolated front is stationary. We show that the distance from this point is exponentially small in the inverse global competition strength (with a cutoff-dependent scale), whereas the width of the localized profile diverges logarithmically as the Maxwell point is approached. These results lead to nontrivial scaling laws: as the threshold ￼ tends to zero, the profile height scales as ￼, while its width scales as ￼.",
+   "fragments": [
+    "The unbounded spreading predicted by the deterministic continuum model relies on the assumption that reproduction remains possible at arbitrarily low local densities.",
+    "In real populations, reproduction at low densities may be suppressed by an ecological Allee effect",
+    "moreover, even in the absence of such an effect, demographic discreteness limits the validity of the continuum description and generates an effective cutoff",
+    "We therefore begin by examining the deterministic consequences of a sharp establishment threshold, below which reproduction is suppressed, and subsequently investigate what changes when demographic fluctuations are treated explicitly.",
+    "We show that even an arbitrarily small threshold qualitatively changes the dynamics, allowing a stable localized trait distribution.",
+    "The analytical tractability of the model enables us to construct the family of stationary localized solutions, determine their conditions of existence, and examine which branch is dynamically selected.",
+    "Physically, the establishment cutoff, together with the mortality imposed by global competition, creates bistability between empty and populated states.",
+    "Global competition then provides feedback that nearly balances the invasion of empty niches against the retreat of populated ones, driving the system exceptionally close to the Maxwell point at which an isolated front is stationary.",
+    "We show that the distance from this point is exponentially small in the inverse global competition strength (with a cutoff-dependent scale), whereas the width of the localized profile diverges logarithmically as the Maxwell point is approached.",
+    "These results lead to nontrivial scaling laws: as the threshold",
+    "tends to zero, the profile height scales as",
+    "while its width scales as"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.p6.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Finally, we return to the demographic interpretation of the establishment threshold and ask how faithfully a deterministic cutoff can describe a population composed of discrete individuals. Previous studies have shown that demographic fluctuations can generate clusters in trait space even when the corresponding deterministic dynamics does not predict amplitude oscillations ￻[9, 10]￻. We make a quantitative comparison between the individual-based model and the deterministic soliton, whose properties have been characterized analytically. We find that whereas the deterministic cutoff produces a continuous, localized profile, the stochastic dynamics generates an ever-changing archipelago of separated clusters whose spatial extent eventually reaches statistical saturation. Despite this fundamental difference in spatial organization, the analytical soliton prediction, with the cutoff identified as an effective discreteness scale, approximately captures the scaling of the population mass deficit in the individual-based model. This deficit, ￼, measures the fractional shortfall of the mean total population mass ￼ from its limiting value ￼ in the absence of a cutoff. Moreover, the number of occupied trait niches and the effective species richness exhibit approximately the same scaling as the deterministic soliton width, although the spatial extent of the stochastic population is substantially larger. These results demonstrate that a simple deterministic description can capture the scaling laws of global ecological properties even when it fails to reproduce the spatial organization of the community.",
+   "fragments": [
+    "Finally, we return to the demographic interpretation of the establishment threshold and ask how faithfully a deterministic cutoff can describe a population composed of discrete individuals.",
+    "Previous studies have shown that demographic fluctuations can generate clusters in trait space even when the corresponding deterministic dynamics does not predict amplitude oscillations",
+    "We make a quantitative comparison between the individual-based model and the deterministic soliton, whose properties have been characterized analytically.",
+    "We find that whereas the deterministic cutoff produces a continuous, localized profile, the stochastic dynamics generates an ever-changing archipelago of separated clusters whose spatial extent eventually reaches statistical saturation.",
+    "Despite this fundamental difference in spatial organization, the analytical soliton prediction, with the cutoff identified as an effective discreteness scale, approximately captures the scaling of the population mass deficit in the individual-based model.",
+    "measures the fractional shortfall of the mean total population mass",
+    "in the absence of a cutoff.",
+    "Moreover, the number of occupied trait niches and the effective species richness exhibit approximately the same scaling as the deterministic soliton width, although the spatial extent of the stochastic population is substantially larger.",
+    "These results demonstrate that a simple deterministic description can capture the scaling laws of global ecological properties even when it fails to reproduce the spatial organization of the community."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2",
+   "kind": "heading",
+   "section_path": [
+    "A solvable one-dimensional continuum model of lineage localization"
+   ],
+   "level": 1,
+   "number": "II",
+   "text": "A solvable one-dimensional continuum model of lineage localization",
+   "fragments": [
+    "A solvable one-dimensional continuum model of lineage localization"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "A solvable one-dimensional continuum model of lineage localization"
+   ],
+   "level": null,
+   "number": null,
+   "text": "In this section, we introduce a minimal continuum model of evolution in trait space. We assume that ￼ represents a phenotypic trait and that ￼ denotes the population density along this trait axis at time ￼. During reproduction, offspring inherit their parents’ traits with small random modifications, so that, in the continuum limit, mutations are represented by diffusion in trait space with diffusion coefficient ￼. We assume that competition has two components: local competition between individuals with similar traits, represented by a quadratic density-dependent term, and global competition for a shared limiting resource, which persists even as organisms diversify into distinct ecological niches. The strength of global competition is proportional to the total population, ￼. Finally, we introduce a local establishment threshold ￼, below which reproduction is suppressed while competition-induced mortality remains operative. This threshold admits two distinct interpretations. It may represent a genuine ecological constraint, such as an idealized Allee effect, in which small local populations cannot reproduce effectively. Alternatively, it may serve as a deterministic approximation to demographic discreteness, following the cutoff approach of Brunet and Derrida ￻[7]￻. These ingredients lead to a nonlinear reaction–diffusion equation, a nonlocal form of the cut-off Fisher-KPP equation ￻[11]￻ which we use to investigate how establishment thresholds and global competition for shared resources jointly regulate the spread of an evolving population in trait space.",
+   "fragments": [
+    "In this section, we introduce a minimal continuum model of evolution in trait space.",
+    "represents a phenotypic trait and that",
+    "denotes the population density along this trait axis at time",
+    "During reproduction, offspring inherit their parents’ traits with small random modifications, so that, in the continuum limit, mutations are represented by diffusion in trait space with diffusion coefficient",
+    "We assume that competition has two components: local competition between individuals with similar traits, represented by a quadratic density-dependent term, and global competition for a shared limiting resource, which persists even as organisms diversify into distinct ecological niches.",
+    "The strength of global competition is proportional to the total population,",
+    "Finally, we introduce a local establishment threshold",
+    "below which reproduction is suppressed while competition-induced mortality remains operative.",
+    "This threshold admits two distinct interpretations.",
+    "It may represent a genuine ecological constraint, such as an idealized Allee effect, in which small local populations cannot reproduce effectively.",
+    "Alternatively, it may serve as a deterministic approximation to demographic discreteness, following the cutoff approach of Brunet and Derrida",
+    "These ingredients lead to a nonlinear reaction–diffusion equation, a nonlocal form of the cut-off Fisher-KPP equation",
+    "which we use to investigate how establishment thresholds and global competition for shared resources jointly regulate the spread of an evolving population in trait space."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "A solvable one-dimensional continuum model of lineage localization"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Under these assumptions, the dynamics of the population density in trait space is governed by",
+   "fragments": [
+    "Under these assumptions, the dynamics of the population density in trait space is governed by"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.p2.2",
+   "kind": "paragraph",
+   "section_path": [
+    "A solvable one-dimensional continuum model of lineage localization"
+   ],
+   "level": null,
+   "number": null,
+   "text": "where",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.p2.3",
+   "kind": "paragraph",
+   "section_path": [
+    "A solvable one-dimensional continuum model of lineage localization"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Here, ￼ is the Heaviside step function, and ￼ controls the strength of global competition. We have chosen units in which both the reproduction rate and the coefficient of local competition are unity. Reproduction therefore occurs only where the population density exceeds the threshold ￼, whereas mortality due to local and global competition operates at all densities. Crucially, the global competition term depends on the integral over the entire trait space, so that populations occupying widely separated regions of this space continue to compete for the same shared resource.",
+   "fragments": [
+    "is the Heaviside step function, and",
+    "controls the strength of global competition.",
+    "We have chosen units in which both the reproduction rate and the coefficient of local competition are unity.",
+    "Reproduction therefore occurs only where the population density exceeds the threshold",
+    "whereas mortality due to local and global competition operates at all densities.",
+    "Crucially, the global competition term depends on the integral over the entire trait space, so that populations occupying widely separated regions of this space continue to compete for the same shared resource."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "A solvable one-dimensional continuum model of lineage localization"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We wish to determine whether the dynamics can support a stationary state in which the population remains localized within an effectively bounded region of trait space, despite the continuous spreading induced by mutations. Such a state does not imply that reproduction and mutation have ceased, but rather that a dynamical balance has been established in which the trait distribution remains constant in time. We therefore seek a stationary profile ￼ with finite total mass, satisfying ￼ and ￼ as ￼. Since the model is translationally invariant, we may center the profile at ￼ and seek a symmetric solution. Importantly, the strength of global competition is determined by the total population in addition to ￼. Defining ￼, we first seek localized stationary solutions for a given ￼, and then impose the self-consistency condition",
+   "fragments": [
+    "We wish to determine whether the dynamics can support a stationary state in which the population remains localized within an effectively bounded region of trait space, despite the continuous spreading induced by mutations.",
+    "Such a state does not imply that reproduction and mutation have ceased, but rather that a dynamical balance has been established in which the trait distribution remains constant in time.",
+    "We therefore seek a stationary profile",
+    "with finite total mass, satisfying",
+    "Since the model is translationally invariant, we may center the profile at",
+    "and seek a symmetric solution.",
+    "Importantly, the strength of global competition is determined by the total population in addition to",
+    "we first seek localized stationary solutions for a given",
+    "and then impose the self-consistency condition"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.p3.2",
+   "kind": "paragraph",
+   "section_path": [
+    "A solvable one-dimensional continuum model of lineage localization"
+   ],
+   "level": null,
+   "number": null,
+   "text": "where ￼ denotes the stationary profile obtained for that value of ￼.",
+   "fragments": [
+    "denotes the stationary profile obtained for that value of"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.p4.1",
+   "kind": "paragraph",
+   "section_path": [
+    "A solvable one-dimensional continuum model of lineage localization"
+   ],
+   "level": null,
+   "number": null,
+   "text": "In the stationary state, the equation of motion then becomes",
+   "fragments": [
+    "In the stationary state, the equation of motion then becomes"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.p5.1",
+   "kind": "paragraph",
+   "section_path": [
+    "A solvable one-dimensional continuum model of lineage localization"
+   ],
+   "level": null,
+   "number": null,
+   "text": "To find localized solutions, we employ the standard technique of a mechanical analogy in which the trait coordinate ￼ plays the role of time, while ￼ represents the position of a particle moving, with no friction, in an effective potential ￼. The stationary equation can then be written as",
+   "fragments": [
+    "To find localized solutions, we employ the standard technique of a mechanical analogy in which the trait coordinate",
+    "plays the role of time, while",
+    "represents the position of a particle moving, with no friction, in an effective potential",
+    "The stationary equation can then be written as"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.p6.1",
+   "kind": "paragraph",
+   "section_path": [
+    "A solvable one-dimensional continuum model of lineage localization"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The effective potential is obtained by integrating Eq. (￺5￺). The integration constants are fixed by choosing ￼ and requiring the potential to be continuous at ￼, where the reproduction term switches on. This gives",
+   "fragments": [
+    "The effective potential is obtained by integrating Eq.",
+    "The integration constants are fixed by choosing",
+    "and requiring the potential to be continuous at",
+    "where the reproduction term switches on."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.p7.1",
+   "kind": "paragraph",
+   "section_path": [
+    "A solvable one-dimensional continuum model of lineage localization"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The mechanical analogy provides a simple way to identify localized stationary solutions. Since we seek a profile for which both ￼ and its derivative vanish as ￼, and since ￼, conservation of mechanical energy requires",
+   "fragments": [
+    "The mechanical analogy provides a simple way to identify localized stationary solutions.",
+    "Since we seek a profile for which both",
+    "and its derivative vanish as",
+    "conservation of mechanical energy requires"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.p8.1",
+   "kind": "paragraph",
+   "section_path": [
+    "A solvable one-dimensional continuum model of lineage localization"
+   ],
+   "level": null,
+   "number": null,
+   "text": "A localized solution corresponds to a homoclinic orbit: the particle starts at ￼ as ￼, moves towards positive values of ￼, reaches a turning point ￼, and returns to ￼ as ￼. Choosing the turning point at ￼, the corresponding population profile satisfies",
+   "fragments": [
+    "A localized solution corresponds to a homoclinic orbit: the particle starts at",
+    "moves towards positive values of",
+    "Choosing the turning point at",
+    "the corresponding population profile satisfies"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.p8.2",
+   "kind": "paragraph",
+   "section_path": [
+    "A solvable one-dimensional continuum model of lineage localization"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The turning point, at which the kinetic energy vanishes, thus satisfies",
+   "fragments": [
+    "The turning point, at which the kinetic energy vanishes, thus satisfies"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.p9.1",
+   "kind": "paragraph",
+   "section_path": [
+    "A solvable one-dimensional continuum model of lineage localization"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Eq. (￺7￺) implies",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.p9.2",
+   "kind": "paragraph",
+   "section_path": [
+    "A solvable one-dimensional continuum model of lineage localization"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Thus, a localized solution requires the potential to be negative between the origin and the turning point,",
+   "fragments": [
+    "Thus, a localized solution requires the potential to be negative between the origin and the turning point,"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.p9.3",
+   "kind": "paragraph",
+   "section_path": [
+    "A solvable one-dimensional continuum model of lineage localization"
+   ],
+   "level": null,
+   "number": null,
+   "text": "As ￼ increases from 0, the potential initially decreases till ￼, then starts rising and eventually reaches a maximum beyond which it decreases (Fig. ￺1￺). Thus the maximum value of ￼ has to be positive for there to be a turning point ￼. The local maximum of the potential occurs at ￼, where",
+   "fragments": [
+    "increases from 0, the potential initially decreases till",
+    "then starts rising and eventually reaches a maximum beyond which it decreases (Fig.",
+    "Thus the maximum value of",
+    "has to be positive for there to be a turning point",
+    "The local maximum of the potential occurs at"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.p9.4",
+   "kind": "paragraph",
+   "section_path": [
+    "A solvable one-dimensional continuum model of lineage localization"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Requiring ￼ yields",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.p9.5",
+   "kind": "paragraph",
+   "section_path": [
+    "A solvable one-dimensional continuum model of lineage localization"
+   ],
+   "level": null,
+   "number": null,
+   "text": "provided the cutoff is sufficiently small, ￼, so that ￼.",
+   "fragments": [
+    "provided the cutoff is sufficiently small,"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.p10.1",
+   "kind": "paragraph",
+   "section_path": [
+    "A solvable one-dimensional continuum model of lineage localization"
+   ],
+   "level": null,
+   "number": null,
+   "text": "For every ￼, we have, therefore, a localized stationary solution ￼. However, in the original model, ￼ is not an independent parameter but must satisfy the self-consistency condition (Eq. ￺3￺) ￼. Thus, each soliton in this family can be associated with a global competition strength for which it is a stationary solution:",
+   "fragments": [
+    "we have, therefore, a localized stationary solution",
+    "However, in the original model,",
+    "is not an independent parameter but must satisfy the self-consistency condition (Eq.",
+    "Thus, each soliton in this family can be associated with a global competition strength for which it is a stationary solution:"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.p11.1",
+   "kind": "paragraph",
+   "section_path": [
+    "A solvable one-dimensional continuum model of lineage localization"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Figure ￺2￺ shows ￼ for ￼ and ￼. The function is nonmonotonic and exhibits a maximum. Consequently, a given global competition strength may admit either zero or two distinct stationary solutions. For example, the horizontal line corresponding to ￼ intersects the curve at two points, ￼ and ￼, representing solitons with different heights and widths, as illustrated by the profiles shown in the insets. The existence of these stationary solutions does not, by itself, establish their dynamical stability.",
+   "fragments": [
+    "The function is nonmonotonic and exhibits a maximum.",
+    "Consequently, a given global competition strength may admit either zero or two distinct stationary solutions.",
+    "For example, the horizontal line corresponding to",
+    "intersects the curve at two points,",
+    "representing solitons with different heights and widths, as illustrated by the profiles shown in the insets.",
+    "The existence of these stationary solutions does not, by itself, establish their dynamical stability."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.p12.1",
+   "kind": "paragraph",
+   "section_path": [
+    "A solvable one-dimensional continuum model of lineage localization"
+   ],
+   "level": null,
+   "number": null,
+   "text": "To understand the behavior of the localized solutions, we first consider the limit in which the reproduction cutoff ￼ approaches zero. In the absence of this cutoff, our model reduces to a Fisher-type reaction–diffusion equation with global competition between individuals, regardless of their separation in trait space. While global competition limits the total population, it cannot prevent its spreading in trait space. In particular, as we demonstrate in Appendix ￺A￺, even in the presence of infinite-range interactions, the population distribution continues to spread indefinitely when ￼. Since the total population remains bounded, this spreading is accompanied by a progressive decrease in population density. Thus, the reproduction cutoff ￼ provides the mechanism that allows a localized stationary profile to exist, and we expect its width to diverge as ￼. We therefore focus on the broad branch of stationary solutions, which turns out to be dynamically stable, whereas the narrow branch is unstable, as discussed in Appendix ￺B￺.",
+   "fragments": [
+    "To understand the behavior of the localized solutions, we first consider the limit in which the reproduction cutoff",
+    "In the absence of this cutoff, our model reduces to a Fisher-type reaction–diffusion equation with global competition between individuals, regardless of their separation in trait space.",
+    "While global competition limits the total population, it cannot prevent its spreading in trait space.",
+    "In particular, as we demonstrate in Appendix",
+    "even in the presence of infinite-range interactions, the population distribution continues to spread indefinitely when",
+    "Since the total population remains bounded, this spreading is accompanied by a progressive decrease in population density.",
+    "provides the mechanism that allows a localized stationary profile to exist, and we expect its width to diverge as",
+    "We therefore focus on the broad branch of stationary solutions, which turns out to be dynamically stable, whereas the narrow branch is unstable, as discussed in Appendix"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.p13.1",
+   "kind": "paragraph",
+   "section_path": [
+    "A solvable one-dimensional continuum model of lineage localization"
+   ],
+   "level": null,
+   "number": null,
+   "text": "From the mechanical analogy, we know that this divergence occurs as ￼ approaches its critical value ￼ from below. In this limit, the particle spends an increasingly long time near the maximum of the effective potential, producing a broad, nearly flat population profile whose height approaches the position of that maximum.",
+   "fragments": [
+    "From the mechanical analogy, we know that this divergence occurs as",
+    "In this limit, the particle spends an increasingly long time near the maximum of the effective potential, producing a broad, nearly flat population profile whose height approaches the position of that maximum."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.p14.1",
+   "kind": "paragraph",
+   "section_path": [
+    "A solvable one-dimensional continuum model of lineage localization"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Using the critical value ￼ obtained in Eq. (￺13￺), the soliton height satisfies",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.p15.1",
+   "kind": "paragraph",
+   "section_path": [
+    "A solvable one-dimensional continuum model of lineage localization"
+   ],
+   "level": null,
+   "number": null,
+   "text": "On the other hand, the self-consistency condition requires",
+   "fragments": [
+    "On the other hand, the self-consistency condition requires"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.p16.1",
+   "kind": "paragraph",
+   "section_path": [
+    "A solvable one-dimensional continuum model of lineage localization"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Thus, although the soliton height vanishes, its total mass remains finite. Defining the effective soliton width as the ratio of its total mass to its height, we obtain",
+   "fragments": [
+    "Thus, although the soliton height vanishes, its total mass remains finite.",
+    "Defining the effective soliton width as the ratio of its total mass to its height, we obtain"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.p17.1",
+   "kind": "paragraph",
+   "section_path": [
+    "A solvable one-dimensional continuum model of lineage localization"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We therefore arrive at the scaling laws",
+   "fragments": [
+    "We therefore arrive at the scaling laws"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.p18.1",
+   "kind": "paragraph",
+   "section_path": [
+    "A solvable one-dimensional continuum model of lineage localization"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Interestingly, the diffusion coefficient ￼ does not appear in the leading-order expressions for the soliton height and width. In this limit, the height is determined by the reproduction cutoff, the total mass by global competition, and the width follows from their ratio. These scaling laws are confirmed numerically in Fig. ￺3￺(B)–(D).",
+   "fragments": [
+    "does not appear in the leading-order expressions for the soliton height and width.",
+    "In this limit, the height is determined by the reproduction cutoff, the total mass by global competition, and the width follows from their ratio.",
+    "These scaling laws are confirmed numerically in Fig."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.p19.1",
+   "kind": "paragraph",
+   "section_path": [
+    "A solvable one-dimensional continuum model of lineage localization"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We can further characterize how the broad soliton approaches the critical point. Let us define",
+   "fragments": [
+    "We can further characterize how the broad soliton approaches the critical point."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.p19.2",
+   "kind": "paragraph",
+   "section_path": [
+    "A solvable one-dimensional continuum model of lineage localization"
+   ],
+   "level": null,
+   "number": null,
+   "text": "As ￼, the local maximum of the effective potential approaches zero energy. In the mechanical analogy, the particle spends an increasingly long time near a quadratic maximum, causing the soliton width to diverge logarithmically:",
+   "fragments": [
+    "the local maximum of the effective potential approaches zero energy.",
+    "In the mechanical analogy, the particle spends an increasingly long time near a quadratic maximum, causing the soliton width to diverge logarithmically:"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.p19.3",
+   "kind": "paragraph",
+   "section_path": [
+    "A solvable one-dimensional continuum model of lineage localization"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Since the profile becomes broad and nearly flat, with a height approaching ￼, its total mass also diverges logarithmically:",
+   "fragments": [
+    "Since the profile becomes broad and nearly flat, with a height approaching",
+    "its total mass also diverges logarithmically:"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.p19.4",
+   "kind": "paragraph",
+   "section_path": [
+    "A solvable one-dimensional continuum model of lineage localization"
+   ],
+   "level": null,
+   "number": null,
+   "text": "However, the self-consistency condition requires",
+   "fragments": [
+    "However, the self-consistency condition requires"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.p20.1",
+   "kind": "paragraph",
+   "section_path": [
+    "A solvable one-dimensional continuum model of lineage localization"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Consequently,",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.p20.2",
+   "kind": "paragraph",
+   "section_path": [
+    "A solvable one-dimensional continuum model of lineage localization"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Substituting this result into Eq. (20) gives ￼, in agreement with Eq. (18). This result fixes the leading exponential dependence of ￼ on ￼,",
+   "fragments": [
+    "Substituting this result into Eq. (20) gives",
+    "in agreement with Eq. (18).",
+    "This result fixes the leading exponential dependence of"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.p20.3",
+   "kind": "paragraph",
+   "section_path": [
+    "A solvable one-dimensional continuum model of lineage localization"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Thus, self-consistency drives the stable soliton exponentially close to the critical point as ￼, as confirmed numerically in Fig. ￺3￺(E). This proximity allows the soliton to become extremely broad even as its height vanishes.",
+   "fragments": [
+    "Thus, self-consistency drives the stable soliton exponentially close to the critical point as",
+    "as confirmed numerically in Fig.",
+    "This proximity allows the soliton to become extremely broad even as its height vanishes."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.p21.1",
+   "kind": "paragraph",
+   "section_path": [
+    "A solvable one-dimensional continuum model of lineage localization"
+   ],
+   "level": null,
+   "number": null,
+   "text": "For completeness, we briefly examine the asymptotic decay of the soliton tails. In the region where ￼, reproduction is suppressed, and at sufficiently low densities the stationary equation reduces to",
+   "fragments": [
+    "For completeness, we briefly examine the asymptotic decay of the soliton tails.",
+    "reproduction is suppressed, and at sufficiently low densities the stationary equation reduces to"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.p21.2",
+   "kind": "paragraph",
+   "section_path": [
+    "A solvable one-dimensional continuum model of lineage localization"
+   ],
+   "level": null,
+   "number": null,
+   "text": "For ￼, the tails therefore decay exponentially,",
+   "fragments": [
+    "the tails therefore decay exponentially,"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.p21.3",
+   "kind": "paragraph",
+   "section_path": [
+    "A solvable one-dimensional continuum model of lineage localization"
+   ],
+   "level": null,
+   "number": null,
+   "text": "with a characteristic decay length",
+   "fragments": [
+    "with a characteristic decay length"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.p21.4",
+   "kind": "paragraph",
+   "section_path": [
+    "A solvable one-dimensional continuum model of lineage localization"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Formally, when ￼, the local competition term must be retained, yielding an algebraic decay,",
+   "fragments": [
+    "the local competition term must be retained, yielding an algebraic decay,"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.p21.5",
+   "kind": "paragraph",
+   "section_path": [
+    "A solvable one-dimensional continuum model of lineage localization"
+   ],
+   "level": null,
+   "number": null,
+   "text": "However, this limit is not relevant to the broad self-consistent soliton considered here. As ￼ at fixed ￼, we have ￼, so that ￼ remains finite. The divergence of the soliton width, ￼, therefore originates from the expansion of its nearly flat, populated interior rather than from the dilute tails.",
+   "fragments": [
+    "However, this limit is not relevant to the broad self-consistent soliton considered here.",
+    "The divergence of the soliton width,",
+    "therefore originates from the expansion of its nearly flat, populated interior rather than from the dilute tails."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3",
+   "kind": "heading",
+   "section_path": [
+    "Demographic discreteness and deterministic establishment thresholds"
+   ],
+   "level": 1,
+   "number": "III",
+   "text": "Demographic discreteness and deterministic establishment thresholds",
+   "fragments": [
+    "Demographic discreteness and deterministic establishment thresholds"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Demographic discreteness and deterministic establishment thresholds"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We have so far represented the failure of small populations to establish themselves by a deterministic reproductive cutoff. This approximation has a natural demographic interpretation, but it is not equivalent to an explicit population of discrete individuals. A single individual arriving in an unoccupied niche can reproduce, although its descendants may subsequently become extinct through demographic fluctuations. In contrast, the deterministic cutoff suppresses reproduction altogether below a prescribed density. The question is therefore which predictions of the localized state survive when the cutoff is replaced by stochastic birth, death, and mutation. Previous work has shown that deterministic cutoffs can capture aspects of front propagation while missing spreading driven by stochastic cluster formation ￻[10]￻. Our analytically characterized localized solution provides an opportunity to test this correspondence quantitatively.",
+   "fragments": [
+    "We have so far represented the failure of small populations to establish themselves by a deterministic reproductive cutoff.",
+    "This approximation has a natural demographic interpretation, but it is not equivalent to an explicit population of discrete individuals.",
+    "A single individual arriving in an unoccupied niche can reproduce, although its descendants may subsequently become extinct through demographic fluctuations.",
+    "In contrast, the deterministic cutoff suppresses reproduction altogether below a prescribed density.",
+    "The question is therefore which predictions of the localized state survive when the cutoff is replaced by stochastic birth, death, and mutation.",
+    "Previous work has shown that deterministic cutoffs can capture aspects of front propagation while missing spreading driven by stochastic cluster formation",
+    "Our analytically characterized localized solution provides an opportunity to test this correspondence quantitatively."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Demographic discreteness and deterministic establishment thresholds"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We perform this comparison on a one-dimensional lattice of trait values, keeping the mutation and competition rules fixed while changing the description of the population. In the individual-based model, site ￼ contains an integer number ￼ of individuals, with density ￼ and total rescaled population ￼. Each individual reproduces at rate one, hops to either neighboring site at rate ￼ per direction, and dies at a rate",
+   "fragments": [
+    "We perform this comparison on a one-dimensional lattice of trait values, keeping the mutation and competition rules fixed while changing the description of the population.",
+    "In the individual-based model, site",
+    "Each individual reproduces at rate one, hops to either neighboring site at rate",
+    "per direction, and dies at a rate"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.p2.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Demographic discreteness and deterministic establishment thresholds"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The first term represents competition with other individuals at the same site, and the second represents competition for shared global resources. There is no reproductive cutoff or Allee effect in this stochastic model: the per-capita reproduction rate is independent of local density. As a complementary approximation, we simulate demographic noise in a continuous-density lattice model using the scheme developed by ￻[12]￻, which builds on the split-step algorithm introduced by ￻[13]￻, with a leading-order noise variance of ￼ per unit time. Finally, we evolve the deterministic lattice equation with a reproductive cutoff,",
+   "fragments": [
+    "The first term represents competition with other individuals at the same site, and the second represents competition for shared global resources.",
+    "There is no reproductive cutoff or Allee effect in this stochastic model: the per-capita reproduction rate is independent of local density.",
+    "As a complementary approximation, we simulate demographic noise in a continuous-density lattice model using the scheme developed by",
+    "which builds on the split-step algorithm introduced by",
+    "with a leading-order noise variance of",
+    "Finally, we evolve the deterministic lattice equation with a reproductive cutoff,"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.p2.3",
+   "kind": "paragraph",
+   "section_path": [
+    "Demographic discreteness and deterministic establishment thresholds"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The use of the same trait lattice separates the effects of discreteness in trait space from those of demographic fluctuations.",
+   "fragments": [
+    "The use of the same trait lattice separates the effects of discreteness in trait space from those of demographic fluctuations."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Demographic discreteness and deterministic establishment thresholds"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Demographic fluctuations are known to generate spontaneous spatial clustering even in the absence of attractive interactions between individuals ￻[14, 15, 16]￻. More directly relevant to evolutionary diversification, Rogers, McKane, and Rossberg demonstrated that demographic noise can produce clusters in trait space even when the corresponding deterministic dynamics does not predict pattern formation ￻[9]￻. Figure ￺4￺(A) illustrates this effect in our model: the continuous deterministic soliton is replaced by an archipelago of spatially separated population clusters, each comprising individuals with similar traits. In an evolutionary interpretation, these clusters may be viewed as groups of closely related species, analogous to genera separated in trait space. Following an initial period of expansion, the stochastic population reaches a statistically stationary spatial extent, as shown in the inset, although its saturated width is substantially larger than that of the deterministic soliton. Individual clusters continue to fluctuate, migrate, appear, and disappear, so that the stochastic state is not a stationary density profile but a dynamically maintained, fragmented population. This pronounced difference in spatial organization raises a natural question: to what extent do the analytical predictions obtained for the deterministic soliton remain applicable to the stochastic population?",
+   "fragments": [
+    "Demographic fluctuations are known to generate spontaneous spatial clustering even in the absence of attractive interactions between individuals",
+    "More directly relevant to evolutionary diversification, Rogers, McKane, and Rossberg demonstrated that demographic noise can produce clusters in trait space even when the corresponding deterministic dynamics does not predict pattern formation",
+    "(A) illustrates this effect in our model: the continuous deterministic soliton is replaced by an archipelago of spatially separated population clusters, each comprising individuals with similar traits.",
+    "In an evolutionary interpretation, these clusters may be viewed as groups of closely related species, analogous to genera separated in trait space.",
+    "Following an initial period of expansion, the stochastic population reaches a statistically stationary spatial extent, as shown in the inset, although its saturated width is substantially larger than that of the deterministic soliton.",
+    "Individual clusters continue to fluctuate, migrate, appear, and disappear, so that the stochastic state is not a stationary density profile but a dynamically maintained, fragmented population.",
+    "This pronounced difference in spatial organization raises a natural question: to what extent do the analytical predictions obtained for the deterministic soliton remain applicable to the stochastic population?"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.p4.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Demographic discreteness and deterministic establishment thresholds"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We begin with the total population mass. To compare the analytical prediction for the deterministic soliton with the individual-based model, we must identify the reproductive cutoff ￼ with an appropriate discreteness scale in the stochastic system. Since a single individual at a lattice site corresponds to a density ￼, this would appear to be the natural scale. However, diffusion reduces local demographic fluctuations by mixing individuals between neighboring sites. When distances are measured in units of the diffusive length scale ￼, the demographic noise strength is controlled by the combination ￼ rather than by ￼ alone. This suggests an effective cutoff of the form ￼, where the numerical prefactor ￼ is not determined by this scaling argument. For the deterministic soliton, we found that the mass deficit obeys ￼. Figure ￺4￺(B) shows that the mean mass deficit in the stochastic model is well described by the same expression, with ￼. This agreement holds across different values of the population-size parameter ￼, the mutation rate ￼, and the global competition strength ￼.",
+   "fragments": [
+    "We begin with the total population mass.",
+    "To compare the analytical prediction for the deterministic soliton with the individual-based model, we must identify the reproductive cutoff",
+    "with an appropriate discreteness scale in the stochastic system.",
+    "Since a single individual at a lattice site corresponds to a density",
+    "this would appear to be the natural scale.",
+    "However, diffusion reduces local demographic fluctuations by mixing individuals between neighboring sites.",
+    "When distances are measured in units of the diffusive length scale",
+    "the demographic noise strength is controlled by the combination",
+    "This suggests an effective cutoff of the form",
+    "is not determined by this scaling argument.",
+    "For the deterministic soliton, we found that the mass deficit obeys",
+    "(B) shows that the mean mass deficit in the stochastic model is well described by the same expression, with",
+    "This agreement holds across different values of the population-size parameter",
+    "and the global competition strength"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.p5.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Demographic discreteness and deterministic establishment thresholds"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Next we examine whether a similar correspondence holds for the extent and diversity of the stochastic population in trait space. Figure ￺4￺(C) compares the width of the deterministic soliton with three measures of the stochastic population: the spatial extent ￼ containing 95% of all individuals, the number of occupied trait sites ￼, which may be interpreted as species richness, and the effective species richness ￼, which accounts for differences in abundance among species. Despite the fragmented structure of the stochastic population, both measures of richness exhibit approximately the same ￼ scaling as the deterministic soliton width. In particular, the ratio of occupied sites to soliton width approaches a value of approximately 1.6, while the ratio ￼ remains nearly constant. The spatial extent ￼ also increases with ￼, but is substantially larger and grows somewhat faster over the investigated range, reflecting the empty gaps separating the clusters. Thus, although the deterministic theory does not reproduce the spatial organization of the stochastic population, it approximately captures the scaling of the number of occupied trait niches.",
+   "fragments": [
+    "Next we examine whether a similar correspondence holds for the extent and diversity of the stochastic population in trait space.",
+    "(C) compares the width of the deterministic soliton with three measures of the stochastic population: the spatial extent",
+    "containing 95% of all individuals, the number of occupied trait sites",
+    "which may be interpreted as species richness, and the effective species richness",
+    "which accounts for differences in abundance among species.",
+    "Despite the fragmented structure of the stochastic population, both measures of richness exhibit approximately the same",
+    "scaling as the deterministic soliton width.",
+    "In particular, the ratio of occupied sites to soliton width approaches a value of approximately 1.6, while the ratio",
+    "but is substantially larger and grows somewhat faster over the investigated range, reflecting the empty gaps separating the clusters.",
+    "Thus, although the deterministic theory does not reproduce the spatial organization of the stochastic population, it approximately captures the scaling of the number of occupied trait niches."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.p6.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Demographic discreteness and deterministic establishment thresholds"
+   ],
+   "level": null,
+   "number": null,
+   "text": "In summary, the comparison between the deterministic and individual-based models shows that an effective reproductive cutoff can approximately reproduce the scaling laws of total population mass and species richness, even though it fails to capture the spatial organization of the population. Whereas the deterministic cutoff produces a continuous, localized soliton, demographic fluctuations generate a dynamic archipelago of separated clusters spanning a substantially broader range of trait space. This distinction highlights two different interpretations of the reproductive cutoff. A genuine ecological establishment threshold, such as an Allee effect, may arrest diversification through the front-pinning mechanism analyzed here. Demographic discreteness, in contrast, does not completely prevent small populations from establishing, but instead gives rise to stochastic dynamics in which clusters continually emerge and disappear. Despite these differences, our results suggest that a simple deterministic description can correctly predict the scaling of global ecological properties even when it fails to reproduce the spatial organization of the community.",
+   "fragments": [
+    "In summary, the comparison between the deterministic and individual-based models shows that an effective reproductive cutoff can approximately reproduce the scaling laws of total population mass and species richness, even though it fails to capture the spatial organization of the population.",
+    "Whereas the deterministic cutoff produces a continuous, localized soliton, demographic fluctuations generate a dynamic archipelago of separated clusters spanning a substantially broader range of trait space.",
+    "This distinction highlights two different interpretations of the reproductive cutoff.",
+    "A genuine ecological establishment threshold, such as an Allee effect, may arrest diversification through the front-pinning mechanism analyzed here.",
+    "Demographic discreteness, in contrast, does not completely prevent small populations from establishing, but instead gives rise to stochastic dynamics in which clusters continually emerge and disappear.",
+    "Despite these differences, our results suggest that a simple deterministic description can correctly predict the scaling of global ecological properties even when it fails to reproduce the spatial organization of the community."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4",
+   "kind": "heading",
+   "section_path": [
+    "Discussion"
+   ],
+   "level": 1,
+   "number": "IV",
+   "text": "Discussion",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Discussion"
+   ],
+   "level": null,
+   "number": null,
+   "text": "A central question in evolutionary ecology is what determines the extent of biological diversity when differentiation into new niches reduces competition among species but does not eliminate competition for shared resources. Our results suggest that resource limitation, even when it regulates the total population size, is not sufficient by itself to constrain the spread of a population in trait space: without an establishment threshold, the population occupies an ever-widening range of traits at ever lower density, whereas an arbitrarily small threshold allows a stable localized distribution. Thus, the extent of diversity depends not only on the availability of potential niches or the total amount of resources, but also on the ability of initially small populations to establish themselves in new niches. The analytical tractability of the model makes this dependence quantitative, ￼. Although the width of a trait distribution is not equivalent to species richness, it provides a quantitative measure of the extent of ecological differentiation and of the constraints acting upon it.",
+   "fragments": [
+    "A central question in evolutionary ecology is what determines the extent of biological diversity when differentiation into new niches reduces competition among species but does not eliminate competition for shared resources.",
+    "Our results suggest that resource limitation, even when it regulates the total population size, is not sufficient by itself to constrain the spread of a population in trait space: without an establishment threshold, the population occupies an ever-widening range of traits at ever lower density, whereas an arbitrarily small threshold allows a stable localized distribution.",
+    "Thus, the extent of diversity depends not only on the availability of potential niches or the total amount of resources, but also on the ability of initially small populations to establish themselves in new niches.",
+    "The analytical tractability of the model makes this dependence quantitative,",
+    "Although the width of a trait distribution is not equivalent to species richness, it provides a quantitative measure of the extent of ecological differentiation and of the constraints acting upon it."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Discussion"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The localization mechanism identified here differs from the pattern-forming instabilities found in models with nonlocal competition, where trait-dependent interactions can destabilize homogeneous states and generate spatial patterns ￻[17, 18, 5]￻. Our model has no such finite-wavelength instability. Instead, the establishment threshold, together with mortality imposed by global competition, creates bistability between empty and populated states, allowing localization through the arrest of invasion fronts. As the population expands, global competition increases and suppresses further invasion of unoccupied niches; as it contracts, competition weakens. In the small-cutoff regime, this feedback drives the system exponentially close to the Maxwell point, where invasion and retreat of an isolated front are balanced. The logarithmic divergence of the profile width near this point, combined with the global self-consistency condition, explains how a finite extent is selected without an externally imposed niche-scale length. Front arrest and localized colonies have previously been studied in systems with Allee effects and nonlocal interactions ￻[19, 6, 20, 21]￻. The distinctive contribution of the present model is an analytically tractable description of how a local establishment threshold and global resource competition jointly select the extent of evolutionary diversification.",
+   "fragments": [
+    "The localization mechanism identified here differs from the pattern-forming instabilities found in models with nonlocal competition, where trait-dependent interactions can destabilize homogeneous states and generate spatial patterns",
+    "Our model has no such finite-wavelength instability.",
+    "Instead, the establishment threshold, together with mortality imposed by global competition, creates bistability between empty and populated states, allowing localization through the arrest of invasion fronts.",
+    "As the population expands, global competition increases and suppresses further invasion of unoccupied niches; as it contracts, competition weakens.",
+    "In the small-cutoff regime, this feedback drives the system exponentially close to the Maxwell point, where invasion and retreat of an isolated front are balanced.",
+    "The logarithmic divergence of the profile width near this point, combined with the global self-consistency condition, explains how a finite extent is selected without an externally imposed niche-scale length.",
+    "Front arrest and localized colonies have previously been studied in systems with Allee effects and nonlocal interactions",
+    "The distinctive contribution of the present model is an analytically tractable description of how a local establishment threshold and global resource competition jointly select the extent of evolutionary diversification."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Discussion"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The establishment threshold admits two biological interpretations, and distinguishing between them is essential. When it represents an Allee effect, it describes a genuine ecological limitation on the ability of small populations to establish themselves, and the front-arrest mechanism analyzed here provides a possible explanation for the limitation of diversification into new niches. When the cutoff serves instead as a deterministic proxy for demographic discreteness, a more complex picture emerges. As established in previous studies, demographic fluctuations can generate separated clusters in trait space even when the corresponding deterministic dynamics does not predict such patterns ￻[15, 16, 9]￻. Nevertheless, our quantitative comparison shows that, despite this fundamental difference in spatial organization, the deterministic cutoff approximately reproduces the scaling of the population mass deficit when identified with an effective discreteness scale, ￼. Moreover, both the number of occupied trait niches and the effective species richness exhibit approximately the same ￼ scaling as the deterministic soliton width. Thus, the deterministic theory captures the scaling of global community properties even though it fails to describe the spatial organization of the population.",
+   "fragments": [
+    "The establishment threshold admits two biological interpretations, and distinguishing between them is essential.",
+    "When it represents an Allee effect, it describes a genuine ecological limitation on the ability of small populations to establish themselves, and the front-arrest mechanism analyzed here provides a possible explanation for the limitation of diversification into new niches.",
+    "When the cutoff serves instead as a deterministic proxy for demographic discreteness, a more complex picture emerges.",
+    "As established in previous studies, demographic fluctuations can generate separated clusters in trait space even when the corresponding deterministic dynamics does not predict such patterns",
+    "Nevertheless, our quantitative comparison shows that, despite this fundamental difference in spatial organization, the deterministic cutoff approximately reproduces the scaling of the population mass deficit when identified with an effective discreteness scale,",
+    "Moreover, both the number of occupied trait niches and the effective species richness exhibit approximately the same",
+    "scaling as the deterministic soliton width.",
+    "Thus, the deterministic theory captures the scaling of global community properties even though it fails to describe the spatial organization of the population."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.p4.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Discussion"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The difference between the two descriptions is particularly evident in the role of rare events at the edges of the population. In the deterministic cutoff model, reproduction is completely suppressed below the threshold, preventing invasion fronts from advancing beyond the populated region. In the stochastic model, however, even a single individual arriving in an unoccupied niche may reproduce and establish a new population. Such events, together with local extinctions, generate a dynamic archipelago of clusters that appear, disappear, and migrate through trait space. Our simulations show that, following an initial period of expansion, the spatial extent of this archipelago also reaches statistical saturation, although its saturated width is substantially larger than that of the deterministic soliton. Furthermore, whereas the number of occupied trait niches approximately follows the soliton scaling law, the spatial extent grows somewhat faster over the investigated parameter range, reflecting the empty gaps between clusters. Thus, the mechanism determining the scale of ecological diversity does not necessarily determine its spatial extent. Deriving the observed scaling laws directly from the microscopic stochastic dynamics, and understanding the factors controlling the separation between clusters, remain open theoretical questions.",
+   "fragments": [
+    "The difference between the two descriptions is particularly evident in the role of rare events at the edges of the population.",
+    "In the deterministic cutoff model, reproduction is completely suppressed below the threshold, preventing invasion fronts from advancing beyond the populated region.",
+    "In the stochastic model, however, even a single individual arriving in an unoccupied niche may reproduce and establish a new population.",
+    "Such events, together with local extinctions, generate a dynamic archipelago of clusters that appear, disappear, and migrate through trait space.",
+    "Our simulations show that, following an initial period of expansion, the spatial extent of this archipelago also reaches statistical saturation, although its saturated width is substantially larger than that of the deterministic soliton.",
+    "Furthermore, whereas the number of occupied trait niches approximately follows the soliton scaling law, the spatial extent grows somewhat faster over the investigated parameter range, reflecting the empty gaps between clusters.",
+    "Thus, the mechanism determining the scale of ecological diversity does not necessarily determine its spatial extent.",
+    "Deriving the observed scaling laws directly from the microscopic stochastic dynamics, and understanding the factors controlling the separation between clusters, remain open theoretical questions."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.p5.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Discussion"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Our results also have implications for eco-evolutionary models based on generalized Lotka–Volterra dynamics, in which new species inherit interaction coefficients similar to those of their ancestors ￻[22, 23, 24]￻. In such models, evolutionary differentiation may progressively weaken competition between species, potentially driving the community toward nearly noninteracting populations. Similarly, models with finite-range competition in niche space explicitly allow sufficiently dissimilar species to avoid competition altogether ￻[25]￻. When such models are intended to describe communities constrained by shared limiting resources, this complete decoupling should be prevented. One simple implementation is to retain a positive baseline of competition, irrespective of the evolutionary distance between species. Our analysis shows, however, that this global competitive constraint limits total population size without necessarily limiting the extent of diversification in trait space. A mechanism suppressing the establishment of sufficiently small populations is also needed to obtain localization.",
+   "fragments": [
+    "Our results also have implications for eco-evolutionary models based on generalized Lotka–Volterra dynamics, in which new species inherit interaction coefficients similar to those of their ancestors",
+    "In such models, evolutionary differentiation may progressively weaken competition between species, potentially driving the community toward nearly noninteracting populations.",
+    "Similarly, models with finite-range competition in niche space explicitly allow sufficiently dissimilar species to avoid competition altogether",
+    "When such models are intended to describe communities constrained by shared limiting resources, this complete decoupling should be prevented.",
+    "One simple implementation is to retain a positive baseline of competition, irrespective of the evolutionary distance between species.",
+    "Our analysis shows, however, that this global competitive constraint limits total population size without necessarily limiting the extent of diversification in trait space.",
+    "A mechanism suppressing the establishment of sufficiently small populations is also needed to obtain localization."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.p6.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Discussion"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Finally, our model describes an idealized ecological system: a one-dimensional trait space, local competition between individuals with identical traits, and uniform global competition for shared resources. In natural communities, competition typically extends over a finite range of trait differences, while shared resources may themselves be heterogeneous or fluctuate in time. An important question is therefore how robust the front-arrest mechanism and the resulting scaling laws are to relaxing these assumptions. In particular, it would be interesting to consider smooth establishment thresholds and finite-range competition kernels, and to investigate under what conditions the clusters emerging from stochastic dynamics may develop into distinct evolutionary lineages.",
+   "fragments": [
+    "Finally, our model describes an idealized ecological system: a one-dimensional trait space, local competition between individuals with identical traits, and uniform global competition for shared resources.",
+    "In natural communities, competition typically extends over a finite range of trait differences, while shared resources may themselves be heterogeneous or fluctuate in time.",
+    "An important question is therefore how robust the front-arrest mechanism and the resulting scaling laws are to relaxing these assumptions.",
+    "In particular, it would be interesting to consider smooth establishment thresholds and finite-range competition kernels, and to investigate under what conditions the clusters emerging from stochastic dynamics may develop into distinct evolutionary lineages."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.p7.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Discussion"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The role of the dimensionality of trait space is particularly interesting. In one dimension a mutant almost always lands in a niche that is already occupied, so that mutation acts as diffusion and neighboring populations continually rescue one another. In the opposite limit of a high-dimensional trait space a mutant never lands in an occupied niche; every mutation founds a new type, and the individual-based model of Sec. III reduces to an infinite-allele community in which each type is limited by its own density while all types share a common competitive load. This is the niche-stabilized neutral model solved by Pigolotti and Cencini ￻[26]￻, with their stabilization parameter corresponding to 1/N. In that limit there are no fronts and no soliton: each type fluctuates around its own carrying capacity until it is lost, and the mass deficit is set by the balance between origination and extinction of types. The scaling laws found here need not survive in that limit.",
+   "fragments": [
+    "The role of the dimensionality of trait space is particularly interesting.",
+    "In one dimension a mutant almost always lands in a niche that is already occupied, so that mutation acts as diffusion and neighboring populations continually rescue one another.",
+    "In the opposite limit of a high-dimensional trait space a mutant never lands in an occupied niche; every mutation founds a new type, and the individual-based model of Sec.",
+    "III reduces to an infinite-allele community in which each type is limited by its own density while all types share a common competitive load.",
+    "This is the niche-stabilized neutral model solved by Pigolotti and Cencini",
+    "with their stabilization parameter corresponding to 1/N.",
+    "In that limit there are no fronts and no soliton: each type fluctuates around its own carrying capacity until it is lost, and the mass deficit is set by the balance between origination and extinction of types.",
+    "The scaling laws found here need not survive in that limit."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.p8.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Discussion"
+   ],
+   "level": null,
+   "number": null,
+   "text": "More broadly, our results emphasize that the emergence of new ecological opportunities does not guarantee that they will be occupied. The fate of initially rare populations attempting to establish themselves in new niches may play a decisive role in determining the extent of biological diversity.",
+   "fragments": [
+    "More broadly, our results emphasize that the emergence of new ecological opportunities does not guarantee that they will be occupied.",
+    "The fate of initially rare populations attempting to establish themselves in new niches may play a decisive role in determining the extent of biological diversity."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "Ax1",
+   "kind": "heading",
+   "section_path": [
+    "Appendices"
+   ],
+   "level": 1,
+   "number": null,
+   "text": "Appendices",
+   "fragments": [],
+   "in_appendix": true
+  },
+  {
+   "id": "A1",
+   "kind": "heading",
+   "section_path": [
+    "Absence of localization without a cutoff"
+   ],
+   "level": 1,
+   "number": "Appendix A",
+   "text": "Absence of localization without a cutoff",
+   "fragments": [
+    "Absence of localization without a cutoff"
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Absence of localization without a cutoff"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Here we show that, in the absence of a reproduction cutoff, global competition can limit the total population but cannot prevent its spreading in trait space. In particular, any initially localized population must broaden indefinitely.",
+   "fragments": [
+    "Here we show that, in the absence of a reproduction cutoff, global competition can limit the total population but cannot prevent its spreading in trait space.",
+    "In particular, any initially localized population must broaden indefinitely."
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A1.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Absence of localization without a cutoff"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Setting ￼, the evolution equation becomes",
+   "fragments": [],
+   "in_appendix": true
+  },
+  {
+   "id": "A1.p2.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Absence of localization without a cutoff"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We consider nonnegative, nonzero initial conditions with finite total mass and sufficient regularity and decay for the following integrations to be valid.",
+   "fragments": [
+    "We consider nonnegative, nonzero initial conditions with finite total mass and sufficient regularity and decay for the following integrations to be valid."
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A1.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Absence of localization without a cutoff"
+   ],
+   "level": null,
+   "number": null,
+   "text": "To separate the total population from its spatial distribution, we introduce the normalized density",
+   "fragments": [
+    "To separate the total population from its spatial distribution, we introduce the normalized density"
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A1.p3.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Absence of localization without a cutoff"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Integrating Eq. (￺30￺) over space gives",
+   "fragments": [],
+   "in_appendix": true
+  },
+  {
+   "id": "A1.p3.3",
+   "kind": "paragraph",
+   "section_path": [
+    "Absence of localization without a cutoff"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Substituting ￼ into Eq. (￺30￺), and using Eq. (￺32￺), we obtain",
+   "fragments": [],
+   "in_appendix": true
+  },
+  {
+   "id": "A1.p3.4",
+   "kind": "paragraph",
+   "section_path": [
+    "Absence of localization without a cutoff"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Notice that the global competition term ￼ has disappeared explicitly from the equation for the normalized distribution. Global competition regulates the total population, but does not directly favor one position in trait space over another.",
+   "fragments": [
+    "Notice that the global competition term",
+    "has disappeared explicitly from the equation for the normalized distribution.",
+    "Global competition regulates the total population, but does not directly favor one position in trait space over another."
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A1.p4.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Absence of localization without a cutoff"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The quantity ￼ provides a convenient measure of localization. For a distribution that is approximately uniform over a region of width ￼, normalization gives ￼, and hence ￼. We may therefore define an effective width",
+   "fragments": [
+    "provides a convenient measure of localization.",
+    "For a distribution that is approximately uniform over a region of width",
+    "We may therefore define an effective width"
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A1.p4.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Absence of localization without a cutoff"
+   ],
+   "level": null,
+   "number": null,
+   "text": "To establish unlimited spreading, it is sufficient to show that ￼ tends to zero.",
+   "fragments": [
+    "To establish unlimited spreading, it is sufficient to show that"
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A1.p5.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Absence of localization without a cutoff"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Differentiating ￼ and using Eq. (￺33￺), we find",
+   "fragments": [],
+   "in_appendix": true
+  },
+  {
+   "id": "A1.p5.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Absence of localization without a cutoff"
+   ],
+   "level": null,
+   "number": null,
+   "text": "where we have integrated the diffusion term by parts. By the Cauchy–Schwarz inequality,",
+   "fragments": [
+    "where we have integrated the diffusion term by parts."
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A1.p5.3",
+   "kind": "paragraph",
+   "section_path": [
+    "Absence of localization without a cutoff"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Consequently, both terms on the right-hand side of Eq. (￺35￺) are nonpositive, and",
+   "fragments": [
+    "Consequently, both terms on the right-hand side of Eq."
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A1.p5.4",
+   "kind": "paragraph",
+   "section_path": [
+    "Absence of localization without a cutoff"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Thus diffusion and local competition both act to reduce localization.",
+   "fragments": [
+    "Thus diffusion and local competition both act to reduce localization."
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A1.p6.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Absence of localization without a cutoff"
+   ],
+   "level": null,
+   "number": null,
+   "text": "To show that the spreading continues indefinitely, rather than approaching a finite width, we use the one-dimensional Nash inequality ￻[27]￻. For a normalized nonnegative density ￼, it states that",
+   "fragments": [
+    "To show that the spreading continues indefinitely, rather than approaching a finite width, we use the one-dimensional Nash inequality",
+    "For a normalized nonnegative density"
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A1.p6.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Absence of localization without a cutoff"
+   ],
+   "level": null,
+   "number": null,
+   "text": "where ￼ is a universal constant. Combining Eqs. (￺37￺) and (￺38￺) gives",
+   "fragments": [],
+   "in_appendix": true
+  },
+  {
+   "id": "A1.p6.3",
+   "kind": "paragraph",
+   "section_path": [
+    "Absence of localization without a cutoff"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Integrating this differential inequality yields",
+   "fragments": [
+    "Integrating this differential inequality yields"
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A1.p6.4",
+   "kind": "paragraph",
+   "section_path": [
+    "Absence of localization without a cutoff"
+   ],
+   "level": null,
+   "number": null,
+   "text": "It follows that",
+   "fragments": [],
+   "in_appendix": true
+  },
+  {
+   "id": "A1.p6.5",
+   "kind": "paragraph",
+   "section_path": [
+    "Absence of localization without a cutoff"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Therefore, the effective width grows without bound, at least as fast as ￼ at long times. In particular, no nonzero localized stationary solution can exist when ￼.",
+   "fragments": [
+    "Therefore, the effective width grows without bound, at least as fast as",
+    "In particular, no nonzero localized stationary solution can exist when"
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A1.p7.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Absence of localization without a cutoff"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Finally, we show that this unlimited spreading is compatible with a finite total population. Introducing ￼, Eq. (￺32￺) becomes",
+   "fragments": [
+    "Finally, we show that this unlimited spreading is compatible with a finite total population."
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A1.p7.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Absence of localization without a cutoff"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Since Eq. (￺40￺) establishes ￼, the solution of this linear equation satisfies ￼. Hence",
+   "fragments": [
+    "the solution of this linear equation satisfies"
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A1.p8.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Absence of localization without a cutoff"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Thus, without a cutoff, global competition determines the asymptotic population mass but does not confine its distribution in trait space. The population becomes increasingly dilute as it spreads over an ever-growing range of traits. A reproduction cutoff is therefore essential for the localized stationary solutions studied in the main text.",
+   "fragments": [
+    "Thus, without a cutoff, global competition determines the asymptotic population mass but does not confine its distribution in trait space.",
+    "The population becomes increasingly dilute as it spreads over an ever-growing range of traits.",
+    "A reproduction cutoff is therefore essential for the localized stationary solutions studied in the main text."
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A2",
+   "kind": "heading",
+   "section_path": [
+    "Stability of the localized solutions"
+   ],
+   "level": 1,
+   "number": "Appendix B",
+   "text": "Stability of the localized solutions",
+   "fragments": [
+    "Stability of the localized solutions"
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A2.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Stability of the localized solutions"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We analyze the stability of localized stationary solutions of the full nonlocal evolution equation introduced in the main text, which we reproduce here for completeness:",
+   "fragments": [
+    "We analyze the stability of localized stationary solutions of the full nonlocal evolution equation introduced in the main text, which we reproduce here for completeness:"
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A2.p1.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Stability of the localized solutions"
+   ],
+   "level": null,
+   "number": null,
+   "text": "As explained in the main text, stationary localized profiles can be constructed by temporarily treating ￼ as an independent parameter and solving",
+   "fragments": [
+    "As explained in the main text, stationary localized profiles can be constructed by temporarily treating",
+    "as an independent parameter and solving"
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A2.p1.3",
+   "kind": "paragraph",
+   "section_path": [
+    "Stability of the localized solutions"
+   ],
+   "level": null,
+   "number": null,
+   "text": "for ￼. The corresponding global competition strength is then fixed by the self-consistency condition",
+   "fragments": [
+    "The corresponding global competition strength is then fixed by the self-consistency condition"
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A2.p1.4",
+   "kind": "paragraph",
+   "section_path": [
+    "Stability of the localized solutions"
+   ],
+   "level": null,
+   "number": null,
+   "text": "As shown in Fig. 2 of the main text, ￼ has a maximum ￼. For any fixed ￼, the condition ￼ admits two stationary localized solutions, a narrow pulse and a broad pulse. We now examine their dynamical stability.",
+   "fragments": [
+    "As shown in Fig. 2 of the main text,",
+    "admits two stationary localized solutions, a narrow pulse and a broad pulse.",
+    "We now examine their dynamical stability."
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A2.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Stability of the localized solutions"
+   ],
+   "level": null,
+   "number": null,
+   "text": "For either stationary solution, let ￼, where ￼ is a small perturbation and ￼ is held fixed. Linearizing the full evolution equation gives",
+   "fragments": [
+    "For either stationary solution, let",
+    "is a small perturbation and",
+    "Linearizing the full evolution equation gives"
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A2.p2.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Stability of the localized solutions"
+   ],
+   "level": null,
+   "number": null,
+   "text": "where",
+   "fragments": [],
+   "in_appendix": true
+  },
+  {
+   "id": "A2.p2.3",
+   "kind": "paragraph",
+   "section_path": [
+    "Stability of the localized solutions"
+   ],
+   "level": null,
+   "number": null,
+   "text": "For the sharp cutoff, ￼ is understood in the distributional sense (or as the limit of a smooth cutoff).",
+   "fragments": [
+    "is understood in the distributional sense (or as the limit of a smooth cutoff)."
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A2.p3.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Stability of the localized solutions"
+   ],
+   "level": null,
+   "number": null,
+   "text": "To identify the zero mode associated with the fold, we differentiate the stationary profile equation (￺45￺) with respect to the parameter ￼, obtaining",
+   "fragments": [
+    "To identify the zero mode associated with the fold, we differentiate the stationary profile equation",
+    "with respect to the parameter"
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A2.p3.3",
+   "kind": "paragraph",
+   "section_path": [
+    "Stability of the localized solutions"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Applying the full linearized operator and using Eq. (￺49￺), we obtain",
+   "fragments": [
+    "Applying the full linearized operator and using Eq."
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A2.p3.4",
+   "kind": "paragraph",
+   "section_path": [
+    "Stability of the localized solutions"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Here we used ￼ and ￼, the latter following directly from ￼. At the maximum of the self-consistency curve, ￼, and hence",
+   "fragments": [
+    "the latter following directly from",
+    "At the maximum of the self-consistency curve,"
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A2.p3.5",
+   "kind": "paragraph",
+   "section_path": [
+    "Stability of the localized solutions"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Thus the fold is accompanied by a neutral mode corresponding to a change in the stationary pulse profile. This mode is distinct from the neutral translation mode, which exists for every ￼.",
+   "fragments": [
+    "Thus the fold is accompanied by a neutral mode corresponding to a change in the stationary pulse profile.",
+    "This mode is distinct from the neutral translation mode, which exists for every"
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A2.p4.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Stability of the localized solutions"
+   ],
+   "level": null,
+   "number": null,
+   "text": "To examine which side of the fold is stable, we choose a fixed ￼ just below ￼. As illustrated in Fig. ￺5￺, the line ￼ intersects the self-consistency curve at ￼ (the narrow pulse) and ￼ (the broad pulse). To test the stability of each stationary solution ￼, with ￼, at fixed ￼, we replace it by the nearby stationary profile ￼, where ￼. This new profile corresponds to ￼. We then use it as the initial condition for the dynamics at the original competition strength ￼. On the rising branch ￼, whereas on the falling branch ￼.",
+   "fragments": [
+    "To examine which side of the fold is stable, we choose a fixed",
+    "intersects the self-consistency curve at",
+    "To test the stability of each stationary solution",
+    "we replace it by the nearby stationary profile",
+    "This new profile corresponds to",
+    "We then use it as the initial condition for the dynamics at the original competition strength",
+    "whereas on the falling branch"
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A2.p5.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Stability of the localized solutions"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Write ￼ and ￼. The shifted profile is stationary at ￼, and therefore satisfies",
+   "fragments": [
+    "The shifted profile is stationary at"
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A2.p5.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Stability of the localized solutions"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The evolution of the same profile at the original competition strength ￼ instead obeys, at ￼,",
+   "fragments": [
+    "The evolution of the same profile at the original competition strength"
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A2.p5.3",
+   "kind": "paragraph",
+   "section_path": [
+    "Stability of the localized solutions"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Subtracting the stationary equation cancels the diffusion and local growth terms, leaving",
+   "fragments": [
+    "Subtracting the stationary equation cancels the diffusion and local growth terms, leaving"
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A2.p5.4",
+   "kind": "paragraph",
+   "section_path": [
+    "Stability of the localized solutions"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Integrating over space, we obtain the exact initial mass response:",
+   "fragments": [
+    "Integrating over space, we obtain the exact initial mass response:"
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A2.p6.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Stability of the localized solutions"
+   ],
+   "level": null,
+   "number": null,
+   "text": "To interpret the sign of this response, note that ￼ implies ￼ at the fold. Thus the positive shift ￼ increases the initial mass on both branches. For the narrow pulse, ￼, so the mass initially grows still further; for the broad pulse, ￼, so it initially decreases. Thus the initial mass response reinforces the perturbation for the narrow pulse and opposes it for the broad pulse. Although this is not a complete stability analysis, it provides a plausible physical explanation for the instability of the narrow pulse and the stability of the broad one, consistent with the numerical time evolution. This picture is also supported by Appendix A, which shows that without a reproduction cutoff (￼) a localized population spreads indefinitely. The resulting expectation that the stable localized solution becomes arbitrarily broad as ￼ is consistent with the behavior of the broad branch established in the main text.",
+   "fragments": [
+    "To interpret the sign of this response, note that",
+    "increases the initial mass on both branches.",
+    "so the mass initially grows still further; for the broad pulse,",
+    "Thus the initial mass response reinforces the perturbation for the narrow pulse and opposes it for the broad pulse.",
+    "Although this is not a complete stability analysis, it provides a plausible physical explanation for the instability of the narrow pulse and the stability of the broad one, consistent with the numerical time evolution.",
+    "This picture is also supported by Appendix A, which shows that without a reproduction cutoff",
+    "a localized population spreads indefinitely.",
+    "The resulting expectation that the stable localized solution becomes arbitrarily broad as",
+    "is consistent with the behavior of the broad branch established in the main text."
+   ],
+   "in_appendix": true
+  }
+ ],
+ "tables": [],
+ "figures": [
+  {
+   "id": "S2.F1",
+   "label": "Figure 1",
+   "caption": "Mechanical potential of the one-dimensional continuum model. A representative example for ￼. For ￼ (solid), the zero-energy orbit leaves ￼, reaches the first positive zero ￼ of ￼, and returns, giving a localized stationary pulse. At ￼ (dashed), the right-hand maximum touches ￼ at ￼; the turning point becomes marginal and the pulse width diverges. For ￼, the maximum lies below zero and no zero-energy localized pulse exists.",
+   "in_appendix": false
+  },
+  {
+   "id": "S2.F2",
+   "label": "Figure 2",
+   "caption": "Self-consistency along the family of localized stationary solutions. For ￼ and ￼, each ￼ admits a localized solution ￼ with total mass ￼. The solid curve shows the corresponding global competition strength, ￼. For the chosen value ￼ (horizontal dashed line), two intersections are obtained, at ￼ and ￼, representing two distinct stationary solutions of the same model. The maximum ￼ and the critical value ￼ are indicated by dotted lines. The insets show the corresponding density profiles, with dotted horizontal lines marking the reproduction cutoff ￼. As ￼, the mass diverges logarithmically and ￼ approaches zero; this limiting behavior occurs on a scale too narrow to be resolved in the main plot.",
+   "in_appendix": false
+  },
+  {
+   "id": "S2.F3",
+   "label": "Figure 3",
+   "caption": "Numerical verification of soliton scaling laws. Results for fixed global competition strength ￼ and diffusion coefficient ￼. (A) Stationary density profiles ￼ on the broad soliton branch for decreasing values of the reproduction cutoff ￼. As the cutoff decreases, the soliton becomes broader and lower, developing a nearly flat plateau. The horizontal dotted lines indicate the corresponding cutoff values. (B) Peak height ￼ as a function of ￼. The dashed line shows the asymptotic prediction ￼. (C) Effective width ￼ and full width at half maximum (FWHM). Both approach the parameter-free asymptotic prediction ￼ (dashed line). (D) Total mass ￼ as a function of ￼. The dashed horizontal line marks the limiting value ￼, while the dotted curve shows the approximation ￼, where ￼. (E) Exponential approach to criticality. Writing ￼ and ￼, we plot ￼ against ￼. The dashed line has the theoretically predicted slope ￼, with a fitted additive constant. Blue circles represent self-consistent stationary solutions calculated from the full mechanical energy integral. Red squares show the long-time states obtained by direct numerical integration of the time-dependent equation, confirming convergence to the broad stationary branch. The results in panel (E) were obtained independently of the asymptotic approximation, by solving the full self-consistency condition using arbitrary-precision arithmetic with ￼ as the numerical parameter.",
+   "in_appendix": false
+  },
+  {
+   "id": "S3.F4",
+   "label": "Figure 4",
+   "caption": "Comparison between the deterministic soliton and the discrete-individual population. (A) Population density in trait space for ￼, ￼, and ￼. The dark-blue curve shows the deterministic soliton with ￼; the red profile is a Gillespie realization at ￼. The dotted line marks the single-individual density ￼. The inset shows the evolution of ￼ for three realizations (thin lines), their eight-realization mean (thick line), and the deterministic soliton width. (B) Stationary mass deficit ￼ versus ￼. Orange and blue triangles show Gillespie results for ￼ and ￼, respectively; teal-filled and open grey symbols show split-step and discrete-time simulations. Marker orientation distinguishes mutation rates. For ￼, averages are taken over the stationary regime of 8 realizations (16 at ￼). The solid line is the analytical prediction ￼ with ￼; the dashed line uses ￼, with a single fitted coefficient. (C) Spatial extent ￼ (triangles), occupied trait sites ￼ (circles), and effective species richness ￼ (squares), for ￼. Filled and open symbols correspond to ￼ and ￼, respectively. Solid and dashed lines show the corresponding deterministic soliton widths ￼ with ￼. The inset shows the ratios to ￼. The indicated exponents are power-law fits over the investigated range.",
+   "in_appendix": false
+  },
+  {
+   "id": "A2.F5",
+   "label": "Figure 5",
+   "caption": "Schematic enlargement of the fold in Fig. 2 of the main text. At ￼, the two filled points denote the narrow and broad stationary pulses. Rightward shifts ￼ lead to nearby auxiliary stationary profiles (open points), requiring ￼, with ￼ and ￼. In the argument, ￼ is very close to ￼; their separation and the shifts are exaggerated for visibility.",
+   "in_appendix": true
+  }
+ ],
+ "footnotes": [],
+ "equations": [
+  {
+   "id": "S2.E1",
+   "number": "1",
+   "latex": "\\frac{\\partial\\phi(x,t)}{\\partial t}=D\\frac{\\partial^{2}\\phi(x,t)}{\\partial x^{2}}+\\phi(x,t)\\,\\Theta\\bigl(\\phi(x,t)-\\varepsilon\\bigr)-\\phi^{2}(x,t)-\\kappa M(t)\\phi(x,t),"
+  },
+  {
+   "id": "S2.E2",
+   "number": "2",
+   "latex": "M(t)=\\int_{-\\infty}^{\\infty}\\phi(x,t)\\,dx."
+  },
+  {
+   "id": "S2.E3",
+   "number": "3",
+   "latex": "r=\\kappa\\int_{-\\infty}^{\\infty}\\phi_{r}(x)\\,dx,"
+  },
+  {
+   "id": "S2.E4",
+   "number": "4",
+   "latex": "D\\frac{d^{2}\\phi}{dx^{2}}+\\phi\\Theta(\\phi-\\varepsilon)-\\phi^{2}-r\\phi=0."
+  },
+  {
+   "id": "S2.E5",
+   "number": "5",
+   "latex": "D\\frac{d^{2}\\phi}{dx^{2}}=-\\frac{dU}{d\\phi}."
+  },
+  {
+   "id": "S2.E6",
+   "number": "6",
+   "latex": "U(\\phi)=\\begin{cases}-\\dfrac{r}{2}\\phi^{2}-\\dfrac{1}{3}\\phi^{3},&0\\leq\\phi<\\varepsilon,\\\\[8.0pt]\n\\dfrac{1-r}{2}\\phi^{2}-\\dfrac{1}{3}\\phi^{3}-\\dfrac{\\varepsilon^{2}}{2},&\\phi\\geq\\varepsilon.\\end{cases}"
+  },
+  {
+   "id": "S2.E7",
+   "number": "7",
+   "latex": "\\frac{D}{2}\\left(\\frac{d\\phi}{dx}\\right)^{2}+U(\\phi)=0."
+  },
+  {
+   "id": "S2.E8",
+   "number": "8",
+   "latex": "\\phi(-\\infty)=\\phi(+\\infty)=0,\\qquad\\phi(0)=A,\\qquad\\phi^{\\prime}(0)=0."
+  },
+  {
+   "id": "S2.E9",
+   "number": "9",
+   "latex": "U(A)=0."
+  },
+  {
+   "id": "S2.E10",
+   "number": "10",
+   "latex": "\\left(\\frac{d\\phi}{dx}\\right)^{2}=-\\frac{2U(\\phi)}{D}."
+  },
+  {
+   "id": "S2.E11",
+   "number": "11",
+   "latex": "U(\\phi)<0,\\qquad 0<\\phi<A."
+  },
+  {
+   "id": "S2.E12",
+   "number": "12",
+   "latex": "U(\\phi_{m})=\\frac{(1-r)^{3}}{6}-\\frac{\\varepsilon^{2}}{2}."
+  },
+  {
+   "id": "S2.E13",
+   "number": "13",
+   "latex": "0<r<r_{c}(\\varepsilon)\\equiv 1-3^{1/3}\\varepsilon^{2/3},"
+  },
+  {
+   "id": "S2.E14",
+   "number": "14",
+   "latex": "\\kappa(r)=\\frac{r}{M(r)},\\qquad M(r)=\\int_{-\\infty}^{\\infty}\\phi_{r}(x)\\,dx."
+  },
+  {
+   "id": "S2.E15",
+   "number": "15",
+   "latex": "H\\equiv\\max_{x}\\phi(x)\\simeq 1-r_{c}=(3\\varepsilon^{2})^{1/3}."
+  },
+  {
+   "id": "S2.E16",
+   "number": "16",
+   "latex": "M=\\frac{r}{\\kappa}\\simeq\\frac{r_{c}}{\\kappa}\\longrightarrow\\frac{1}{\\kappa}\\qquad(\\varepsilon\\to 0)."
+  },
+  {
+   "id": "S2.E17",
+   "number": "17",
+   "latex": "W\\equiv\\frac{M}{H}\\simeq\\frac{1}{\\kappa(3\\varepsilon^{2})^{1/3}}."
+  },
+  {
+   "id": "S2.E18X",
+   "number": null,
+   "latex": "\\displaystyle H \\displaystyle\\propto\\varepsilon^{2/3},"
+  },
+  {
+   "id": "S2.E18Xa",
+   "number": null,
+   "latex": "\\displaystyle W \\displaystyle\\propto\\varepsilon^{-2/3},"
+  },
+  {
+   "id": "S2.E18Xb",
+   "number": null,
+   "latex": "\\displaystyle M \\displaystyle\\longrightarrow\\frac{1}{\\kappa}."
+  },
+  {
+   "id": "S2.E19",
+   "number": "19",
+   "latex": "a=1-r_{c}=(3\\varepsilon^{2})^{1/3},\\qquad\\delta=r_{c}-r."
+  },
+  {
+   "id": "S2.E20",
+   "number": "20",
+   "latex": "W\\sim\\sqrt{\\frac{D}{a}}\\,\\ln\\left(\\frac{10.34a}{\\delta}\\right)."
+  },
+  {
+   "id": "S2.E21",
+   "number": "21",
+   "latex": "M\\sim\\sqrt{Da}\\,\\ln\\left(\\frac{0.8187a}{\\delta}\\right)."
+  },
+  {
+   "id": "S2.E22",
+   "number": "22",
+   "latex": "M=\\frac{r}{\\kappa}\\simeq\\frac{1}{\\kappa}."
+  },
+  {
+   "id": "S2.E23",
+   "number": "23",
+   "latex": "\\ln\\left(\\frac{0.8187a}{\\delta}\\right)\\sim\\frac{1}{\\kappa\\sqrt{Da}}."
+  },
+  {
+   "id": "S2.Ex1",
+   "number": null,
+   "latex": ""
+  },
+  {
+   "id": "S2.E24",
+   "number": "24",
+   "latex": "D\\phi^{\\prime\\prime}-r\\phi\\simeq 0."
+  },
+  {
+   "id": "S2.E25",
+   "number": "25",
+   "latex": "\\phi(x)\\propto\\exp\\left(-\\sqrt{\\frac{r}{D}}\\,|x|\\right),"
+  },
+  {
+   "id": "S2.E26",
+   "number": "26",
+   "latex": "\\ell_{\\mathrm{tail}}=\\sqrt{\\frac{D}{r}}."
+  },
+  {
+   "id": "S2.E27",
+   "number": "27",
+   "latex": "\\phi(x)\\sim\\frac{6D}{x^{2}}."
+  },
+  {
+   "id": "S3.E28",
+   "number": "28",
+   "latex": "\\frac{n_{i}-1}{N}+\\kappa M."
+  },
+  {
+   "id": "S3.E29",
+   "number": "29",
+   "latex": "\\dot{\\phi}_{i}=\\mu(\\phi_{i+1}+\\phi_{i-1}-2\\phi_{i})+\\phi_{i}\\Theta(\\phi_{i}-\\varepsilon)-\\phi_{i}^{2}-\\kappa M\\phi_{i}."
+  },
+  {
+   "id": "A1.E30",
+   "number": "30",
+   "latex": "\\partial_{t}\\phi=D\\partial_{x}^{2}\\phi+\\phi-\\phi^{2}-\\kappa M\\phi,\\qquad M(t)=\\int_{-\\infty}^{\\infty}\\phi(x,t)\\,dx."
+  },
+  {
+   "id": "A1.E31",
+   "number": "31",
+   "latex": "p(x,t)=\\frac{\\phi(x,t)}{M(t)},\\qquad\\int_{-\\infty}^{\\infty}p(x,t)\\,dx=1."
+  },
+  {
+   "id": "A1.E32",
+   "number": "32",
+   "latex": "\\frac{dM}{dt}=M-\\kappa M^{2}-M^{2}Q,\\qquad Q(t)=\\int_{-\\infty}^{\\infty}p^{2}(x,t)\\,dx."
+  },
+  {
+   "id": "A1.E33",
+   "number": "33",
+   "latex": "\\partial_{t}p=D\\partial_{x}^{2}p+Mp(Q-p)."
+  },
+  {
+   "id": "A1.E34",
+   "number": "34",
+   "latex": "W_{\\mathrm{eff}}(t)=\\frac{1}{Q(t)}."
+  },
+  {
+   "id": "A1.E35",
+   "number": "35",
+   "latex": ""
+  },
+  {
+   "id": "A1.E36",
+   "number": "36",
+   "latex": "Q^{2}=\\left(\\int p^{2}\\,dx\\right)^{2}\\leq\\left(\\int p^{3}\\,dx\\right)\\left(\\int p\\,dx\\right)=\\int p^{3}\\,dx."
+  },
+  {
+   "id": "A1.E37",
+   "number": "37",
+   "latex": ""
+  },
+  {
+   "id": "A1.E38",
+   "number": "38",
+   "latex": "\\int_{-\\infty}^{\\infty}(\\partial_{x}p)^{2}\\,dx\\geq C_{N}\\left(\\int_{-\\infty}^{\\infty}p^{2}\\,dx\\right)^{3}=C_{N}Q^{3},"
+  },
+  {
+   "id": "A1.E39",
+   "number": "39",
+   "latex": "\\frac{dQ}{dt}\\leq-2DC_{N}Q^{3}."
+  },
+  {
+   "id": "A1.E40",
+   "number": "40",
+   "latex": ""
+  },
+  {
+   "id": "A1.E41",
+   "number": "41",
+   "latex": "W_{\\mathrm{eff}}(t)\\geq\\left[Q(0)^{-2}+4DC_{N}t\\right]^{1/2}\\sim\\sqrt{4DC_{N}t}."
+  },
+  {
+   "id": "A1.E42",
+   "number": "42",
+   "latex": "\\frac{dY}{dt}=-Y+\\kappa+Q(t)."
+  },
+  {
+   "id": "A1.E43",
+   "number": "43",
+   "latex": "\\boxed{M(t)\\longrightarrow\\frac{1}{\\kappa},\\qquad W_{\\mathrm{eff}}(t)\\longrightarrow\\infty.}"
+  },
+  {
+   "id": "A2.E44",
+   "number": "44",
+   "latex": "\\begin{gathered}\\frac{\\partial\\phi(x,t)}{\\partial t}=D\\frac{\\partial^{2}\\phi(x,t)}{\\partial x^{2}}+\\phi(x,t)\\Theta\\!\\left(\\phi(x,t)-\\varepsilon\\right)-\\phi^{2}(x,t)-\\kappa M(t)\\phi(x,t),\\\\\nM(t)=\\int_{-\\infty}^{\\infty}\\phi(x,t)\\,dx.\\end{gathered}"
+  },
+  {
+   "id": "A2.E45",
+   "number": "45",
+   "latex": "D\\phi_{r}^{\\prime\\prime}+\\phi_{r}\\Theta(\\phi_{r}-\\varepsilon)-\\phi_{r}^{2}-r\\phi_{r}=0"
+  },
+  {
+   "id": "A2.E46",
+   "number": "46",
+   "latex": "\\kappa(r)=\\frac{r}{M(r)},\\qquad M(r)=\\int_{-\\infty}^{\\infty}\\phi_{r}(x)\\,dx."
+  },
+  {
+   "id": "A2.E47",
+   "number": "47",
+   "latex": "\\frac{\\partial u}{\\partial t}=\\mathcal{A}_{r}u\\equiv\\mathcal{L}_{r}u-\\kappa_{0}\\phi_{r}(x)\\int_{-\\infty}^{\\infty}u(y,t)\\,dy,"
+  },
+  {
+   "id": "A2.E48",
+   "number": "48",
+   "latex": ""
+  },
+  {
+   "id": "A2.E49",
+   "number": "49",
+   "latex": "\\mathcal{L}_{r}\\,\\partial_{r}\\phi_{r}=\\phi_{r}."
+  },
+  {
+   "id": "A2.E50X",
+   "number": null,
+   "latex": "\\displaystyle\\mathcal{A}_{r}\\,\\partial_{r}\\phi_{r} \\displaystyle=\\phi_{r}-\\kappa(r)\\phi_{r}\\int\\partial_{r}\\phi_{r}\\,dx"
+  },
+  {
+   "id": "A2.E50Xa",
+   "number": null,
+   "latex": "\\displaystyle=\\left[1-\\kappa(r)\\frac{dM}{dr}\\right]\\phi_{r}"
+  },
+  {
+   "id": "A2.E50Xb",
+   "number": null,
+   "latex": "\\displaystyle=M(r)\\frac{d\\kappa}{dr}\\phi_{r}."
+  },
+  {
+   "id": "A2.E51",
+   "number": "51",
+   "latex": "\\mathcal{A}_{r}\\,\\partial_{r}\\phi_{r}=0."
+  },
+  {
+   "id": "A2.Ex2",
+   "number": null,
+   "latex": "0=D(\\phi_{i}^{+})^{\\prime\\prime}+f_{\\varepsilon}(\\phi_{i}^{+})-(\\kappa_{0}+\\Delta\\kappa_{i})M_{i}^{+}\\phi_{i}^{+}."
+  },
+  {
+   "id": "A2.Ex3",
+   "number": null,
+   "latex": "\\left.\\frac{\\partial\\phi}{\\partial t}\\right|_{t=0}=D(\\phi_{i}^{+})^{\\prime\\prime}+f_{\\varepsilon}(\\phi_{i}^{+})-\\kappa_{0}M_{i}^{+}\\phi_{i}^{+}."
+  },
+  {
+   "id": "A2.Ex4",
+   "number": null,
+   "latex": "\\left.\\frac{\\partial\\phi}{\\partial t}\\right|_{t=0}=\\Delta\\kappa_{i}\\,M_{i}^{+}\\phi_{i}^{+}."
+  },
+  {
+   "id": "A2.E52",
+   "number": "52",
+   "latex": "\\left.\\frac{dM}{dt}\\right|_{t=0}=\\Delta\\kappa_{i}\\,[M(r_{i}+\\delta r)]^{2}."
+  }
+ ],
+ "references": [
+  {
+   "id": "bib.bib1",
+   "index": 0,
+   "label": "[1]",
+   "raw": "U. Dieckmann and M. Doebeli, On the origin of species by sympatric speciation, ￺Nature 400, 354 (1999)￺.",
+   "title": null,
+   "year": "1999",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib2",
+   "index": 1,
+   "label": "[2]",
+   "raw": "M. Scheffer and E. H. van Nes, Self-organized similarity, the evolutionary emergence of groups of similar species, ￺Proceedings of the National Academy of Sciences 103, 6230 (2006)￺.",
+   "title": null,
+   "year": "2006",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib3",
+   "index": 2,
+   "label": "[3]",
+   "raw": "D. Storch and J. G. Okie, The carrying capacity for species richness, ￺Global Ecology and Biogeography 28, 1519 (2019)￺.",
+   "title": null,
+   "year": "2019",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib4",
+   "index": 3,
+   "label": "[4]",
+   "raw": "D. Tilman, Niche tradeoffs, neutrality, and community structure: A stochastic theory of resource competition, invasion, and community assembly, ￺Proceedings of the National Academy of Sciences 101, 10854 (2004)￺.",
+   "title": null,
+   "year": "2004",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib5",
+   "index": 4,
+   "label": "[5]",
+   "raw": "S. Pigolotti, C. López, and E. Hernández-García, Species clustering in competitive Lotka–Volterra models, Physical Review Letters 98, 258101 (2007).",
+   "title": null,
+   "year": "2007",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib6",
+   "index": 5,
+   "label": "[6]",
+   "raw": "T. H. Keitt, M. A. Lewis, and R. D. Holt, Allee effects, invasion pinning, and species’ borders, ￺The American Naturalist 157, 203 (2001)￺.",
+   "title": null,
+   "year": "2001",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib7",
+   "index": 6,
+   "label": "[7]",
+   "raw": "E. Brunet and B. Derrida, Shift in the velocity of a front due to a cutoff, ￺Physical Review E 56, 2597 (1997)￺.",
+   "title": null,
+   "year": "1997",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib8",
+   "index": 7,
+   "label": "[8]",
+   "raw": "B. Perthame and M. Gauduchon, Survival thresholds and mortality rates in adaptive dynamics: Conciliating deterministic and stochastic simulations, ￺Mathematical Medicine and Biology 27, 195 (2010)￺.",
+   "title": null,
+   "year": "2010",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib9",
+   "index": 8,
+   "label": "[9]",
+   "raw": "T. Rogers, A. J. McKane, and A. G. Rossberg, Demographic noise can lead to the spontaneous formation of species, ￺EPL (Europhysics Letters) 97, 40008 (2012)￺.",
+   "title": null,
+   "year": "2012",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib10",
+   "index": 9,
+   "label": "[10]",
+   "raw": "Y. A. Ganan and D. A. Kessler, Front propagation and clustering in the stochastic nonlocal Fisher equation, ￺Physical Review E 97, 042213 (2018)￺.",
+   "title": null,
+   "year": "2018",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib11",
+   "index": 10,
+   "label": "[11]",
+   "raw": "H. Berestycki, G. Nadin, B. Perthame, and L. Ryzhik, The non-local Fisher–KPP equation: travelling waves and steady states, ￺Nonlinearity 22, 2813 (2009)￺.",
+   "title": null,
+   "year": "2009",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib12",
+   "index": 11,
+   "label": "[12]",
+   "raw": "H. Weissmann, N. M. Shnerb, and D. A. Kessler, Simulation of spatial systems with demographic noise, Physical Review E 98, 022131 (2018).",
+   "title": null,
+   "year": "2018",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib13",
+   "index": 12,
+   "label": "[13]",
+   "raw": "I. Dornic, H. Chaté, and M. A. Munoz, Integration of Langevin equations with multiplicative noise and the viability of field theories for absorbing phase transitions, Physical Review Letters 94, 100601 (2005).",
+   "title": null,
+   "year": "2005",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib14",
+   "index": 13,
+   "label": "[14]",
+   "raw": "M. Meyer, S. Havlin, and A. Bunde, Clustering of independently diffusing individuals by birth and death processes, ￺Physical Review E 54, 5567 (1996)￺.",
+   "title": null,
+   "year": "1996",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib15",
+   "index": 14,
+   "label": "[15]",
+   "raw": "W. R. Young, A. J. Roberts, and G. Stuhne, Reproductive pair correlations and the clustering of organisms, ￺Nature 412, 328 (2001)￺.",
+   "title": null,
+   "year": "2001",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib16",
+   "index": 15,
+   "label": "[16]",
+   "raw": "B. Houchmandzadeh, Clustering of diffusing organisms, ￺Physical Review E 66, 052902 (2002)￺.",
+   "title": null,
+   "year": "2002",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib17",
+   "index": 16,
+   "label": "[17]",
+   "raw": "Y. E. Maruvka and N. M. Shnerb, Nonlocal competition and logistic growth: patterns, defects, and fronts, Physical Review E 73, 011903 (2006).",
+   "title": null,
+   "year": "2006",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib18",
+   "index": 17,
+   "label": "[18]",
+   "raw": "M. Fuentes, M. Kuperman, and V. Kenkre, Nonlocal interaction effects on pattern formation in population dynamics, Physical Review Letters 91, 158104 (2003).",
+   "title": null,
+   "year": "2003",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib19",
+   "index": 18,
+   "label": "[19]",
+   "raw": "M. G. Clerc, D. Escaff, and V. M. Kenkre, Analytical studies of fronts, colonies, and patterns: Combination of the Allee effect and nonlocal competition interactions, ￺Physical Review E 82, 036210 (2010)￺.",
+   "title": null,
+   "year": "2010",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib20",
+   "index": 19,
+   "label": "[20]",
+   "raw": "Y. E. Maruvka and N. M. Shnerb, Nonlocal competition and front propagation in branching-coalescence systems, Physical Review E—Statistical, Nonlinear, and Soft Matter Physics 75, 042901 (2007).",
+   "title": null,
+   "year": "2007",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib21",
+   "index": 20,
+   "label": "[21]",
+   "raw": "D. A. Kessler and H. Levine, Pulse instabilities can shape virus-immune coevolution, ￺Physical Review Research 6, 033300 (2024)￺.",
+   "title": null,
+   "year": "2024",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib22",
+   "index": 21,
+   "label": "[22]",
+   "raw": "L. R. Ginzburg, H. R. Akçakaya, and J. Kim, Evolution of community structure: Competition, ￺Journal of Theoretical Biology 133, 513 (1988)￺.",
+   "title": null,
+   "year": "1988",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib23",
+   "index": 22,
+   "label": "[23]",
+   "raw": "E. Shtilerman, D. A. Kessler, and N. M. Shnerb, Emergence of structured communities through evolutionary dynamics, Journal of Theoretical Biology 383, 138 (2015).",
+   "title": null,
+   "year": "2015",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib24",
+   "index": 23,
+   "label": "[24]",
+   "raw": "F. Farahpour, M. Saeedghalati, V. S. Brauer, and D. Hoffmann, Trade-off shapes diversity in eco-evolutionary dynamics, ￺eLife 7, e36273 (2018)￺.",
+   "title": null,
+   "year": "2018",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib25",
+   "index": 24,
+   "label": "[25]",
+   "raw": "S. Y. Li, M. Kardar, Z. Feng, and W. Taylor, Minimal model of self-organized clusters with phase transitions in ecological communities, ￺Physical Review E 113, 044306 (2026)￺.",
+   "title": null,
+   "year": "2026",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib26",
+   "index": 25,
+   "label": "[26]",
+   "raw": "S. Pigolotti and M. Cencini, Species abundances and lifetimes: From neutral to niche-stabilized communities, Journal of Theoretical Biology 338, 1 (2013).",
+   "title": null,
+   "year": "2013",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib27",
+   "index": 26,
+   "label": "[27]",
+   "raw": "J. Nash, Continuity of solutions of parabolic and elliptic equations, ￺American Journal of Mathematics 80, 931 (1958)￺.",
+   "title": null,
+   "year": "1958",
+   "first_author_surname": null,
+   "fields_source": "html"
+  }
+ ],
+ "citations": [
+  {
+   "id": "cit1",
+   "context_before": "exploiting different resources, thereby reducing competition among themselves",
+   "ref_ids": [
+    "bib.bib1",
+    "bib.bib2"
+   ],
+   "element_id": "S1.p1.1"
+  },
+  {
+   "id": "cit2",
+   "context_before": "limiting diversity even when niche space remains unsaturated",
+   "ref_ids": [
+    "bib.bib3"
+   ],
+   "element_id": "S1.p2.1"
+  },
+  {
+   "id": "cit3",
+   "context_before": "on the stochastic survival of initially rare colonists",
+   "ref_ids": [
+    "bib.bib4"
+   ],
+   "element_id": "S1.p2.1"
+  },
+  {
+   "id": "cit4",
+   "context_before": "lead to differentiation and clustering in niche space",
+   "ref_ids": [
+    "bib.bib2",
+    "bib.bib5"
+   ],
+   "element_id": "S1.p3.1"
+  },
+  {
+   "id": "cit5",
+   "context_before": "may be suppressed by an ecological Allee effect",
+   "ref_ids": [
+    "bib.bib6"
+   ],
+   "element_id": "S1.p5.1"
+  },
+  {
+   "id": "cit6",
+   "context_before": "the continuum description and generates an effective cutoff",
+   "ref_ids": [
+    "bib.bib7",
+    "bib.bib8"
+   ],
+   "element_id": "S1.p5.1"
+  },
+  {
+   "id": "cit7",
+   "context_before": "corresponding deterministic dynamics does not predict amplitude oscillations",
+   "ref_ids": [
+    "bib.bib9",
+    "bib.bib10"
+   ],
+   "element_id": "S1.p6.1"
+  },
+  {
+   "id": "cit8",
+   "context_before": "following the cutoff approach of Brunet and Derrida",
+   "ref_ids": [
+    "bib.bib7"
+   ],
+   "element_id": "S2.p1.1"
+  },
+  {
+   "id": "cit9",
+   "context_before": "a nonlocal form of the cut-off Fisher-KPP equation",
+   "ref_ids": [
+    "bib.bib11"
+   ],
+   "element_id": "S2.p1.1"
+  },
+  {
+   "id": "cit10",
+   "context_before": "while missing spreading driven by stochastic cluster formation",
+   "ref_ids": [
+    "bib.bib10"
+   ],
+   "element_id": "S3.p1.1"
+  },
+  {
+   "id": "cit11",
+   "context_before": "continuous-density lattice model using the scheme developed by",
+   "ref_ids": [
+    "bib.bib12"
+   ],
+   "element_id": "S3.p2.2"
+  },
+  {
+   "id": "cit12",
+   "context_before": "which builds on the split-step algorithm introduced by",
+   "ref_ids": [
+    "bib.bib13"
+   ],
+   "element_id": "S3.p2.2"
+  },
+  {
+   "id": "cit13",
+   "context_before": "in the absence of attractive interactions between individuals",
+   "ref_ids": [
+    "bib.bib14",
+    "bib.bib15",
+    "bib.bib16"
+   ],
+   "element_id": "S3.p3.1"
+  },
+  {
+   "id": "cit14",
+   "context_before": "corresponding deterministic dynamics does not predict pattern formation",
+   "ref_ids": [
+    "bib.bib9"
+   ],
+   "element_id": "S3.p3.1"
+  },
+  {
+   "id": "cit15",
+   "context_before": "can destabilize homogeneous states and generate spatial patterns",
+   "ref_ids": [
+    "bib.bib17",
+    "bib.bib18",
+    "bib.bib5"
+   ],
+   "element_id": "S4.p2.1"
+  },
+  {
+   "id": "cit16",
+   "context_before": "in systems with Allee effects and nonlocal interactions",
+   "ref_ids": [
+    "bib.bib19",
+    "bib.bib6",
+    "bib.bib20",
+    "bib.bib21"
+   ],
+   "element_id": "S4.p2.1"
+  },
+  {
+   "id": "cit17",
+   "context_before": "corresponding deterministic dynamics does not predict such patterns",
+   "ref_ids": [
+    "bib.bib15",
+    "bib.bib16",
+    "bib.bib9"
+   ],
+   "element_id": "S4.p3.1"
+  },
+  {
+   "id": "cit18",
+   "context_before": "interaction coefficients similar to those of their ancestors",
+   "ref_ids": [
+    "bib.bib22",
+    "bib.bib23",
+    "bib.bib24"
+   ],
+   "element_id": "S4.p5.1"
+  },
+  {
+   "id": "cit19",
+   "context_before": "allow sufficiently dissimilar species to avoid competition altogether",
+   "ref_ids": [
+    "bib.bib25"
+   ],
+   "element_id": "S4.p5.1"
+  },
+  {
+   "id": "cit20",
+   "context_before": "niche-stabilized neutral model solved by Pigolotti and Cencini",
+   "ref_ids": [
+    "bib.bib26"
+   ],
+   "element_id": "S4.p7.1"
+  },
+  {
+   "id": "cit21",
+   "context_before": "finite width, we use the one-dimensional Nash inequality",
+   "ref_ids": [
+    "bib.bib27"
+   ],
+   "element_id": "A1.p6.1"
+  }
+ ],
+ "urls": [
+  "https://doi.org/10.1038/22521",
+  "https://doi.org/10.1073/pnas.0508024103",
+  "https://doi.org/10.1111/geb.12987",
+  "https://doi.org/10.1073/pnas.0403458101",
+  "https://doi.org/10.1086/318633",
+  "https://doi.org/10.1103/PhysRevE.56.2597",
+  "https://doi.org/10.1093/imammb/dqp018",
+  "https://doi.org/10.1209/0295-5075/97/40008",
+  "https://doi.org/10.1103/PhysRevE.97.042213",
+  "https://doi.org/10.1088/0951-7715/22/12/002",
+  "https://doi.org/10.1103/PhysRevE.54.5567",
+  "https://doi.org/10.1038/35085561",
+  "https://doi.org/10.1103/PhysRevE.66.052902",
+  "https://doi.org/10.1103/PhysRevE.82.036210",
+  "https://doi.org/10.1103/PhysRevResearch.6.033300",
+  "https://doi.org/10.1016/S0022-5193(88)80338-2",
+  "https://doi.org/10.7554/eLife.36273",
+  "https://doi.org/10.1103/zlrz-zvqk",
+  "https://doi.org/10.2307/2372841"
+ ],
+ "conversion_errors": 0
+}

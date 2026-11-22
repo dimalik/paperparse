@@ -1,0 +1,32 @@
+# Human/agent spot-fixes for vaswani2017-attention (PKG-20261116-15 spot verification,
+# arxiv PDF). Ids are stable test ids (sha1 of type + params). Applied by testgen last.
+drop:
+  # table_shape Table 1 (6x4): the LaTeX header wraps "Sequential / Operations" onto a
+  # second tabular row, so the source has 6 rows while the printed table reads as a
+  # 5-row table with a two-line header cell; row count is ambiguous -> no shape test.
+  - 13a5f7098911
+verify:
+  # order (cross_page / across_float), 10 sampled: all correct
+  - 536480ed6ff1
+  - 0202493b0e35
+  - e33f6ea6dd72
+  - 047b081cd8ba
+  - f9fa6157a1e4
+  - f6721d72b6f7
+  - a01945c17dba
+  - cc0b0e5df993
+  - 9df780b5c6a3
+  - cfb403dba7f8
+  # table_shape Table 2 (12x5, spacer column removed), Table 3 (22x13), Table 4 (13x3)
+  - 55172b5aa9eb
+  - 17f3ceb1fd92
+  - 04e71a2b934f
+  # citation, 5 sampled: all correct
+  - 9ac222435a0c
+  - ece2f1286cdc
+  - 9313788e2699
+  - e92b1d1b4940
+  - 19a2f6755e84
+  # footnote 4 and 5 (markers as printed in the arxiv PDF)
+  - 7be4a8d06041
+  - 276cc1fcac78

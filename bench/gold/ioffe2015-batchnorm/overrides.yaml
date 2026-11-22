@@ -1,0 +1,21 @@
+# Spot-fixes for ioffe2015-batchnorm (PKG-20261116-15 spot verification, arxiv PDF).
+# The paper has no table floats (its tabulars are captioned "Figure 3/4/5") and no
+# footnotes, so no table_shape / footnote tests exist.
+verify:
+  # order (cross_column / cross_page), 10 sampled: all correct
+  - 6373f0d34cc7
+  - 71c0016a2e9d
+  - 87221ba30dcf
+  - 53dac211f401
+  - 33937bfd3475
+  - c14687d0b8a1
+  - d5c773f8163d
+  - ebd856308b05
+  - 6b3d5621aa93
+  - 7f554c0dd6e3
+  # citation, 5 sampled: all correct
+  - 1d16b9c8c6dd
+  - 3a60927ed370
+  - c90607890bd1
+  - 4510c7b3abca
+  - ec98981b7706

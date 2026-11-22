@@ -1,0 +1,10998 @@
+{
+ "paper_id": "garg2026-ai-caregivers",
+ "pdf_id": "arxiv",
+ "fragments": {
+  "p1.1": [],
+  "p2.1": [],
+  "p3.1": [],
+  "p4.1": [],
+  "p5.1": [],
+  "p6.1": [],
+  "p7.1": [],
+  "p8.1": [],
+  "p9.1": [],
+  "abstract1.1": [
+   {
+    "page": 0,
+    "bbox": [
+     73.21,
+     285.55,
+     501.84,
+     293.6
+    ],
+    "line_ids": [
+     "p000-l0011",
+     "p000-l0012"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 0,
+    "page2": 0,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 0,
+    "bbox": [
+     73.44,
+     298.04,
+     501.84,
+     306.04
+    ],
+    "line_ids": [
+     "p000-l0012"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 15,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 0,
+    "bbox": [
+     73.44,
+     298.04,
+     501.84,
+     306.04
+    ],
+    "line_ids": [
+     "p000-l0012",
+     "p000-l0013",
+     "p000-l0014"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 86,
+    "page2": 0,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 0,
+    "bbox": [
+     73.44,
+     322.91,
+     503.07,
+     330.96
+    ],
+    "line_ids": [
+     "p000-l0014"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 19,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 0,
+    "bbox": [
+     73.2,
+     335.4,
+     501.84,
+     343.4
+    ],
+    "line_ids": [
+     "p000-l0015",
+     "p000-l0016"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 0,
+    "page2": 0,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 0,
+    "bbox": [
+     73.44,
+     347.9,
+     501.83,
+     355.84
+    ],
+    "line_ids": [
+     "p000-l0016",
+     "p000-l0017"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 31,
+    "page2": 0,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 0,
+    "bbox": [
+     73.44,
+     360.29,
+     503.06,
+     368.31
+    ],
+    "line_ids": [
+     "p000-l0017"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 30,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 0,
+    "bbox": [
+     73.06,
+     372.75,
+     502.05,
+     380.76
+    ],
+    "line_ids": [
+     "p000-l0018"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 0,
+    "bbox": [
+     73.06,
+     372.75,
+     502.05,
+     380.76
+    ],
+    "line_ids": [
+     "p000-l0018",
+     "p000-l0019"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 91,
+    "page2": 0,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 0,
+    "bbox": [
+     73.44,
+     385.17,
+     501.84,
+     393.22
+    ],
+    "line_ids": [
+     "p000-l0019",
+     "p000-l0020"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 67,
+    "page2": 0,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 0,
+    "bbox": [
+     73.44,
+     397.64,
+     501.84,
+     405.67
+    ],
+    "line_ids": [
+     "p000-l0020",
+     "p000-l0021"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 94,
+    "page2": 0,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 0,
+    "bbox": [
+     73.15,
+     410.08,
+     501.84,
+     418.13
+    ],
+    "line_ids": [
+     "p000-l0021",
+     "p000-l0022"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 85,
+    "page2": 0,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 0,
+    "bbox": [
+     73.44,
+     422.56,
+     501.84,
+     430.58
+    ],
+    "line_ids": [
+     "p000-l0022",
+     "p000-l0023"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 74,
+    "page2": 0,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "S1.p1.1": [
+   {
+    "page": 0,
+    "bbox": [
+     73.44,
+     539.42,
+     501.84,
+     548.36
+    ],
+    "line_ids": [
+     "p000-l0030"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 0,
+    "bbox": [
+     73.44,
+     539.42,
+     501.84,
+     548.36
+    ],
+    "line_ids": [
+     "p000-l0030",
+     "p000-l0031"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 92,
+    "page2": 0,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 0,
+    "bbox": [
+     73.44,
+     553.13,
+     502.01,
+     562.06
+    ],
+    "line_ids": [
+     "p000-l0031",
+     "p000-l0032"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 52,
+    "page2": 0,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 0,
+    "bbox": [
+     73.44,
+     566.73,
+     501.84,
+     575.79
+    ],
+    "line_ids": [
+     "p000-l0032",
+     "p000-l0033"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 72,
+    "page2": 0,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 0,
+    "bbox": [
+     73.44,
+     580.43,
+     502.82,
+     589.49
+    ],
+    "line_ids": [
+     "p000-l0033",
+     "p000-l0034"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 76,
+    "page2": 0,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 0,
+    "bbox": [
+     73.44,
+     594.13,
+     502.01,
+     603.18
+    ],
+    "line_ids": [
+     "p000-l0034",
+     "p000-l0035"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 34,
+    "page2": 0,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 0,
+    "bbox": [
+     73.44,
+     607.89,
+     502.08,
+     616.86
+    ],
+    "line_ids": [
+     "p000-l0035",
+     "p001-l0002"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 44,
+    "page2": 1,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 1,
+    "bbox": [
+     110.16,
+     98.27,
+     538.56,
+     107.24
+    ],
+    "line_ids": [
+     "p001-l0002",
+     "p001-l0003"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 31,
+    "page2": 1,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 1,
+    "bbox": [
+     110.16,
+     111.94,
+     539.54,
+     120.95
+    ],
+    "line_ids": [
+     "p001-l0003",
+     "p001-l0004"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 35,
+    "page2": 1,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 1,
+    "bbox": [
+     110.16,
+     125.67,
+     538.79,
+     134.64
+    ],
+    "line_ids": [
+     "p001-l0004",
+     "p001-l0005"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 42,
+    "page2": 1,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "S1.p2.1": [
+   {
+    "page": 1,
+    "bbox": [
+     120.12,
+     153.07,
+     539.94,
+     162.03
+    ],
+    "line_ids": [
+     "p001-l0006"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 1,
+    "bbox": [
+     109.73,
+     166.84,
+     538.56,
+     175.71
+    ],
+    "line_ids": [
+     "p001-l0007"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 1,
+    "bbox": [
+     109.73,
+     166.84,
+     538.56,
+     175.71
+    ],
+    "line_ids": [
+     "p001-l0007",
+     "p001-l0008"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 54,
+    "page2": 1,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 1,
+    "bbox": [
+     110.16,
+     180.44,
+     538.56,
+     189.44
+    ],
+    "line_ids": [
+     "p001-l0008",
+     "p001-l0009"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 36,
+    "page2": 1,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 1,
+    "bbox": [
+     110.16,
+     194.16,
+     539.94,
+     203.13
+    ],
+    "line_ids": [
+     "p001-l0009"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 13,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 1,
+    "bbox": [
+     110.16,
+     207.86,
+     535.23,
+     216.83
+    ],
+    "line_ids": [
+     "p001-l0010"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "S1.p3.1": [
+   {
+    "page": 1,
+    "bbox": [
+     120.12,
+     221.55,
+     538.56,
+     230.53
+    ],
+    "line_ids": [
+     "p001-l0011"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 1,
+    "bbox": [
+     120.12,
+     221.55,
+     538.56,
+     230.53
+    ],
+    "line_ids": [
+     "p001-l0011",
+     "p001-l0012"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 53,
+    "page2": 1,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 1,
+    "bbox": [
+     110.16,
+     235.23,
+     539.55,
+     244.24
+    ],
+    "line_ids": [
+     "p001-l0012",
+     "p001-l0013"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 57,
+    "page2": 1,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 1,
+    "bbox": [
+     109.83,
+     248.93,
+     538.56,
+     257.94
+    ],
+    "line_ids": [
+     "p001-l0013",
+     "p001-l0014"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 60,
+    "page2": 1,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 1,
+    "bbox": [
+     110.16,
+     262.62,
+     538.56,
+     271.64
+    ],
+    "line_ids": [
+     "p001-l0014",
+     "p001-l0015"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 69,
+    "page2": 1,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 1,
+    "bbox": [
+     109.83,
+     276.39,
+     538.56,
+     285.31
+    ],
+    "line_ids": [
+     "p001-l0015",
+     "p001-l0016"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 35,
+    "page2": 1,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 1,
+    "bbox": [
+     110.16,
+     289.99,
+     538.56,
+     299.04
+    ],
+    "line_ids": [
+     "p001-l0016",
+     "p001-l0017"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 53,
+    "page2": 1,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 1,
+    "bbox": [
+     110.16,
+     303.78,
+     538.56,
+     312.71
+    ],
+    "line_ids": [
+     "p001-l0017",
+     "p001-l0018"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 38,
+    "page2": 1,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 1,
+    "bbox": [
+     110.16,
+     317.45,
+     538.56,
+     326.42
+    ],
+    "line_ids": [
+     "p001-l0018"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 60,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 1,
+    "bbox": [
+     110.16,
+     317.45,
+     538.56,
+     326.42
+    ],
+    "line_ids": [
+     "p001-l0018",
+     "p001-l0019"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 86,
+    "page2": 1,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 1,
+    "bbox": [
+     109.73,
+     344.82,
+     538.56,
+     353.83
+    ],
+    "line_ids": [
+     "p001-l0020",
+     "p001-l0021"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 0,
+    "page2": 1,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 1,
+    "bbox": [
+     110.16,
+     358.55,
+     538.32,
+     367.51
+    ],
+    "line_ids": [
+     "p001-l0021"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 45,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "S1.p4.1": [
+   {
+    "page": 1,
+    "bbox": [
+     120.12,
+     372.19,
+     538.56,
+     381.23
+    ],
+    "line_ids": [
+     "p001-l0022",
+     "p001-l0023",
+     "p001-l0024"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 0,
+    "page2": 1,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 1,
+    "bbox": [
+     110.16,
+     399.69,
+     538.56,
+     408.59
+    ],
+    "line_ids": [
+     "p001-l0024",
+     "p001-l0025"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 28,
+    "page2": 1,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 1,
+    "bbox": [
+     109.94,
+     413.41,
+     538.56,
+     422.29
+    ],
+    "line_ids": [
+     "p001-l0025"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 9,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 1,
+    "bbox": [
+     109.94,
+     413.41,
+     538.56,
+     422.29
+    ],
+    "line_ids": [
+     "p001-l0025",
+     "p001-l0026"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 76,
+    "page2": 1,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 1,
+    "bbox": [
+     110.16,
+     427.08,
+     539.94,
+     436.0
+    ],
+    "line_ids": [
+     "p001-l0026"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 69,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "S1.I1.i1": [
+   {
+    "page": 1,
+    "bbox": [
+     126.13,
+     445.99,
+     443.12,
+     455.61
+    ],
+    "line_ids": [
+     "p001-l0027"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 1,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "S1.I1.i2": [
+   {
+    "page": 1,
+    "bbox": [
+     126.13,
+     459.69,
+     538.56,
+     469.31
+    ],
+    "line_ids": [
+     "p001-l0028"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 1,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 1,
+    "bbox": [
+     126.13,
+     459.69,
+     538.56,
+     469.31
+    ],
+    "line_ids": [
+     "p001-l0028",
+     "p001-l0029"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 48,
+    "page2": 1,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "S1.I1.i3": [
+   {
+    "page": 1,
+    "bbox": [
+     126.13,
+     485.72,
+     538.56,
+     496.7
+    ],
+    "line_ids": [
+     "p001-l0030"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 1,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 1,
+    "bbox": [
+     126.13,
+     485.72,
+     538.56,
+     496.7
+    ],
+    "line_ids": [
+     "p001-l0030",
+     "p001-l0031"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 58,
+    "page2": 1,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "S2.SS1.p1.1": [
+   {
+    "page": 1,
+    "bbox": [
+     110.16,
+     562.51,
+     538.73,
+     571.56
+    ],
+    "line_ids": [
+     "p001-l0036"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 1,
+    "bbox": [
+     110.16,
+     562.51,
+     538.73,
+     571.56
+    ],
+    "line_ids": [
+     "p001-l0036",
+     "p001-l0037"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 63,
+    "page2": 1,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 1,
+    "bbox": [
+     110.16,
+     576.28,
+     538.85,
+     585.23
+    ],
+    "line_ids": [
+     "p001-l0037",
+     "p001-l0038"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 59,
+    "page2": 1,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 1,
+    "bbox": [
+     110.16,
+     589.9,
+     538.56,
+     598.96
+    ],
+    "line_ids": [
+     "p001-l0038"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 18,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 1,
+    "bbox": [
+     110.16,
+     589.9,
+     538.56,
+     598.96
+    ],
+    "line_ids": [
+     "p001-l0038",
+     "p001-l0039"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 67,
+    "page2": 1,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "S2.SS1.p2.1": [
+   {
+    "page": 1,
+    "bbox": [
+     120.12,
+     617.43,
+     538.56,
+     626.31
+    ],
+    "line_ids": [
+     "p001-l0040",
+     "p001-l0041"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 0,
+    "page2": 1,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 1,
+    "bbox": [
+     110.16,
+     631.06,
+     538.56,
+     640.03
+    ],
+    "line_ids": [
+     "p001-l0041"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 11,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 1,
+    "bbox": [
+     110.16,
+     631.06,
+     538.56,
+     640.03
+    ],
+    "line_ids": [
+     "p001-l0041",
+     "p001-l0042"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 66,
+    "page2": 1,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 1,
+    "bbox": [
+     110.16,
+     644.7,
+     538.73,
+     653.75
+    ],
+    "line_ids": [
+     "p001-l0042",
+     "p002-l0002"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 46,
+    "page2": 2,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 2,
+    "bbox": [
+     73.44,
+     98.27,
+     501.84,
+     107.24
+    ],
+    "line_ids": [
+     "p002-l0002"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 27,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 2,
+    "bbox": [
+     73.44,
+     98.27,
+     501.84,
+     107.24
+    ],
+    "line_ids": [
+     "p002-l0002",
+     "p002-l0003"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 80,
+    "page2": 2,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 2,
+    "bbox": [
+     73.44,
+     111.92,
+     501.84,
+     120.96
+    ],
+    "line_ids": [
+     "p002-l0003",
+     "p002-l0004"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 68,
+    "page2": 2,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "S2.SS1.p3.1": [
+   {
+    "page": 2,
+    "bbox": [
+     83.4,
+     139.37,
+     501.84,
+     148.34
+    ],
+    "line_ids": [
+     "p002-l0005"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 2,
+    "bbox": [
+     83.4,
+     139.37,
+     501.84,
+     148.34
+    ],
+    "line_ids": [
+     "p002-l0005",
+     "p002-l0006"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 60,
+    "page2": 2,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 2,
+    "bbox": [
+     73.44,
+     153.14,
+     501.84,
+     162.01
+    ],
+    "line_ids": [
+     "p002-l0006",
+     "p002-l0007"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 33,
+    "page2": 2,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 2,
+    "bbox": [
+     73.44,
+     166.84,
+     501.84,
+     175.71
+    ],
+    "line_ids": [
+     "p002-l0007",
+     "p002-l0008"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 37,
+    "page2": 2,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 2,
+    "bbox": [
+     73.44,
+     180.47,
+     501.84,
+     189.43
+    ],
+    "line_ids": [
+     "p002-l0008",
+     "p002-l0009"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 46,
+    "page2": 2,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 2,
+    "bbox": [
+     73.11,
+     194.12,
+     501.84,
+     203.15
+    ],
+    "line_ids": [
+     "p002-l0009",
+     "p002-l0010"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 32,
+    "page2": 2,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 2,
+    "bbox": [
+     73.44,
+     207.93,
+     501.84,
+     216.81
+    ],
+    "line_ids": [
+     "p002-l0010"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 18,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 2,
+    "bbox": [
+     73.44,
+     207.93,
+     501.84,
+     216.81
+    ],
+    "line_ids": [
+     "p002-l0010",
+     "p002-l0011"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 70,
+    "page2": 2,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 2,
+    "bbox": [
+     73.44,
+     221.56,
+     501.84,
+     230.53
+    ],
+    "line_ids": [
+     "p002-l0011",
+     "p002-l0012"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 62,
+    "page2": 2,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 2,
+    "bbox": [
+     73.44,
+     235.24,
+     501.84,
+     244.23
+    ],
+    "line_ids": [
+     "p002-l0012",
+     "p002-l0013"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 44,
+    "page2": 2,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "S2.SS1.p4.1": [
+   {
+    "page": 2,
+    "bbox": [
+     83.4,
+     262.66,
+     501.84,
+     271.62
+    ],
+    "line_ids": [
+     "p002-l0014"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 2,
+    "bbox": [
+     83.4,
+     262.66,
+     501.84,
+     271.62
+    ],
+    "line_ids": [
+     "p002-l0014",
+     "p002-l0015"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 41,
+    "page2": 2,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 2,
+    "bbox": [
+     73.44,
+     276.29,
+     503.22,
+     285.35
+    ],
+    "line_ids": [
+     "p002-l0015"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 48,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 2,
+    "bbox": [
+     73.44,
+     290.03,
+     501.84,
+     299.03
+    ],
+    "line_ids": [
+     "p002-l0016",
+     "p002-l0017"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 0,
+    "page2": 2,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "S2.SS1.p5.1": [
+   {
+    "page": 2,
+    "bbox": [
+     83.4,
+     317.52,
+     502.07,
+     326.4
+    ],
+    "line_ids": [
+     "p002-l0018"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 2,
+    "bbox": [
+     83.4,
+     317.52,
+     502.07,
+     326.4
+    ],
+    "line_ids": [
+     "p002-l0018",
+     "p002-l0019"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 64,
+    "page2": 2,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 2,
+    "bbox": [
+     73.44,
+     331.08,
+     501.84,
+     340.14
+    ],
+    "line_ids": [
+     "p002-l0019",
+     "p002-l0020"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 46,
+    "page2": 2,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 2,
+    "bbox": [
+     73.44,
+     344.83,
+     502.82,
+     353.82
+    ],
+    "line_ids": [
+     "p002-l0020",
+     "p002-l0021"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 36,
+    "page2": 2,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 2,
+    "bbox": [
+     73.13,
+     358.48,
+     501.84,
+     367.54
+    ],
+    "line_ids": [
+     "p002-l0021",
+     "p002-l0022"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 48,
+    "page2": 2,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 2,
+    "bbox": [
+     73.44,
+     372.19,
+     501.83,
+     381.23
+    ],
+    "line_ids": [
+     "p002-l0022",
+     "p002-l0023"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 28,
+    "page2": 2,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 2,
+    "bbox": [
+     73.44,
+     385.91,
+     501.84,
+     394.92
+    ],
+    "line_ids": [
+     "p002-l0023"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 19,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   null,
+   {
+    "page": 2,
+    "bbox": [
+     73.44,
+     399.71,
+     501.84,
+     408.59
+    ],
+    "line_ids": [
+     "p002-l0024",
+     "p002-l0025"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 56,
+    "page2": 2,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 2,
+    "bbox": [
+     73.44,
+     413.34,
+     501.84,
+     422.31
+    ],
+    "line_ids": [
+     "p002-l0025",
+     "p002-l0026"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 26,
+    "page2": 2,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 2,
+    "bbox": [
+     73.44,
+     426.99,
+     501.84,
+     436.02
+    ],
+    "line_ids": [
+     "p002-l0026",
+     "p002-l0027"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 8,
+    "page2": 2,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "S2.SS2.p1.1": [
+   {
+    "page": 2,
+    "bbox": [
+     73.44,
+     481.88,
+     501.84,
+     490.79
+    ],
+    "line_ids": [
+     "p002-l0030",
+     "p002-l0031"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 0,
+    "page2": 2,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 2,
+    "bbox": [
+     73.44,
+     495.53,
+     501.84,
+     504.5
+    ],
+    "line_ids": [
+     "p002-l0031"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 12,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 2,
+    "bbox": [
+     73.44,
+     495.53,
+     501.84,
+     504.5
+    ],
+    "line_ids": [
+     "p002-l0031"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 57,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   null,
+   {
+    "page": 2,
+    "bbox": [
+     73.44,
+     522.91,
+     501.84,
+     531.91
+    ],
+    "line_ids": [
+     "p002-l0033",
+     "p002-l0034"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 20,
+    "page2": 2,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 2,
+    "bbox": [
+     73.44,
+     536.58,
+     501.84,
+     545.61
+    ],
+    "line_ids": [
+     "p002-l0034",
+     "p002-l0035"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 15,
+    "page2": 2,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 2,
+    "bbox": [
+     73.44,
+     550.26,
+     501.84,
+     559.32
+    ],
+    "line_ids": [
+     "p002-l0035",
+     "p002-l0036"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 43,
+    "page2": 2,
+    "column2": null,
+    "wrapped": false
+   },
+   null,
+   {
+    "page": 2,
+    "bbox": [
+     73.44,
+     591.36,
+     501.84,
+     600.41
+    ],
+    "line_ids": [
+     "p002-l0038"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 5,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 2,
+    "bbox": [
+     73.44,
+     591.36,
+     501.84,
+     600.41
+    ],
+    "line_ids": [
+     "p002-l0038",
+     "p002-l0039"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 79,
+    "page2": 2,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 2,
+    "bbox": [
+     73.44,
+     605.13,
+     501.84,
+     614.09
+    ],
+    "line_ids": [
+     "p002-l0039",
+     "p002-l0040"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 48,
+    "page2": 2,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "S2.SS2.p2.1": [
+   {
+    "page": 2,
+    "bbox": [
+     83.4,
+     632.5,
+     501.84,
+     641.49
+    ],
+    "line_ids": [
+     "p002-l0041"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 2,
+    "bbox": [
+     83.4,
+     632.5,
+     501.84,
+     641.49
+    ],
+    "line_ids": [
+     "p002-l0041",
+     "p002-l0042"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 45,
+    "page2": 2,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 2,
+    "bbox": [
+     73.44,
+     646.15,
+     503.22,
+     655.21
+    ],
+    "line_ids": [
+     "p002-l0042"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 23,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 3,
+    "bbox": [
+     110.16,
+     98.24,
+     539.94,
+     107.25
+    ],
+    "line_ids": [
+     "p003-l0002"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 3,
+    "bbox": [
+     109.89,
+     111.91,
+     538.56,
+     120.96
+    ],
+    "line_ids": [
+     "p003-l0003"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 3,
+    "bbox": [
+     109.89,
+     111.91,
+     538.56,
+     120.96
+    ],
+    "line_ids": [
+     "p003-l0003",
+     "p003-l0004"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 71,
+    "page2": 3,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 3,
+    "bbox": [
+     110.16,
+     125.63,
+     538.56,
+     134.65
+    ],
+    "line_ids": [
+     "p003-l0004",
+     "p003-l0005"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 59,
+    "page2": 3,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 3,
+    "bbox": [
+     110.16,
+     139.4,
+     538.56,
+     148.33
+    ],
+    "line_ids": [
+     "p003-l0005",
+     "p003-l0006"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 45,
+    "page2": 3,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 3,
+    "bbox": [
+     110.16,
+     153.0,
+     539.54,
+     162.06
+    ],
+    "line_ids": [
+     "p003-l0006"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 9,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 3,
+    "bbox": [
+     110.16,
+     153.0,
+     539.54,
+     162.06
+    ],
+    "line_ids": [
+     "p003-l0006",
+     "p003-l0007"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 74,
+    "page2": 3,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "S2.SS2.p3.1": [
+   {
+    "page": 3,
+    "bbox": [
+     120.12,
+     180.47,
+     539.94,
+     189.43
+    ],
+    "line_ids": [
+     "p003-l0008"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 3,
+    "bbox": [
+     110.16,
+     194.1,
+     538.79,
+     203.15
+    ],
+    "line_ids": [
+     "p003-l0009"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 3,
+    "bbox": [
+     110.16,
+     194.1,
+     538.79,
+     203.15
+    ],
+    "line_ids": [
+     "p003-l0009",
+     "p003-l0010"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 57,
+    "page2": 3,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 3,
+    "bbox": [
+     110.16,
+     207.8,
+     538.56,
+     216.85
+    ],
+    "line_ids": [
+     "p003-l0010",
+     "p003-l0011"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 39,
+    "page2": 3,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 3,
+    "bbox": [
+     110.16,
+     221.55,
+     538.56,
+     230.53
+    ],
+    "line_ids": [
+     "p003-l0011",
+     "p003-l0012"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 35,
+    "page2": 3,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 3,
+    "bbox": [
+     110.16,
+     235.2,
+     538.56,
+     244.25
+    ],
+    "line_ids": [
+     "p003-l0012",
+     "p003-l0013"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 29,
+    "page2": 3,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 3,
+    "bbox": [
+     110.16,
+     248.9,
+     538.56,
+     257.94
+    ],
+    "line_ids": [
+     "p003-l0013",
+     "p003-l0014"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 31,
+    "page2": 3,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 3,
+    "bbox": [
+     110.16,
+     262.66,
+     538.56,
+     271.62
+    ],
+    "line_ids": [
+     "p003-l0014",
+     "p003-l0015"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 64,
+    "page2": 3,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 3,
+    "bbox": [
+     110.16,
+     276.29,
+     538.56,
+     285.35
+    ],
+    "line_ids": [
+     "p003-l0015",
+     "p003-l0016"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 39,
+    "page2": 3,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 3,
+    "bbox": [
+     110.16,
+     290.05,
+     538.56,
+     299.02
+    ],
+    "line_ids": [
+     "p003-l0016"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 8,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 3,
+    "bbox": [
+     110.16,
+     290.05,
+     538.56,
+     299.02
+    ],
+    "line_ids": [
+     "p003-l0016",
+     "p003-l0017"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 73,
+    "page2": 3,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 3,
+    "bbox": [
+     110.16,
+     303.81,
+     538.56,
+     312.7
+    ],
+    "line_ids": [
+     "p003-l0017",
+     "p003-l0018"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 32,
+    "page2": 3,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 3,
+    "bbox": [
+     110.16,
+     317.48,
+     538.56,
+     326.41
+    ],
+    "line_ids": [
+     "p003-l0018",
+     "p003-l0019"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 59,
+    "page2": 3,
+    "column2": null,
+    "wrapped": false
+   },
+   null
+  ],
+  "S2.SS2.p4.1": [
+   {
+    "page": 3,
+    "bbox": [
+     120.12,
+     358.48,
+     538.56,
+     367.54
+    ],
+    "line_ids": [
+     "p003-l0021"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 3,
+    "bbox": [
+     120.12,
+     358.48,
+     538.56,
+     367.54
+    ],
+    "line_ids": [
+     "p003-l0021",
+     "p003-l0022"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 62,
+    "page2": 3,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 3,
+    "bbox": [
+     109.89,
+     385.95,
+     539.94,
+     394.91
+    ],
+    "line_ids": [
+     "p003-l0023"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 3,
+    "bbox": [
+     110.16,
+     399.64,
+     538.55,
+     408.61
+    ],
+    "line_ids": [
+     "p003-l0024"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 3,
+    "bbox": [
+     110.16,
+     399.64,
+     538.55,
+     408.61
+    ],
+    "line_ids": [
+     "p003-l0024",
+     "p003-l0025"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 63,
+    "page2": 3,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 3,
+    "bbox": [
+     110.16,
+     413.41,
+     538.56,
+     422.29
+    ],
+    "line_ids": [
+     "p003-l0025",
+     "p003-l0026"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 42,
+    "page2": 3,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 3,
+    "bbox": [
+     110.16,
+     427.11,
+     538.56,
+     435.99
+    ],
+    "line_ids": [
+     "p003-l0026"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 10,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 3,
+    "bbox": [
+     110.16,
+     427.11,
+     538.56,
+     435.99
+    ],
+    "line_ids": [
+     "p003-l0026",
+     "p003-l0027"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 74,
+    "page2": 3,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "S2.SS3.p1.1": [
+   {
+    "page": 3,
+    "bbox": [
+     110.16,
+     500.09,
+     539.54,
+     509.07
+    ],
+    "line_ids": [
+     "p003-l0030"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 3,
+    "bbox": [
+     110.16,
+     500.09,
+     539.54,
+     509.07
+    ],
+    "line_ids": [
+     "p003-l0030",
+     "p003-l0031",
+     "p003-l0032"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 82,
+    "page2": 3,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 3,
+    "bbox": [
+     110.16,
+     527.5,
+     538.56,
+     536.46
+    ],
+    "line_ids": [
+     "p003-l0032",
+     "p003-l0033"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 36,
+    "page2": 3,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 3,
+    "bbox": [
+     109.89,
+     554.9,
+     539.94,
+     563.86
+    ],
+    "line_ids": [
+     "p003-l0034"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 3,
+    "bbox": [
+     109.85,
+     568.61,
+     538.56,
+     577.55
+    ],
+    "line_ids": [
+     "p003-l0035",
+     "p003-l0036"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 0,
+    "page2": 3,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 3,
+    "bbox": [
+     110.16,
+     582.29,
+     508.0,
+     591.26
+    ],
+    "line_ids": [
+     "p003-l0036"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 13,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "S2.SS3.p2.1": [
+   {
+    "page": 3,
+    "bbox": [
+     120.12,
+     596.02,
+     540.07,
+     604.95
+    ],
+    "line_ids": [
+     "p003-l0037",
+     "p003-l0038"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 0,
+    "page2": 3,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 3,
+    "bbox": [
+     110.16,
+     609.69,
+     538.56,
+     618.66
+    ],
+    "line_ids": [
+     "p003-l0038",
+     "p003-l0039"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 81,
+    "page2": 3,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 3,
+    "bbox": [
+     110.16,
+     623.36,
+     539.54,
+     632.36
+    ],
+    "line_ids": [
+     "p003-l0039",
+     "p003-l0040"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 68,
+    "page2": 3,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "S3.p1.1": [
+   {
+    "page": 4,
+    "bbox": [
+     73.44,
+     115.39,
+     501.84,
+     124.37
+    ],
+    "line_ids": [
+     "p004-l0004"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 4,
+    "bbox": [
+     73.44,
+     115.39,
+     501.84,
+     124.37
+    ],
+    "line_ids": [
+     "p004-l0004"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 20,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 4,
+    "bbox": [
+     73.44,
+     115.39,
+     501.84,
+     124.37
+    ],
+    "line_ids": [
+     "p004-l0004",
+     "p004-l0005",
+     "p004-l0006"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 89,
+    "page2": 4,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "S3.SS1.p1.1": [
+   {
+    "page": 4,
+    "bbox": [
+     73.44,
+     185.72,
+     501.84,
+     194.74
+    ],
+    "line_ids": [
+     "p004-l0009"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 4,
+    "bbox": [
+     73.44,
+     185.72,
+     501.84,
+     194.74
+    ],
+    "line_ids": [
+     "p004-l0009",
+     "p004-l0010"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 18,
+    "page2": 4,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 4,
+    "bbox": [
+     73.44,
+     199.46,
+     351.96,
+     208.42
+    ],
+    "line_ids": [
+     "p004-l0010"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 19,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "S3.SS1.SSS1.p1.1": [
+   {
+    "page": 4,
+    "bbox": [
+     97.97,
+     221.94,
+     501.84,
+     230.86
+    ],
+    "line_ids": [
+     "p004-l0012"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 18,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 4,
+    "bbox": [
+     97.97,
+     221.94,
+     501.84,
+     230.86
+    ],
+    "line_ids": [
+     "p004-l0012",
+     "p004-l0013"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 68,
+    "page2": 4,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 4,
+    "bbox": [
+     73.44,
+     235.56,
+     503.22,
+     244.54
+    ],
+    "line_ids": [
+     "p004-l0013"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 58,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 4,
+    "bbox": [
+     73.17,
+     249.2,
+     501.84,
+     258.26
+    ],
+    "line_ids": [
+     "p004-l0014",
+     "p004-l0015"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 0,
+    "page2": 4,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 4,
+    "bbox": [
+     73.44,
+     262.9,
+     501.84,
+     271.96
+    ],
+    "line_ids": [
+     "p004-l0015",
+     "p004-l0016"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 27,
+    "page2": 4,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 4,
+    "bbox": [
+     73.44,
+     276.65,
+     502.08,
+     285.64
+    ],
+    "line_ids": [
+     "p004-l0016",
+     "p004-l0017"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 13,
+    "page2": 4,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 4,
+    "bbox": [
+     73.44,
+     290.3,
+     501.84,
+     299.36
+    ],
+    "line_ids": [
+     "p004-l0017",
+     "p004-l0018"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 24,
+    "page2": 4,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 4,
+    "bbox": [
+     73.44,
+     304.0,
+     501.84,
+     313.05
+    ],
+    "line_ids": [
+     "p004-l0018",
+     "p004-l0019"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 54,
+    "page2": 4,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 4,
+    "bbox": [
+     73.44,
+     317.81,
+     501.84,
+     326.71
+    ],
+    "line_ids": [
+     "p004-l0019"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 14,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 4,
+    "bbox": [
+     73.44,
+     317.81,
+     501.84,
+     326.71
+    ],
+    "line_ids": [
+     "p004-l0019",
+     "p004-l0020"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 45,
+    "page2": 4,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 4,
+    "bbox": [
+     73.44,
+     331.4,
+     501.84,
+     340.45
+    ],
+    "line_ids": [
+     "p004-l0020",
+     "p004-l0021"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 23,
+    "page2": 4,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 4,
+    "bbox": [
+     73.44,
+     345.13,
+     501.84,
+     354.14
+    ],
+    "line_ids": [
+     "p004-l0021",
+     "p004-l0022"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 19,
+    "page2": 4,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 4,
+    "bbox": [
+     73.17,
+     358.93,
+     501.84,
+     367.8
+    ],
+    "line_ids": [
+     "p004-l0022"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 15,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 4,
+    "bbox": [
+     73.17,
+     358.93,
+     501.84,
+     367.8
+    ],
+    "line_ids": [
+     "p004-l0022",
+     "p004-l0023"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 94,
+    "page2": 4,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "S3.SS1.SSS2.p1.1": [
+   {
+    "page": 4,
+    "bbox": [
+     98.3,
+     394.97,
+     501.84,
+     403.98
+    ],
+    "line_ids": [
+     "p004-l0025",
+     "p004-l0026"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 24,
+    "page2": 4,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 4,
+    "bbox": [
+     73.44,
+     408.61,
+     501.84,
+     417.66
+    ],
+    "line_ids": [
+     "p004-l0026",
+     "p004-l0027"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 43,
+    "page2": 4,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 4,
+    "bbox": [
+     73.44,
+     422.34,
+     501.84,
+     431.35
+    ],
+    "line_ids": [
+     "p004-l0027",
+     "p004-l0028"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 54,
+    "page2": 4,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "S3.SS1.SSS3.p1.1": [
+   {
+    "page": 4,
+    "bbox": [
+     98.61,
+     458.42,
+     501.84,
+     467.52
+    ],
+    "line_ids": [
+     "p004-l0030",
+     "p004-l0031"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 24,
+    "page2": 4,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 4,
+    "bbox": [
+     73.44,
+     472.12,
+     501.84,
+     481.17
+    ],
+    "line_ids": [
+     "p004-l0031",
+     "p004-l0032"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 31,
+    "page2": 4,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 4,
+    "bbox": [
+     73.44,
+     485.82,
+     501.84,
+     494.87
+    ],
+    "line_ids": [
+     "p004-l0032",
+     "p004-l0033"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 65,
+    "page2": 4,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 4,
+    "bbox": [
+     73.44,
+     499.58,
+     501.83,
+     508.55
+    ],
+    "line_ids": [
+     "p004-l0033"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 39,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 4,
+    "bbox": [
+     73.44,
+     499.58,
+     501.83,
+     508.55
+    ],
+    "line_ids": [
+     "p004-l0033",
+     "p004-l0034"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 92,
+    "page2": 4,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 4,
+    "bbox": [
+     73.44,
+     513.21,
+     501.84,
+     522.27
+    ],
+    "line_ids": [
+     "p004-l0034",
+     "p004-l0035"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 82,
+    "page2": 4,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 4,
+    "bbox": [
+     73.44,
+     526.91,
+     501.84,
+     535.97
+    ],
+    "line_ids": [
+     "p004-l0035",
+     "p004-l0036"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 72,
+    "page2": 4,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 4,
+    "bbox": [
+     73.44,
+     540.61,
+     501.84,
+     549.67
+    ],
+    "line_ids": [
+     "p004-l0036",
+     "p004-l0037"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 37,
+    "page2": 4,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 4,
+    "bbox": [
+     73.44,
+     554.44,
+     501.84,
+     563.32
+    ],
+    "line_ids": [
+     "p004-l0037"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 28,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 4,
+    "bbox": [
+     73.44,
+     554.44,
+     501.84,
+     563.32
+    ],
+    "line_ids": [
+     "p004-l0037",
+     "p004-l0038"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 70,
+    "page2": 4,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 4,
+    "bbox": [
+     73.44,
+     568.11,
+     501.84,
+     577.03
+    ],
+    "line_ids": [
+     "p004-l0038",
+     "p004-l0039"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 83,
+    "page2": 4,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 4,
+    "bbox": [
+     73.44,
+     581.79,
+     502.07,
+     590.74
+    ],
+    "line_ids": [
+     "p004-l0039",
+     "p004-l0040"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 60,
+    "page2": 4,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "S3.SS1.SSS4.p1.1": [
+   {
+    "page": 4,
+    "bbox": [
+     98.61,
+     617.82,
+     501.84,
+     626.92
+    ],
+    "line_ids": [
+     "p004-l0042"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 16,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 4,
+    "bbox": [
+     98.61,
+     617.82,
+     501.84,
+     626.92
+    ],
+    "line_ids": [
+     "p004-l0042",
+     "p004-l0043"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 69,
+    "page2": 4,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 4,
+    "bbox": [
+     73.44,
+     631.59,
+     503.22,
+     640.55
+    ],
+    "line_ids": [
+     "p004-l0043"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 28,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 4,
+    "bbox": [
+     73.17,
+     645.26,
+     503.22,
+     654.26
+    ],
+    "line_ids": [
+     "p004-l0044"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 5,
+    "bbox": [
+     110.16,
+     427.48,
+     539.94,
+     436.4
+    ],
+    "line_ids": [
+     "p005-l0005"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 5,
+    "bbox": [
+     109.89,
+     441.08,
+     538.56,
+     450.13
+    ],
+    "line_ids": [
+     "p005-l0006"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 5,
+    "bbox": [
+     109.89,
+     441.08,
+     538.56,
+     450.13
+    ],
+    "line_ids": [
+     "p005-l0006",
+     "p005-l0007"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 42,
+    "page2": 5,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 5,
+    "bbox": [
+     110.16,
+     454.78,
+     538.56,
+     463.83
+    ],
+    "line_ids": [
+     "p005-l0007",
+     "p005-l0008"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 44,
+    "page2": 5,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 5,
+    "bbox": [
+     110.16,
+     465.35,
+     538.56,
+     477.48
+    ],
+    "line_ids": [
+     "p005-l0008"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 12,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 5,
+    "bbox": [
+     110.16,
+     465.35,
+     538.56,
+     477.48
+    ],
+    "line_ids": [
+     "p005-l0008",
+     "p005-l0009"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 81,
+    "page2": 5,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 5,
+    "bbox": [
+     110.16,
+     482.17,
+     538.73,
+     491.23
+    ],
+    "line_ids": [
+     "p005-l0009",
+     "p005-l0010"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 74,
+    "page2": 5,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "S3.SS1.SSS5.p1.1": [
+   {
+    "page": 5,
+    "bbox": [
+     135.33,
+     520.72,
+     539.54,
+     529.81
+    ],
+    "line_ids": [
+     "p005-l0012",
+     "p005-l0013"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 24,
+    "page2": 5,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 5,
+    "bbox": [
+     110.16,
+     534.41,
+     538.56,
+     543.47
+    ],
+    "line_ids": [
+     "p005-l0013",
+     "p005-l0014"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 69,
+    "page2": 5,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 5,
+    "bbox": [
+     110.16,
+     548.19,
+     538.56,
+     557.14
+    ],
+    "line_ids": [
+     "p005-l0014",
+     "p005-l0015"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 63,
+    "page2": 5,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 5,
+    "bbox": [
+     110.16,
+     561.86,
+     538.56,
+     570.85
+    ],
+    "line_ids": [
+     "p005-l0015",
+     "p005-l0016"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 22,
+    "page2": 5,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 5,
+    "bbox": [
+     110.16,
+     575.65,
+     538.56,
+     584.52
+    ],
+    "line_ids": [
+     "p005-l0016",
+     "p005-l0017"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 12,
+    "page2": 5,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 5,
+    "bbox": [
+     110.16,
+     589.34,
+     538.56,
+     598.22
+    ],
+    "line_ids": [
+     "p005-l0017",
+     "p005-l0018"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 8,
+    "page2": 5,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 5,
+    "bbox": [
+     110.16,
+     603.0,
+     538.56,
+     611.93
+    ],
+    "line_ids": [
+     "p005-l0018"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 10,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 5,
+    "bbox": [
+     110.16,
+     603.0,
+     538.56,
+     611.93
+    ],
+    "line_ids": [
+     "p005-l0018",
+     "p005-l0019"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 50,
+    "page2": 5,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 5,
+    "bbox": [
+     110.16,
+     616.68,
+     538.79,
+     625.64
+    ],
+    "line_ids": [
+     "p005-l0019",
+     "p005-l0020"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 53,
+    "page2": 5,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 5,
+    "bbox": [
+     110.16,
+     630.35,
+     538.56,
+     639.34
+    ],
+    "line_ids": [
+     "p005-l0020"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 17,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 5,
+    "bbox": [
+     110.16,
+     630.35,
+     538.56,
+     639.34
+    ],
+    "line_ids": [
+     "p005-l0020",
+     "p005-l0021"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 82,
+    "page2": 5,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "S3.SS1.SSS6.p1.1": [
+   {
+    "page": 6,
+    "bbox": [
+     98.09,
+     204.48,
+     501.84,
+     213.43
+    ],
+    "line_ids": [
+     "p006-l0019"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 31,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 6,
+    "bbox": [
+     98.09,
+     204.48,
+     501.84,
+     213.43
+    ],
+    "line_ids": [
+     "p006-l0019",
+     "p006-l0020"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 89,
+    "page2": 6,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 6,
+    "bbox": [
+     73.44,
+     218.12,
+     502.01,
+     227.11
+    ],
+    "line_ids": [
+     "p006-l0020",
+     "p006-l0021"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 32,
+    "page2": 6,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "S3.SS1.SSS7.p1.1": [
+   {
+    "page": 6,
+    "bbox": [
+     97.97,
+     253.57,
+     501.84,
+     262.49
+    ],
+    "line_ids": [
+     "p006-l0023"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 22,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 6,
+    "bbox": [
+     97.97,
+     253.57,
+     501.84,
+     262.49
+    ],
+    "line_ids": [
+     "p006-l0023",
+     "p006-l0024"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 53,
+    "page2": 6,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 6,
+    "bbox": [
+     73.44,
+     267.17,
+     502.17,
+     276.17
+    ],
+    "line_ids": [
+     "p006-l0024"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 52,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 6,
+    "bbox": [
+     73.44,
+     267.17,
+     502.17,
+     276.17
+    ],
+    "line_ids": [
+     "p006-l0024",
+     "p006-l0025"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 84,
+    "page2": 6,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 6,
+    "bbox": [
+     73.44,
+     280.96,
+     501.84,
+     289.85
+    ],
+    "line_ids": [
+     "p006-l0025",
+     "p006-l0026"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 74,
+    "page2": 6,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "S3.I1.i1": [
+   {
+    "page": 6,
+    "bbox": [
+     89.41,
+     311.39,
+     501.84,
+     321.0
+    ],
+    "line_ids": [
+     "p006-l0027",
+     "p006-l0028"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 23,
+    "page2": 6,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 6,
+    "bbox": [
+     97.85,
+     339.37,
+     502.07,
+     348.42
+    ],
+    "line_ids": [
+     "p006-l0029",
+     "p006-l0030"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 68,
+    "page2": 6,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 6,
+    "bbox": [
+     97.85,
+     353.07,
+     501.84,
+     362.12
+    ],
+    "line_ids": [
+     "p006-l0030",
+     "p006-l0031"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 45,
+    "page2": 6,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 6,
+    "bbox": [
+     97.85,
+     366.88,
+     501.84,
+     375.78
+    ],
+    "line_ids": [
+     "p006-l0031"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 15,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 6,
+    "bbox": [
+     97.85,
+     366.88,
+     501.84,
+     375.78
+    ],
+    "line_ids": [
+     "p006-l0031",
+     "p006-l0032"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 63,
+    "page2": 6,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 6,
+    "bbox": [
+     97.85,
+     380.57,
+     501.84,
+     389.48
+    ],
+    "line_ids": [
+     "p006-l0032",
+     "p006-l0033"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 40,
+    "page2": 6,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "S3.I1.i2": [
+   {
+    "page": 6,
+    "bbox": [
+     89.41,
+     407.28,
+     503.22,
+     416.91
+    ],
+    "line_ids": [
+     "p006-l0034"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 11,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 6,
+    "bbox": [
+     97.42,
+     421.56,
+     501.84,
+     430.61
+    ],
+    "line_ids": [
+     "p006-l0035",
+     "p006-l0036",
+     "p006-l0037"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 0,
+    "page2": 6,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 6,
+    "bbox": [
+     97.85,
+     449.01,
+     501.84,
+     457.99
+    ],
+    "line_ids": [
+     "p006-l0037",
+     "p006-l0038"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 25,
+    "page2": 6,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 6,
+    "bbox": [
+     97.85,
+     462.68,
+     501.84,
+     471.7
+    ],
+    "line_ids": [
+     "p006-l0038"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 31,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 6,
+    "bbox": [
+     97.85,
+     462.68,
+     501.84,
+     471.7
+    ],
+    "line_ids": [
+     "p006-l0038",
+     "p006-l0039"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 85,
+    "page2": 6,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 6,
+    "bbox": [
+     97.62,
+     476.36,
+     501.84,
+     485.41
+    ],
+    "line_ids": [
+     "p006-l0039",
+     "p006-l0040"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 53,
+    "page2": 6,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 6,
+    "bbox": [
+     97.85,
+     490.12,
+     493.3,
+     499.08
+    ],
+    "line_ids": [
+     "p006-l0040"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 42,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "S3.I1.i3": [
+   {
+    "page": 6,
+    "bbox": [
+     89.41,
+     503.17,
+     501.84,
+     512.81
+    ],
+    "line_ids": [
+     "p006-l0041",
+     "p006-l0042"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 19,
+    "page2": 6,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 6,
+    "bbox": [
+     97.85,
+     517.45,
+     501.84,
+     526.5
+    ],
+    "line_ids": [
+     "p006-l0042"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 17,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 6,
+    "bbox": [
+     97.85,
+     517.45,
+     501.84,
+     526.5
+    ],
+    "line_ids": [
+     "p006-l0042",
+     "p006-l0043"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 74,
+    "page2": 6,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 6,
+    "bbox": [
+     97.85,
+     531.25,
+     501.84,
+     540.17
+    ],
+    "line_ids": [
+     "p006-l0043"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 30,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   null,
+   null,
+   {
+    "page": 6,
+    "bbox": [
+     97.85,
+     558.54,
+     501.84,
+     567.6
+    ],
+    "line_ids": [
+     "p006-l0045",
+     "p006-l0046"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 86,
+    "page2": 6,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "S3.SS2.SSS1.p1.1": [
+   {
+    "page": 6,
+    "bbox": [
+     98.33,
+     618.26,
+     501.84,
+     627.28
+    ],
+    "line_ids": [
+     "p006-l0050",
+     "p006-l0051"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 32,
+    "page2": 6,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 6,
+    "bbox": [
+     73.23,
+     631.94,
+     501.84,
+     640.94
+    ],
+    "line_ids": [
+     "p006-l0051"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 14,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 6,
+    "bbox": [
+     73.23,
+     631.94,
+     501.84,
+     640.94
+    ],
+    "line_ids": [
+     "p006-l0051",
+     "p006-l0052"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 57,
+    "page2": 6,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 6,
+    "bbox": [
+     73.44,
+     645.73,
+     501.84,
+     654.6
+    ],
+    "line_ids": [
+     "p006-l0052",
+     "p007-l0039"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 77,
+    "page2": 7,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 7,
+    "bbox": [
+     110.16,
+     321.24,
+     538.56,
+     330.12
+    ],
+    "line_ids": [
+     "p007-l0039",
+     "p007-l0040"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 16,
+    "page2": 7,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 7,
+    "bbox": [
+     110.16,
+     334.87,
+     447.84,
+     343.84
+    ],
+    "line_ids": [
+     "p007-l0040"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 6,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "S3.SS2.SSS1.p2.1": [
+   {
+    "page": 7,
+    "bbox": [
+     120.12,
+     348.6,
+     539.94,
+     357.52
+    ],
+    "line_ids": [
+     "p007-l0041"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 7,
+    "bbox": [
+     120.12,
+     348.6,
+     539.94,
+     357.52
+    ],
+    "line_ids": [
+     "p007-l0041"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 26,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 7,
+    "bbox": [
+     110.16,
+     362.27,
+     473.83,
+     371.23
+    ],
+    "line_ids": [
+     "p007-l0042"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "S3.SS2.SSS2.p1.1": [
+   {
+    "page": 7,
+    "bbox": [
+     135.03,
+     383.71,
+     538.56,
+     392.72
+    ],
+    "line_ids": [
+     "p007-l0044"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 15,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 7,
+    "bbox": [
+     135.03,
+     383.71,
+     538.56,
+     392.72
+    ],
+    "line_ids": [
+     "p007-l0044",
+     "p007-l0045",
+     "p007-l0046"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 88,
+    "page2": 7,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 7,
+    "bbox": [
+     110.16,
+     411.17,
+     538.56,
+     420.05
+    ],
+    "line_ids": [
+     "p007-l0046"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 4,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 7,
+    "bbox": [
+     110.16,
+     411.17,
+     538.56,
+     420.05
+    ],
+    "line_ids": [
+     "p007-l0046",
+     "p007-l0047"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 81,
+    "page2": 7,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 7,
+    "bbox": [
+     110.16,
+     424.86,
+     538.73,
+     433.75
+    ],
+    "line_ids": [
+     "p007-l0047",
+     "p007-l0048"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 36,
+    "page2": 7,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 7,
+    "bbox": [
+     110.16,
+     438.51,
+     538.56,
+     447.47
+    ],
+    "line_ids": [
+     "p007-l0048",
+     "p007-l0049"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 37,
+    "page2": 7,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "S3.SS2.SSS3.p1.1": [
+   {
+    "page": 7,
+    "bbox": [
+     134.74,
+     473.7,
+     540.07,
+     482.63
+    ],
+    "line_ids": [
+     "p007-l0051"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 14,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 7,
+    "bbox": [
+     134.74,
+     473.7,
+     540.07,
+     482.63
+    ],
+    "line_ids": [
+     "p007-l0051",
+     "p007-l0052"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 68,
+    "page2": 7,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 7,
+    "bbox": [
+     110.16,
+     487.32,
+     538.79,
+     496.32
+    ],
+    "line_ids": [
+     "p007-l0052",
+     "p007-l0053"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 48,
+    "page2": 7,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 7,
+    "bbox": [
+     110.16,
+     501.07,
+     540.07,
+     510.0
+    ],
+    "line_ids": [
+     "p007-l0053",
+     "p007-l0054"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 83,
+    "page2": 7,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 7,
+    "bbox": [
+     110.16,
+     514.81,
+     538.56,
+     523.68
+    ],
+    "line_ids": [
+     "p007-l0054",
+     "p007-l0055",
+     "p007-l0056",
+     "p007-l0057"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 82,
+    "page2": 7,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "S3.SS2.SSS4.p1.1": [
+   {
+    "page": 7,
+    "bbox": [
+     135.33,
+     577.21,
+     538.56,
+     586.31
+    ],
+    "line_ids": [
+     "p007-l0059",
+     "p007-l0060"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 25,
+    "page2": 7,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 7,
+    "bbox": [
+     110.16,
+     591.04,
+     538.56,
+     599.92
+    ],
+    "line_ids": [
+     "p007-l0060",
+     "p007-l0061"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 24,
+    "page2": 7,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 7,
+    "bbox": [
+     110.16,
+     604.67,
+     538.56,
+     613.65
+    ],
+    "line_ids": [
+     "p007-l0061",
+     "p007-l0062"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 2,
+    "page2": 7,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 7,
+    "bbox": [
+     110.16,
+     618.31,
+     538.56,
+     627.36
+    ],
+    "line_ids": [
+     "p007-l0062",
+     "p007-l0063"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 31,
+    "page2": 7,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 7,
+    "bbox": [
+     110.16,
+     632.01,
+     538.56,
+     641.06
+    ],
+    "line_ids": [
+     "p007-l0063",
+     "p007-l0064"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 63,
+    "page2": 7,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 7,
+    "bbox": [
+     110.16,
+     645.77,
+     538.56,
+     654.74
+    ],
+    "line_ids": [
+     "p007-l0064",
+     "p008-l0002"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 84,
+    "page2": 8,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 8,
+    "bbox": [
+     73.01,
+     112.04,
+     501.84,
+     120.92
+    ],
+    "line_ids": [
+     "p008-l0003"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 8,
+    "bbox": [
+     73.01,
+     112.04,
+     501.84,
+     120.92
+    ],
+    "line_ids": [
+     "p008-l0003",
+     "p008-l0004"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 45,
+    "page2": 8,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 8,
+    "bbox": [
+     73.44,
+     125.67,
+     320.63,
+     134.64
+    ],
+    "line_ids": [
+     "p008-l0004"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 26,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "S4.p1.1": [
+   {
+    "page": 8,
+    "bbox": [
+     73.01,
+     168.07,
+     501.84,
+     176.96
+    ],
+    "line_ids": [
+     "p008-l0007"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 8,
+    "bbox": [
+     73.01,
+     168.07,
+     501.84,
+     176.96
+    ],
+    "line_ids": [
+     "p008-l0007",
+     "p008-l0008"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 88,
+    "page2": 8,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "S4.SS1.p1.1": [
+   {
+    "page": 8,
+    "bbox": [
+     73.17,
+     223.99,
+     501.84,
+     233.04
+    ],
+    "line_ids": [
+     "p008-l0011"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 8,
+    "bbox": [
+     73.17,
+     223.99,
+     501.84,
+     233.04
+    ],
+    "line_ids": [
+     "p008-l0011",
+     "p008-l0012"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 46,
+    "page2": 8,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 8,
+    "bbox": [
+     73.17,
+     237.68,
+     501.84,
+     246.74
+    ],
+    "line_ids": [
+     "p008-l0012",
+     "p008-l0013"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 15,
+    "page2": 8,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "S4.SS1.SSS0.Px1.p1.1": [
+   {
+    "page": 8,
+    "bbox": [
+     83.4,
+     273.31,
+     502.01,
+     282.21
+    ],
+    "line_ids": [
+     "p008-l0014"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 28,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 8,
+    "bbox": [
+     83.4,
+     273.31,
+     502.01,
+     282.21
+    ],
+    "line_ids": [
+     "p008-l0014",
+     "p008-l0015"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 70,
+    "page2": 8,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 8,
+    "bbox": [
+     73.44,
+     287.0,
+     501.84,
+     295.89
+    ],
+    "line_ids": [
+     "p008-l0015"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 22,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   null,
+   {
+    "page": 8,
+    "bbox": [
+     73.44,
+     300.57,
+     501.84,
+     309.63
+    ],
+    "line_ids": [
+     "p008-l0016",
+     "p008-l0017"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 82,
+    "page2": 8,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 8,
+    "bbox": [
+     73.44,
+     328.11,
+     502.01,
+     336.98
+    ],
+    "line_ids": [
+     "p008-l0018",
+     "p008-l0019"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 0,
+    "page2": 8,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 8,
+    "bbox": [
+     73.44,
+     341.78,
+     501.83,
+     350.69
+    ],
+    "line_ids": [
+     "p008-l0019"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 9,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 8,
+    "bbox": [
+     73.44,
+     341.78,
+     501.83,
+     350.69
+    ],
+    "line_ids": [
+     "p008-l0019",
+     "p008-l0020"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 91,
+    "page2": 8,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 8,
+    "bbox": [
+     73.44,
+     355.5,
+     501.84,
+     364.38
+    ],
+    "line_ids": [
+     "p008-l0020",
+     "p008-l0021"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 23,
+    "page2": 8,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 8,
+    "bbox": [
+     73.44,
+     369.15,
+     501.84,
+     378.1
+    ],
+    "line_ids": [
+     "p008-l0021"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 26,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   null,
+   {
+    "page": 8,
+    "bbox": [
+     73.44,
+     382.86,
+     501.84,
+     391.79
+    ],
+    "line_ids": [
+     "p008-l0022",
+     "p008-l0023"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 72,
+    "page2": 8,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "S4.SS1.SSS0.Px2.p1.1": [
+   {
+    "page": 8,
+    "bbox": [
+     83.4,
+     418.26,
+     501.84,
+     427.33
+    ],
+    "line_ids": [
+     "p008-l0024"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 16,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 8,
+    "bbox": [
+     83.4,
+     418.26,
+     501.84,
+     427.33
+    ],
+    "line_ids": [
+     "p008-l0024",
+     "p008-l0025"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 58,
+    "page2": 8,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 8,
+    "bbox": [
+     73.44,
+     431.99,
+     501.84,
+     441.0
+    ],
+    "line_ids": [
+     "p008-l0025",
+     "p008-l0026"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 87,
+    "page2": 8,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 8,
+    "bbox": [
+     73.44,
+     445.77,
+     501.84,
+     454.67
+    ],
+    "line_ids": [
+     "p008-l0026",
+     "p008-l0027"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 84,
+    "page2": 8,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 8,
+    "bbox": [
+     73.44,
+     459.47,
+     501.84,
+     468.37
+    ],
+    "line_ids": [
+     "p008-l0027",
+     "p008-l0028"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 11,
+    "page2": 8,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 8,
+    "bbox": [
+     73.44,
+     473.18,
+     501.84,
+     482.06
+    ],
+    "line_ids": [
+     "p008-l0028",
+     "p008-l0029"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 14,
+    "page2": 8,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 8,
+    "bbox": [
+     73.44,
+     486.82,
+     501.84,
+     495.78
+    ],
+    "line_ids": [
+     "p008-l0029",
+     "p008-l0030"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 11,
+    "page2": 8,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 8,
+    "bbox": [
+     73.44,
+     500.51,
+     501.84,
+     509.48
+    ],
+    "line_ids": [
+     "p008-l0030",
+     "p008-l0031"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 12,
+    "page2": 8,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "S4.SS1.SSS0.Px2.p2.1": [
+   {
+    "page": 8,
+    "bbox": [
+     83.4,
+     527.98,
+     501.84,
+     536.86
+    ],
+    "line_ids": [
+     "p008-l0032"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   null,
+   {
+    "page": 8,
+    "bbox": [
+     73.44,
+     541.54,
+     501.84,
+     550.6
+    ],
+    "line_ids": [
+     "p008-l0033",
+     "p008-l0034"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 56,
+    "page2": 8,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 8,
+    "bbox": [
+     73.44,
+     555.29,
+     501.83,
+     564.28
+    ],
+    "line_ids": [
+     "p008-l0034",
+     "p008-l0035"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 81,
+    "page2": 8,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 8,
+    "bbox": [
+     73.11,
+     569.07,
+     501.84,
+     577.96
+    ],
+    "line_ids": [
+     "p008-l0035",
+     "p008-l0036"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 67,
+    "page2": 8,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 8,
+    "bbox": [
+     73.44,
+     582.71,
+     502.01,
+     591.67
+    ],
+    "line_ids": [
+     "p008-l0036",
+     "p008-l0037"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 57,
+    "page2": 8,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "S4.SS1.SSS0.Px3.p1.1": [
+   {
+    "page": 8,
+    "bbox": [
+     83.4,
+     618.13,
+     501.84,
+     627.21
+    ],
+    "line_ids": [
+     "p008-l0038"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 10,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 8,
+    "bbox": [
+     83.4,
+     618.13,
+     501.84,
+     627.21
+    ],
+    "line_ids": [
+     "p008-l0038",
+     "p008-l0039"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 53,
+    "page2": 8,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 8,
+    "bbox": [
+     73.44,
+     631.83,
+     501.84,
+     640.89
+    ],
+    "line_ids": [
+     "p008-l0039",
+     "p008-l0040"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 72,
+    "page2": 8,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 8,
+    "bbox": [
+     73.44,
+     645.53,
+     501.84,
+     654.59
+    ],
+    "line_ids": [
+     "p008-l0040",
+     "p009-l0070"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 32,
+    "page2": 9,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 9,
+    "bbox": [
+     110.16,
+     376.72,
+     538.56,
+     385.77
+    ],
+    "line_ids": [
+     "p009-l0070",
+     "p009-l0071"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 46,
+    "page2": 9,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 9,
+    "bbox": [
+     110.16,
+     390.48,
+     538.56,
+     399.45
+    ],
+    "line_ids": [
+     "p009-l0071",
+     "p009-l0072"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 42,
+    "page2": 9,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 9,
+    "bbox": [
+     109.89,
+     404.2,
+     538.56,
+     413.14
+    ],
+    "line_ids": [
+     "p009-l0072"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 12,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 9,
+    "bbox": [
+     109.89,
+     404.2,
+     538.56,
+     413.14
+    ],
+    "line_ids": [
+     "p009-l0072",
+     "p009-l0073"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 46,
+    "page2": 9,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "S4.SS1.SSS0.Px4.p1.1": [
+   {
+    "page": 9,
+    "bbox": [
+     120.12,
+     441.11,
+     538.56,
+     450.01
+    ],
+    "line_ids": [
+     "p009-l0074"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 12,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 9,
+    "bbox": [
+     120.12,
+     441.11,
+     538.56,
+     450.01
+    ],
+    "line_ids": [
+     "p009-l0074",
+     "p009-l0075"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 65,
+    "page2": 9,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 9,
+    "bbox": [
+     110.16,
+     454.77,
+     538.56,
+     463.7
+    ],
+    "line_ids": [
+     "p009-l0075"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 20,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 9,
+    "bbox": [
+     110.16,
+     454.77,
+     538.56,
+     463.7
+    ],
+    "line_ids": [
+     "p009-l0075",
+     "p009-l0076"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 65,
+    "page2": 9,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 9,
+    "bbox": [
+     110.16,
+     468.45,
+     538.79,
+     477.4
+    ],
+    "line_ids": [
+     "p009-l0076",
+     "p009-l0077"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 54,
+    "page2": 9,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 9,
+    "bbox": [
+     110.16,
+     482.07,
+     538.56,
+     491.13
+    ],
+    "line_ids": [
+     "p009-l0077",
+     "p009-l0078"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 4,
+    "page2": 9,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 9,
+    "bbox": [
+     110.16,
+     495.77,
+     539.94,
+     504.83
+    ],
+    "line_ids": [
+     "p009-l0078"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 31,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 9,
+    "bbox": [
+     110.16,
+     509.61,
+     538.56,
+     518.48
+    ],
+    "line_ids": [
+     "p009-l0079"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   null
+  ],
+  "S4.SS1.SSS0.Px5.p1.1": [
+   {
+    "page": 9,
+    "bbox": [
+     120.12,
+     546.34,
+     538.56,
+     555.41
+    ],
+    "line_ids": [
+     "p009-l0081"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 10,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 9,
+    "bbox": [
+     120.12,
+     546.34,
+     538.56,
+     555.41
+    ],
+    "line_ids": [
+     "p009-l0081",
+     "p009-l0082"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 64,
+    "page2": 9,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 9,
+    "bbox": [
+     110.16,
+     560.17,
+     538.56,
+     569.04
+    ],
+    "line_ids": [
+     "p009-l0082",
+     "p009-l0083"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 42,
+    "page2": 9,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "S4.SS2.SSS1.p1.1": [
+   {
+    "page": 9,
+    "bbox": [
+     135.33,
+     617.45,
+     538.56,
+     626.55
+    ],
+    "line_ids": [
+     "p009-l0087"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 24,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 9,
+    "bbox": [
+     135.33,
+     617.45,
+     538.56,
+     626.55
+    ],
+    "line_ids": [
+     "p009-l0087",
+     "p009-l0088"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 82,
+    "page2": 9,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 9,
+    "bbox": [
+     110.16,
+     631.26,
+     539.54,
+     640.16
+    ],
+    "line_ids": [
+     "p009-l0088"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 11,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 9,
+    "bbox": [
+     110.16,
+     631.26,
+     539.54,
+     640.16
+    ],
+    "line_ids": [
+     "p009-l0088",
+     "p009-l0089"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 45,
+    "page2": 9,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "S4.SS2.SSS2.p1.1": [
+   {
+    "page": 10,
+    "bbox": [
+     97.97,
+     280.47,
+     501.84,
+     289.39
+    ],
+    "line_ids": [
+     "p010-l0027",
+     "p010-l0028"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 20,
+    "page2": 10,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 10,
+    "bbox": [
+     73.44,
+     294.12,
+     501.84,
+     303.06
+    ],
+    "line_ids": [
+     "p010-l0028",
+     "p010-l0029"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 52,
+    "page2": 10,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 10,
+    "bbox": [
+     73.44,
+     307.76,
+     501.84,
+     316.78
+    ],
+    "line_ids": [
+     "p010-l0029",
+     "p010-l0030"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 27,
+    "page2": 10,
+    "column2": null,
+    "wrapped": false
+   },
+   null,
+   {
+    "page": 10,
+    "bbox": [
+     73.44,
+     348.86,
+     501.84,
+     357.87
+    ],
+    "line_ids": [
+     "p010-l0032"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 70,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 10,
+    "bbox": [
+     73.17,
+     360.58,
+     502.83,
+     371.55
+    ],
+    "line_ids": [
+     "p010-l0033"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 9,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 10,
+    "bbox": [
+     73.17,
+     360.58,
+     502.83,
+     371.55
+    ],
+    "line_ids": [
+     "p010-l0033",
+     "p010-l0034"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 61,
+    "page2": 10,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "S4.SS2.SSS3.p1.1": [
+   {
+    "page": 10,
+    "bbox": [
+     98.23,
+     400.71,
+     501.84,
+     409.71
+    ],
+    "line_ids": [
+     "p010-l0036"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 21,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   null,
+   {
+    "page": 10,
+    "bbox": [
+     73.44,
+     428.07,
+     501.84,
+     437.08
+    ],
+    "line_ids": [
+     "p010-l0038",
+     "p010-l0039"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 16,
+    "page2": 10,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 10,
+    "bbox": [
+     73.44,
+     439.74,
+     501.84,
+     450.78
+    ],
+    "line_ids": [
+     "p010-l0039"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 43,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   null
+  ],
+  "S4.SS2.SSS3.p2.1": [
+   {
+    "page": 10,
+    "bbox": [
+     83.4,
+     469.14,
+     501.83,
+     478.18
+    ],
+    "line_ids": [
+     "p010-l0041"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   null,
+   {
+    "page": 10,
+    "bbox": [
+     73.44,
+     480.88,
+     501.84,
+     491.84
+    ],
+    "line_ids": [
+     "p010-l0042",
+     "p010-l0043"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 53,
+    "page2": 10,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 10,
+    "bbox": [
+     73.44,
+     496.53,
+     502.01,
+     505.58
+    ],
+    "line_ids": [
+     "p010-l0043",
+     "p010-l0044"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 33,
+    "page2": 10,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "S4.SS2.SSS4.p1.1": [
+   {
+    "page": 10,
+    "bbox": [
+     98.61,
+     534.63,
+     501.84,
+     543.73
+    ],
+    "line_ids": [
+     "p010-l0046",
+     "p010-l0047"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 86,
+    "page2": 10,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 10,
+    "bbox": [
+     73.44,
+     546.38,
+     503.22,
+     557.36
+    ],
+    "line_ids": [
+     "p010-l0047"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 61,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 10,
+    "bbox": [
+     73.44,
+     560.08,
+     502.83,
+     571.09
+    ],
+    "line_ids": [
+     "p010-l0048"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 10,
+    "bbox": [
+     73.44,
+     573.78,
+     501.84,
+     584.74
+    ],
+    "line_ids": [
+     "p010-l0049",
+     "p010-l0050"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 16,
+    "page2": 10,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 10,
+    "bbox": [
+     73.11,
+     587.48,
+     501.84,
+     598.46
+    ],
+    "line_ids": [
+     "p010-l0050"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 24,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 10,
+    "bbox": [
+     73.11,
+     587.48,
+     501.84,
+     598.46
+    ],
+    "line_ids": [
+     "p010-l0050",
+     "p010-l0051"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 88,
+    "page2": 10,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 10,
+    "bbox": [
+     73.44,
+     601.18,
+     501.84,
+     612.16
+    ],
+    "line_ids": [
+     "p010-l0051",
+     "p010-l0052"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 77,
+    "page2": 10,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 10,
+    "bbox": [
+     73.44,
+     614.87,
+     501.84,
+     625.84
+    ],
+    "line_ids": [
+     "p010-l0052",
+     "p010-l0053"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 75,
+    "page2": 10,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 10,
+    "bbox": [
+     73.44,
+     630.66,
+     501.84,
+     639.53
+    ],
+    "line_ids": [
+     "p010-l0053",
+     "p010-l0054"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 25,
+    "page2": 10,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "S4.SS2.SSS5.p1.1": [
+   {
+    "page": 11,
+    "bbox": [
+     134.69,
+     284.21,
+     538.56,
+     293.13
+    ],
+    "line_ids": [
+     "p011-l0066",
+     "p011-l0067"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 31,
+    "page2": 11,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 11,
+    "bbox": [
+     110.16,
+     297.85,
+     538.56,
+     306.81
+    ],
+    "line_ids": [
+     "p011-l0067",
+     "p011-l0068"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 46,
+    "page2": 11,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 11,
+    "bbox": [
+     110.16,
+     311.61,
+     538.56,
+     320.51
+    ],
+    "line_ids": [
+     "p011-l0068",
+     "p011-l0069"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 41,
+    "page2": 11,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 11,
+    "bbox": [
+     110.16,
+     325.31,
+     538.56,
+     334.19
+    ],
+    "line_ids": [
+     "p011-l0069",
+     "p011-l0070"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 15,
+    "page2": 11,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "S5.p1.1": [
+   {
+    "page": 11,
+    "bbox": [
+     109.89,
+     382.44,
+     538.56,
+     391.35
+    ],
+    "line_ids": [
+     "p011-l0073"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 11,
+    "bbox": [
+     109.89,
+     382.44,
+     538.56,
+     391.35
+    ],
+    "line_ids": [
+     "p011-l0073",
+     "p011-l0074"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 45,
+    "page2": 11,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 11,
+    "bbox": [
+     110.16,
+     396.1,
+     506.2,
+     405.06
+    ],
+    "line_ids": [
+     "p011-l0074"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 53,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "S5.SS1.p1.1": [
+   {
+    "page": 11,
+    "bbox": [
+     110.16,
+     439.49,
+     538.56,
+     448.55
+    ],
+    "line_ids": [
+     "p011-l0077",
+     "p011-l0078"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 0,
+    "page2": 11,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 11,
+    "bbox": [
+     110.16,
+     453.19,
+     538.73,
+     462.25
+    ],
+    "line_ids": [
+     "p011-l0078",
+     "p011-l0079"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 19,
+    "page2": 11,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 11,
+    "bbox": [
+     110.16,
+     466.89,
+     539.54,
+     475.94
+    ],
+    "line_ids": [
+     "p011-l0079",
+     "p011-l0080"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 26,
+    "page2": 11,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "S5.SS1.p2.1": [
+   {
+    "page": 11,
+    "bbox": [
+     120.12,
+     494.29,
+     538.56,
+     503.34
+    ],
+    "line_ids": [
+     "p011-l0081"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 11,
+    "bbox": [
+     120.12,
+     494.29,
+     538.56,
+     503.34
+    ],
+    "line_ids": [
+     "p011-l0081",
+     "p011-l0082"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 55,
+    "page2": 11,
+    "column2": null,
+    "wrapped": false
+   },
+   null,
+   {
+    "page": 11,
+    "bbox": [
+     110.16,
+     521.7,
+     538.56,
+     530.73
+    ],
+    "line_ids": [
+     "p011-l0083",
+     "p011-l0084",
+     "p011-l0085"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 77,
+    "page2": 11,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "S5.SS1.p3.1": [
+   {
+    "page": 11,
+    "bbox": [
+     120.12,
+     562.85,
+     538.56,
+     571.81
+    ],
+    "line_ids": [
+     "p011-l0086"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 11,
+    "bbox": [
+     120.12,
+     562.85,
+     538.56,
+     571.81
+    ],
+    "line_ids": [
+     "p011-l0086",
+     "p011-l0087"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 55,
+    "page2": 11,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 11,
+    "bbox": [
+     110.16,
+     576.54,
+     538.56,
+     585.51
+    ],
+    "line_ids": [
+     "p011-l0087",
+     "p011-l0088"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 47,
+    "page2": 11,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 11,
+    "bbox": [
+     110.16,
+     590.2,
+     538.56,
+     599.22
+    ],
+    "line_ids": [
+     "p011-l0088",
+     "p011-l0089"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 32,
+    "page2": 11,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 11,
+    "bbox": [
+     110.16,
+     603.87,
+     538.56,
+     612.93
+    ],
+    "line_ids": [
+     "p011-l0089",
+     "p011-l0090"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 35,
+    "page2": 11,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "S5.SS1.p4.1": [
+   {
+    "page": 11,
+    "bbox": [
+     120.12,
+     631.34,
+     538.73,
+     640.3
+    ],
+    "line_ids": [
+     "p011-l0091"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   null,
+   {
+    "page": 12,
+    "bbox": [
+     73.44,
+     98.23,
+     502.07,
+     107.26
+    ],
+    "line_ids": [
+     "p012-l0002",
+     "p012-l0003"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 37,
+    "page2": 12,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "S5.SS2.p1.1": [
+   {
+    "page": 12,
+    "bbox": [
+     73.17,
+     153.07,
+     455.09,
+     162.03
+    ],
+    "line_ids": [
+     "p012-l0006"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "S5.SS2.p2.1": [
+   {
+    "page": 12,
+    "bbox": [
+     83.4,
+     166.84,
+     501.84,
+     175.71
+    ],
+    "line_ids": [
+     "p012-l0007"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 12,
+    "bbox": [
+     83.4,
+     166.84,
+     501.84,
+     175.71
+    ],
+    "line_ids": [
+     "p012-l0007",
+     "p012-l0008"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 75,
+    "page2": 12,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 12,
+    "bbox": [
+     73.44,
+     180.43,
+     501.84,
+     189.44
+    ],
+    "line_ids": [
+     "p012-l0008",
+     "p012-l0009",
+     "p012-l0010"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 59,
+    "page2": 12,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 12,
+    "bbox": [
+     73.44,
+     207.82,
+     501.84,
+     216.84
+    ],
+    "line_ids": [
+     "p012-l0010",
+     "p012-l0011"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 13,
+    "page2": 12,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "S5.SS2.p3.1": [
+   {
+    "page": 12,
+    "bbox": [
+     83.4,
+     235.25,
+     501.84,
+     244.23
+    ],
+    "line_ids": [
+     "p012-l0012"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 12,
+    "bbox": [
+     83.4,
+     235.25,
+     501.84,
+     244.23
+    ],
+    "line_ids": [
+     "p012-l0012",
+     "p012-l0013"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 70,
+    "page2": 12,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 12,
+    "bbox": [
+     73.44,
+     248.93,
+     501.84,
+     257.93
+    ],
+    "line_ids": [
+     "p012-l0013",
+     "p012-l0014"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 30,
+    "page2": 12,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 12,
+    "bbox": [
+     73.44,
+     262.63,
+     501.84,
+     271.63
+    ],
+    "line_ids": [
+     "p012-l0014"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 17,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   null,
+   {
+    "page": 12,
+    "bbox": [
+     73.44,
+     276.42,
+     501.84,
+     285.3
+    ],
+    "line_ids": [
+     "p012-l0015",
+     "p012-l0016",
+     "p012-l0017"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 68,
+    "page2": 12,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 12,
+    "bbox": [
+     73.17,
+     303.69,
+     501.84,
+     312.74
+    ],
+    "line_ids": [
+     "p012-l0017",
+     "p012-l0018"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 9,
+    "page2": 12,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "S5.SS2.p4.1": [
+   {
+    "page": 12,
+    "bbox": [
+     83.4,
+     331.08,
+     501.84,
+     340.14
+    ],
+    "line_ids": [
+     "p012-l0019"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 12,
+    "bbox": [
+     83.4,
+     331.08,
+     501.84,
+     340.14
+    ],
+    "line_ids": [
+     "p012-l0019",
+     "p012-l0020"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 62,
+    "page2": 12,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 12,
+    "bbox": [
+     73.44,
+     344.78,
+     501.84,
+     353.84
+    ],
+    "line_ids": [
+     "p012-l0020",
+     "p012-l0021"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 78,
+    "page2": 12,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 12,
+    "bbox": [
+     73.44,
+     358.51,
+     502.9,
+     367.53
+    ],
+    "line_ids": [
+     "p012-l0021",
+     "p012-l0022"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 72,
+    "page2": 12,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "S5.SS3.p1.1": [
+   {
+    "page": 12,
+    "bbox": [
+     73.17,
+     413.34,
+     495.37,
+     422.31
+    ],
+    "line_ids": [
+     "p012-l0025"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "S5.SS3.p2.1": [
+   {
+    "page": 12,
+    "bbox": [
+     83.4,
+     426.97,
+     502.01,
+     436.03
+    ],
+    "line_ids": [
+     "p012-l0026"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 12,
+    "bbox": [
+     83.4,
+     426.97,
+     502.01,
+     436.03
+    ],
+    "line_ids": [
+     "p012-l0026",
+     "p012-l0027"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 46,
+    "page2": 12,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 12,
+    "bbox": [
+     73.44,
+     440.72,
+     501.84,
+     449.71
+    ],
+    "line_ids": [
+     "p012-l0027",
+     "p012-l0028"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 51,
+    "page2": 12,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 12,
+    "bbox": [
+     73.44,
+     454.51,
+     501.84,
+     463.38
+    ],
+    "line_ids": [
+     "p012-l0028",
+     "p012-l0029"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 53,
+    "page2": 12,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "S5.SS3.p3.1": [
+   {
+    "page": 12,
+    "bbox": [
+     83.4,
+     481.81,
+     502.08,
+     490.81
+    ],
+    "line_ids": [
+     "p012-l0030"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 12,
+    "bbox": [
+     83.4,
+     481.81,
+     502.08,
+     490.81
+    ],
+    "line_ids": [
+     "p012-l0030",
+     "p012-l0031"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 69,
+    "page2": 12,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 12,
+    "bbox": [
+     73.44,
+     495.47,
+     501.84,
+     504.52
+    ],
+    "line_ids": [
+     "p012-l0031",
+     "p012-l0032"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 41,
+    "page2": 12,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 12,
+    "bbox": [
+     73.44,
+     509.17,
+     501.84,
+     518.22
+    ],
+    "line_ids": [
+     "p012-l0032",
+     "p012-l0033"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 17,
+    "page2": 12,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 12,
+    "bbox": [
+     73.44,
+     523.0,
+     501.84,
+     531.88
+    ],
+    "line_ids": [
+     "p012-l0033",
+     "p012-l0034"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 14,
+    "page2": 12,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 12,
+    "bbox": [
+     73.44,
+     536.7,
+     501.84,
+     545.57
+    ],
+    "line_ids": [
+     "p012-l0034",
+     "p012-l0035"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 18,
+    "page2": 12,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "S5.SS4.p1.1": [
+   {
+    "page": 12,
+    "bbox": [
+     73.44,
+     591.36,
+     501.84,
+     600.41
+    ],
+    "line_ids": [
+     "p012-l0038"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 12,
+    "bbox": [
+     73.44,
+     591.36,
+     501.84,
+     600.41
+    ],
+    "line_ids": [
+     "p012-l0038",
+     "p012-l0039"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 44,
+    "page2": 12,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 12,
+    "bbox": [
+     73.44,
+     605.19,
+     501.84,
+     614.07
+    ],
+    "line_ids": [
+     "p012-l0039"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 33,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   null,
+   {
+    "page": 12,
+    "bbox": [
+     73.44,
+     618.87,
+     501.84,
+     627.77
+    ],
+    "line_ids": [
+     "p012-l0040",
+     "p012-l0041"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 85,
+    "page2": 12,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 12,
+    "bbox": [
+     73.44,
+     632.57,
+     502.01,
+     641.47
+    ],
+    "line_ids": [
+     "p012-l0041",
+     "p012-l0042"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 97,
+    "page2": 12,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 12,
+    "bbox": [
+     73.44,
+     646.21,
+     501.84,
+     655.19
+    ],
+    "line_ids": [
+     "p012-l0042",
+     "p013-l0002"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 47,
+    "page2": 13,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 13,
+    "bbox": [
+     110.16,
+     98.32,
+     538.56,
+     107.23
+    ],
+    "line_ids": [
+     "p013-l0002",
+     "p013-l0003"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 71,
+    "page2": 13,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 13,
+    "bbox": [
+     110.16,
+     112.02,
+     538.56,
+     120.92
+    ],
+    "line_ids": [
+     "p013-l0003",
+     "p013-l0004"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 11,
+    "page2": 13,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 13,
+    "bbox": [
+     110.16,
+     125.74,
+     538.56,
+     134.62
+    ],
+    "line_ids": [
+     "p013-l0004",
+     "p013-l0005"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 8,
+    "page2": 13,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 13,
+    "bbox": [
+     110.16,
+     139.37,
+     513.09,
+     148.34
+    ],
+    "line_ids": [
+     "p013-l0005"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 19,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "S6.p1.1": [
+   {
+    "page": 13,
+    "bbox": [
+     109.73,
+     184.39,
+     538.56,
+     193.34
+    ],
+    "line_ids": [
+     "p013-l0008",
+     "p013-l0009"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 0,
+    "page2": 13,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 13,
+    "bbox": [
+     110.16,
+     198.03,
+     538.56,
+     207.06
+    ],
+    "line_ids": [
+     "p013-l0009",
+     "p013-l0010",
+     "p013-l0011"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 60,
+    "page2": 13,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 13,
+    "bbox": [
+     110.16,
+     225.46,
+     538.56,
+     234.45
+    ],
+    "line_ids": [
+     "p013-l0011"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 29,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 13,
+    "bbox": [
+     110.16,
+     225.46,
+     538.56,
+     234.45
+    ],
+    "line_ids": [
+     "p013-l0011",
+     "p013-l0012",
+     "p013-l0013"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 77,
+    "page2": 13,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 13,
+    "bbox": [
+     110.16,
+     252.84,
+     538.56,
+     261.85
+    ],
+    "line_ids": [
+     "p013-l0013",
+     "p013-l0014"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 23,
+    "page2": 13,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 13,
+    "bbox": [
+     110.16,
+     266.51,
+     539.55,
+     275.56
+    ],
+    "line_ids": [
+     "p013-l0014",
+     "p013-l0015"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 20,
+    "page2": 13,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "Sx1.p1.1": [
+   {
+    "page": 13,
+    "bbox": [
+     109.89,
+     325.35,
+     538.56,
+     334.22
+    ],
+    "line_ids": [
+     "p013-l0017",
+     "p013-l0018"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 0,
+    "page2": 13,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 13,
+    "bbox": [
+     110.16,
+     338.98,
+     471.39,
+     347.94
+    ],
+    "line_ids": [
+     "p013-l0018"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 29,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "Sx1.p2.1": [
+   {
+    "page": 13,
+    "bbox": [
+     120.12,
+     352.61,
+     538.77,
+     361.67
+    ],
+    "line_ids": [
+     "p013-l0019"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   null,
+   {
+    "page": 13,
+    "bbox": [
+     110.16,
+     366.38,
+     538.56,
+     375.34
+    ],
+    "line_ids": [
+     "p013-l0020",
+     "p013-l0021",
+     "p013-l0022"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 95,
+    "page2": 13,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 13,
+    "bbox": [
+     110.16,
+     393.81,
+     538.56,
+     402.73
+    ],
+    "line_ids": [
+     "p013-l0022",
+     "p013-l0023"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 29,
+    "page2": 13,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "Sx1.p3.1": [
+   {
+    "page": 13,
+    "bbox": [
+     120.12,
+     421.22,
+     538.56,
+     430.12
+    ],
+    "line_ids": [
+     "p013-l0024",
+     "p013-l0025"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 0,
+    "page2": 13,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 13,
+    "bbox": [
+     110.16,
+     434.89,
+     538.56,
+     443.83
+    ],
+    "line_ids": [
+     "p013-l0025",
+     "p013-l0026"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 18,
+    "page2": 13,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 13,
+    "bbox": [
+     110.16,
+     448.51,
+     538.56,
+     457.55
+    ],
+    "line_ids": [
+     "p013-l0026",
+     "p013-l0027"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 26,
+    "page2": 13,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 13,
+    "bbox": [
+     110.16,
+     462.24,
+     538.56,
+     471.24
+    ],
+    "line_ids": [
+     "p013-l0027",
+     "p013-l0028"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 33,
+    "page2": 13,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "Sx1.p4.1": [
+   {
+    "page": 13,
+    "bbox": [
+     120.12,
+     489.73,
+     538.56,
+     498.61
+    ],
+    "line_ids": [
+     "p013-l0029"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 13,
+    "bbox": [
+     120.12,
+     489.73,
+     538.56,
+     498.61
+    ],
+    "line_ids": [
+     "p013-l0029",
+     "p013-l0030"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 42,
+    "page2": 13,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 13,
+    "bbox": [
+     110.16,
+     517.09,
+     538.56,
+     526.02
+    ],
+    "line_ids": [
+     "p013-l0031"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 13,
+    "bbox": [
+     110.16,
+     517.09,
+     538.56,
+     526.02
+    ],
+    "line_ids": [
+     "p013-l0031",
+     "p013-l0032"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 54,
+    "page2": 13,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 13,
+    "bbox": [
+     110.16,
+     530.82,
+     538.56,
+     539.71
+    ],
+    "line_ids": [
+     "p013-l0032",
+     "p013-l0033",
+     "p013-l0034"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 51,
+    "page2": 13,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "Sx2.p1.1": [
+   {
+    "page": 13,
+    "bbox": [
+     109.73,
+     603.23,
+     538.56,
+     612.11
+    ],
+    "line_ids": [
+     "p013-l0036",
+     "p013-l0037"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 0,
+    "page2": 13,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 13,
+    "bbox": [
+     110.16,
+     616.8,
+     538.56,
+     625.85
+    ],
+    "line_ids": [
+     "p013-l0037",
+     "p013-l0038"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 36,
+    "page2": 13,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 13,
+    "bbox": [
+     109.89,
+     630.55,
+     538.56,
+     639.54
+    ],
+    "line_ids": [
+     "p013-l0038"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 15,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 13,
+    "bbox": [
+     109.89,
+     630.55,
+     538.56,
+     639.54
+    ],
+    "line_ids": [
+     "p013-l0038",
+     "p013-l0039"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 81,
+    "page2": 13,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "A1.p1.1": [
+   {
+    "page": 16,
+    "bbox": [
+     73.44,
+     436.74,
+     501.84,
+     445.62
+    ],
+    "line_ids": [
+     "p016-l0029"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 16,
+    "bbox": [
+     73.44,
+     436.74,
+     501.84,
+     445.62
+    ],
+    "line_ids": [
+     "p016-l0029",
+     "p016-l0030"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 80,
+    "page2": 16,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 16,
+    "bbox": [
+     73.44,
+     448.43,
+     502.38,
+     459.33
+    ],
+    "line_ids": [
+     "p016-l0030",
+     "p016-l0031"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 48,
+    "page2": 16,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 16,
+    "bbox": [
+     73.44,
+     464.03,
+     501.84,
+     473.05
+    ],
+    "line_ids": [
+     "p016-l0031"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 17,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 16,
+    "bbox": [
+     73.44,
+     464.03,
+     501.84,
+     473.05
+    ],
+    "line_ids": [
+     "p016-l0031",
+     "p016-l0032"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 66,
+    "page2": 16,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "A1.p2.1": [
+   {
+    "page": 16,
+    "bbox": [
+     83.4,
+     491.48,
+     501.84,
+     500.43
+    ],
+    "line_ids": [
+     "p016-l0033",
+     "p016-l0034"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 0,
+    "page2": 16,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 16,
+    "bbox": [
+     73.44,
+     505.14,
+     501.84,
+     514.14
+    ],
+    "line_ids": [
+     "p016-l0034"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 20,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   null,
+   {
+    "page": 16,
+    "bbox": [
+     73.44,
+     518.92,
+     501.84,
+     527.81
+    ],
+    "line_ids": [
+     "p016-l0035",
+     "p016-l0036"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 72,
+    "page2": 16,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 16,
+    "bbox": [
+     73.44,
+     532.56,
+     460.09,
+     541.53
+    ],
+    "line_ids": [
+     "p016-l0036"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 59,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "A2.p1.1": [
+   {
+    "page": 16,
+    "bbox": [
+     73.17,
+     603.7,
+     501.84,
+     612.76
+    ],
+    "line_ids": [
+     "p016-l0039"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 16,
+    "bbox": [
+     73.17,
+     603.7,
+     501.84,
+     612.76
+    ],
+    "line_ids": [
+     "p016-l0039",
+     "p016-l0040"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 79,
+    "page2": 16,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 16,
+    "bbox": [
+     71.65,
+     617.1,
+     502.01,
+     626.46
+    ],
+    "line_ids": [
+     "p016-l0040",
+     "p016-l0041"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 89,
+    "page2": 16,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "A2.p2.pic1.1.1": [],
+  "A2.p2.pic1.2.1": [
+   {
+    "page": 17,
+    "bbox": [
+     125.55,
+     119.05,
+     522.96,
+     127.02
+    ],
+    "line_ids": [
+     "p017-l0003"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 17,
+    "bbox": [
+     125.55,
+     119.05,
+     522.96,
+     127.02
+    ],
+    "line_ids": [
+     "p017-l0003",
+     "p017-l0004"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 49,
+    "page2": 17,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 17,
+    "bbox": [
+     125.75,
+     131.5,
+     522.97,
+     139.47
+    ],
+    "line_ids": [
+     "p017-l0004",
+     "p017-l0005"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 47,
+    "page2": 17,
+    "column2": null,
+    "wrapped": false
+   },
+   null,
+   {
+    "page": 17,
+    "bbox": [
+     125.75,
+     156.41,
+     492.38,
+     164.38
+    ],
+    "line_ids": [
+     "p017-l0006",
+     "p017-l0007",
+     "p017-l0008"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 24,
+    "page2": 17,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 17,
+    "bbox": [
+     125.75,
+     181.31,
+     522.97,
+     189.28
+    ],
+    "line_ids": [
+     "p017-l0008",
+     "p017-l0009"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 57,
+    "page2": 17,
+    "column2": null,
+    "wrapped": false
+   },
+   null,
+   {
+    "page": 17,
+    "bbox": [
+     125.55,
+     218.67,
+     440.37,
+     226.64
+    ],
+    "line_ids": [
+     "p017-l0011",
+     "p017-l0012",
+     "p017-l0013"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 0,
+    "page2": 17,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "A2.p3.pic1.1.1": [
+   {
+    "page": 17,
+    "bbox": [
+     125.42,
+     274.77,
+     330.22,
+     283.74
+    ],
+    "line_ids": [
+     "p017-l0014"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "A2.p3.pic1.2.1": [
+   {
+    "page": 17,
+    "bbox": [
+     125.75,
+     295.53,
+     352.9,
+     303.5
+    ],
+    "line_ids": [
+     "p017-l0015"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "A2.p4.1": [
+   {
+    "page": 17,
+    "bbox": [
+     120.12,
+     325.71,
+     503.54,
+     334.67
+    ],
+    "line_ids": [
+     "p017-l0016"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "A3.p1.1": [
+   {
+    "page": 17,
+    "bbox": [
+     109.89,
+     532.39,
+     538.56,
+     541.29
+    ],
+    "line_ids": [
+     "p017-l0037"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 6,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 17,
+    "bbox": [
+     109.89,
+     532.39,
+     538.56,
+     541.29
+    ],
+    "line_ids": [
+     "p017-l0037",
+     "p017-l0038"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 79,
+    "page2": 17,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 17,
+    "bbox": [
+     110.16,
+     546.04,
+     520.77,
+     555.01
+    ],
+    "line_ids": [
+     "p017-l0038"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 18,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "A4.p1.1": [
+   {
+    "page": 17,
+    "bbox": [
+     109.89,
+     589.96,
+     538.56,
+     598.97
+    ],
+    "line_ids": [
+     "p017-l0041"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 6,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 17,
+    "bbox": [
+     109.89,
+     589.96,
+     538.56,
+     598.97
+    ],
+    "line_ids": [
+     "p017-l0041",
+     "p017-l0042"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 47,
+    "page2": 17,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 17,
+    "bbox": [
+     110.16,
+     603.71,
+     538.56,
+     612.66
+    ],
+    "line_ids": [
+     "p017-l0042",
+     "p017-l0043"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 6,
+    "page2": 17,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 17,
+    "bbox": [
+     110.16,
+     617.39,
+     309.22,
+     626.36
+    ],
+    "line_ids": [
+     "p017-l0043"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 5,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "A4.p2.1": [
+   {
+    "page": 17,
+    "bbox": [
+     120.12,
+     631.02,
+     538.56,
+     640.08
+    ],
+    "line_ids": [
+     "p017-l0044"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 17,
+    "bbox": [
+     120.12,
+     631.02,
+     538.56,
+     640.08
+    ],
+    "line_ids": [
+     "p017-l0044",
+     "p017-l0045"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 80,
+    "page2": 17,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "A5.SS1.p1.1": [
+   {
+    "page": 18,
+    "bbox": [
+     73.44,
+     576.48,
+     502.05,
+     585.54
+    ],
+    "line_ids": [
+     "p018-l0081"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 18,
+    "bbox": [
+     73.44,
+     576.48,
+     502.05,
+     585.54
+    ],
+    "line_ids": [
+     "p018-l0081",
+     "p018-l0082"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 80,
+    "page2": 18,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 18,
+    "bbox": [
+     73.44,
+     590.23,
+     501.84,
+     599.22
+    ],
+    "line_ids": [
+     "p018-l0082",
+     "p018-l0083"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 67,
+    "page2": 18,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 18,
+    "bbox": [
+     73.44,
+     604.01,
+     501.84,
+     612.89
+    ],
+    "line_ids": [
+     "p018-l0083",
+     "p018-l0084"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 63,
+    "page2": 18,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 18,
+    "bbox": [
+     73.44,
+     617.62,
+     501.84,
+     626.62
+    ],
+    "line_ids": [
+     "p018-l0084",
+     "p018-l0085"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 41,
+    "page2": 18,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 18,
+    "bbox": [
+     73.44,
+     631.3,
+     502.01,
+     640.33
+    ],
+    "line_ids": [
+     "p018-l0085"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 28,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 18,
+    "bbox": [
+     73.44,
+     631.3,
+     502.01,
+     640.33
+    ],
+    "line_ids": [
+     "p018-l0085",
+     "p018-l0086"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 62,
+    "page2": 18,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "A5.SS2.p1.1": [
+   {
+    "page": 19,
+    "bbox": [
+     110.16,
+     281.89,
+     538.73,
+     290.81
+    ],
+    "line_ids": [
+     "p019-l0029"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 19,
+    "bbox": [
+     110.16,
+     281.89,
+     538.73,
+     290.81
+    ],
+    "line_ids": [
+     "p019-l0029",
+     "p019-l0030"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 92,
+    "page2": 19,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 19,
+    "bbox": [
+     110.16,
+     295.52,
+     538.73,
+     304.53
+    ],
+    "line_ids": [
+     "p019-l0030",
+     "p019-l0031"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 74,
+    "page2": 19,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 19,
+    "bbox": [
+     110.16,
+     309.18,
+     538.56,
+     318.24
+    ],
+    "line_ids": [
+     "p019-l0031",
+     "p019-l0032"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 65,
+    "page2": 19,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 19,
+    "bbox": [
+     110.16,
+     323.02,
+     538.56,
+     331.89
+    ],
+    "line_ids": [
+     "p019-l0032",
+     "p019-l0033"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 46,
+    "page2": 19,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 19,
+    "bbox": [
+     110.16,
+     336.62,
+     538.56,
+     345.62
+    ],
+    "line_ids": [
+     "p019-l0033"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 10,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 19,
+    "bbox": [
+     110.16,
+     336.62,
+     538.56,
+     345.62
+    ],
+    "line_ids": [
+     "p019-l0033",
+     "p019-l0034"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 86,
+    "page2": 19,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 19,
+    "bbox": [
+     110.16,
+     350.39,
+     538.56,
+     359.3
+    ],
+    "line_ids": [
+     "p019-l0034",
+     "p019-l0035"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 59,
+    "page2": 19,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "A5.SS3.p1.1": [
+   {
+    "page": 19,
+    "bbox": [
+     109.89,
+     405.07,
+     538.89,
+     414.13
+    ],
+    "line_ids": [
+     "p019-l0038"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 19,
+    "bbox": [
+     109.89,
+     405.07,
+     538.89,
+     414.13
+    ],
+    "line_ids": [
+     "p019-l0038",
+     "p019-l0039"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 81,
+    "page2": 19,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 19,
+    "bbox": [
+     110.16,
+     418.91,
+     539.55,
+     427.78
+    ],
+    "line_ids": [
+     "p019-l0039",
+     "p019-l0040"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 51,
+    "page2": 19,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 19,
+    "bbox": [
+     110.16,
+     432.48,
+     538.56,
+     441.52
+    ],
+    "line_ids": [
+     "p019-l0040"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 9,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 19,
+    "bbox": [
+     110.16,
+     432.48,
+     538.56,
+     441.52
+    ],
+    "line_ids": [
+     "p019-l0040",
+     "p019-l0041"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 83,
+    "page2": 19,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 19,
+    "bbox": [
+     110.16,
+     446.17,
+     538.56,
+     455.23
+    ],
+    "line_ids": [
+     "p019-l0041",
+     "p019-l0042"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 48,
+    "page2": 19,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 19,
+    "bbox": [
+     110.16,
+     460.0,
+     538.73,
+     468.88
+    ],
+    "line_ids": [
+     "p019-l0042",
+     "p019-l0043"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 64,
+    "page2": 19,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "A5.SS4.p1.1": [
+   {
+    "page": 19,
+    "bbox": [
+     110.16,
+     514.66,
+     538.56,
+     523.72
+    ],
+    "line_ids": [
+     "p019-l0046"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 19,
+    "bbox": [
+     110.16,
+     514.66,
+     538.56,
+     523.72
+    ],
+    "line_ids": [
+     "p019-l0046",
+     "p019-l0047"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 80,
+    "page2": 19,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 19,
+    "bbox": [
+     110.16,
+     528.36,
+     538.56,
+     537.42
+    ],
+    "line_ids": [
+     "p019-l0047",
+     "p019-l0048"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 76,
+    "page2": 19,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 19,
+    "bbox": [
+     110.16,
+     542.07,
+     538.56,
+     551.11
+    ],
+    "line_ids": [
+     "p019-l0048",
+     "p019-l0049"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 46,
+    "page2": 19,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "A5.SS5.p1.1": [
+   {
+    "page": 19,
+    "bbox": [
+     109.89,
+     596.99,
+     539.94,
+     605.87
+    ],
+    "line_ids": [
+     "p019-l0052"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 6,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 19,
+    "bbox": [
+     109.89,
+     610.67,
+     538.56,
+     619.57
+    ],
+    "line_ids": [
+     "p019-l0053"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 7,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   },
+   {
+    "page": 19,
+    "bbox": [
+     109.89,
+     610.67,
+     538.56,
+     619.57
+    ],
+    "line_ids": [
+     "p019-l0053",
+     "p019-l0054"
+    ],
+    "column": null,
+    "cross_block": true,
+    "offset": 48,
+    "page2": 19,
+    "column2": null,
+    "wrapped": false
+   }
+  ],
+  "A5.SS5.p2.1": [
+   {
+    "page": 19,
+    "bbox": [
+     120.12,
+     638.02,
+     400.41,
+     646.98
+    ],
+    "line_ids": [
+     "p019-l0055"
+    ],
+    "column": null,
+    "cross_block": false,
+    "offset": 0,
+    "page2": null,
+    "column2": null,
+    "wrapped": false
+   }
+  ]
+ },
+ "headings": {
+  "S1": {
+   "page": 0,
+   "bbox": [
+    73.44,
+    522.3,
+    138.63,
+    531.27
+   ],
+   "line_ids": [
+    "p000-l0028",
+    "p000-l0029"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 0,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "S2": {
+   "page": 1,
+   "bbox": [
+    110.16,
+    528.35,
+    179.84,
+    537.32
+   ],
+   "line_ids": [
+    "p001-l0032",
+    "p001-l0033"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 0,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "S2.SS1": {
+   "page": 1,
+   "bbox": [
+    110.16,
+    545.47,
+    331.67,
+    554.44
+   ],
+   "line_ids": [
+    "p001-l0034",
+    "p001-l0035"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 0,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "S2.SS2": {
+   "page": 2,
+   "bbox": [
+    73.44,
+    464.74,
+    345.02,
+    473.71
+   ],
+   "line_ids": [
+    "p002-l0028",
+    "p002-l0029"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 0,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "S2.SS3": {
+   "page": 3,
+   "bbox": [
+    110.16,
+    483.0,
+    380.79,
+    491.97
+   ],
+   "line_ids": [
+    "p003-l0028",
+    "p003-l0029"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 0,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "S3": {
+   "page": 4,
+   "bbox": [
+    73.44,
+    98.3,
+    141.61,
+    107.27
+   ],
+   "line_ids": [
+    "p004-l0002",
+    "p004-l0003"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 0,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "S3.SS1": {
+   "page": 4,
+   "bbox": [
+    73.44,
+    168.66,
+    183.5,
+    177.63
+   ],
+   "line_ids": [
+    "p004-l0007",
+    "p004-l0008"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 0,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "S3.SS1.SSS1": {
+   "page": 4,
+   "bbox": [
+    73.44,
+    221.94,
+    501.84,
+    230.86
+   ],
+   "line_ids": [
+    "p004-l0011",
+    "p004-l0012"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 0,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "S3.SS1.SSS2": {
+   "page": 4,
+   "bbox": [
+    73.44,
+    394.97,
+    501.84,
+    403.98
+   ],
+   "line_ids": [
+    "p004-l0024",
+    "p004-l0025"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 0,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "S3.SS1.SSS3": {
+   "page": 4,
+   "bbox": [
+    73.44,
+    458.42,
+    501.84,
+    467.52
+   ],
+   "line_ids": [
+    "p004-l0029",
+    "p004-l0030"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 0,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "S3.SS1.SSS4": {
+   "page": 4,
+   "bbox": [
+    73.44,
+    617.82,
+    501.84,
+    626.92
+   ],
+   "line_ids": [
+    "p004-l0041",
+    "p004-l0042"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 0,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "S3.SS1.SSS5": {
+   "page": 5,
+   "bbox": [
+    110.16,
+    520.72,
+    539.54,
+    529.81
+   ],
+   "line_ids": [
+    "p005-l0011",
+    "p005-l0012"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 0,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "S3.SS1.SSS6": {
+   "page": 6,
+   "bbox": [
+    73.44,
+    204.48,
+    501.84,
+    213.43
+   ],
+   "line_ids": [
+    "p006-l0018",
+    "p006-l0019"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 0,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "S3.SS1.SSS7": {
+   "page": 6,
+   "bbox": [
+    73.44,
+    253.57,
+    501.84,
+    262.49
+   ],
+   "line_ids": [
+    "p006-l0022",
+    "p006-l0023"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 0,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "S3.SS2": {
+   "page": 6,
+   "bbox": [
+    73.44,
+    601.17,
+    198.33,
+    610.13
+   ],
+   "line_ids": [
+    "p006-l0047",
+    "p006-l0048"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 0,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "S3.SS2.SSS1": {
+   "page": 6,
+   "bbox": [
+    73.44,
+    618.26,
+    501.84,
+    627.28
+   ],
+   "line_ids": [
+    "p006-l0049",
+    "p006-l0050"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 0,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "S3.SS2.SSS2": {
+   "page": 7,
+   "bbox": [
+    110.16,
+    383.71,
+    538.56,
+    392.72
+   ],
+   "line_ids": [
+    "p007-l0043",
+    "p007-l0044"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 0,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "S3.SS2.SSS3": {
+   "page": 7,
+   "bbox": [
+    110.16,
+    473.7,
+    540.07,
+    482.63
+   ],
+   "line_ids": [
+    "p007-l0050",
+    "p007-l0051"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 0,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "S3.SS2.SSS4": {
+   "page": 7,
+   "bbox": [
+    110.16,
+    577.21,
+    538.56,
+    586.31
+   ],
+   "line_ids": [
+    "p007-l0058",
+    "p007-l0059"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 0,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "S4": {
+   "page": 8,
+   "bbox": [
+    73.44,
+    150.92,
+    116.44,
+    159.88
+   ],
+   "line_ids": [
+    "p008-l0005",
+    "p008-l0006"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 0,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "S4.SS1": {
+   "page": 8,
+   "bbox": [
+    73.44,
+    206.96,
+    202.84,
+    215.92
+   ],
+   "line_ids": [
+    "p008-l0009",
+    "p008-l0010"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 0,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "S4.SS1.SSS0.Px1": {
+   "page": 8,
+   "bbox": [
+    83.4,
+    273.31,
+    502.01,
+    282.21
+   ],
+   "line_ids": [
+    "p008-l0014"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 0,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "S4.SS1.SSS0.Px2": {
+   "page": 8,
+   "bbox": [
+    83.4,
+    418.26,
+    501.84,
+    427.33
+   ],
+   "line_ids": [
+    "p008-l0024"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 0,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "S4.SS1.SSS0.Px3": {
+   "page": 8,
+   "bbox": [
+    83.4,
+    618.13,
+    501.84,
+    627.21
+   ],
+   "line_ids": [
+    "p008-l0038"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 0,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "S4.SS1.SSS0.Px4": {
+   "page": 9,
+   "bbox": [
+    120.12,
+    441.11,
+    538.56,
+    450.01
+   ],
+   "line_ids": [
+    "p009-l0074"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 0,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "S4.SS1.SSS0.Px5": {
+   "page": 9,
+   "bbox": [
+    120.12,
+    546.34,
+    538.56,
+    555.41
+   ],
+   "line_ids": [
+    "p009-l0081"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 0,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "S4.SS2": {
+   "page": 9,
+   "bbox": [
+    110.16,
+    600.42,
+    204.47,
+    609.38
+   ],
+   "line_ids": [
+    "p009-l0084",
+    "p009-l0085"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 0,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "S4.SS2.SSS1": {
+   "page": 9,
+   "bbox": [
+    110.16,
+    617.45,
+    538.56,
+    626.55
+   ],
+   "line_ids": [
+    "p009-l0086",
+    "p009-l0087"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 0,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "S4.SS2.SSS2": {
+   "page": 10,
+   "bbox": [
+    73.44,
+    280.47,
+    501.84,
+    289.39
+   ],
+   "line_ids": [
+    "p010-l0026",
+    "p010-l0027"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 0,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "S4.SS2.SSS3": {
+   "page": 10,
+   "bbox": [
+    73.44,
+    400.71,
+    501.84,
+    409.71
+   ],
+   "line_ids": [
+    "p010-l0035",
+    "p010-l0036"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 0,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "S4.SS2.SSS4": {
+   "page": 10,
+   "bbox": [
+    73.44,
+    534.63,
+    501.84,
+    543.73
+   ],
+   "line_ids": [
+    "p010-l0045",
+    "p010-l0046"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 0,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "S4.SS2.SSS5": {
+   "page": 11,
+   "bbox": [
+    110.16,
+    284.21,
+    538.56,
+    293.13
+   ],
+   "line_ids": [
+    "p011-l0065",
+    "p011-l0066"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 0,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "S5": {
+   "page": 11,
+   "bbox": [
+    110.16,
+    365.3,
+    167.41,
+    374.27
+   ],
+   "line_ids": [
+    "p011-l0071",
+    "p011-l0072"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 0,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "S5.SS1": {
+   "page": 11,
+   "bbox": [
+    110.16,
+    422.46,
+    333.09,
+    431.43
+   ],
+   "line_ids": [
+    "p011-l0075",
+    "p011-l0076"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 0,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "S5.SS2": {
+   "page": 12,
+   "bbox": [
+    73.44,
+    135.97,
+    237.79,
+    144.94
+   ],
+   "line_ids": [
+    "p012-l0004",
+    "p012-l0005"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 0,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "S5.SS3": {
+   "page": 12,
+   "bbox": [
+    73.44,
+    396.25,
+    203.31,
+    405.21
+   ],
+   "line_ids": [
+    "p012-l0023",
+    "p012-l0024"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 0,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "S5.SS4": {
+   "page": 12,
+   "bbox": [
+    73.44,
+    574.33,
+    140.68,
+    583.29
+   ],
+   "line_ids": [
+    "p012-l0036",
+    "p012-l0037"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 0,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "S6": {
+   "page": 13,
+   "bbox": [
+    110.16,
+    167.28,
+    169.79,
+    176.25
+   ],
+   "line_ids": [
+    "p013-l0006",
+    "p013-l0007"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 0,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "Sx1": {
+   "page": 13,
+   "bbox": [
+    110.16,
+    308.18,
+    246.24,
+    317.15
+   ],
+   "line_ids": [
+    "p013-l0016"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 0,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "Sx2": {
+   "page": 13,
+   "bbox": [
+    110.16,
+    586.07,
+    237.07,
+    595.04
+   ],
+   "line_ids": [
+    "p013-l0035"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 0,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "A1": {
+   "page": 16,
+   "bbox": [
+    88.69,
+    419.57,
+    174.93,
+    428.54
+   ],
+   "line_ids": [
+    "p016-l0028"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 1,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "A2": {
+   "page": 16,
+   "bbox": [
+    88.46,
+    586.67,
+    150.44,
+    595.64
+   ],
+   "line_ids": [
+    "p016-l0038"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 1,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "A3": {
+   "page": 17,
+   "bbox": [
+    125.46,
+    515.25,
+    201.4,
+    524.21
+   ],
+   "line_ids": [
+    "p017-l0036"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 1,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "A4": {
+   "page": 17,
+   "bbox": [
+    125.95,
+    572.9,
+    205.41,
+    581.87
+   ],
+   "line_ids": [
+    "p017-l0040"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 1,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "A5": {
+   "page": 18,
+   "bbox": [
+    87.73,
+    542.33,
+    154.5,
+    551.3
+   ],
+   "line_ids": [
+    "p018-l0078"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 1,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "A5.SS1": {
+   "page": 18,
+   "bbox": [
+    73.44,
+    559.45,
+    160.18,
+    568.42
+   ],
+   "line_ids": [
+    "p018-l0079",
+    "p018-l0080"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 0,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "A5.SS2": {
+   "page": 19,
+   "bbox": [
+    110.16,
+    264.76,
+    198.0,
+    273.72
+   ],
+   "line_ids": [
+    "p019-l0027",
+    "p019-l0028"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 0,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "A5.SS3": {
+   "page": 19,
+   "bbox": [
+    110.16,
+    388.04,
+    192.11,
+    397.01
+   ],
+   "line_ids": [
+    "p019-l0036",
+    "p019-l0037"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 0,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "A5.SS4": {
+   "page": 19,
+   "bbox": [
+    110.16,
+    497.63,
+    243.63,
+    506.6
+   ],
+   "line_ids": [
+    "p019-l0044",
+    "p019-l0045"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 0,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "A5.SS5": {
+   "page": 19,
+   "bbox": [
+    110.16,
+    579.82,
+    157.14,
+    588.79
+   ],
+   "line_ids": [
+    "p019-l0050",
+    "p019-l0051"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 0,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  }
+ },
+ "captions": {
+  "S3.F1": {
+   "page": 5,
+   "bbox": [
+    110.16,
+    363.18,
+    538.56,
+    371.23
+   ],
+   "line_ids": [
+    "p005-l0002"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 0,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "S4.F2": {
+   "page": 10,
+   "bbox": [
+    73.44,
+    227.93,
+    501.84,
+    235.87
+   ],
+   "line_ids": [
+    "p010-l0024"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 0,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "S3.T1": {
+   "page": 6,
+   "bbox": [
+    200.02,
+    96.09,
+    375.04,
+    104.06
+   ],
+   "line_ids": [
+    "p006-l0002"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 0,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "S3.T2": {
+   "page": 7,
+   "bbox": [
+    109.95,
+    96.12,
+    538.56,
+    104.06
+   ],
+   "line_ids": [
+    "p007-l0002"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 0,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "S4.T3": {
+   "page": 9,
+   "bbox": [
+    109.95,
+    96.15,
+    538.76,
+    104.04
+   ],
+   "line_ids": [
+    "p009-l0002"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 0,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "S4.T4": {
+   "page": 9,
+   "bbox": [
+    109.95,
+    212.63,
+    538.7,
+    220.59
+   ],
+   "line_ids": [
+    "p009-l0034"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 0,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "S4.T5": {
+   "page": 11,
+   "bbox": [
+    109.95,
+    96.11,
+    538.56,
+    104.06
+   ],
+   "line_ids": [
+    "p011-l0002"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 0,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "A2.T6": {
+   "page": 17,
+   "bbox": [
+    109.95,
+    356.2,
+    538.56,
+    364.09
+   ],
+   "line_ids": [
+    "p017-l0017"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 0,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "A3.T7": {
+   "page": 18,
+   "bbox": [
+    206.03,
+    96.09,
+    369.04,
+    104.06
+   ],
+   "line_ids": [
+    "p018-l0002"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 0,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "A4.T8": {
+   "page": 18,
+   "bbox": [
+    73.23,
+    396.18,
+    501.72,
+    404.09
+   ],
+   "line_ids": [
+    "p018-l0046"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 0,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "A5.T9": {
+   "page": 19,
+   "bbox": [
+    109.95,
+    96.15,
+    539.78,
+    104.04
+   ],
+   "line_ids": [
+    "p019-l0002"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 0,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "A5.T10": {
+   "page": 20,
+   "bbox": [
+    73.23,
+    96.1,
+    502.03,
+    104.06
+   ],
+   "line_ids": [
+    "p020-l0002"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 0,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  }
+ },
+ "caption_labels": {
+  "S3.F1": "Fig. 1",
+  "S4.F2": "Fig. 2",
+  "S3.T1": "Table 1",
+  "S3.T2": "Table 2",
+  "S4.T3": "Table 3",
+  "S4.T4": "Table 4",
+  "S4.T5": "Table 5",
+  "A2.T6": "Table 6",
+  "A3.T7": "Table 7",
+  "A4.T8": "Table 8",
+  "A5.T9": "Table 9",
+  "A5.T10": "Table 10"
+ },
+ "footnotes": {},
+ "footnote_marks": {},
+ "references": {
+  "bib.bib2": {
+   "page": 14,
+   "bbox": [
+    76.68,
+    113.1,
+    349.59,
+    120.15
+   ],
+   "line_ids": [
+    "p014-l0003"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 26,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "bib.bib3": {
+   "page": 14,
+   "bbox": [
+    76.68,
+    133.08,
+    501.84,
+    140.06
+   ],
+   "line_ids": [
+    "p014-l0006"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 221,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "bib.bib4": {
+   "page": 14,
+   "bbox": [
+    76.68,
+    153.01,
+    335.79,
+    160.0
+   ],
+   "line_ids": [
+    "p014-l0008"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 61,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "bib.bib5": {
+   "page": 14,
+   "bbox": [
+    88.88,
+    172.91,
+    502.91,
+    189.88
+   ],
+   "line_ids": [
+    "p014-l0010",
+    "p014-l0011"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 21,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "bib.bib6": {
+   "page": 14,
+   "bbox": [
+    88.88,
+    212.82,
+    502.91,
+    219.76
+   ],
+   "line_ids": [
+    "p014-l0014"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 0,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "bib.bib7": {
+   "page": 14,
+   "bbox": [
+    88.88,
+    242.68,
+    501.84,
+    259.62
+   ],
+   "line_ids": [
+    "p014-l0017",
+    "p014-l0018"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 46,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "bib.bib8": {
+   "page": 14,
+   "bbox": [
+    76.68,
+    262.6,
+    502.91,
+    269.57
+   ],
+   "line_ids": [
+    "p014-l0019",
+    "p014-l0020",
+    "p014-l0021"
+   ],
+   "column": null,
+   "cross_block": true,
+   "offset": 267,
+   "page2": 14,
+   "column2": null,
+   "wrapped": false
+  },
+  "bib.bib9": null,
+  "bib.bib10": {
+   "page": 14,
+   "bbox": [
+    76.68,
+    312.38,
+    502.91,
+    319.41
+   ],
+   "line_ids": [
+    "p014-l0024"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 118,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "bib.bib11": {
+   "page": 14,
+   "bbox": [
+    73.44,
+    332.33,
+    501.84,
+    339.31
+   ],
+   "line_ids": [
+    "p014-l0026",
+    "p014-l0027",
+    "p014-l0028"
+   ],
+   "column": null,
+   "cross_block": true,
+   "offset": 86,
+   "page2": 14,
+   "column2": null,
+   "wrapped": false
+  },
+  "bib.bib12": {
+   "page": 14,
+   "bbox": [
+    73.44,
+    362.22,
+    487.8,
+    369.2
+   ],
+   "line_ids": [
+    "p014-l0029"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 274,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "bib.bib13": {
+   "page": 14,
+   "bbox": [
+    73.44,
+    372.19,
+    502.52,
+    379.16
+   ],
+   "line_ids": [
+    "p014-l0030"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 396,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "bib.bib14": {
+   "page": 14,
+   "bbox": [
+    73.44,
+    392.07,
+    502.52,
+    399.1
+   ],
+   "line_ids": [
+    "p014-l0032"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 68,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "bib.bib15": {
+   "page": 14,
+   "bbox": [
+    73.44,
+    411.99,
+    502.52,
+    419.02
+   ],
+   "line_ids": [
+    "p014-l0034"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 35,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "bib.bib16": {
+   "page": 14,
+   "bbox": [
+    88.63,
+    441.98,
+    502.61,
+    468.82
+   ],
+   "line_ids": [
+    "p014-l0037",
+    "p014-l0038",
+    "p014-l0039"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 44,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "bib.bib17": {
+   "page": 14,
+   "bbox": [
+    73.44,
+    471.81,
+    501.84,
+    478.79
+   ],
+   "line_ids": [
+    "p014-l0040",
+    "p014-l0041"
+   ],
+   "column": null,
+   "cross_block": true,
+   "offset": 341,
+   "page2": 14,
+   "column2": null,
+   "wrapped": false
+  },
+  "bib.bib18": {
+   "page": 14,
+   "bbox": [
+    73.44,
+    491.74,
+    502.08,
+    498.71
+   ],
+   "line_ids": [
+    "p014-l0042",
+    "p014-l0043"
+   ],
+   "column": null,
+   "cross_block": true,
+   "offset": 163,
+   "page2": 14,
+   "column2": null,
+   "wrapped": false
+  },
+  "bib.bib19": {
+   "page": 14,
+   "bbox": [
+    73.44,
+    511.65,
+    501.84,
+    518.66
+   ],
+   "line_ids": [
+    "p014-l0044",
+    "p014-l0045"
+   ],
+   "column": null,
+   "cross_block": true,
+   "offset": 111,
+   "page2": 14,
+   "column2": null,
+   "wrapped": false
+  },
+  "bib.bib20": {
+   "page": 14,
+   "bbox": [
+    73.44,
+    531.59,
+    501.84,
+    538.56
+   ],
+   "line_ids": [
+    "p014-l0046",
+    "p014-l0047"
+   ],
+   "column": null,
+   "cross_block": true,
+   "offset": 181,
+   "page2": 14,
+   "column2": null,
+   "wrapped": false
+  },
+  "bib.bib21": {
+   "page": 14,
+   "bbox": [
+    73.44,
+    551.51,
+    501.84,
+    558.49
+   ],
+   "line_ids": [
+    "p014-l0048",
+    "p014-l0049"
+   ],
+   "column": null,
+   "cross_block": true,
+   "offset": 186,
+   "page2": 14,
+   "column2": null,
+   "wrapped": false
+  },
+  "bib.bib22": {
+   "page": 14,
+   "bbox": [
+    88.88,
+    591.36,
+    444.79,
+    598.35
+   ],
+   "line_ids": [
+    "p014-l0052"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 16,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "bib.bib23": {
+   "page": 14,
+   "bbox": [
+    73.44,
+    601.33,
+    458.79,
+    608.31
+   ],
+   "line_ids": [
+    "p014-l0053"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 126,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "bib.bib24": {
+   "page": 14,
+   "bbox": [
+    73.44,
+    611.24,
+    501.84,
+    618.28
+   ],
+   "line_ids": [
+    "p014-l0054",
+    "p014-l0055"
+   ],
+   "column": null,
+   "cross_block": true,
+   "offset": 287,
+   "page2": 14,
+   "column2": null,
+   "wrapped": false
+  },
+  "bib.bib25": {
+   "page": 15,
+   "bbox": [
+    184.39,
+    99.72,
+    354.62,
+    106.76
+   ],
+   "line_ids": [
+    "p015-l0003"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 19,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "bib.bib26": {
+   "page": 15,
+   "bbox": [
+    110.16,
+    119.64,
+    538.74,
+    126.69
+   ],
+   "line_ids": [
+    "p015-l0007",
+    "p015-l0008"
+   ],
+   "column": null,
+   "cross_block": true,
+   "offset": 252,
+   "page2": 15,
+   "column2": null,
+   "wrapped": false
+  },
+  "bib.bib27": {
+   "page": 15,
+   "bbox": [
+    110.16,
+    139.62,
+    538.56,
+    146.59
+   ],
+   "line_ids": [
+    "p015-l0009",
+    "p015-l0010",
+    "p015-l0011"
+   ],
+   "column": null,
+   "cross_block": true,
+   "offset": 222,
+   "page2": 15,
+   "column2": null,
+   "wrapped": false
+  },
+  "bib.bib28": {
+   "page": 15,
+   "bbox": [
+    110.16,
+    169.51,
+    538.56,
+    176.48
+   ],
+   "line_ids": [
+    "p015-l0012",
+    "p015-l0013",
+    "p015-l0014"
+   ],
+   "column": null,
+   "cross_block": true,
+   "offset": 266,
+   "page2": 15,
+   "column2": null,
+   "wrapped": false
+  },
+  "bib.bib29": {
+   "page": 15,
+   "bbox": [
+    110.16,
+    199.34,
+    538.56,
+    206.39
+   ],
+   "line_ids": [
+    "p015-l0015",
+    "p015-l0016"
+   ],
+   "column": null,
+   "cross_block": true,
+   "offset": 277,
+   "page2": 15,
+   "column2": null,
+   "wrapped": false
+  },
+  "bib.bib30": {
+   "page": 15,
+   "bbox": [
+    110.16,
+    219.28,
+    538.81,
+    226.31
+   ],
+   "line_ids": [
+    "p015-l0017",
+    "p015-l0018"
+   ],
+   "column": null,
+   "cross_block": true,
+   "offset": 219,
+   "page2": 15,
+   "column2": null,
+   "wrapped": false
+  },
+  "bib.bib31": {
+   "page": 15,
+   "bbox": [
+    125.6,
+    269.15,
+    538.62,
+    276.12
+   ],
+   "line_ids": [
+    "p015-l0022"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 118,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "bib.bib32": {
+   "page": 15,
+   "bbox": [
+    110.16,
+    279.1,
+    538.56,
+    286.07
+   ],
+   "line_ids": [
+    "p015-l0023",
+    "p015-l0024"
+   ],
+   "column": null,
+   "cross_block": true,
+   "offset": 336,
+   "page2": 15,
+   "column2": null,
+   "wrapped": false
+  },
+  "bib.bib33": {
+   "page": 15,
+   "bbox": [
+    125.6,
+    319.0,
+    538.56,
+    325.92
+   ],
+   "line_ids": [
+    "p015-l0027"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 140,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "bib.bib34": {
+   "page": 15,
+   "bbox": [
+    110.16,
+    338.87,
+    538.56,
+    345.85
+   ],
+   "line_ids": [
+    "p015-l0029",
+    "p015-l0030"
+   ],
+   "column": null,
+   "cross_block": true,
+   "offset": 325,
+   "page2": 15,
+   "column2": null,
+   "wrapped": false
+  },
+  "bib.bib35": {
+   "page": 15,
+   "bbox": [
+    110.16,
+    358.8,
+    538.56,
+    365.77
+   ],
+   "line_ids": [
+    "p015-l0031",
+    "p015-l0032",
+    "p015-l0033"
+   ],
+   "column": null,
+   "cross_block": true,
+   "offset": 166,
+   "page2": 15,
+   "column2": null,
+   "wrapped": false
+  },
+  "bib.bib36": {
+   "page": 15,
+   "bbox": [
+    110.16,
+    388.68,
+    538.56,
+    395.66
+   ],
+   "line_ids": [
+    "p015-l0034",
+    "p015-l0035"
+   ],
+   "column": null,
+   "cross_block": true,
+   "offset": 234,
+   "page2": 15,
+   "column2": null,
+   "wrapped": false
+  },
+  "bib.bib37": {
+   "page": 15,
+   "bbox": [
+    110.16,
+    408.56,
+    538.56,
+    415.6
+   ],
+   "line_ids": [
+    "p015-l0036",
+    "p015-l0037",
+    "p015-l0038"
+   ],
+   "column": null,
+   "cross_block": true,
+   "offset": 121,
+   "page2": 15,
+   "column2": null,
+   "wrapped": false
+  },
+  "bib.bib38": {
+   "page": 15,
+   "bbox": [
+    110.16,
+    438.46,
+    538.56,
+    445.5
+   ],
+   "line_ids": [
+    "p015-l0039"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 197,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "bib.bib39": {
+   "page": 15,
+   "bbox": [
+    110.16,
+    458.42,
+    538.56,
+    465.4
+   ],
+   "line_ids": [
+    "p015-l0041",
+    "p015-l0042"
+   ],
+   "column": null,
+   "cross_block": true,
+   "offset": 164,
+   "page2": 15,
+   "column2": null,
+   "wrapped": false
+  },
+  "bib.bib40": {
+   "page": 15,
+   "bbox": [
+    110.16,
+    488.26,
+    538.56,
+    495.3
+   ],
+   "line_ids": [
+    "p015-l0044",
+    "p015-l0045",
+    "p015-l0046"
+   ],
+   "column": null,
+   "cross_block": true,
+   "offset": 261,
+   "page2": 15,
+   "column2": null,
+   "wrapped": false
+  },
+  "bib.bib41": {
+   "page": 15,
+   "bbox": [
+    110.16,
+    518.2,
+    539.24,
+    525.18
+   ],
+   "line_ids": [
+    "p015-l0047"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 257,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "bib.bib42": {
+   "page": 15,
+   "bbox": [
+    110.16,
+    538.12,
+    538.56,
+    545.12
+   ],
+   "line_ids": [
+    "p015-l0049",
+    "p015-l0050"
+   ],
+   "column": null,
+   "cross_block": true,
+   "offset": 107,
+   "page2": 15,
+   "column2": null,
+   "wrapped": false
+  },
+  "bib.bib43": {
+   "page": 15,
+   "bbox": [
+    110.16,
+    558.0,
+    538.56,
+    565.04
+   ],
+   "line_ids": [
+    "p015-l0051",
+    "p015-l0052",
+    "p015-l0053"
+   ],
+   "column": null,
+   "cross_block": true,
+   "offset": 180,
+   "page2": 15,
+   "column2": null,
+   "wrapped": false
+  },
+  "bib.bib44": {
+   "page": 15,
+   "bbox": [
+    125.39,
+    597.95,
+    538.56,
+    614.85
+   ],
+   "line_ids": [
+    "p015-l0055",
+    "p015-l0056"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 19,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "bib.bib45": {
+   "page": 15,
+   "bbox": [
+    110.16,
+    617.77,
+    538.56,
+    624.82
+   ],
+   "line_ids": [
+    "p015-l0057",
+    "p015-l0058"
+   ],
+   "column": null,
+   "cross_block": true,
+   "offset": 256,
+   "page2": 15,
+   "column2": null,
+   "wrapped": false
+  },
+  "bib.bib46": {
+   "page": 16,
+   "bbox": [
+    73.44,
+    99.77,
+    501.84,
+    106.74
+   ],
+   "line_ids": [
+    "p016-l0002",
+    "p016-l0003",
+    "p016-l0004"
+   ],
+   "column": null,
+   "cross_block": true,
+   "offset": 37,
+   "page2": 16,
+   "column2": null,
+   "wrapped": false
+  },
+  "bib.bib47": {
+   "page": 16,
+   "bbox": [
+    73.44,
+    129.61,
+    501.84,
+    136.65
+   ],
+   "line_ids": [
+    "p016-l0005",
+    "p016-l0006",
+    "p016-l0007"
+   ],
+   "column": null,
+   "cross_block": true,
+   "offset": 298,
+   "page2": 16,
+   "column2": null,
+   "wrapped": false
+  },
+  "bib.bib48": {
+   "page": 16,
+   "bbox": [
+    73.44,
+    159.54,
+    501.84,
+    166.53
+   ],
+   "line_ids": [
+    "p016-l0008",
+    "p016-l0009"
+   ],
+   "column": null,
+   "cross_block": true,
+   "offset": 235,
+   "page2": 16,
+   "column2": null,
+   "wrapped": false
+  },
+  "bib.bib49": {
+   "page": 16,
+   "bbox": [
+    73.44,
+    189.38,
+    501.84,
+    196.44
+   ],
+   "line_ids": [
+    "p016-l0011"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 180,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "bib.bib50": {
+   "page": 16,
+   "bbox": [
+    73.44,
+    209.36,
+    501.84,
+    216.33
+   ],
+   "line_ids": [
+    "p016-l0013",
+    "p016-l0014"
+   ],
+   "column": null,
+   "cross_block": true,
+   "offset": 142,
+   "page2": 16,
+   "column2": null,
+   "wrapped": false
+  },
+  "bib.bib51": {
+   "page": 16,
+   "bbox": [
+    73.44,
+    229.28,
+    501.84,
+    236.26
+   ],
+   "line_ids": [
+    "p016-l0015",
+    "p016-l0016"
+   ],
+   "column": null,
+   "cross_block": true,
+   "offset": 165,
+   "page2": 16,
+   "column2": null,
+   "wrapped": false
+  },
+  "bib.bib52": {
+   "page": 16,
+   "bbox": [
+    73.44,
+    259.12,
+    502.29,
+    266.16
+   ],
+   "line_ids": [
+    "p016-l0018"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 177,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "bib.bib53": {
+   "page": 16,
+   "bbox": [
+    73.44,
+    279.1,
+    501.83,
+    286.09
+   ],
+   "line_ids": [
+    "p016-l0020"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 57,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  },
+  "bib.bib54": {
+   "page": 16,
+   "bbox": [
+    73.44,
+    298.97,
+    501.84,
+    306.01
+   ],
+   "line_ids": [
+    "p016-l0022",
+    "p016-l0023"
+   ],
+   "column": null,
+   "cross_block": true,
+   "offset": 143,
+   "page2": 16,
+   "column2": null,
+   "wrapped": false
+  },
+  "bib.bib55": {
+   "page": 16,
+   "bbox": [
+    88.88,
+    328.9,
+    501.84,
+    345.86
+   ],
+   "line_ids": [
+    "p016-l0025",
+    "p016-l0026"
+   ],
+   "column": null,
+   "cross_block": false,
+   "offset": 41,
+   "page2": null,
+   "column2": null,
+   "wrapped": false
+  }
+ },
+ "two_column_pages": [],
+ "coverage": 0.9543568464730291,
+ "coverage_body": 0.954653937947494,
+ "coverage_appendix": 0.9523809523809523,
+ "rates": {
+  "fragments": 0.9543568464730291,
+  "headings": 1.0,
+  "captions": 1.0,
+  "references": 0.9814814814814815
+ }
+}

@@ -1,0 +1,5262 @@
+{
+ "paper_id": "reimers2019-sbert",
+ "arxiv_id": "1908.10084",
+ "html_source_url": "https://arxiv.org/html/1908.10084v1",
+ "title": "Sentence-BERT: Sentence Embeddings using Siamese BERT-Networks",
+ "authors": [
+  {
+   "name": "Nils Reimers",
+   "emails": []
+  },
+  {
+   "name": "Iryna Gurevych",
+   "emails": []
+  }
+ ],
+ "elements": [
+  {
+   "id": "abstract1.1",
+   "kind": "abstract",
+   "section_path": [],
+   "level": null,
+   "number": null,
+   "text": "BERT ￻Devlin et al. (2018)￻ and RoBERTa ￻Liu et al. (2019)￻ has set a new state-of-the-art performance on sentence-pair regression tasks like semantic textual similarity (STS). However, it requires that both sentences are fed into the network, which causes a massive computational overhead: Finding the most similar pair in a collection of 10,000 sentences requires about 50 million inference computations (~65 hours) with BERT. The construction of BERT makes it unsuitable for semantic similarity search as well as for unsupervised tasks like clustering.",
+   "fragments": [
+    "has set a new state-of-the-art performance on sentence-pair regression tasks like semantic textual similarity (STS).",
+    "However, it requires that both sentences are fed into the network, which causes a massive computational overhead: Finding the most similar pair in a collection of 10,000 sentences requires about 50 million inference computations (~65 hours) with BERT.",
+    "The construction of BERT makes it unsuitable for semantic similarity search as well as for unsupervised tasks like clustering."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "abstract1.2",
+   "kind": "abstract",
+   "section_path": [],
+   "level": null,
+   "number": null,
+   "text": "In this publication, we present Sentence-BERT (SBERT), a modification of the pretrained BERT network that use siamese and triplet network structures to derive semantically meaningful sentence embeddings that can be compared using cosine-similarity. This reduces the effort for finding the most similar pair from 65 hours with BERT / RoBERTa to about 5 seconds with SBERT, while maintaining the accuracy from BERT.",
+   "fragments": [
+    "In this publication, we present Sentence-BERT (SBERT), a modification of the pretrained BERT network that use siamese and triplet network structures to derive semantically meaningful sentence embeddings that can be compared using cosine-similarity.",
+    "This reduces the effort for finding the most similar pair from 65 hours with BERT / RoBERTa to about 5 seconds with SBERT, while maintaining the accuracy from BERT."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "abstract1.3",
+   "kind": "abstract",
+   "section_path": [],
+   "level": null,
+   "number": null,
+   "text": "We evaluate SBERT and SRoBERTa on common STS tasks and transfer learning tasks, where it outperforms other state-of-the-art sentence embeddings methods.",
+   "fragments": [
+    "We evaluate SBERT and SRoBERTa on common STS tasks and transfer learning tasks, where it outperforms other state-of-the-art sentence embeddings methods."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1",
+   "kind": "heading",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": 1,
+   "number": "1",
+   "text": "Introduction",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "In this publication, we present Sentence-BERT (SBERT), a modification of the BERT network using siamese and triplet networks that is able to derive semantically meaningful sentence embeddings. This enables BERT to be used for certain new tasks, which up-to-now were not applicable for BERT. These tasks include large-scale semantic similarity comparison, clustering, and information retrieval via semantic search.",
+   "fragments": [
+    "In this publication, we present Sentence-BERT (SBERT), a modification of the BERT network using siamese and triplet networks that is able to derive semantically meaningful sentence embeddings.",
+    "This enables BERT to be used for certain new tasks, which up-to-now were not applicable for BERT.",
+    "These tasks include large-scale semantic similarity comparison, clustering, and information retrieval via semantic search."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "BERT set new state-of-the-art performance on various sentence classification and sentence-pair regression tasks. BERT uses a cross-encoder: Two sentences are passed to the transformer network and the target value is predicted. However, this setup is unsuitable for various pair regression tasks due to too many possible combinations. Finding in a collection of ￼ sentences the pair with the highest similarity requires with BERT ￼ inference computations. On a modern V100 GPU, this requires about 65 hours. Similar, finding which of the over 40 million existent questions of Quora is the most similar for a new question could be modeled as a pair-wise comparison with BERT, however, answering a single query would require over 50 hours.",
+   "fragments": [
+    "BERT set new state-of-the-art performance on various sentence classification and sentence-pair regression tasks.",
+    "BERT uses a cross-encoder: Two sentences are passed to the transformer network and the target value is predicted.",
+    "However, this setup is unsuitable for various pair regression tasks due to too many possible combinations.",
+    "Finding in a collection of",
+    "sentences the pair with the highest similarity requires with BERT",
+    "On a modern V100 GPU, this requires about 65 hours.",
+    "Similar, finding which of the over 40 million existent questions of Quora is the most similar for a new question could be modeled as a pair-wise comparison with BERT, however, answering a single query would require over 50 hours."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "A common method to address clustering and semantic search is to map each sentence to a vector space such that semantically similar sentences are close. Researchers have started to input individual sentences into BERT and to derive fixed-size sentence embeddings. The most commonly used approach is to average the BERT output layer (known as BERT embeddings) or by using the output of the first token (the [CLS] token). As we will show, this common practice yields rather bad sentence embeddings, often worse than averaging GloVe embeddings ￻Pennington et al. (2014)￻.",
+   "fragments": [
+    "A common method to address clustering and semantic search is to map each sentence to a vector space such that semantically similar sentences are close.",
+    "Researchers have started to input individual sentences into BERT and to derive fixed-size sentence embeddings.",
+    "The most commonly used approach is to average the BERT output layer (known as BERT embeddings) or by using the output of the first token (the [CLS] token).",
+    "As we will show, this common practice yields rather bad sentence embeddings, often worse than averaging GloVe embeddings"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.p4.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "To alleviate this issue, we developed SBERT. The siamese network architecture enables that fixed-sized vectors for input sentences can be derived. Using a similarity measure like cosine-similarity or Manhatten / Euclidean distance, semantically similar sentences can be found. These similarity measures can be performed extremely efficient on modern hardware, allowing SBERT to be used for semantic similarity search as well as for clustering. The complexity for finding the most similar sentence pair in a collection of 10,000 sentences is reduced from 65 hours with BERT to the computation of 10,000 sentence embeddings (~5 seconds with SBERT) and computing cosine-similarity (~0.01 seconds). By using optimized index structures, finding the most similar Quora question can be reduced from 50 hours to a few milliseconds ￻Johnson et al. (2017)￻.",
+   "fragments": [
+    "To alleviate this issue, we developed SBERT.",
+    "The siamese network architecture enables that fixed-sized vectors for input sentences can be derived.",
+    "Using a similarity measure like cosine-similarity or Manhatten / Euclidean distance, semantically similar sentences can be found.",
+    "These similarity measures can be performed extremely efficient on modern hardware, allowing SBERT to be used for semantic similarity search as well as for clustering.",
+    "The complexity for finding the most similar sentence pair in a collection of 10,000 sentences is reduced from 65 hours with BERT to the computation of 10,000 sentence embeddings (~5 seconds with SBERT) and computing cosine-similarity (~0.01 seconds).",
+    "By using optimized index structures, finding the most similar Quora question can be reduced from 50 hours to a few milliseconds"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.p5.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We fine-tune SBERT on NLI data, which creates sentence embeddings that significantly outperform other state-of-the-art sentence embedding methods like InferSent ￻Conneau et al. (2017)￻ and Universal Sentence Encoder ￻Cer et al. (2018)￻. On seven Semantic Textual Similarity (STS) tasks, SBERT achieves an improvement of 11.7 points compared to InferSent and 5.5 points compared to Universal Sentence Encoder. On SentEval ￻Conneau and Kiela (2018)￻, an evaluation toolkit for sentence embeddings, we achieve an improvement of 2.1 and 2.6 points, respectively.",
+   "fragments": [
+    "We fine-tune SBERT on NLI data, which creates sentence embeddings that significantly outperform other state-of-the-art sentence embedding methods like InferSent",
+    "On seven Semantic Textual Similarity (STS) tasks, SBERT achieves an improvement of 11.7 points compared to InferSent and 5.5 points compared to Universal Sentence Encoder.",
+    "an evaluation toolkit for sentence embeddings, we achieve an improvement of 2.1 and 2.6 points, respectively."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.p6.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "SBERT can be adapted to a specific task. It sets new state-of-the-art performance on a challenging argument similarity dataset ￻Misra et al. (2016)￻ and on a triplet dataset to distinguish sentences from different sections of a Wikipedia article ￻Dor et al. (2018)￻.",
+   "fragments": [
+    "SBERT can be adapted to a specific task.",
+    "It sets new state-of-the-art performance on a challenging argument similarity dataset",
+    "and on a triplet dataset to distinguish sentences from different sections of a Wikipedia article"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.p7.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The paper is structured in the following way: Section ￺3￺ presents SBERT, section ￺4￺ evaluates SBERT on common STS tasks and on the challenging Argument Facet Similarity (AFS) corpus ￻Misra et al. (2016)￻. Section ￺5￺ evaluates SBERT on SentEval. In section ￺6￺, we perform an ablation study to test some design aspect of SBERT. In section ￺7￺, we compare the computational efficiency of SBERT sentence embeddings in contrast to other state-of-the-art sentence embedding methods.",
+   "fragments": [
+    "The paper is structured in the following way: Section",
+    "evaluates SBERT on common STS tasks and on the challenging Argument Facet Similarity (AFS) corpus",
+    "we perform an ablation study to test some design aspect of SBERT.",
+    "we compare the computational efficiency of SBERT sentence embeddings in contrast to other state-of-the-art sentence embedding methods."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2",
+   "kind": "heading",
+   "section_path": [
+    "Related Work"
+   ],
+   "level": 1,
+   "number": "2",
+   "text": "Related Work",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Related Work"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We first introduce BERT, then, we discuss state-of-the-art sentence embedding methods.",
+   "fragments": [
+    "We first introduce BERT, then, we discuss state-of-the-art sentence embedding methods."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Related Work"
+   ],
+   "level": null,
+   "number": null,
+   "text": "BERT ￻Devlin et al. (2018)￻ is a pre-trained transformer network ￻Vaswani et al. (2017)￻, which set for various NLP tasks new state-of-the-art results, including question answering, sentence classification, and sentence-pair regression. The input for BERT for sentence-pair regression consists of the two sentences, separated by a special [SEP] token. Multi-head attention over 12 (base-model) or 24 layers (large-model) is applied and the output is passed to a simple regression function to derive the final label. Using this setup, BERT set a new state-of-the-art performance on the Semantic Textual Semilarity (STS) benchmark ￻Cer et al. (2017)￻. RoBERTa ￻Liu et al. (2019)￻ showed, that the performance of BERT can further improved by small adaptations to the pre-training process. We also tested XLNet ￻Yang et al. (2019)￻, but it led in general to worse results than BERT.",
+   "fragments": [
+    "is a pre-trained transformer network",
+    "which set for various NLP tasks new state-of-the-art results, including question answering, sentence classification, and sentence-pair regression.",
+    "The input for BERT for sentence-pair regression consists of the two sentences, separated by a special [SEP] token.",
+    "Multi-head attention over 12 (base-model) or 24 layers (large-model) is applied and the output is passed to a simple regression function to derive the final label.",
+    "Using this setup, BERT set a new state-of-the-art performance on the Semantic Textual Semilarity (STS) benchmark",
+    "showed, that the performance of BERT can further improved by small adaptations to the pre-training process.",
+    "but it led in general to worse results than BERT."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Related Work"
+   ],
+   "level": null,
+   "number": null,
+   "text": "A large disadvantage of the BERT network structure is that no independent sentence embeddings are computed, which makes it difficult to derive sentence embeddings from BERT. To bypass this limitations, researchers passed single sentences through BERT and then derive a fixed sized vector by either averaging the outputs (similar to average word embeddings) or by using the output of the special CLS token (for example: ￻May et al. (2019); Zhang et al. (2019); Qiao et al. (2019)￻). These two options are also provided by the popular bert-as-a-service-repository. Up to our knowledge, there is so far no evaluation if these methods lead to useful sentence embeddings.",
+   "fragments": [
+    "A large disadvantage of the BERT network structure is that no independent sentence embeddings are computed, which makes it difficult to derive sentence embeddings from BERT.",
+    "To bypass this limitations, researchers passed single sentences through BERT and then derive a fixed sized vector by either averaging the outputs (similar to average word embeddings) or by using the output of the special CLS token (for example:",
+    "These two options are also provided by the popular bert-as-a-service-repository.",
+    "Up to our knowledge, there is so far no evaluation if these methods lead to useful sentence embeddings."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.p4.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Related Work"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Sentence embeddings are a well studied area with dozens of proposed methods. Skip-Thought ￻Kiros et al. (2015)￻ trains an encoder-decoder architecture to predict the surrounding sentences. InferSent ￻Conneau et al. (2017)￻ uses labeled data of the Stanford Natural Language Inference dataset ￻Bowman et al. (2015)￻ and the Multi-Genre NLI dataset ￻Williams et al. (2018)￻ to train a siamese BiLSTM network with max-pooling over the output. Conneau et al. showed, that InferSent consistently outperforms unsupervised methods like SkipThought. Universal Sentence Encoder ￻Cer et al. (2018)￻ trains a transformer network and augments unsupervised learning with training on SNLI. ￻Hill et al. (2016)￻ showed, that the task on which sentence embeddings are trained significantly impacts their quality. Previous work ￻Conneau et al. (2017); Cer et al. (2018)￻ found that the SNLI datasets are suitable for training sentence embeddings. ￻Yang et al. (2018)￻ presented a method to train on conversations from Reddit using siamese DAN and siamese transformer networks, which yielded good results on the STS benchmark dataset.",
+   "fragments": [
+    "Sentence embeddings are a well studied area with dozens of proposed methods.",
+    "trains an encoder-decoder architecture to predict the surrounding sentences.",
+    "uses labeled data of the Stanford Natural Language Inference dataset",
+    "and the Multi-Genre NLI dataset",
+    "to train a siamese BiLSTM network with max-pooling over the output.",
+    "Conneau et al. showed, that InferSent consistently outperforms unsupervised methods like SkipThought.",
+    "trains a transformer network and augments unsupervised learning with training on SNLI.",
+    "showed, that the task on which sentence embeddings are trained significantly impacts their quality.",
+    "found that the SNLI datasets are suitable for training sentence embeddings.",
+    "presented a method to train on conversations from Reddit using siamese DAN and siamese transformer networks, which yielded good results on the STS benchmark dataset."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.p5.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Related Work"
+   ],
+   "level": null,
+   "number": null,
+   "text": "￻Humeau et al. (2019)￻ addresses the run-time overhead of the cross-encoder from BERT and present a method (poly-encoders) to compute a score between ￼ context vectors and pre-computed candidate embeddings using attention. This idea works for finding the highest scoring sentence in a larger collection. However, poly-encoders have the drawback that the score function is not symmetric and the computational overhead is too large for use-cases like clustering, which would require ￼ score computations.",
+   "fragments": [
+    "addresses the run-time overhead of the cross-encoder from BERT and present a method (poly-encoders) to compute a score between",
+    "context vectors and pre-computed candidate embeddings using attention.",
+    "This idea works for finding the highest scoring sentence in a larger collection.",
+    "However, poly-encoders have the drawback that the score function is not symmetric and the computational overhead is too large for use-cases like clustering, which would require"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.p6.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Related Work"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Previous neural sentence embedding methods started the training from a random initialization. In this publication, we use the pre-trained BERT and RoBERTa network and only fine-tune it to yield useful sentence embeddings. This reduces significantly the needed training time: SBERT can be tuned in less than 20 minutes, while yielding better results than comparable sentence embedding methods.",
+   "fragments": [
+    "Previous neural sentence embedding methods started the training from a random initialization.",
+    "In this publication, we use the pre-trained BERT and RoBERTa network and only fine-tune it to yield useful sentence embeddings.",
+    "This reduces significantly the needed training time: SBERT can be tuned in less than 20 minutes, while yielding better results than comparable sentence embedding methods."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3",
+   "kind": "heading",
+   "section_path": [
+    "Model"
+   ],
+   "level": 1,
+   "number": "3",
+   "text": "Model",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Model"
+   ],
+   "level": null,
+   "number": null,
+   "text": "SBERT adds a pooling operation to the output of BERT / RoBERTa to derive a fixed sized sentence embedding. We experiment with three pooling strategies: Using the output of the CLS-token, computing the mean of all output vectors (MEAN-strategy), and computing a max-over-time of the output vectors (MAX-strategy). The default configuration is MEAN.",
+   "fragments": [
+    "SBERT adds a pooling operation to the output of BERT / RoBERTa to derive a fixed sized sentence embedding.",
+    "We experiment with three pooling strategies: Using the output of the CLS-token, computing the mean of all output vectors (MEAN-strategy), and computing a max-over-time of the output vectors (MAX-strategy).",
+    "The default configuration is MEAN."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Model"
+   ],
+   "level": null,
+   "number": null,
+   "text": "In order to fine-tune BERT / RoBERTa, we create siamese and triplet networks ￻Schroff et al. (2015)￻ to update the weights such that the produced sentence embeddings are semantically meaningful and can be compared with cosine-similarity.",
+   "fragments": [
+    "In order to fine-tune BERT / RoBERTa, we create siamese and triplet networks",
+    "to update the weights such that the produced sentence embeddings are semantically meaningful and can be compared with cosine-similarity."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Model"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The network structure depends on the available training data. We experiment with the following structures and objective functions.",
+   "fragments": [
+    "The network structure depends on the available training data.",
+    "We experiment with the following structures and objective functions."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.p4.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Model"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Classification Objective Function. We concatenate the sentence embeddings ￼ and ￼ with the element-wise difference ￼ and multiply it with the trainable weight ￼:",
+   "fragments": [
+    "We concatenate the sentence embeddings",
+    "and multiply it with the trainable weight"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.p5.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Model"
+   ],
+   "level": null,
+   "number": null,
+   "text": "where ￼ is the dimension of the sentence embeddings and ￼ the number of labels. We optimize cross-entropy loss. This structure is depicted in Figure ￺1￺.",
+   "fragments": [
+    "is the dimension of the sentence embeddings and",
+    "This structure is depicted in Figure"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.p6.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Model"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Regression Objective Function. The cosine-similarity between the two sentence embeddings ￼ and ￼ is computed (Figure ￺2￺). We use mean-squared-error loss as the objective function.",
+   "fragments": [
+    "The cosine-similarity between the two sentence embeddings",
+    "We use mean-squared-error loss as the objective function."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.p7.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Model"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Triplet Objective Function. Given an anchor sentence ￼, a positive sentence ￼, and a negative sentence ￼, triplet loss tunes the network such that the distance between ￼ and ￼ is smaller than the distance between ￼ and ￼. Mathematically, we minimize the following loss function:",
+   "fragments": [
+    "triplet loss tunes the network such that the distance between",
+    "is smaller than the distance between",
+    "Mathematically, we minimize the following loss function:"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.p8.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Model"
+   ],
+   "level": null,
+   "number": null,
+   "text": "with ￼ the sentence embedding for ￼/￼/￼, ￼ a distance metric and margin ￼. Margin ￼ ensures that ￼ is at least ￼ closer to ￼ than ￼. As metric we use Euclidean distance and we set ￼ in our experiments.",
+   "fragments": [
+    "a distance metric and margin",
+    "As metric we use Euclidean distance and we set"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS1",
+   "kind": "heading",
+   "section_path": [
+    "Model",
+    "Training Details"
+   ],
+   "level": 2,
+   "number": "3.1",
+   "text": "Training Details",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Model",
+    "Training Details"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We train SBERT on the combination of the SNLI ￻Bowman et al. (2015)￻ and the Multi-Genre NLI ￻Williams et al. (2018)￻ dataset. The SNLI is a collection of 570,000 sentence pairs annotated with the labels contradiction, eintailment, and neutral. MultiNLI contains 430,000 sentence pairs and covers a range of genres of spoken and written text. We fine-tune SBERT with a 3-way softmax-classifier objective function for one epoch. We used a batch-size of 16, Adam optimizer with learning rate ￼, and a linear learning rate warm-up over 10% of the training data. Our default pooling strategy is MEAN.",
+   "fragments": [
+    "We train SBERT on the combination of the SNLI",
+    "The SNLI is a collection of 570,000 sentence pairs annotated with the labels contradiction, eintailment, and neutral.",
+    "MultiNLI contains 430,000 sentence pairs and covers a range of genres of spoken and written text.",
+    "We fine-tune SBERT with a 3-way softmax-classifier objective function for one epoch.",
+    "We used a batch-size of 16, Adam optimizer with learning rate",
+    "and a linear learning rate warm-up over 10% of the training data.",
+    "Our default pooling strategy is MEAN."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4",
+   "kind": "heading",
+   "section_path": [
+    "Evaluation - Semantic Textual Similarity"
+   ],
+   "level": 1,
+   "number": "4",
+   "text": "Evaluation - Semantic Textual Similarity",
+   "fragments": [
+    "Evaluation - Semantic Textual Similarity"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Evaluation - Semantic Textual Similarity"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We evaluate the performance of SBERT for common Semantic Textual Similarity (STS) tasks. State-of-the-art methods often learn a (complex) regression function that maps sentence embeddings to a similarity score. However, these regression functions work pair-wise and due to the combinatorial explosion those are often not scalable if the collection of sentences reaches a certain size. Instead, we always use cosine-similarity to compare the similarity between two sentence embeddings. We ran our experiments also with negative Manhatten and negative Euclidean distances as similarity measures, but the results for all approaches remained roughly the same.",
+   "fragments": [
+    "We evaluate the performance of SBERT for common Semantic Textual Similarity (STS) tasks.",
+    "State-of-the-art methods often learn a (complex) regression function that maps sentence embeddings to a similarity score.",
+    "However, these regression functions work pair-wise and due to the combinatorial explosion those are often not scalable if the collection of sentences reaches a certain size.",
+    "Instead, we always use cosine-similarity to compare the similarity between two sentence embeddings.",
+    "We ran our experiments also with negative Manhatten and negative Euclidean distances as similarity measures, but the results for all approaches remained roughly the same."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS1",
+   "kind": "heading",
+   "section_path": [
+    "Evaluation - Semantic Textual Similarity",
+    "Unsupervised STS"
+   ],
+   "level": 2,
+   "number": "4.1",
+   "text": "Unsupervised STS",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Evaluation - Semantic Textual Similarity",
+    "Unsupervised STS"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We evaluate the performance of SBERT for STS without using any STS specific training data. We use the STS tasks 2012 - 2016 ￻Agirre et al. (2012); Agirre et al. (2013); Agirre et al. (2014); Agirre et al. (2015); Agirre et al. (2016)￻, the STS benchmark ￻Cer et al. (2017)￻, and the SICK-Relatedness dataset ￻Marelli et al. (2014)￻. These datasets provide labels between 0 and 5 on the semantic relatedness of sentence pairs. We showed in ￻Reimers et al. (2016)￻ that Pearson correlation is badly suited for STS. Instead, we compute the Spearman’s rank correlation between the cosine-similarity of the sentence embeddings and the gold labels. The setup for the other sentence embedding methods is equivalent, the similarity is computed by cosine-similarity. The results are depicted in Table ￺1￺.",
+   "fragments": [
+    "We evaluate the performance of SBERT for STS without using any STS specific training data.",
+    "We use the STS tasks 2012 - 2016",
+    "These datasets provide labels between 0 and 5 on the semantic relatedness of sentence pairs.",
+    "that Pearson correlation is badly suited for STS.",
+    "Instead, we compute the Spearman’s rank correlation between the cosine-similarity of the sentence embeddings and the gold labels.",
+    "The setup for the other sentence embedding methods is equivalent, the similarity is computed by cosine-similarity.",
+    "The results are depicted in Table"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS1.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Evaluation - Semantic Textual Similarity",
+    "Unsupervised STS"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The results shows that directly using the output of BERT leads to rather poor performances. Averaging the BERT embeddings achieves an average correlation of only 54.81, and using the CLS-token output only achieves an average correlation of 29.19. Both are worse than computing average GloVe embeddings.",
+   "fragments": [
+    "The results shows that directly using the output of BERT leads to rather poor performances.",
+    "Averaging the BERT embeddings achieves an average correlation of only 54.81, and using the CLS-token output only achieves an average correlation of 29.19.",
+    "Both are worse than computing average GloVe embeddings."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS1.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Evaluation - Semantic Textual Similarity",
+    "Unsupervised STS"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Using the described siamese network structure and fine-tuning mechanism substantially improves the correlation, outperforming both InferSent and Universal Sentence Encoder substantially. The only dataset where SBERT performs worse than Universal Sentence Encoder is SICK-R. Universal Sentence Encoder was trained on various datasets, including news, question-answer pages and discussion forums, which appears to be more suitable to the data of SICK-R. In contrast, SBERT was pre-trained only on Wikipedia (via BERT) and on NLI data.",
+   "fragments": [
+    "Using the described siamese network structure and fine-tuning mechanism substantially improves the correlation, outperforming both InferSent and Universal Sentence Encoder substantially.",
+    "The only dataset where SBERT performs worse than Universal Sentence Encoder is SICK-R.",
+    "Universal Sentence Encoder was trained on various datasets, including news, question-answer pages and discussion forums, which appears to be more suitable to the data of SICK-R.",
+    "In contrast, SBERT was pre-trained only on Wikipedia (via BERT) and on NLI data."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS1.p4.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Evaluation - Semantic Textual Similarity",
+    "Unsupervised STS"
+   ],
+   "level": null,
+   "number": null,
+   "text": "While RoBERTa was able to improve the performance for several supervised tasks, we only observe minor difference between SBERT and SRoBERTa for generating sentence embeddings.",
+   "fragments": [
+    "While RoBERTa was able to improve the performance for several supervised tasks, we only observe minor difference between SBERT and SRoBERTa for generating sentence embeddings."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS2",
+   "kind": "heading",
+   "section_path": [
+    "Evaluation - Semantic Textual Similarity",
+    "Supervised STS"
+   ],
+   "level": 2,
+   "number": "4.2",
+   "text": "Supervised STS",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS2.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Evaluation - Semantic Textual Similarity",
+    "Supervised STS"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The STS benchmark (STSb) ￻Cer et al. (2017)￻ provides is a popular dataset to evaluate supervised STS systems. The data includes 8,628 sentence pairs from the three categories captions, news, and forums. It is divided into train (5,749), dev (1,500) and test (1,379). BERT set a new state-of-the-art performance on this dataset by passing both sentences to the network and using a simple regression method for the output.",
+   "fragments": [
+    "provides is a popular dataset to evaluate supervised STS systems.",
+    "The data includes 8,628 sentence pairs from the three categories captions, news, and forums.",
+    "It is divided into train (5,749), dev (1,500) and test (1,379).",
+    "BERT set a new state-of-the-art performance on this dataset by passing both sentences to the network and using a simple regression method for the output."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS2.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Evaluation - Semantic Textual Similarity",
+    "Supervised STS"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We use the training set to fine-tune SBERT using the regression objective function. At prediction time, we compute the cosine-similarity between the sentence embeddings. All systems are trained with 10 random seeds to counter variances ￻Reimers and Gurevych (2018)￻.",
+   "fragments": [
+    "We use the training set to fine-tune SBERT using the regression objective function.",
+    "At prediction time, we compute the cosine-similarity between the sentence embeddings.",
+    "All systems are trained with 10 random seeds to counter variances"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS2.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Evaluation - Semantic Textual Similarity",
+    "Supervised STS"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The results are depicted in Table ￺2￺. We experimented with two setups: Only training on STSb, and first training on NLI, then training on STSb. We observe that the later strategy leads to a slight improvement of 1-2 points. This two-step approach had an especially large impact for the BERT cross-encoder, which improved the performance by 3-4 points. We do not observe a significant difference between BERT and RoBERTa.",
+   "fragments": [
+    "The results are depicted in Table",
+    "We experimented with two setups: Only training on STSb, and first training on NLI, then training on STSb.",
+    "We observe that the later strategy leads to a slight improvement of 1-2 points.",
+    "This two-step approach had an especially large impact for the BERT cross-encoder, which improved the performance by 3-4 points.",
+    "We do not observe a significant difference between BERT and RoBERTa."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS3",
+   "kind": "heading",
+   "section_path": [
+    "Evaluation - Semantic Textual Similarity",
+    "Argument Facet Similarity"
+   ],
+   "level": 2,
+   "number": "4.3",
+   "text": "Argument Facet Similarity",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS3.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Evaluation - Semantic Textual Similarity",
+    "Argument Facet Similarity"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We evaluate SBERT on the Argument Facet Similarity (AFS) corpus by ￻Misra et al. (2016)￻. The AFS corpus annotated 6,000 sentential argument pairs from social media dialogs on three controversial topics: gun control, gay marriage, and death penalty. The data was annotated on a scale from 0 (“different topic”) to 5 (“completely equivalent”). The similarity notion in the AFS corpus is fairly different to the similarity notion in the STS datasets from SemEval. STS data is usually descriptive, while AFS data are argumentative excerpts from dialogs. To be considered similar, arguments must not only make similar claims, but also provide a similar reasoning. Further, the lexical gap between the sentences in AFS is much larger. Hence, simple unsupervised methods as well as state-of-the-art STS systems perform badly on this dataset ￻Reimers et al. (2019)￻.",
+   "fragments": [
+    "We evaluate SBERT on the Argument Facet Similarity (AFS) corpus by",
+    "The AFS corpus annotated 6,000 sentential argument pairs from social media dialogs on three controversial topics: gun control, gay marriage, and death penalty.",
+    "The data was annotated on a scale from 0 (“different topic”) to 5 (“completely equivalent”).",
+    "The similarity notion in the AFS corpus is fairly different to the similarity notion in the STS datasets from SemEval.",
+    "STS data is usually descriptive, while AFS data are argumentative excerpts from dialogs.",
+    "To be considered similar, arguments must not only make similar claims, but also provide a similar reasoning.",
+    "Further, the lexical gap between the sentences in AFS is much larger.",
+    "Hence, simple unsupervised methods as well as state-of-the-art STS systems perform badly on this dataset"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS3.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Evaluation - Semantic Textual Similarity",
+    "Argument Facet Similarity"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We evaluate SBERT on this dataset in two scenarios: 1) As proposed by Misra et al., we evaluate SBERT using 10-fold cross-validation. A draw-back of this evaluation setup is that it is not clear how well approaches generalize to different topics. Hence, 2) we evaluate SBERT in a cross-topic setup. Two topics serve for training and the approach is evaluated on the left-out topic. We repeat this for all three topics and average the results.",
+   "fragments": [
+    "We evaluate SBERT on this dataset in two scenarios: 1) As proposed by Misra et al., we evaluate SBERT using 10-fold cross-validation.",
+    "A draw-back of this evaluation setup is that it is not clear how well approaches generalize to different topics.",
+    "Hence, 2) we evaluate SBERT in a cross-topic setup.",
+    "Two topics serve for training and the approach is evaluated on the left-out topic.",
+    "We repeat this for all three topics and average the results."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS3.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Evaluation - Semantic Textual Similarity",
+    "Argument Facet Similarity"
+   ],
+   "level": null,
+   "number": null,
+   "text": "SBERT is fine-tuned using the Regression Objective Function. The similarity score is computed using cosine-similarity based on the sentence embeddings. We also provide the Pearson correlation ￼ to make the results comparable to Misra et al. However, we showed ￻Reimers et al. (2016)￻ that Pearson correlation has some serious drawbacks and should be avoided for comparing STS systems. The results are depicted in Table ￺3￺.",
+   "fragments": [
+    "SBERT is fine-tuned using the Regression Objective Function.",
+    "The similarity score is computed using cosine-similarity based on the sentence embeddings.",
+    "We also provide the Pearson correlation",
+    "to make the results comparable to Misra et al.",
+    "that Pearson correlation has some serious drawbacks and should be avoided for comparing STS systems.",
+    "The results are depicted in Table"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS3.p4.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Evaluation - Semantic Textual Similarity",
+    "Argument Facet Similarity"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Unsupervised methods like tf-idf, average GloVe embeddings or InferSent perform rather badly on this dataset with low scores. Training SBERT in the 10-fold cross-validation setup gives a performance that is nearly on-par with BERT.",
+   "fragments": [
+    "Unsupervised methods like tf-idf, average GloVe embeddings or InferSent perform rather badly on this dataset with low scores.",
+    "Training SBERT in the 10-fold cross-validation setup gives a performance that is nearly on-par with BERT."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS3.p5.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Evaluation - Semantic Textual Similarity",
+    "Argument Facet Similarity"
+   ],
+   "level": null,
+   "number": null,
+   "text": "However, in the cross-topic evaluation, we observe a performance drop of SBERT by about 7 points Spearman correlation. To be considered similar, arguments should address the same claims and provide the same reasoning. BERT is able to use attention to compare directly both sentences (e.g. word-by-word comparison), while SBERT must map individual sentences from an unseen topic to a vector space such that arguments with similar claims and reasons are close. This is a much more challenging task, which appears to require more than just two topics for training to work on-par with BERT.",
+   "fragments": [
+    "However, in the cross-topic evaluation, we observe a performance drop of SBERT by about 7 points Spearman correlation.",
+    "To be considered similar, arguments should address the same claims and provide the same reasoning.",
+    "BERT is able to use attention to compare directly both sentences (e.g. word-by-word comparison), while SBERT must map individual sentences from an unseen topic to a vector space such that arguments with similar claims and reasons are close.",
+    "This is a much more challenging task, which appears to require more than just two topics for training to work on-par with BERT."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS4",
+   "kind": "heading",
+   "section_path": [
+    "Evaluation - Semantic Textual Similarity",
+    "Wikipedia Sections Distinction"
+   ],
+   "level": 2,
+   "number": "4.4",
+   "text": "Wikipedia Sections Distinction",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS4.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Evaluation - Semantic Textual Similarity",
+    "Wikipedia Sections Distinction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "￻Dor et al. (2018)￻ use Wikipedia to create a thematically fine-grained train, dev and test set for sentence embeddings methods. Wikipedia articles are separated into distinct sections focusing on certain aspects. Dor et al. assume that sentences in the same section are thematically closer than sentences in different sections. They use this to create a large dataset of weakly labeled sentence triplets: The anchor and the positive example come from the same section, while the negative example comes from a different section of the same article. For example, from the Alice Arnold article: Anchor: Arnold joined the BBC Radio Drama Company in 1988., positive: Arnold gained media attention in May 2012., negative: Balding and Arnold are keen amateur golfers.",
+   "fragments": [
+    "use Wikipedia to create a thematically fine-grained train, dev and test set for sentence embeddings methods.",
+    "Wikipedia articles are separated into distinct sections focusing on certain aspects.",
+    "Dor et al. assume that sentences in the same section are thematically closer than sentences in different sections.",
+    "They use this to create a large dataset of weakly labeled sentence triplets: The anchor and the positive example come from the same section, while the negative example comes from a different section of the same article.",
+    "For example, from the Alice Arnold article: Anchor: Arnold joined the BBC Radio Drama Company in 1988., positive: Arnold gained media attention in May 2012., negative: Balding and Arnold are keen amateur golfers."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS4.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Evaluation - Semantic Textual Similarity",
+    "Wikipedia Sections Distinction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We use the dataset from Dor et al. We use the Triplet Objective, train SBERT for one epoch on the about 1.8 Million training triplets and evaluate it on the 222,957 test triplets. Test triplets are from a distinct set of Wikipedia articles. As evaluation metric, we use accuracy: Is the positive example closer to the anchor than the negative example?",
+   "fragments": [
+    "We use the dataset from Dor et al.",
+    "We use the Triplet Objective, train SBERT for one epoch on the about 1.8 Million training triplets and evaluate it on the 222,957 test triplets.",
+    "Test triplets are from a distinct set of Wikipedia articles.",
+    "As evaluation metric, we use accuracy: Is the positive example closer to the anchor than the negative example?"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS4.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Evaluation - Semantic Textual Similarity",
+    "Wikipedia Sections Distinction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Results are presented in Table ￺4￺. Dor et al. fine-tuned a BiLSTM architecture with triplet loss to derive sentence embeddings for this dataset. As the table shows, SBERT clearly outperforms the BiLSTM approach by Dor et al.",
+   "fragments": [
+    "Results are presented in Table",
+    "Dor et al. fine-tuned a BiLSTM architecture with triplet loss to derive sentence embeddings for this dataset.",
+    "As the table shows, SBERT clearly outperforms the BiLSTM approach by Dor et al."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5",
+   "kind": "heading",
+   "section_path": [
+    "Evaluation - SentEval"
+   ],
+   "level": 1,
+   "number": "5",
+   "text": "Evaluation - SentEval",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Evaluation - SentEval"
+   ],
+   "level": null,
+   "number": null,
+   "text": "SentEval ￻Conneau and Kiela (2018)￻ is a popular toolkit to evaluate the quality of sentence embeddings. Sentence embeddings are used as features for a logistic regression classifier. The logistic regression classifier is trained on various tasks in a 10-fold cross-validation setup and the prediction accuracy is computed for the test-fold.",
+   "fragments": [
+    "is a popular toolkit to evaluate the quality of sentence embeddings.",
+    "Sentence embeddings are used as features for a logistic regression classifier.",
+    "The logistic regression classifier is trained on various tasks in a 10-fold cross-validation setup and the prediction accuracy is computed for the test-fold."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Evaluation - SentEval"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The purpose of SBERT sentence embeddings are not to be used for transfer learning for other tasks. Here, we think fine-tuning BERT as described by ￻Devlin et al. (2018)￻ for new tasks is the more suitable method, as it updates all layers of the BERT network. However, SentEval can still give an impression on the quality of our sentence embeddings for various tasks.",
+   "fragments": [
+    "The purpose of SBERT sentence embeddings are not to be used for transfer learning for other tasks.",
+    "Here, we think fine-tuning BERT as described by",
+    "for new tasks is the more suitable method, as it updates all layers of the BERT network.",
+    "However, SentEval can still give an impression on the quality of our sentence embeddings for various tasks."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Evaluation - SentEval"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We compare the SBERT sentence embeddings to other sentence embeddings methods on the following seven SentEval transfer tasks:",
+   "fragments": [
+    "We compare the SBERT sentence embeddings to other sentence embeddings methods on the following seven SentEval transfer tasks:"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.I1.i1",
+   "kind": "list_item",
+   "section_path": [
+    "Evaluation - SentEval"
+   ],
+   "level": null,
+   "number": null,
+   "text": "MR: Sentiment prediction for movie reviews snippets on a five start scale ￻Pang and Lee (2005)￻.",
+   "fragments": [
+    "MR: Sentiment prediction for movie reviews snippets on a five start scale"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.I1.i2",
+   "kind": "list_item",
+   "section_path": [
+    "Evaluation - SentEval"
+   ],
+   "level": null,
+   "number": null,
+   "text": "CR: Sentiment prediction of customer product reviews ￻Hu and Liu (2004)￻.",
+   "fragments": [
+    "CR: Sentiment prediction of customer product reviews"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.I1.i3",
+   "kind": "list_item",
+   "section_path": [
+    "Evaluation - SentEval"
+   ],
+   "level": null,
+   "number": null,
+   "text": "SUBJ: Subjectivity prediction of sentences from movie reviews and plot summaries ￻Pang and Lee (2004)￻.",
+   "fragments": [
+    "SUBJ: Subjectivity prediction of sentences from movie reviews and plot summaries"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.I1.i4",
+   "kind": "list_item",
+   "section_path": [
+    "Evaluation - SentEval"
+   ],
+   "level": null,
+   "number": null,
+   "text": "MPQA: Phrase level opinion polarity classification from newswire ￻Wiebe et al. (2005)￻.",
+   "fragments": [
+    "MPQA: Phrase level opinion polarity classification from newswire"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.I1.i5",
+   "kind": "list_item",
+   "section_path": [
+    "Evaluation - SentEval"
+   ],
+   "level": null,
+   "number": null,
+   "text": "SST: Stanford Sentiment Treebank with binary labels ￻Socher et al. (2013)￻.",
+   "fragments": [
+    "SST: Stanford Sentiment Treebank with binary labels"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.I1.i6",
+   "kind": "list_item",
+   "section_path": [
+    "Evaluation - SentEval"
+   ],
+   "level": null,
+   "number": null,
+   "text": "TREC: Fine grained question-type classification from TREC ￻Li and Roth (2002)￻.",
+   "fragments": [
+    "TREC: Fine grained question-type classification from TREC"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.I1.i7",
+   "kind": "list_item",
+   "section_path": [
+    "Evaluation - SentEval"
+   ],
+   "level": null,
+   "number": null,
+   "text": "MRPC: Microsoft Research Paraphrase Corpus from parallel news sources ￻Dolan et al. (2004)￻.",
+   "fragments": [
+    "MRPC: Microsoft Research Paraphrase Corpus from parallel news sources"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.p4.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Evaluation - SentEval"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The results can be found in Table ￺5￺. SBERT is able to achieve the best performance in 5 out of 7 tasks. The average performance increases by about 2 percentage points compared to InferSent as well as the Universal Sentence Encoder. Even though transfer learning is not the purpose of SBERT, it outperforms other state-of-the-art sentence embeddings methods on this task.",
+   "fragments": [
+    "The results can be found in Table",
+    "SBERT is able to achieve the best performance in 5 out of 7 tasks.",
+    "The average performance increases by about 2 percentage points compared to InferSent as well as the Universal Sentence Encoder.",
+    "Even though transfer learning is not the purpose of SBERT, it outperforms other state-of-the-art sentence embeddings methods on this task."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.p5.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Evaluation - SentEval"
+   ],
+   "level": null,
+   "number": null,
+   "text": "It appears that the sentence embeddings from SBERT capture well sentiment information: We observe large improvements for all sentiment tasks (MR, CR, and SST) from SentEval in comparison to InferSent and Universal Sentence Encoder.",
+   "fragments": [
+    "It appears that the sentence embeddings from SBERT capture well sentiment information: We observe large improvements for all sentiment tasks (MR, CR, and SST) from SentEval in comparison to InferSent and Universal Sentence Encoder."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.p6.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Evaluation - SentEval"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The only dataset where SBERT is significantly worse than Universal Sentence Encoder is the TREC dataset. Universal Sentence Encoder was pre-trained on question-answering data, which appears to be beneficial for the question-type classification task of the TREC dataset.",
+   "fragments": [
+    "The only dataset where SBERT is significantly worse than Universal Sentence Encoder is the TREC dataset.",
+    "Universal Sentence Encoder was pre-trained on question-answering data, which appears to be beneficial for the question-type classification task of the TREC dataset."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.p7.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Evaluation - SentEval"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Average BERT embeddings or using the CLS-token output from a BERT network achieved bad results for various STS tasks (Table ￺1￺), worse than average GloVe embeddings. However, for SentEval, average BERT embeddings and the BERT CLS-token output achieves decent results (Table ￺5￺), outperforming average GloVe embeddings. The reason for this are the different setups. For the STS tasks, we used cosine-similarity to estimate the similarities between sentence embeddings. Cosine-similarity treats all dimensions equally. In contrast, SentEval fits a logistic regression classifier to the sentence embeddings. This allows that certain dimensions can have higher or lower impact on the classification result.",
+   "fragments": [
+    "Average BERT embeddings or using the CLS-token output from a BERT network achieved bad results for various STS tasks (Table",
+    "worse than average GloVe embeddings.",
+    "However, for SentEval, average BERT embeddings and the BERT CLS-token output achieves decent results (Table",
+    "The reason for this are the different setups.",
+    "For the STS tasks, we used cosine-similarity to estimate the similarities between sentence embeddings.",
+    "Cosine-similarity treats all dimensions equally.",
+    "In contrast, SentEval fits a logistic regression classifier to the sentence embeddings.",
+    "This allows that certain dimensions can have higher or lower impact on the classification result."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.p8.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Evaluation - SentEval"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We conclude that average BERT embeddings / CLS-token output from BERT return sentence embeddings that are infeasible to be used with cosine-similarity or with Manhatten / Euclidean distance. For transfer learning, they yield slightly worse results than InferSent or Universal Sentence Encoder. However, using the described fine-tuning setup with a siamese network structure on NLI datasets yields sentence embeddings that achieve a new state-of-the-art for the SentEval toolkit.",
+   "fragments": [
+    "We conclude that average BERT embeddings / CLS-token output from BERT return sentence embeddings that are infeasible to be used with cosine-similarity or with Manhatten / Euclidean distance.",
+    "For transfer learning, they yield slightly worse results than InferSent or Universal Sentence Encoder.",
+    "However, using the described fine-tuning setup with a siamese network structure on NLI datasets yields sentence embeddings that achieve a new state-of-the-art for the SentEval toolkit."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6",
+   "kind": "heading",
+   "section_path": [
+    "Ablation Study"
+   ],
+   "level": 1,
+   "number": "6",
+   "text": "Ablation Study",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Ablation Study"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We have demonstrated strong empirical results for the quality of SBERT sentence embeddings. In this section, we perform an ablation study of different aspects of SBERT in order to get a better understanding of their relative importance.",
+   "fragments": [
+    "We have demonstrated strong empirical results for the quality of SBERT sentence embeddings.",
+    "In this section, we perform an ablation study of different aspects of SBERT in order to get a better understanding of their relative importance."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Ablation Study"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We evaluated different pooling strategies (MEAN, MAX, and CLS). For the classification objective function, we evaluate different concatenation methods. For each possible configuration, we train SBERT with 10 different random seeds and average the performances.",
+   "fragments": [
+    "We evaluated different pooling strategies (MEAN, MAX, and CLS).",
+    "For the classification objective function, we evaluate different concatenation methods.",
+    "For each possible configuration, we train SBERT with 10 different random seeds and average the performances."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Ablation Study"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The objective function (classification vs. regression) depends on the annotated dataset. For the classification objective function, we train SBERT-base on the SNLI and the Multi-NLI dataset. For the regression objective function, we train on the training set of the STS benchmark dataset. Performances are measured on the development split of the STS benchmark dataset. Results are shown in Table ￺6￺.",
+   "fragments": [
+    "The objective function (classification vs. regression) depends on the annotated dataset.",
+    "For the classification objective function, we train SBERT-base on the SNLI and the Multi-NLI dataset.",
+    "For the regression objective function, we train on the training set of the STS benchmark dataset.",
+    "Performances are measured on the development split of the STS benchmark dataset.",
+    "Results are shown in Table"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.p4.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Ablation Study"
+   ],
+   "level": null,
+   "number": null,
+   "text": "When trained with the classification objective function on NLI data, the pooling strategy has a rather minor impact. The impact of the concatenation mode is much larger. InferSent ￻Conneau et al. (2017)￻ and Universal Sentence Encoder ￻Cer et al. (2018)￻ both use ￼ as input for a softmax classifier. However, in our architecture, adding the element-wise ￼ decreased the performance.",
+   "fragments": [
+    "When trained with the classification objective function on NLI data, the pooling strategy has a rather minor impact.",
+    "The impact of the concatenation mode is much larger.",
+    "as input for a softmax classifier.",
+    "However, in our architecture, adding the element-wise"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.p5.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Ablation Study"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The most important component is the element-wise difference ￼. Note, that the concatenation mode is only relevant for training the softmax classifier. At inference, when predicting similarities for the STS benchmark dataset, only the sentence embeddings ￼ and ￼ are used in combination with cosine-similarity. The element-wise difference measures the distance between the dimensions of the two sentence embeddings, ensuring that similar pairs are closer and dissimilar pairs are further apart.",
+   "fragments": [
+    "The most important component is the element-wise difference",
+    "Note, that the concatenation mode is only relevant for training the softmax classifier.",
+    "At inference, when predicting similarities for the STS benchmark dataset, only the sentence embeddings",
+    "are used in combination with cosine-similarity.",
+    "The element-wise difference measures the distance between the dimensions of the two sentence embeddings, ensuring that similar pairs are closer and dissimilar pairs are further apart."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.p6.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Ablation Study"
+   ],
+   "level": null,
+   "number": null,
+   "text": "When trained with the regression objective function, we observe that the pooling strategy has a large impact. There, the MAX strategy perform significantly worse than MEAN or CLS-token strategy. This is in contrast to ￻Conneau et al. (2017)￻, who found it beneficial for the BiLSTM-layer of InferSent to use MAX instead of MEAN pooling.",
+   "fragments": [
+    "When trained with the regression objective function, we observe that the pooling strategy has a large impact.",
+    "There, the MAX strategy perform significantly worse than MEAN or CLS-token strategy.",
+    "This is in contrast to",
+    "who found it beneficial for the BiLSTM-layer of InferSent to use MAX instead of MEAN pooling."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S7",
+   "kind": "heading",
+   "section_path": [
+    "Computational Efficiency"
+   ],
+   "level": 1,
+   "number": "7",
+   "text": "Computational Efficiency",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S7.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Computational Efficiency"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Sentence embeddings need potentially be computed for Millions of sentences, hence, a high computation speed is desired. In this section, we compare SBERT to average GloVe embeddings, InferSent ￻Conneau et al. (2017)￻, and Universal Sentence Encoder ￻Cer et al. (2018)￻.",
+   "fragments": [
+    "Sentence embeddings need potentially be computed for Millions of sentences, hence, a high computation speed is desired.",
+    "In this section, we compare SBERT to average GloVe embeddings, InferSent"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S7.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Computational Efficiency"
+   ],
+   "level": null,
+   "number": null,
+   "text": "For our comparison we use the sentences from the STS benchmark ￻Cer et al. (2017)￻. We compute average GloVe embeddings using a simple for-loop with python dictionary lookups and NumPy. InferSent is based on PyTorch. For Universal Sentence Encoder, we use the TensorFlow Hub version, which is based on TensorFlow. SBERT is based on PyTorch. For improved computation of sentence embeddings, we implemented a smart batching strategy: Sentences with similar lengths are grouped together and are only padded to the longest element in a mini-batch. This drastically reduces computational overhead from padding tokens.",
+   "fragments": [
+    "For our comparison we use the sentences from the STS benchmark",
+    "We compute average GloVe embeddings using a simple for-loop with python dictionary lookups and NumPy.",
+    "InferSent is based on PyTorch.",
+    "For Universal Sentence Encoder, we use the TensorFlow Hub version, which is based on TensorFlow.",
+    "SBERT is based on PyTorch.",
+    "For improved computation of sentence embeddings, we implemented a smart batching strategy: Sentences with similar lengths are grouped together and are only padded to the longest element in a mini-batch.",
+    "This drastically reduces computational overhead from padding tokens."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S7.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Computational Efficiency"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Performances were measured on a server with Intel i7-5820K CPU @ 3.30GHz, Nvidia Tesla V100 GPU, CUDA 9.2 and cuDNN. The results are depicted in Table ￺7￺.",
+   "fragments": [
+    "Performances were measured on a server with Intel i7-5820K CPU @ 3.30GHz, Nvidia Tesla V100 GPU, CUDA 9.2 and cuDNN.",
+    "The results are depicted in Table"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S7.p4.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Computational Efficiency"
+   ],
+   "level": null,
+   "number": null,
+   "text": "On CPU, InferSent is about 65% faster than SBERT. This is due to the much simpler network architecture. InferSent uses a single BiLSTM layer, while BERT uses 12 stacked transformer layers. However, an advantage of transformer networks is the computational efficiency on GPUs. There, SBERT with smart batching is about 9% faster than InferSent and about 55% faster than Universal Sentence Encoder. Smart batching achieves a speed-up of 89% on CPU and 48% on GPU. Average GloVe embeddings is obviously by a large margin the fastest method to compute sentence embeddings.",
+   "fragments": [
+    "On CPU, InferSent is about 65% faster than SBERT.",
+    "This is due to the much simpler network architecture.",
+    "InferSent uses a single BiLSTM layer, while BERT uses 12 stacked transformer layers.",
+    "However, an advantage of transformer networks is the computational efficiency on GPUs.",
+    "There, SBERT with smart batching is about 9% faster than InferSent and about 55% faster than Universal Sentence Encoder.",
+    "Smart batching achieves a speed-up of 89% on CPU and 48% on GPU.",
+    "Average GloVe embeddings is obviously by a large margin the fastest method to compute sentence embeddings."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S8",
+   "kind": "heading",
+   "section_path": [
+    "Conclusion"
+   ],
+   "level": 1,
+   "number": "8",
+   "text": "Conclusion",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S8.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Conclusion"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We showed that BERT out-of-the-box maps sentences to a vector space that is rather unsuitable to be used with common similarity measures like cosine-similarity. The performance for seven STS tasks was below the performance of average GloVe embeddings.",
+   "fragments": [
+    "We showed that BERT out-of-the-box maps sentences to a vector space that is rather unsuitable to be used with common similarity measures like cosine-similarity.",
+    "The performance for seven STS tasks was below the performance of average GloVe embeddings."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S8.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Conclusion"
+   ],
+   "level": null,
+   "number": null,
+   "text": "To overcome this shortcoming, we presented Sentence-BERT (SBERT). SBERT fine-tunes BERT in a siamese / triplet network architecture. We evaluated the quality on various common benchmarks, where it could achieve a significant improvement over state-of-the-art sentence embeddings methods. Replacing BERT with RoBERTa did not yield a significant improvement in our experiments.",
+   "fragments": [
+    "To overcome this shortcoming, we presented Sentence-BERT (SBERT).",
+    "SBERT fine-tunes BERT in a siamese / triplet network architecture.",
+    "We evaluated the quality on various common benchmarks, where it could achieve a significant improvement over state-of-the-art sentence embeddings methods.",
+    "Replacing BERT with RoBERTa did not yield a significant improvement in our experiments."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S8.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Conclusion"
+   ],
+   "level": null,
+   "number": null,
+   "text": "SBERT is computationally efficient. On a GPU, it is about 9% faster than InferSent and about 55% faster than Universal Sentence Encoder. SBERT can be used for tasks which are computationally not feasible to be modeled with BERT. For example, clustering of 10,000 sentences with hierarchical clustering requires with BERT about 65 hours, as around 50 Million sentence combinations must be computed. With SBERT, we were able to reduce the effort to about 5 seconds.",
+   "fragments": [
+    "On a GPU, it is about 9% faster than InferSent and about 55% faster than Universal Sentence Encoder.",
+    "SBERT can be used for tasks which are computationally not feasible to be modeled with BERT.",
+    "For example, clustering of 10,000 sentences with hierarchical clustering requires with BERT about 65 hours, as around 50 Million sentence combinations must be computed.",
+    "With SBERT, we were able to reduce the effort to about 5 seconds."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "Sx1",
+   "kind": "heading",
+   "section_path": [
+    "Acknowledgments"
+   ],
+   "level": 1,
+   "number": null,
+   "text": "Acknowledgments",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "Sx1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Acknowledgments"
+   ],
+   "level": null,
+   "number": null,
+   "text": "This work has been supported by the German Research Foundation through the German-Israeli Project Cooperation (DIP, grant DA 1600/1-1 and grant GU 798/17-1). It has been co-funded by the German Federal Ministry of Education and Research (BMBF) under the promotional references 03VP02540 (ArgumenText).",
+   "fragments": [
+    "This work has been supported by the German Research Foundation through the German-Israeli Project Cooperation (DIP, grant DA 1600/1-1 and grant GU 798/17-1).",
+    "It has been co-funded by the German Federal Ministry of Education and Research (BMBF) under the promotional references 03VP02540 (ArgumenText)."
+   ],
+   "in_appendix": false
+  }
+ ],
+ "tables": [
+  {
+   "id": "S3.T1",
+   "label": "Table 1",
+   "caption": "Spearman rank correlation ￼ between the cosine similarity of sentence representations and the gold labels for various Textual Similarity (STS) tasks. Performance is reported by convention as ￼. STS12-STS16: SemEval 2012-2016, STSb: STSbenchmark, SICK-R: SICK relatedness dataset.",
+   "n_rows": 10,
+   "n_cols": 9,
+   "header_rows": 0,
+   "cells": [
+    {
+     "r": 0,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Model",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 0,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "STS12",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 0,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "STS13",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 0,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "STS14",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 0,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "STS15",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 0,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "STS16",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 0,
+     "c": 6,
+     "rs": 1,
+     "cs": 1,
+     "text": "STSb",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 0,
+     "c": 7,
+     "rs": 1,
+     "cs": 1,
+     "text": "SICK-R",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 0,
+     "c": 8,
+     "rs": 1,
+     "cs": 1,
+     "text": "Avg.",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Avg. GloVe embeddings",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "55.14",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "70.66",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "59.73",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "68.25",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "63.66",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 6,
+     "rs": 1,
+     "cs": 1,
+     "text": "58.02",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 7,
+     "rs": 1,
+     "cs": 1,
+     "text": "53.76",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 8,
+     "rs": 1,
+     "cs": 1,
+     "text": "61.32",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Avg. BERT embeddings",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "38.78",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "57.98",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "57.98",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "63.15",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "61.06",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 6,
+     "rs": 1,
+     "cs": 1,
+     "text": "46.35",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 7,
+     "rs": 1,
+     "cs": 1,
+     "text": "58.40",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 8,
+     "rs": 1,
+     "cs": 1,
+     "text": "54.81",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "BERT CLS-vector",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "20.16",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "30.01",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "20.09",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "36.88",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "38.08",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 6,
+     "rs": 1,
+     "cs": 1,
+     "text": "16.50",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 7,
+     "rs": 1,
+     "cs": 1,
+     "text": "42.63",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 8,
+     "rs": 1,
+     "cs": 1,
+     "text": "29.19",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "InferSent - Glove",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "52.86",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "66.75",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "62.15",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "72.77",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "66.87",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 6,
+     "rs": 1,
+     "cs": 1,
+     "text": "68.03",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 7,
+     "rs": 1,
+     "cs": 1,
+     "text": "65.65",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 8,
+     "rs": 1,
+     "cs": 1,
+     "text": "65.01",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Universal Sentence Encoder",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "64.49",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "67.80",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "64.61",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "76.83",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "73.18",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 6,
+     "rs": 1,
+     "cs": 1,
+     "text": "74.92",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 7,
+     "rs": 1,
+     "cs": 1,
+     "text": "76.69",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 8,
+     "rs": 1,
+     "cs": 1,
+     "text": "71.22",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "SBERT-NLI-base",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "70.97",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "76.53",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "73.19",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "79.09",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "74.30",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 6,
+     "rs": 1,
+     "cs": 1,
+     "text": "77.03",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 7,
+     "rs": 1,
+     "cs": 1,
+     "text": "72.91",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 8,
+     "rs": 1,
+     "cs": 1,
+     "text": "74.89",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "SBERT-NLI-large",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "72.27",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "78.46",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "74.90",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "80.99",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "76.25",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 6,
+     "rs": 1,
+     "cs": 1,
+     "text": "79.23",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 7,
+     "rs": 1,
+     "cs": 1,
+     "text": "73.75",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 8,
+     "rs": 1,
+     "cs": 1,
+     "text": "76.55",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "SRoBERTa-NLI-base",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "71.54",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "72.49",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "70.80",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "78.74",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "73.69",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 6,
+     "rs": 1,
+     "cs": 1,
+     "text": "77.77",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 7,
+     "rs": 1,
+     "cs": 1,
+     "text": "74.46",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 8,
+     "rs": 1,
+     "cs": 1,
+     "text": "74.21",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 9,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "SRoBERTa-NLI-large",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 9,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "74.53",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 9,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "77.00",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 9,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "73.18",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 9,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "81.85",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 9,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "76.82",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 9,
+     "c": 6,
+     "rs": 1,
+     "cs": 1,
+     "text": "79.10",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 9,
+     "c": 7,
+     "rs": 1,
+     "cs": 1,
+     "text": "74.29",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 9,
+     "c": 8,
+     "rs": 1,
+     "cs": 1,
+     "text": "76.68",
+     "has_math": false,
+     "is_header": false
+    }
+   ],
+   "in_appendix": false,
+   "nested": false
+  },
+  {
+   "id": "S4.T2",
+   "label": "Table 2",
+   "caption": "Evaluation on the STS benchmark test set. BERT systems were trained with 10 random seeds and 4 epochs. SBERT was fine-tuned on the STSb dataset, SBERT-NLI was pretrained on the NLI datasets, then fine-tuned on the STSb dataset.",
+   "n_rows": 22,
+   "n_cols": 2,
+   "header_rows": 0,
+   "cells": [
+    {
+     "r": 0,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Model",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "Spearman",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 0,
+     "rs": 1,
+     "cs": 2,
+     "text": "Not trained for STS",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 2,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Avg. GloVe embeddings",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 2,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "58.02",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Avg. BERT embeddings",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 3,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "46.35",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "InferSent - GloVe",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 4,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "68.03",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Universal Sentence Encoder",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 5,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "74.92",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "SBERT-NLI-base",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 6,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "77.03",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "SBERT-NLI-large",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 7,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "79.23",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 0,
+     "rs": 1,
+     "cs": 2,
+     "text": "Trained on STS benchmark dataset",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 9,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "BERT-STSb-base",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 9,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "84.30 ￼ 0.76",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 10,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "SBERT-STSb-base",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 10,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "84.67 ￼ 0.19",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 11,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "SRoBERTa-STSb-base",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 11,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "84.92 ￼ 0.34",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 12,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "BERT-STSb-large",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 12,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "85.64 ￼ 0.81",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 13,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "SBERT-STSb-large",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 13,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "84.45 ￼ 0.43",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 14,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "SRoBERTa-STSb-large",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 14,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "85.02 ￼ 0.76",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 15,
+     "c": 0,
+     "rs": 1,
+     "cs": 2,
+     "text": "Trained on NLI data + STS benchmark data",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 16,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "BERT-NLI-STSb-base",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 16,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "88.33 ￼ 0.19",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 17,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "SBERT-NLI-STSb-base",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 17,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "85.35 ￼ 0.17",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 18,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "SRoBERTa-NLI-STSb-base",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 18,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "84.79 ￼ 0.38",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 19,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "BERT-NLI-STSb-large",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 19,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "88.77 ￼ 0.46",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 20,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "SBERT-NLI-STSb-large",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 20,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "86.10 ￼ 0.13",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 21,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "SRoBERTa-NLI-STSb-large",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 21,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "86.15 ￼ 0.35",
+     "has_math": true,
+     "is_header": false
+    }
+   ],
+   "in_appendix": false,
+   "nested": false
+  },
+  {
+   "id": "S4.T3",
+   "label": "Table 3",
+   "caption": "Average Pearson correlation ￼ and average Spearman’s rank correlation ￼ on the Argument Facet Similarity (AFS) corpus ￻Misra et al. (2016)￻. Misra et al. proposes 10-fold cross-validation. We additionally evaluate in a cross-topic scenario: Methods are trained on two topics, and are evaluated on the third topic.",
+   "n_rows": 16,
+   "n_cols": 3,
+   "header_rows": 0,
+   "cells": [
+    {
+     "r": 0,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Model",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 0,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 0,
+     "rs": 1,
+     "cs": 3,
+     "text": "Unsupervised methods",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 2,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "tf-idf",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 2,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "46.77",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "42.95",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Avg. GloVe embeddings",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 3,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "32.40",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "34.00",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "InferSent - GloVe",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 4,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "27.08",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "26.63",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 0,
+     "rs": 1,
+     "cs": 3,
+     "text": "10-fold Cross-Validation",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 6,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "SVR ￻Misra et al. (2016)￻",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 6,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "63.33",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "-",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "BERT-AFS-base",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 7,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "77.20",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "74.84",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "SBERT-AFS-base",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 8,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "76.57",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "74.13",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 9,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "BERT-AFS-large",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 9,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "78.68",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 9,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "76.38",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 10,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "SBERT-AFS-large",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 10,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "77.85",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 10,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "75.93",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 11,
+     "c": 0,
+     "rs": 1,
+     "cs": 3,
+     "text": "Cross-Topic Evaluation",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 12,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "BERT-AFS-base",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 12,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "58.49",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 12,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "57.23",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 13,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "SBERT-AFS-base",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 13,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "52.34",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 13,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "50.65",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 14,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "BERT-AFS-large",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 14,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "62.02",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 14,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "60.34",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 15,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "SBERT-AFS-large",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 15,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "53.82",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 15,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "53.10",
+     "has_math": false,
+     "is_header": false
+    }
+   ],
+   "in_appendix": false,
+   "nested": false
+  },
+  {
+   "id": "S4.T4",
+   "label": "Table 4",
+   "caption": "Evaluation on the Wikipedia section triplets dataset ￻Dor et al. (2018)￻. SBERT trained with triplet loss for one epoch.",
+   "n_rows": 8,
+   "n_cols": 2,
+   "header_rows": 1,
+   "cells": [
+    {
+     "r": 0,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Model",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "Accuracy",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 1,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "mean-vectors",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 1,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.65",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "skip-thoughts-CS",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 2,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.62",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Dor et al.",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 3,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.74",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "SBERT-WikiSec-base",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 4,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.8042",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "SBERT-WikiSec-large",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 5,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.8078",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "SRoBERTa-WikiSec-base",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 6,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.7945",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "SRoBERTa-WikiSec-large",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 7,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.7973",
+     "has_math": false,
+     "is_header": false
+    }
+   ],
+   "in_appendix": false,
+   "nested": false
+  },
+  {
+   "id": "S5.T5",
+   "label": "Table 5",
+   "caption": "Evaluation of SBERT sentence embeddings using the SentEval toolkit. SentEval evaluates sentence embeddings on different sentence classification tasks by training a logistic regression classifier using the sentence embeddings as features. Scores are based on a 10-fold cross-validation.",
+   "n_rows": 9,
+   "n_cols": 9,
+   "header_rows": 0,
+   "cells": [
+    {
+     "r": 0,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Model",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 0,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "MR",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 0,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "CR",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 0,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "SUBJ",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 0,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "MPQA",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 0,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "SST",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 0,
+     "c": 6,
+     "rs": 1,
+     "cs": 1,
+     "text": "TREC",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 0,
+     "c": 7,
+     "rs": 1,
+     "cs": 1,
+     "text": "MRPC",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 0,
+     "c": 8,
+     "rs": 1,
+     "cs": 1,
+     "text": "Avg.",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Avg. GloVe embeddings",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "77.25",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "78.30",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "91.17",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "87.85",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "80.18",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 6,
+     "rs": 1,
+     "cs": 1,
+     "text": "83.0",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 7,
+     "rs": 1,
+     "cs": 1,
+     "text": "72.87",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 8,
+     "rs": 1,
+     "cs": 1,
+     "text": "81.52",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Avg. fast-text embeddings",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "77.96",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "79.23",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "91.68",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "87.81",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "82.15",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 6,
+     "rs": 1,
+     "cs": 1,
+     "text": "83.6",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 7,
+     "rs": 1,
+     "cs": 1,
+     "text": "74.49",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 8,
+     "rs": 1,
+     "cs": 1,
+     "text": "82.42",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Avg. BERT embeddings",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "78.66",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "86.25",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "94.37",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "88.66",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "84.40",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 6,
+     "rs": 1,
+     "cs": 1,
+     "text": "92.8",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 7,
+     "rs": 1,
+     "cs": 1,
+     "text": "69.45",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 8,
+     "rs": 1,
+     "cs": 1,
+     "text": "84.94",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "BERT CLS-vector",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "78.68",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "84.85",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "94.21",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "88.23",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "84.13",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 6,
+     "rs": 1,
+     "cs": 1,
+     "text": "91.4",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 7,
+     "rs": 1,
+     "cs": 1,
+     "text": "71.13",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 8,
+     "rs": 1,
+     "cs": 1,
+     "text": "84.66",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "InferSent - GloVe",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "81.57",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "86.54",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "92.50",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "90.38",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "84.18",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 6,
+     "rs": 1,
+     "cs": 1,
+     "text": "88.2",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 7,
+     "rs": 1,
+     "cs": 1,
+     "text": "75.77",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 8,
+     "rs": 1,
+     "cs": 1,
+     "text": "85.59",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Universal Sentence Encoder",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "80.09",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "85.19",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "93.98",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "86.70",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "86.38",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 6,
+     "rs": 1,
+     "cs": 1,
+     "text": "93.2",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 7,
+     "rs": 1,
+     "cs": 1,
+     "text": "70.14",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 8,
+     "rs": 1,
+     "cs": 1,
+     "text": "85.10",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "SBERT-NLI-base",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "83.64",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "89.43",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "94.39",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "89.86",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "88.96",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 6,
+     "rs": 1,
+     "cs": 1,
+     "text": "89.6",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 7,
+     "rs": 1,
+     "cs": 1,
+     "text": "76.00",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 8,
+     "rs": 1,
+     "cs": 1,
+     "text": "87.41",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "SBERT-NLI-large",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "84.88",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "90.07",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "94.52",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "90.33",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "90.66",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 6,
+     "rs": 1,
+     "cs": 1,
+     "text": "87.4",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 7,
+     "rs": 1,
+     "cs": 1,
+     "text": "75.94",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 8,
+     "rs": 1,
+     "cs": 1,
+     "text": "87.69",
+     "has_math": false,
+     "is_header": false
+    }
+   ],
+   "in_appendix": false,
+   "nested": false
+  },
+  {
+   "id": "S6.T6",
+   "label": "Table 6",
+   "caption": "SBERT trained on NLI data with the classification objective function, on the STS benchmark (STSb) with the regression objective function. Configurations are evaluated on the development set of the STSb using cosine-similarity and Spearman’s rank correlation. For the concatenation methods, we only report scores with MEAN pooling strategy.",
+   "n_rows": 13,
+   "n_cols": 3,
+   "header_rows": 0,
+   "cells": [
+    {
+     "r": 0,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "NLI",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 0,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "STSb",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 0,
+     "rs": 1,
+     "cs": 3,
+     "text": "Pooling Strategy",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 2,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "MEAN",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 2,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "80.78",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "87.44",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "MAX",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 3,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "79.07",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "69.92",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "CLS",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 4,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "79.80",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "86.62",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 0,
+     "rs": 1,
+     "cs": 3,
+     "text": "Concatenation",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 6,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": true
+    },
+    {
+     "r": 6,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "66.04",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "-",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": true
+    },
+    {
+     "r": 7,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "69.78",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "-",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": true
+    },
+    {
+     "r": 8,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "70.54",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "-",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 9,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": true
+    },
+    {
+     "r": 9,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "78.37",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 9,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "-",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 10,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": true
+    },
+    {
+     "r": 10,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "77.44",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 10,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "-",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 11,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": true
+    },
+    {
+     "r": 11,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "80.78",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 11,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "-",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 12,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": true
+    },
+    {
+     "r": 12,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "80.44",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 12,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "-",
+     "has_math": false,
+     "is_header": false
+    }
+   ],
+   "in_appendix": false,
+   "nested": false
+  },
+  {
+   "id": "S7.T7",
+   "label": "Table 7",
+   "caption": "Computation speed (sentences per second) of sentence embedding methods. Higher is better.",
+   "n_rows": 6,
+   "n_cols": 3,
+   "header_rows": 1,
+   "cells": [
+    {
+     "r": 0,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Model",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "CPU",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "GPU",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 1,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Avg. GloVe embeddings",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "6469",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "-",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "InferSent",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "137",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "1876",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Universal Sentence Encoder",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "67",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "1318",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "SBERT-base",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "44",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "1378",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "SBERT-base - smart batching",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "83",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "2042",
+     "has_math": false,
+     "is_header": false
+    }
+   ],
+   "in_appendix": false,
+   "nested": false
+  }
+ ],
+ "figures": [
+  {
+   "id": "S3.F1",
+   "label": "Figure 1",
+   "caption": "SBERT architecture with classification objective function, e.g., for fine-tuning on SNLI dataset. The two BERT networks have tied weights (siamese network structure).",
+   "in_appendix": false
+  },
+  {
+   "id": "S3.F2",
+   "label": "Figure 2",
+   "caption": "SBERT architecture at inference, for example, to compute similarity scores. This architecture is also used with the regression objective function.",
+   "in_appendix": false
+  }
+ ],
+ "footnotes": [
+  {
+   "id": "footnote1",
+   "mark": "1",
+   "text": "Code available: ￺https://github.com/UKPLab/sentence-transformers￺",
+   "context_before": "where it outperforms other state-of-the-art sentence embeddings methods.",
+   "in": "body"
+  },
+  {
+   "id": "footnote2",
+   "mark": "2",
+   "text": "With semantically meaningful we mean that semantically similar sentences are close in vector space.",
+   "context_before": "is able to derive semantically meaningful sentence embeddings",
+   "in": "body"
+  },
+  {
+   "id": "footnote3",
+   "mark": "3",
+   "text": "￺https://github.com/hanxiao/bert-as-service/￺",
+   "context_before": "options are also provided by the popular bert-as-a-service-repository",
+   "in": "body"
+  },
+  {
+   "id": "footnote4",
+   "mark": "4",
+   "text": "￺https://github.com/facebookresearch/InferSent￺",
+   "context_before": "for-loop with python dictionary lookups and NumPy. InferSent",
+   "in": "body"
+  },
+  {
+   "id": "footnote5",
+   "mark": "5",
+   "text": "￺https://tfhub.dev/google/universal-sentence-encoder-large/3￺",
+   "context_before": "Sentence Encoder, we use the TensorFlow Hub version",
+   "in": "body"
+  }
+ ],
+ "equations": [
+  {
+   "id": "S3.Ex1",
+   "number": null,
+   "latex": "o=\\text{softmax}(W_{t}(u,v,|u-v|))"
+  },
+  {
+   "id": "S3.Ex2",
+   "number": null,
+   "latex": "max(||s_{a}-s_{p}||-||s_{a}-s_{n}||+\\epsilon,0)"
+  }
+ ],
+ "references": [
+  {
+   "id": "bib.bib1",
+   "index": 0,
+   "label": "Agirre et al. (2015)",
+   "raw": "Eneko Agirre, Carmen Banea, Claire Cardie, Daniel Cer, Mona Diab, Aitor Gonzalez-Agirre, Weiwei Guo, Inigo Lopez-Gazpio, Montse Maritxalar, Rada Mihalcea, German Rigau, Larraitz Uria, and Janyce Wiebe. 2015. ￺SemEval-2015 Task 2: Semantic Textual Similarity, English, Spanish and Pilot on Interpretability￺. In Proceedings of the 9th International Workshop on Semantic Evaluation (SemEval 2015), pages 252–263, Denver, Colorado. Association for Computational Linguistics.",
+   "title": "SemEval-2015 Task 2: Semantic Textual Similarity, English, Spanish and Pilot on Interpretability",
+   "year": "2015",
+   "first_author_surname": "Agirre",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib2",
+   "index": 1,
+   "label": "Agirre et al. (2014)",
+   "raw": "Eneko Agirre, Carmen Banea, Claire Cardie, Daniel Cer, Mona Diab, Aitor Gonzalez-Agirre, Weiwei Guo, Rada Mihalcea, German Rigau, and Janyce Wiebe. 2014. ￺SemEval-2014 Task 10: Multilingual Semantic Textual Similarity￺. In Proceedings of the 8th International Workshop on Semantic Evaluation (SemEval 2014), pages 81–91, Dublin, Ireland. Association for Computational Linguistics.",
+   "title": "SemEval-2014 Task 10: Multilingual Semantic Textual Similarity",
+   "year": "2014",
+   "first_author_surname": "Agirre",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib3",
+   "index": 2,
+   "label": "Agirre et al. (2016)",
+   "raw": "Eneko Agirre, Carmen Banea, Daniel M. Cer, Mona T. Diab, Aitor Gonzalez-Agirre, Rada Mihalcea, German Rigau, and Janyce Wiebe. 2016. ￺SemEval-2016 Task 1: Semantic Textual Similarity, Monolingual and Cross-Lingual Evaluation￺. In Proceedings of the 10th International Workshop on Semantic Evaluation, SemEval@NAACL-HLT 2016, San Diego, CA, USA, June 16-17, 2016, pages 497–511.",
+   "title": "SemEval-2016 Task 1: Semantic Textual Similarity, Monolingual and Cross-Lingual Evaluation",
+   "year": "2016",
+   "first_author_surname": "Agirre",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib4",
+   "index": 3,
+   "label": "Agirre et al. (2013)",
+   "raw": "Eneko Agirre, Daniel Cer, Mona Diab, Aitor Gonzalez-Agirre, and Weiwei Guo. 2013. ￺*SEM 2013 shared task: Semantic Textual Similarity￺. In Second Joint Conference on Lexical and Computational Semantics (*SEM), Volume 1: Proceedings of the Main Conference and the Shared Task: Semantic Textual Similarity, pages 32–43, Atlanta, Georgia, USA. Association for Computational Linguistics.",
+   "title": "*SEM 2013 shared task: Semantic Textual Similarity",
+   "year": "2013",
+   "first_author_surname": "Agirre",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib5",
+   "index": 4,
+   "label": "Agirre et al. (2012)",
+   "raw": "Eneko Agirre, Mona Diab, Daniel Cer, and Aitor Gonzalez-Agirre. 2012. ￺SemEval-2012 Task 6: A Pilot on Semantic Textual Similarity￺. In Proceedings of the First Joint Conference on Lexical and Computational Semantics - Volume 1: Proceedings of the Main Conference and the Shared Task, and Volume 2: Proceedings of the Sixth International Workshop on Semantic Evaluation, SemEval ’12, pages 385–393, Stroudsburg, PA, USA. Association for Computational Linguistics.",
+   "title": "SemEval-2012 Task 6: A Pilot on Semantic Textual Similarity",
+   "year": "2012",
+   "first_author_surname": "Agirre",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib6",
+   "index": 5,
+   "label": "Bowman et al. (2015)",
+   "raw": "Samuel R. Bowman, Gabor Angeli, Christopher Potts, and Christopher D. Manning. 2015. ￺A large annotated corpus for learning natural language inference￺. In Proceedings of the 2015 Conference on Empirical Methods in Natural Language Processing, pages 632–642, Lisbon, Portugal. Association for Computational Linguistics.",
+   "title": "A large annotated corpus for learning natural language inference",
+   "year": "2015",
+   "first_author_surname": "Bowman",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib7",
+   "index": 6,
+   "label": "Cer et al. (2017)",
+   "raw": "Daniel Cer, Mona Diab, Eneko Agirre, Iñigo Lopez-Gazpio, and Lucia Specia. 2017. ￺SemEval-2017 Task 1: Semantic Textual Similarity Multilingual and Crosslingual Focused Evaluation￺. In Proceedings of the 11th International Workshop on Semantic Evaluation (SemEval-2017), pages 1–14, Vancouver, Canada.",
+   "title": "SemEval-2017 Task 1: Semantic Textual Similarity Multilingual and Crosslingual Focused Evaluation",
+   "year": "2017",
+   "first_author_surname": "Cer",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib8",
+   "index": 7,
+   "label": "Cer et al. (2018)",
+   "raw": "Daniel Cer, Yinfei Yang, Sheng-yi Kong, Nan Hua, Nicole Limtiaco, Rhomni St. John, Noah Constant, Mario Guajardo-Cespedes, Steve Yuan, Chris Tar, Yun-Hsuan Sung, Brian Strope, and Ray Kurzweil. 2018. ￺Universal Sentence Encoder￺. arXiv preprint arXiv:1803.11175.",
+   "title": "Universal Sentence Encoder",
+   "year": "2018",
+   "first_author_surname": "Cer",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib9",
+   "index": 8,
+   "label": "Conneau and Kiela (2018)",
+   "raw": "Alexis Conneau and Douwe Kiela. 2018. ￺SentEval: An Evaluation Toolkit for Universal Sentence Representations￺. arXiv preprint arXiv:1803.05449.",
+   "title": "SentEval: An Evaluation Toolkit for Universal Sentence Representations",
+   "year": "2018",
+   "first_author_surname": "Conneau",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib10",
+   "index": 9,
+   "label": "Conneau et al. (2017)",
+   "raw": "Alexis Conneau, Douwe Kiela, Holger Schwenk, Loïc Barrault, and Antoine Bordes. 2017. ￺Supervised Learning of Universal Sentence Representations from Natural Language Inference Data￺. In Proceedings of the 2017 Conference on Empirical Methods in Natural Language Processing, pages 670–680, Copenhagen, Denmark. Association for Computational Linguistics.",
+   "title": "Supervised Learning of Universal Sentence Representations from Natural Language Inference Data",
+   "year": "2017",
+   "first_author_surname": "Conneau",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib11",
+   "index": 10,
+   "label": "Devlin et al. (2018)",
+   "raw": "Jacob Devlin, Ming-Wei Chang, Kenton Lee, and Kristina Toutanova. 2018. ￺BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding￺. arXiv preprint arXiv:1810.04805.",
+   "title": "BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding",
+   "year": "2018",
+   "first_author_surname": "Devlin",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib12",
+   "index": 11,
+   "label": "Dolan et al. (2004)",
+   "raw": "Bill Dolan, Chris Quirk, and Chris Brockett. 2004. ￺Unsupervised Construction of Large Paraphrase Corpora: Exploiting Massively Parallel News Sources￺. In Proceedings of the 20th International Conference on Computational Linguistics, COLING ’04, Stroudsburg, PA, USA. Association for Computational Linguistics.",
+   "title": "Unsupervised Construction of Large Paraphrase Corpora: Exploiting Massively Parallel News Sources",
+   "year": "2004",
+   "first_author_surname": "Dolan",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib13",
+   "index": 12,
+   "label": "Dor et al. (2018)",
+   "raw": "Liat Ein Dor, Yosi Mass, Alon Halfon, Elad Venezian, Ilya Shnayderman, Ranit Aharonov, and Noam Slonim. 2018. ￺Learning Thematic Similarity Metric from Article Sections Using Triplet Networks￺. In Proceedings of the 56th Annual Meeting of the Association for Computational Linguistics (Volume 2: Short Papers), pages 49–54, Melbourne, Australia. Association for Computational Linguistics.",
+   "title": "Learning Thematic Similarity Metric from Article Sections Using Triplet Networks",
+   "year": "2018",
+   "first_author_surname": "Dor",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib14",
+   "index": 13,
+   "label": "Hill et al. (2016)",
+   "raw": "Felix Hill, Kyunghyun Cho, and Anna Korhonen. 2016. ￺Learning Distributed Representations of Sentences from Unlabelled Data￺. In Proceedings of the 2016 Conference of the North American Chapter of the Association for Computational Linguistics: Human Language Technologies, pages 1367–1377, San Diego, California. Association for Computational Linguistics.",
+   "title": "Learning Distributed Representations of Sentences from Unlabelled Data",
+   "year": "2016",
+   "first_author_surname": "Hill",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib15",
+   "index": 14,
+   "label": "Hu and Liu (2004)",
+   "raw": "Minqing Hu and Bing Liu. 2004. ￺Mining and Summarizing Customer Reviews￺. In Proceedings of the Tenth ACM SIGKDD International Conference on Knowledge Discovery and Data Mining, KDD ’04, pages 168–177, New York, NY, USA. ACM.",
+   "title": "Mining and Summarizing Customer Reviews",
+   "year": "2004",
+   "first_author_surname": "Hu",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib16",
+   "index": 15,
+   "label": "Humeau et al. (2019)",
+   "raw": "Samuel Humeau, Kurt Shuster, Marie-Anne Lachaux, and Jason Weston. 2019. ￺Real-time Inference in Multi-sentence Tasks with Deep Pretrained Transformers￺. arXiv preprint arXiv:1905.01969, abs/1905.01969.",
+   "title": "Real-time Inference in Multi-sentence Tasks with Deep Pretrained Transformers",
+   "year": "2019",
+   "first_author_surname": "Humeau",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib17",
+   "index": 16,
+   "label": "Johnson et al. (2017)",
+   "raw": "Jeff Johnson, Matthijs Douze, and Hervé Jégou. 2017. ￺Billion-scale similarity search with GPUs￺. arXiv preprint arXiv:1702.08734.",
+   "title": "Billion-scale similarity search with GPUs",
+   "year": "2017",
+   "first_author_surname": "Johnson",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib18",
+   "index": 17,
+   "label": "Kiros et al. (2015)",
+   "raw": "Ryan Kiros, Yukun Zhu, Ruslan R Salakhutdinov, Richard Zemel, Raquel Urtasun, Antonio Torralba, and Sanja Fidler. 2015. ￺Skip-Thought Vectors￺. In C. Cortes, N. D. Lawrence, D. D. Lee, M. Sugiyama, and R. Garnett, editors, Advances in Neural Information Processing Systems 28, pages 3294–3302. Curran Associates, Inc.",
+   "title": "Skip-Thought Vectors",
+   "year": "2015",
+   "first_author_surname": "Kiros",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib19",
+   "index": 18,
+   "label": "Li and Roth (2002)",
+   "raw": "Xin Li and Dan Roth. 2002. ￺Learning Question Classifiers￺. In Proceedings of the 19th International Conference on Computational Linguistics - Volume 1, COLING ’02, pages 1–7, Stroudsburg, PA, USA. Association for Computational Linguistics.",
+   "title": "Learning Question Classifiers",
+   "year": "2002",
+   "first_author_surname": "Li",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib20",
+   "index": 19,
+   "label": "Liu et al. (2019)",
+   "raw": "Yinhan Liu, Myle Ott, Naman Goyal, Jingfei Du, Mandar Joshi, Danqi Chen, Omer Levy, Mike Lewis, Luke Zettlemoyer, and Veselin Stoyanov. 2019. ￺RoBERTa: A Robustly Optimized BERT Pretraining Approach￺. arXiv preprint arXiv:1907.11692.",
+   "title": "RoBERTa: A Robustly Optimized BERT Pretraining Approach",
+   "year": "2019",
+   "first_author_surname": "Liu",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib21",
+   "index": 20,
+   "label": "Marelli et al. (2014)",
+   "raw": "Marco Marelli, Stefano Menini, Marco Baroni, Luisa Bentivogli, Raffaella Bernardi, and Roberto Zamparelli. 2014. ￺A SICK cure for the evaluation of compositional distributional semantic models￺. In Proceedings of the Ninth International Conference on Language Resources and Evaluation (LREC’14), pages 216–223, Reykjavik, Iceland. European Language Resources Association (ELRA).",
+   "title": "A SICK cure for the evaluation of compositional distributional semantic models",
+   "year": "2014",
+   "first_author_surname": "Marelli",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib22",
+   "index": 21,
+   "label": "May et al. (2019)",
+   "raw": "Chandler May, Alex Wang, Shikha Bordia, Samuel R. Bowman, and Rachel Rudinger. 2019. ￺On Measuring Social Biases in Sentence Encoders￺. arXiv preprint arXiv:1903.10561.",
+   "title": "On Measuring Social Biases in Sentence Encoders",
+   "year": "2019",
+   "first_author_surname": "May",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib23",
+   "index": 22,
+   "label": "Misra et al. (2016)",
+   "raw": "Amita Misra, Brian Ecker, and Marilyn A. Walker. 2016. ￺Measuring the Similarity of Sentential Arguments in Dialogue￺. In Proceedings of the SIGDIAL 2016 Conference, The 17th Annual Meeting of the Special Interest Group on Discourse and Dialogue, 13-15 September 2016, Los Angeles, CA, USA, pages 276–287.",
+   "title": "Measuring the Similarity of Sentential Arguments in Dialogue",
+   "year": "2016",
+   "first_author_surname": "Misra",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib24",
+   "index": 23,
+   "label": "Pang and Lee (2004)",
+   "raw": "Bo Pang and Lillian Lee. 2004. ￺A Sentimental Education: Sentiment Analysis Using Subjectivity Summarization Based on Minimum Cuts￺. In Proceedings of the 42nd Meeting of the Association for Computational Linguistics (ACL’04), Main Volume, pages 271–278, Barcelona, Spain.",
+   "title": "A Sentimental Education: Sentiment Analysis Using Subjectivity Summarization Based on Minimum Cuts",
+   "year": "2004",
+   "first_author_surname": "Pang",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib25",
+   "index": 24,
+   "label": "Pang and Lee (2005)",
+   "raw": "Bo Pang and Lillian Lee. 2005. ￺Seeing Stars: Exploiting Class Relationships for Sentiment Categorization with Respect to Rating Scales￺. In Proceedings of the 43rd Annual Meeting of the Association for Computational Linguistics (ACL’05), pages 115–124, Ann Arbor, Michigan. Association for Computational Linguistics.",
+   "title": "Seeing Stars: Exploiting Class Relationships for Sentiment Categorization with Respect to Rating Scales",
+   "year": "2005",
+   "first_author_surname": "Pang",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib26",
+   "index": 25,
+   "label": "Pennington et al. (2014)",
+   "raw": "Jeffrey Pennington, Richard Socher, and Christopher D. Manning. 2014. ￺GloVe: Global Vectors for Word Representation￺. In Empirical Methods in Natural Language Processing (EMNLP), pages 1532–1543.",
+   "title": "GloVe: Global Vectors for Word Representation",
+   "year": "2014",
+   "first_author_surname": "Pennington",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib27",
+   "index": 26,
+   "label": "Qiao et al. (2019)",
+   "raw": "Yifan Qiao, Chenyan Xiong, Zheng-Hao Liu, and Zhiyuan Liu. 2019. ￺Understanding the Behaviors of BERT in Ranking￺. arXiv preprint arXiv:1904.07531.",
+   "title": "Understanding the Behaviors of BERT in Ranking",
+   "year": "2019",
+   "first_author_surname": "Qiao",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib28",
+   "index": 27,
+   "label": "Reimers et al. (2016)",
+   "raw": "Nils Reimers, Philip Beyer, and Iryna Gurevych. 2016. ￺Task-Oriented Intrinsic Evaluation of Semantic Textual Similarity￺. In Proceedings of the 26th International Conference on Computational Linguistics (COLING), pages 87–96.",
+   "title": "Task-Oriented Intrinsic Evaluation of Semantic Textual Similarity",
+   "year": "2016",
+   "first_author_surname": "Reimers",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib29",
+   "index": 28,
+   "label": "Reimers and Gurevych (2018)",
+   "raw": "Nils Reimers and Iryna Gurevych. 2018. ￺Why Comparing Single Performance Scores Does Not Allow to Draw Conclusions About Machine Learning Approaches￺. arXiv preprint arXiv:1803.09578, abs/1803.09578.",
+   "title": "Why Comparing Single Performance Scores Does Not Allow to Draw Conclusions About Machine Learning Approaches",
+   "year": "2018",
+   "first_author_surname": "Reimers",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib30",
+   "index": 29,
+   "label": "Reimers et al. (2019)",
+   "raw": "Nils Reimers, Benjamin Schiller, Tilman Beck, Johannes Daxenberger, Christian Stab, and Iryna Gurevych. 2019. ￺Classification and Clustering of Arguments with Contextualized Word Embeddings￺. In Proceedings of the 57th Annual Meeting of the Association for Computational Linguistics, pages 567–578, Florence, Italy. Association for Computational Linguistics.",
+   "title": "Classification and Clustering of Arguments with Contextualized Word Embeddings",
+   "year": "2019",
+   "first_author_surname": "Reimers",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib31",
+   "index": 30,
+   "label": "Schroff et al. (2015)",
+   "raw": "Florian Schroff, Dmitry Kalenichenko, and James Philbin. 2015. ￺FaceNet: A Unified Embedding for Face Recognition and Clustering￺. arXiv preprint arXiv:1503.03832, abs/1503.03832.",
+   "title": "FaceNet: A Unified Embedding for Face Recognition and Clustering",
+   "year": "2015",
+   "first_author_surname": "Schroff",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib32",
+   "index": 31,
+   "label": "Socher et al. (2013)",
+   "raw": "Richard Socher, Alex Perelygin, Jean Wu, Jason Chuang, Christopher D. Manning, Andrew Ng, and Christopher Potts. 2013. ￺Recursive Deep Models for Semantic Compositionality Over a Sentiment Treebank￺. In Proceedings of the 2013 Conference on Empirical Methods in Natural Language Processing, pages 1631–1642, Seattle, Washington, USA. Association for Computational Linguistics.",
+   "title": "Recursive Deep Models for Semantic Compositionality Over a Sentiment Treebank",
+   "year": "2013",
+   "first_author_surname": "Socher",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib33",
+   "index": 32,
+   "label": "Vaswani et al. (2017)",
+   "raw": "Ashish Vaswani, Noam Shazeer, Niki Parmar, Jakob Uszkoreit, Llion Jones, Aidan N Gomez, Łukasz Kaiser, and Illia Polosukhin. 2017. ￺Attention is All you Need￺. In I. Guyon, U. V. Luxburg, S. Bengio, H. Wallach, R. Fergus, S. Vishwanathan, and R. Garnett, editors, Advances in Neural Information Processing Systems 30, pages 5998–6008.",
+   "title": "Attention is All you Need",
+   "year": "2017",
+   "first_author_surname": "Vaswani",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib34",
+   "index": 33,
+   "label": "Wiebe et al. (2005)",
+   "raw": "Janyce Wiebe, Theresa Wilson, and Claire Cardie. 2005. ￺Annotating Expressions of Opinions and Emotions in Language￺. Language Resources and Evaluation, 39(2):165–210.",
+   "title": "Annotating Expressions of Opinions and Emotions in Language",
+   "year": "2005",
+   "first_author_surname": "Wiebe",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib35",
+   "index": 34,
+   "label": "Williams et al. (2018)",
+   "raw": "Adina Williams, Nikita Nangia, and Samuel Bowman. 2018. ￺A Broad-Coverage Challenge Corpus for Sentence Understanding through Inference￺. In Proceedings of the 2018 Conference of the North American Chapter of the Association for Computational Linguistics: Human Language Technologies, Volume 1 (Long Papers), pages 1112–1122. Association for Computational Linguistics.",
+   "title": "A Broad-Coverage Challenge Corpus for Sentence Understanding through Inference",
+   "year": "2018",
+   "first_author_surname": "Williams",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib36",
+   "index": 35,
+   "label": "Yang et al. (2018)",
+   "raw": "Yinfei Yang, Steve Yuan, Daniel Cer, Sheng-Yi Kong, Noah Constant, Petr Pilar, Heming Ge, Yun-hsuan Sung, Brian Strope, and Ray Kurzweil. 2018. ￺Learning Semantic Textual Similarity from Conversations￺. In Proceedings of The Third Workshop on Representation Learning for NLP, pages 164–174, Melbourne, Australia. Association for Computational Linguistics.",
+   "title": "Learning Semantic Textual Similarity from Conversations",
+   "year": "2018",
+   "first_author_surname": "Yang",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib37",
+   "index": 36,
+   "label": "Yang et al. (2019)",
+   "raw": "Zhilin Yang, Zihang Dai, Yiming Yang, Jaime G. Carbonell, Ruslan Salakhutdinov, and Quoc V. Le. 2019. ￺XLNet: Generalized Autoregressive Pretraining for Language Understanding￺. arXiv preprint arXiv:1906.08237, abs/1906.08237.",
+   "title": "XLNet: Generalized Autoregressive Pretraining for Language Understanding",
+   "year": "2019",
+   "first_author_surname": "Yang",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib38",
+   "index": 37,
+   "label": "Zhang et al. (2019)",
+   "raw": "Tianyi Zhang, Varsha Kishore, Felix Wu, Kilian Q. Weinberger, and Yoav Artzi. 2019. ￺BERTScore: Evaluating Text Generation with BERT￺. arXiv preprint arXiv:1904.09675.",
+   "title": "BERTScore: Evaluating Text Generation with BERT",
+   "year": "2019",
+   "first_author_surname": "Zhang",
+   "fields_source": "bbl"
+  }
+ ],
+ "citations": [
+  {
+   "id": "cit1",
+   "context_before": "BERT",
+   "ref_ids": [
+    "bib.bib11"
+   ],
+   "element_id": "abstract1.1"
+  },
+  {
+   "id": "cit2",
+   "context_before": "and RoBERTa",
+   "ref_ids": [
+    "bib.bib20"
+   ],
+   "element_id": "abstract1.1"
+  },
+  {
+   "id": "cit3",
+   "context_before": "sentence embeddings, often worse than averaging GloVe embeddings",
+   "ref_ids": [
+    "bib.bib26"
+   ],
+   "element_id": "S1.p3.1"
+  },
+  {
+   "id": "cit4",
+   "context_before": "reduced from 50 hours to a few milliseconds",
+   "ref_ids": [
+    "bib.bib17"
+   ],
+   "element_id": "S1.p4.1"
+  },
+  {
+   "id": "cit5",
+   "context_before": "outperform other state-of-the-art sentence embedding methods like InferSent",
+   "ref_ids": [
+    "bib.bib10"
+   ],
+   "element_id": "S1.p5.1"
+  },
+  {
+   "id": "cit6",
+   "context_before": "and Universal Sentence Encoder",
+   "ref_ids": [
+    "bib.bib8"
+   ],
+   "element_id": "S1.p5.1"
+  },
+  {
+   "id": "cit7",
+   "context_before": "points compared to Universal Sentence Encoder. On SentEval",
+   "ref_ids": [
+    "bib.bib9"
+   ],
+   "element_id": "S1.p5.1"
+  },
+  {
+   "id": "cit8",
+   "context_before": "state-of-the-art performance on a challenging argument similarity dataset",
+   "ref_ids": [
+    "bib.bib23"
+   ],
+   "element_id": "S1.p6.1"
+  },
+  {
+   "id": "cit9",
+   "context_before": "sentences from different sections of a Wikipedia article",
+   "ref_ids": [
+    "bib.bib13"
+   ],
+   "element_id": "S1.p6.1"
+  },
+  {
+   "id": "cit10",
+   "context_before": "on the challenging Argument Facet Similarity (AFS) corpus",
+   "ref_ids": [
+    "bib.bib23"
+   ],
+   "element_id": "S1.p7.1"
+  },
+  {
+   "id": "cit11",
+   "context_before": "BERT",
+   "ref_ids": [
+    "bib.bib11"
+   ],
+   "element_id": "S2.p2.1"
+  },
+  {
+   "id": "cit12",
+   "context_before": "is a pre-trained transformer network",
+   "ref_ids": [
+    "bib.bib33"
+   ],
+   "element_id": "S2.p2.1"
+  },
+  {
+   "id": "cit13",
+   "context_before": "performance on the Semantic Textual Semilarity (STS) benchmark",
+   "ref_ids": [
+    "bib.bib7"
+   ],
+   "element_id": "S2.p2.1"
+  },
+  {
+   "id": "cit14",
+   "context_before": ". RoBERTa",
+   "ref_ids": [
+    "bib.bib20"
+   ],
+   "element_id": "S2.p2.1"
+  },
+  {
+   "id": "cit15",
+   "context_before": "to the pre-training process. We also tested XLNet",
+   "ref_ids": [
+    "bib.bib37"
+   ],
+   "element_id": "S2.p2.1"
+  },
+  {
+   "id": "cit16",
+   "context_before": "output of the special CLS token (for example:",
+   "ref_ids": [
+    "bib.bib22",
+    "bib.bib38",
+    "bib.bib27"
+   ],
+   "element_id": "S2.p3.1"
+  },
+  {
+   "id": "cit17",
+   "context_before": "studied area with dozens of proposed methods. Skip-Thought",
+   "ref_ids": [
+    "bib.bib18"
+   ],
+   "element_id": "S2.p4.1"
+  },
+  {
+   "id": "cit18",
+   "context_before": "encoder-decoder architecture to predict the surrounding sentences. InferSent",
+   "ref_ids": [
+    "bib.bib10"
+   ],
+   "element_id": "S2.p4.1"
+  },
+  {
+   "id": "cit19",
+   "context_before": "data of the Stanford Natural Language Inference dataset",
+   "ref_ids": [
+    "bib.bib6"
+   ],
+   "element_id": "S2.p4.1"
+  },
+  {
+   "id": "cit20",
+   "context_before": "and the Multi-Genre NLI dataset",
+   "ref_ids": [
+    "bib.bib35"
+   ],
+   "element_id": "S2.p4.1"
+  },
+  {
+   "id": "cit21",
+   "context_before": "outperforms unsupervised methods like SkipThought. Universal Sentence Encoder",
+   "ref_ids": [
+    "bib.bib8"
+   ],
+   "element_id": "S2.p4.1"
+  },
+  {
+   "id": "cit22",
+   "context_before": "and augments unsupervised learning with training on SNLI.",
+   "ref_ids": [
+    "bib.bib14"
+   ],
+   "element_id": "S2.p4.1"
+  },
+  {
+   "id": "cit23",
+   "context_before": "are trained significantly impacts their quality. Previous work",
+   "ref_ids": [
+    "bib.bib10",
+    "bib.bib8"
+   ],
+   "element_id": "S2.p4.1"
+  },
+  {
+   "id": "cit24",
+   "context_before": "SNLI datasets are suitable for training sentence embeddings.",
+   "ref_ids": [
+    "bib.bib36"
+   ],
+   "element_id": "S2.p4.1"
+  },
+  {
+   "id": "cit25",
+   "context_before": "",
+   "ref_ids": [
+    "bib.bib16"
+   ],
+   "element_id": "S2.p5.1"
+  },
+  {
+   "id": "cit26",
+   "context_before": "/ RoBERTa, we create siamese and triplet networks",
+   "ref_ids": [
+    "bib.bib31"
+   ],
+   "element_id": "S3.p2.1"
+  },
+  {
+   "id": "cit27",
+   "context_before": "train SBERT on the combination of the SNLI",
+   "ref_ids": [
+    "bib.bib6"
+   ],
+   "element_id": "S3.SS1.p1.1"
+  },
+  {
+   "id": "cit28",
+   "context_before": "and the Multi-Genre NLI",
+   "ref_ids": [
+    "bib.bib35"
+   ],
+   "element_id": "S3.SS1.p1.1"
+  },
+  {
+   "id": "cit29",
+   "context_before": "We use the STS tasks 2012 - 2016",
+   "ref_ids": [
+    "bib.bib5",
+    "bib.bib4",
+    "bib.bib2",
+    "bib.bib1",
+    "bib.bib3"
+   ],
+   "element_id": "S4.SS1.p1.1"
+  },
+  {
+   "id": "cit30",
+   "context_before": ", the STS benchmark",
+   "ref_ids": [
+    "bib.bib7"
+   ],
+   "element_id": "S4.SS1.p1.1"
+  },
+  {
+   "id": "cit31",
+   "context_before": ", and the SICK-Relatedness dataset",
+   "ref_ids": [
+    "bib.bib21"
+   ],
+   "element_id": "S4.SS1.p1.1"
+  },
+  {
+   "id": "cit32",
+   "context_before": "semantic relatedness of sentence pairs. We showed in",
+   "ref_ids": [
+    "bib.bib28"
+   ],
+   "element_id": "S4.SS1.p1.1"
+  },
+  {
+   "id": "cit33",
+   "context_before": "The STS benchmark (STSb)",
+   "ref_ids": [
+    "bib.bib7"
+   ],
+   "element_id": "S4.SS2.p1.1"
+  },
+  {
+   "id": "cit34",
+   "context_before": "trained with 10 random seeds to counter variances",
+   "ref_ids": [
+    "bib.bib29"
+   ],
+   "element_id": "S4.SS2.p2.1"
+  },
+  {
+   "id": "cit35",
+   "context_before": "on the Argument Facet Similarity (AFS) corpus by",
+   "ref_ids": [
+    "bib.bib23"
+   ],
+   "element_id": "S4.SS3.p1.1"
+  },
+  {
+   "id": "cit36",
+   "context_before": "state-of-the-art STS systems perform badly on this dataset",
+   "ref_ids": [
+    "bib.bib30"
+   ],
+   "element_id": "S4.SS3.p1.1"
+  },
+  {
+   "id": "cit37",
+   "context_before": "comparable to Misra et al. However, we showed",
+   "ref_ids": [
+    "bib.bib28"
+   ],
+   "element_id": "S4.SS3.p3.1"
+  },
+  {
+   "id": "cit38",
+   "context_before": "",
+   "ref_ids": [
+    "bib.bib13"
+   ],
+   "element_id": "S4.SS4.p1.1"
+  },
+  {
+   "id": "cit39",
+   "context_before": "SentEval",
+   "ref_ids": [
+    "bib.bib9"
+   ],
+   "element_id": "S5.p1.1"
+  },
+  {
+   "id": "cit40",
+   "context_before": "Here, we think fine-tuning BERT as described by",
+   "ref_ids": [
+    "bib.bib11"
+   ],
+   "element_id": "S5.p2.1"
+  },
+  {
+   "id": "cit41",
+   "context_before": "movie reviews snippets on a five start scale",
+   "ref_ids": [
+    "bib.bib25"
+   ],
+   "element_id": "S5.I1.i1"
+  },
+  {
+   "id": "cit42",
+   "context_before": "CR: Sentiment prediction of customer product reviews",
+   "ref_ids": [
+    "bib.bib15"
+   ],
+   "element_id": "S5.I1.i2"
+  },
+  {
+   "id": "cit43",
+   "context_before": "of sentences from movie reviews and plot summaries",
+   "ref_ids": [
+    "bib.bib24"
+   ],
+   "element_id": "S5.I1.i3"
+  },
+  {
+   "id": "cit44",
+   "context_before": "MPQA: Phrase level opinion polarity classification from newswire",
+   "ref_ids": [
+    "bib.bib34"
+   ],
+   "element_id": "S5.I1.i4"
+  },
+  {
+   "id": "cit45",
+   "context_before": "SST: Stanford Sentiment Treebank with binary labels",
+   "ref_ids": [
+    "bib.bib32"
+   ],
+   "element_id": "S5.I1.i5"
+  },
+  {
+   "id": "cit46",
+   "context_before": "TREC: Fine grained question-type classification from TREC",
+   "ref_ids": [
+    "bib.bib19"
+   ],
+   "element_id": "S5.I1.i6"
+  },
+  {
+   "id": "cit47",
+   "context_before": "Microsoft Research Paraphrase Corpus from parallel news sources",
+   "ref_ids": [
+    "bib.bib12"
+   ],
+   "element_id": "S5.I1.i7"
+  },
+  {
+   "id": "cit48",
+   "context_before": "of the concatenation mode is much larger. InferSent",
+   "ref_ids": [
+    "bib.bib10"
+   ],
+   "element_id": "S6.p4.1"
+  },
+  {
+   "id": "cit49",
+   "context_before": "and Universal Sentence Encoder",
+   "ref_ids": [
+    "bib.bib8"
+   ],
+   "element_id": "S6.p4.1"
+  },
+  {
+   "id": "cit50",
+   "context_before": "or CLS-token strategy. This is in contrast to",
+   "ref_ids": [
+    "bib.bib10"
+   ],
+   "element_id": "S6.p6.1"
+  },
+  {
+   "id": "cit51",
+   "context_before": "we compare SBERT to average GloVe embeddings, InferSent",
+   "ref_ids": [
+    "bib.bib10"
+   ],
+   "element_id": "S7.p1.1"
+  },
+  {
+   "id": "cit52",
+   "context_before": ", and Universal Sentence Encoder",
+   "ref_ids": [
+    "bib.bib8"
+   ],
+   "element_id": "S7.p1.1"
+  },
+  {
+   "id": "cit53",
+   "context_before": "we use the sentences from the STS benchmark",
+   "ref_ids": [
+    "bib.bib7"
+   ],
+   "element_id": "S7.p2.1"
+  }
+ ],
+ "urls": [
+  "https://www.ukp.tu-darmstadt.de",
+  "https://github.com/UKPLab/sentence-transformers",
+  "https://github.com/hanxiao/bert-as-service/",
+  "https://github.com/facebookresearch/InferSent",
+  "https://tfhub.dev/google/universal-sentence-encoder-large/3",
+  "http://www.aclweb.org/anthology/S15-2045",
+  "https://doi.org/10.3115/v1/S14-2010",
+  "http://aclweb.org/anthology/S/S16/S16-1081.pdf",
+  "https://www.aclweb.org/anthology/S13-1004",
+  "http://dl.acm.org/citation.cfm?id=2387636.2387697",
+  "https://doi.org/10.18653/v1/D15-1075",
+  "https://www.aclweb.org/anthology/D17-1070",
+  "https://doi.org/10.3115/1220355.1220406",
+  "https://doi.org/10.18653/v1/P18-2009",
+  "https://doi.org/10.18653/v1/N16-1162",
+  "https://doi.org/10.1145/1014052.1014073",
+  "http://papers.nips.cc/paper/5950-skip-thought-vectors.pdf",
+  "https://doi.org/10.3115/1072228.1072378",
+  "http://www.lrec-conf.org/proceedings/lrec2014/pdf/363_Paper.pdf",
+  "http://aclweb.org/anthology/W/W16/W16-3636.pdf",
+  "https://doi.org/10.3115/1218955.1218990",
+  "https://doi.org/10.3115/1219840.1219855",
+  "https://www.aclweb.org/anthology/D14-1162",
+  "https://www.aclweb.org/anthology/C16-1009",
+  "https://www.aclweb.org/anthology/P19-1054",
+  "https://www.aclweb.org/anthology/D13-1170",
+  "http://papers.nips.cc/paper/7181-attention-is-all-you-need.pdf",
+  "https://doi.org/10.1007/s10579-005-7880-9",
+  "http://aclweb.org/anthology/N18-1101",
+  "https://www.aclweb.org/anthology/W18-3022"
+ ],
+ "conversion_errors": 0
+}

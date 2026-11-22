@@ -1,0 +1,3721 @@
+{
+ "paper_id": "chaouch2026-functional-arch",
+ "arxiv_id": "2611.20972",
+ "html_source_url": "https://arxiv.org/html/2611.20972v1",
+ "title": "FARCH: A Functional ARCH Model for Calibrated Prediction Bands",
+ "authors": [
+  {
+   "name": "Mohamed Chaouch",
+   "emails": [
+    "mchaouch@qu.edu.qa"
+   ]
+  }
+ ],
+ "elements": [
+  {
+   "id": "abstract1.1",
+   "kind": "abstract",
+   "section_path": [],
+   "level": null,
+   "number": null,
+   "text": "Forecasting a curve, rather than a handful of scalar summaries of it, requires a notion of uncertainty that is itself functional. We propose FARCH, a functional nonlinear autoregressive model with conditional heteroscedasticity, in which the conditional mean and the conditional volatility of the next curve are forecasted jointly and nonparametrically, by reusing a single kernel weighting scheme — built on a wavelet semi-metric between curves — first on the curves themselves and then on their squared residuals. From this pair of estimators we derive two constructions of prediction bands: a pointwise band, obtained from marginal scenario quantiles, and a uniform, sup-norm band, calibrated for decisions that concern the entire forecasted path rather than any single instant. Applied to day-ahead forecasting of half-hourly French national electricity demand (1996–2009), and compared, under an identical protocol, against four existing prediction-interval constructions that do not model the conditional variance explicitly, the uniform FARCH band attains pointwise coverage statistically indistinguishable from its nominal target at the 80%, 90% and 95% levels, and a curve-wise coverage of 90.1%, significantly above the 70.8% reached by the best competing method, at the cost of a wider interval. Pointwise bands, in contrast, undercover regardless of whether the variance is modelled explicitly, indicating that state-dependent volatility and simultaneous calibration are two distinct ingredients that a trustworthy prediction band must combine.",
+   "fragments": [
+    "Forecasting a curve, rather than a handful of scalar summaries of it, requires a notion of uncertainty that is itself functional.",
+    "We propose FARCH, a functional nonlinear autoregressive model with conditional heteroscedasticity, in which the conditional mean and the conditional volatility of the next curve are forecasted jointly and nonparametrically, by reusing a single kernel weighting scheme — built on a wavelet semi-metric between curves — first on the curves themselves and then on their squared residuals.",
+    "From this pair of estimators we derive two constructions of prediction bands: a pointwise band, obtained from marginal scenario quantiles, and a uniform, sup-norm band, calibrated for decisions that concern the entire forecasted path rather than any single instant.",
+    "Applied to day-ahead forecasting of half-hourly French national electricity demand (1996–2009), and compared, under an identical protocol, against four existing prediction-interval constructions that do not model the conditional variance explicitly, the uniform FARCH band attains pointwise coverage statistically indistinguishable from its nominal target at the 80%, 90% and 95% levels, and a curve-wise coverage of 90.1%, significantly above the 70.8% reached by the best competing method, at the cost of a wider interval.",
+    "Pointwise bands, in contrast, undercover regardless of whether the variance is modelled explicitly, indicating that state-dependent volatility and simultaneous calibration are two distinct ingredients that a trustworthy prediction band must combine."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1",
+   "kind": "heading",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": 1,
+   "number": "1",
+   "text": "Introduction",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "High-frequency sensing and the digitalisation of infrastructure have made it routine to observe phenomena as curves sampled densely over time. Intraday electricity demand from smart meters and national-level load profiles are prominent examples. In both cases the forecasting target is not a single number but an entire path, and the object of uncertainty is itself functional, since system operators must plan generation, reserves, and storage against a full day-ahead demand curve, not merely against a handful of scalar summaries of it. Functional data analysis (FDA) provides the mathematical and statistical framework for such problems, treating observations as random elements of a Hilbert space and developing estimation, inference, and prediction techniques at the level of entire functions ￻(Ramsay and Silverman, 2005; Horváth and Kokoszka, 2012; Bosq, 2000)￻. Within this framework, the functional time-series viewpoint is now well established. A sequence of curves is modelled as a stochastic process in function space, and forecasting proceeds either by combining dimension reduction with time-series dynamics, or by local nonparametric regression performed directly on the curves themselves.",
+   "fragments": [
+    "High-frequency sensing and the digitalisation of infrastructure have made it routine to observe phenomena as curves sampled densely over time.",
+    "Intraday electricity demand from smart meters and national-level load profiles are prominent examples.",
+    "In both cases the forecasting target is not a single number but an entire path, and the object of uncertainty is itself functional, since system operators must plan generation, reserves, and storage against a full day-ahead demand curve, not merely against a handful of scalar summaries of it.",
+    "Functional data analysis (FDA) provides the mathematical and statistical framework for such problems, treating observations as random elements of a Hilbert space and developing estimation, inference, and prediction techniques at the level of entire functions",
+    "Within this framework, the functional time-series viewpoint is now well established.",
+    "A sequence of curves is modelled as a stochastic process in function space, and forecasting proceeds either by combining dimension reduction with time-series dynamics, or by local nonparametric regression performed directly on the curves themselves."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Much of the applied forecasting literature on functional time series has followed one of two complementary paradigms. The first reduces curves to a small number of functional principal component (FPC) scores and then applies classical univariate or multivariate time-series models, typically ARIMA or VAR, to the resulting score vectors, before reconstructing the forecast curve; see, among others, ￻Hyndman and Shang (2009)￻, and the theoretical advances connecting functional and multivariate predictors in ￻Aue et al. (2015)￻. The second paradigm develops semi-metric kernel regression, in which proximity between curves is quantified by a distance tailored to the application at hand, whether derivative-based, wavelet-based, or principal-component-based, among others, and conditional expectations are estimated by local averaging ￻(Ferraty et al., 2006)￻. In electricity demand forecasting, this second line of work underpins the “similar-shape” and wavelet-kernel predictors that have delivered notable gains in day-ahead mean forecasting, by averaging the successors of past days whose shapes closely resemble that of the current day ￻(Chaouch, 2013; Chaouch and Laïb, 2015; Yang et al., 2023)￻. Despite their success at predicting the mean, both paradigms typically treat the dispersion of the forecast error as either constant or exogenously given, which becomes problematic whenever variability is visibly state-dependent, as in the sharp evening ramps characteristic of low-aggregation loads, or the markedly more volatile and harder-to-predict demand patterns observed in winter relative to summer.",
+   "fragments": [
+    "Much of the applied forecasting literature on functional time series has followed one of two complementary paradigms.",
+    "The first reduces curves to a small number of functional principal component (FPC) scores and then applies classical univariate or multivariate time-series models, typically ARIMA or VAR, to the resulting score vectors, before reconstructing the forecast curve; see, among others,",
+    "and the theoretical advances connecting functional and multivariate predictors in",
+    "The second paradigm develops semi-metric kernel regression, in which proximity between curves is quantified by a distance tailored to the application at hand, whether derivative-based, wavelet-based, or principal-component-based, among others, and conditional expectations are estimated by local averaging",
+    "In electricity demand forecasting, this second line of work underpins the “similar-shape” and wavelet-kernel predictors that have delivered notable gains in day-ahead mean forecasting, by averaging the successors of past days whose shapes closely resemble that of the current day",
+    "Despite their success at predicting the mean, both paradigms typically treat the dispersion of the forecast error as either constant or exogenously given, which becomes problematic whenever variability is visibly state-dependent, as in the sharp evening ramps characteristic of low-aggregation loads, or the markedly more volatile and harder-to-predict demand patterns observed in winter relative to summer."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "At the scalar level, conditional heteroscedasticity is classically modelled by ARCH and GARCH processes ￻(Engle, 1982; Bollerslev, 1986)￻, in which the conditional variance depends on the recent past of the series. Extending this idea to function-valued processes requires replacing scalar variance dynamics with operator-valued, or functional, volatility. A growing theoretical literature has begun to address this challenge through parametric specifications. ￻Hörmann et al. (2013)￻ introduced a functional ARCH model and established its existence and basic properties, while ￻Aue et al. (2017)￻ proposed functional GARCH (fGARCH) dynamics together with associated estimation strategies. These contributions show that state-dependent variability can be modelled coherently in function space, but they generally impose specific operator recursions and have, to date, been developed primarily for financial applications. In parallel, the inferential literature on functional processes has produced simultaneous (uniform-in-time) bands for mean functions and for function-on-scalar regression, using Gaussian approximations and functional central limit theorems ￻(Degras, 2011)￻. Such results deliver global coverage for mean objects, but do not translate directly into predictive bands for next-day curves under heteroscedastic dynamics. More recently, bootstrap procedures for predictive uncertainty in functional time series have been proposed, typically by resampling in score space and aggregating forecast and innovation uncertainty ￻(Paparoditis and Shang, 2023)￻. While appealingly model-free, these approaches generally presume homoskedasticity, or rely on variance-stabilising transformations, and do not tie band width to an explicitly estimated, state-dependent scale function that varies with the conditioning curve.",
+   "fragments": [
+    "At the scalar level, conditional heteroscedasticity is classically modelled by ARCH and GARCH processes",
+    "in which the conditional variance depends on the recent past of the series.",
+    "Extending this idea to function-valued processes requires replacing scalar variance dynamics with operator-valued, or functional, volatility.",
+    "A growing theoretical literature has begun to address this challenge through parametric specifications.",
+    "introduced a functional ARCH model and established its existence and basic properties, while",
+    "proposed functional GARCH (fGARCH) dynamics together with associated estimation strategies.",
+    "These contributions show that state-dependent variability can be modelled coherently in function space, but they generally impose specific operator recursions and have, to date, been developed primarily for financial applications.",
+    "In parallel, the inferential literature on functional processes has produced simultaneous (uniform-in-time) bands for mean functions and for function-on-scalar regression, using Gaussian approximations and functional central limit theorems",
+    "Such results deliver global coverage for mean objects, but do not translate directly into predictive bands for next-day curves under heteroscedastic dynamics.",
+    "More recently, bootstrap procedures for predictive uncertainty in functional time series have been proposed, typically by resampling in score space and aggregating forecast and innovation uncertainty",
+    "While appealingly model-free, these approaches generally presume homoskedasticity, or rely on variance-stabilising transformations, and do not tie band width to an explicitly estimated, state-dependent scale function that varies with the conditioning curve."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.p4.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "These observations motivate a methodology that places state-dependent volatility at the centre of functional forecasting. By state-dependent, we mean that the conditional dispersion of the next curve depends on the currently observed one. If ￼ denotes today’s trajectory, both the expected path tomorrow and its time-of-day variability should be allowed to vary smoothly with the shape and level of ￼. Formally, we consider a functional nonlinear autoregression with conditional heteroscedasticity,",
+   "fragments": [
+    "These observations motivate a methodology that places state-dependent volatility at the centre of functional forecasting.",
+    "By state-dependent, we mean that the conditional dispersion of the next curve depends on the currently observed one.",
+    "denotes today’s trajectory, both the expected path tomorrow and its time-of-day variability should be allowed to vary smoothly with the shape and level of",
+    "Formally, we consider a functional nonlinear autoregression with conditional heteroscedasticity,"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.p4.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "where ￼ is a conditional mean operator, ￼ is a nonnegative volatility function mapping a curve to a time-of-day scale profile, and ￼ is a standardised innovation process. Rather than imposing a parametric operator recursion, we estimate both ￼ and ￼ nonparametrically, using semi-metric kernel smoothers ￻(Ferraty et al., 2006)￻, so that the mean and the volatility can each adapt flexibly to the local neighbourhood of the conditioning curve. For a given conditioning curve ￼, this construction yields a forecast ￼ together with an associated scale ￼, and the two jointly drive the quantification of uncertainty. From these ingredients we derive pointwise prediction intervals, obtained from marginal scenario quantiles and suited to local decisions, together with simultaneous, uniform-in-time prediction bands, obtained from the ￼ quantile of the supremum norm of standardised scenario paths and essential whenever the underlying operational decision concerns the entire path rather than any single instant. Scenarios themselves may be generated either from a light-touch parametric innovation, such as a Brownian bridge combined with i.i.d. noise, or, more robustly, by bootstrapping standardised residual curves so as to preserve empirical shape features and departures from Gaussianity.",
+   "fragments": [
+    "is a conditional mean operator,",
+    "is a nonnegative volatility function mapping a curve to a time-of-day scale profile, and",
+    "is a standardised innovation process.",
+    "Rather than imposing a parametric operator recursion, we estimate both",
+    "nonparametrically, using semi-metric kernel smoothers",
+    "so that the mean and the volatility can each adapt flexibly to the local neighbourhood of the conditioning curve.",
+    "For a given conditioning curve",
+    "this construction yields a forecast",
+    "together with an associated scale",
+    "and the two jointly drive the quantification of uncertainty.",
+    "From these ingredients we derive pointwise prediction intervals, obtained from marginal scenario quantiles and suited to local decisions, together with simultaneous, uniform-in-time prediction bands, obtained from the",
+    "quantile of the supremum norm of standardised scenario paths and essential whenever the underlying operational decision concerns the entire path rather than any single instant.",
+    "Scenarios themselves may be generated either from a light-touch parametric innovation, such as a Brownian bridge combined with i.i.d. noise, or, more robustly, by bootstrapping standardised residual curves so as to preserve empirical shape features and departures from Gaussianity."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.p5.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The literature reviewed above leaves a clear opening that the present paper seeks to fill. FPCA-based forecasters and similarity-based nonparametric methods have focused primarily on mean prediction, and have not, in general, produced uncertainty bands that adapt to the state-dependent dispersion tied to the conditioning curve ￻(Hyndman and Shang, 2009; Aue et al., 2015; Chaouch, 2013; Chaouch and Laïb, 2015)￻. Parametric functional ARCH/GARCH models do capture heteroscedasticity, but at the cost of structural assumptions on the volatility operator that can be restrictive across application domains and difficult to tune in practice ￻(Hörmann et al., 2013; Aue et al., 2017)￻. Existing constructions of functional prediction bands, in turn, either target mean objects ￻(Degras, 2011)￻ or adopt bootstraps that are not explicitly coupled to an estimated conditional volatility profile ￻(Paparoditis and Shang, 2023)￻. The resulting research gap is for a general, practically deployable methodology that jointly estimates the conditional mean curve and a state-dependent, time-of-day volatility function in function space using semi-metric smoothing, and that leverages this pair to construct calibrated pointwise and uniform prediction bands for the next curve via a scenario ensemble.",
+   "fragments": [
+    "The literature reviewed above leaves a clear opening that the present paper seeks to fill.",
+    "FPCA-based forecasters and similarity-based nonparametric methods have focused primarily on mean prediction, and have not, in general, produced uncertainty bands that adapt to the state-dependent dispersion tied to the conditioning curve",
+    "Parametric functional ARCH/GARCH models do capture heteroscedasticity, but at the cost of structural assumptions on the volatility operator that can be restrictive across application domains and difficult to tune in practice",
+    "Existing constructions of functional prediction bands, in turn, either target mean objects",
+    "or adopt bootstraps that are not explicitly coupled to an estimated conditional volatility profile",
+    "The resulting research gap is for a general, practically deployable methodology that jointly estimates the conditional mean curve and a state-dependent, time-of-day volatility function in function space using semi-metric smoothing, and that leverages this pair to construct calibrated pointwise and uniform prediction bands for the next curve via a scenario ensemble."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.p6.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The present paper addresses this gap by developing a nonparametric functional autoregression with ARCH-type heteroscedasticity, together with a unified band-construction scheme anchored in the estimated volatility. The approach is evaluated on day-ahead forecasting of national-level intraday load, under a controlled comparison against four established prediction-interval constructions that do not model the conditional variance explicitly. This comparison documents a clear improvement in the calibration of simultaneous, uniform-in-time prediction bands, with the largest benefits arising in the most volatile demand regimes, while showing that pointwise bands undercover their nominal target whether or not the conditional variance is modelled explicitly. This indicates that state-dependent volatility and a simultaneous, path-level construction are two distinct ingredients, both needed for a trustworthy prediction band. By aligning prediction bands with an estimated, state-dependent scale function, the proposed methodology delivers decision-relevant uncertainty quantification for functional load forecasts, while remaining flexible, interpretable, and straightforward to implement.",
+   "fragments": [
+    "The present paper addresses this gap by developing a nonparametric functional autoregression with ARCH-type heteroscedasticity, together with a unified band-construction scheme anchored in the estimated volatility.",
+    "The approach is evaluated on day-ahead forecasting of national-level intraday load, under a controlled comparison against four established prediction-interval constructions that do not model the conditional variance explicitly.",
+    "This comparison documents a clear improvement in the calibration of simultaneous, uniform-in-time prediction bands, with the largest benefits arising in the most volatile demand regimes, while showing that pointwise bands undercover their nominal target whether or not the conditional variance is modelled explicitly.",
+    "This indicates that state-dependent volatility and a simultaneous, path-level construction are two distinct ingredients, both needed for a trustworthy prediction band.",
+    "By aligning prediction bands with an estimated, state-dependent scale function, the proposed methodology delivers decision-relevant uncertainty quantification for functional load forecasts, while remaining flexible, interpretable, and straightforward to implement."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.SSx1",
+   "kind": "heading",
+   "section_path": [
+    "Introduction",
+    "Outline of the paper"
+   ],
+   "level": 2,
+   "number": null,
+   "text": "Outline of the paper",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.SSx1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction",
+    "Outline of the paper"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The remainder of the paper is organised as follows. Section ￺2￺ presents the methodology in two parts. Section ￺2.1￺ introduces the functional time-series framework and the Kernel+Wavelet+Functional (KWF) predictor, which estimates the conditional mean of the next curve nonparametrically under a homoscedastic Markov assumption; Section ￺2.2￺ then relaxes this assumption by introducing the functional nonlinear autoregressive model with ARCH-type errors (FARCH), in which the conditional volatility is estimated jointly with the conditional mean, and discusses both the selection of the tuning parameters common to the two predictors and the construction of pointwise and uniform prediction bands from the estimated mean and volatility. Section ￺3￺ defines the criteria used to evaluate these prediction bands. Section ￺4￺ applies FARCH to the day-ahead forecasting of the French national-level load and compares it, under an identical protocol, against four prediction-interval constructions from the literature that do not model the conditional variance explicitly. Finally, Section ￺5￺ concludes the paper and discusses directions for future research.",
+   "fragments": [
+    "The remainder of the paper is organised as follows.",
+    "presents the methodology in two parts.",
+    "introduces the functional time-series framework and the Kernel+Wavelet+Functional (KWF) predictor, which estimates the conditional mean of the next curve nonparametrically under a homoscedastic Markov assumption; Section",
+    "then relaxes this assumption by introducing the functional nonlinear autoregressive model with ARCH-type errors (FARCH), in which the conditional volatility is estimated jointly with the conditional mean, and discusses both the selection of the tuning parameters common to the two predictors and the construction of pointwise and uniform prediction bands from the estimated mean and volatility.",
+    "defines the criteria used to evaluate these prediction bands.",
+    "applies FARCH to the day-ahead forecasting of the French national-level load and compares it, under an identical protocol, against four prediction-interval constructions from the literature that do not model the conditional variance explicitly.",
+    "concludes the paper and discusses directions for future research."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2",
+   "kind": "heading",
+   "section_path": [
+    "Materials and methods"
+   ],
+   "level": 1,
+   "number": "2",
+   "text": "Materials and methods",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS1",
+   "kind": "heading",
+   "section_path": [
+    "Materials and methods",
+    "Homoscedastic functional time series model"
+   ],
+   "level": 2,
+   "number": "2.1",
+   "text": "Homoscedastic functional time series model",
+   "fragments": [
+    "Homoscedastic functional time series model"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Homoscedastic functional time series model"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Recent advances in computational tools have led to a growing number of applications across various fields of applied sciences in which the observed data take the form of curves. For example, in hydrology, the hydrograph—a graphical representation of the temporal variation in river flow—can naturally be regarded as functional data (see ￻Ternynck et al. (2016)￻, ￻Chebana et al. (2012)￻). In demography, age-specific annual death rates or fertility rates represent further instances of functional data (see ￻Hyndman and Ullah (2007)￻). Similarly, ￻Chaouch (2023)￻ investigated interval prediction for wind speed processes.",
+   "fragments": [
+    "Recent advances in computational tools have led to a growing number of applications across various fields of applied sciences in which the observed data take the form of curves.",
+    "For example, in hydrology, the hydrograph—a graphical representation of the temporal variation in river flow—can naturally be regarded as functional data (see",
+    "In demography, age-specific annual death rates or fertility rates represent further instances of functional data (see",
+    "investigated interval prediction for wind speed processes."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS1.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Homoscedastic functional time series model"
+   ],
+   "level": null,
+   "number": null,
+   "text": "In the energy sector, the advent of smart meters has enabled access to electricity consumption data at fine temporal resolutions (typically hourly or half-hourly). Consequently, there has been increasing interest in the short-term forecasting of intraday load, where half-hourly daily load profiles are treated as functional data. Several recent studies, including ￻Antoniadis et al. (2012)￻, ￻Chaouch (2013)￻, ￻Chaouch and Laïb (2015)￻, and ￻Paparoditis and Sapatinas (2013)￻, have applied functional time series analysis to model intraday electricity demand. Unlike classical time series approaches (e.g., ARIMA or exponential smoothing), functional methods treat the entire daily load curve as a single object of analysis.",
+   "fragments": [
+    "In the energy sector, the advent of smart meters has enabled access to electricity consumption data at fine temporal resolutions (typically hourly or half-hourly).",
+    "Consequently, there has been increasing interest in the short-term forecasting of intraday load, where half-hourly daily load profiles are treated as functional data.",
+    "have applied functional time series analysis to model intraday electricity demand.",
+    "Unlike classical time series approaches (e.g., ARIMA or exponential smoothing), functional methods treat the entire daily load curve as a single object of analysis."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS1.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Homoscedastic functional time series model"
+   ],
+   "level": null,
+   "number": null,
+   "text": "In what follows, we formally introduce the concept of functional time series.",
+   "fragments": [
+    "In what follows, we formally introduce the concept of functional time series."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS1.p4.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Homoscedastic functional time series model"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Let ￼ be a continuous-time process. Suppose that we observe the process ￼ over an interval ￼ and, for a fixed ￼, one would like to estimate ￼ on the entire interval ￼ in one step, rather than at specific time points as usually done in classical estimation models. To achieve this purpose, we first transform the original continuous-time process ￼ into a discrete functional time series. This step could be summarized as follows. The interval ￼ is divided into subintervals of the form ￼, where ￼ and ￼. Therefore, we denote by ￼ the ￼th functional observation (called also segment) observed over the ￼th time interval ￼ and defined, for any ￼, as:",
+   "fragments": [
+    "Suppose that we observe the process",
+    "one would like to estimate",
+    "in one step, rather than at specific time points as usually done in classical estimation models.",
+    "To achieve this purpose, we first transform the original continuous-time process",
+    "into a discrete functional time series.",
+    "This step could be summarized as follows.",
+    "is divided into subintervals of the form",
+    "th functional observation (called also segment) observed over the"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS1.p4.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Homoscedastic functional time series model"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The choice of the parameter ￼ depends on the estimation horizon of interest. For instance, if the purpose is day-ahead hourly (resp. half hourly) load curve estimation, then ￼ (resp. ￼). In the following, to further ease the notation, we will write ￼ when we mean ￼.",
+   "fragments": [
+    "The choice of the parameter",
+    "depends on the estimation horizon of interest.",
+    "For instance, if the purpose is day-ahead hourly (resp. half hourly) load curve estimation, then",
+    "In the following, to further ease the notation, we will write"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS1.p5.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Homoscedastic functional time series model"
+   ],
+   "level": null,
+   "number": null,
+   "text": "In this paper, the functional valued random variable ￼ is assumed to be Markovian which means that all the valuable information for estimating the curve ￼ is essentially contained in the last observed curve. We are interested here in the estimation of the future curve ￼ using the following functional model:",
+   "fragments": [
+    "In this paper, the functional valued random variable",
+    "is assumed to be Markovian which means that all the valuable information for estimating the curve",
+    "is essentially contained in the last observed curve.",
+    "We are interested here in the estimation of the future curve",
+    "using the following functional model:"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS1.p5.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Homoscedastic functional time series model"
+   ],
+   "level": null,
+   "number": null,
+   "text": "where ￼ is a link functional (an operator) that describes the relationship between the ￼-th and the ￼-th curves. The error ￼ is a ￼-valued strong Gaussian white noise, e.g., a sequence of independent and identically distributed (i.i.d.) ￼-valued Gaussian random variables, where ￼ is the space of continuous functions defined on the interval ￼. It is also assumed that ￼ and ￼",
+   "fragments": [
+    "is a link functional (an operator) that describes the relationship between the",
+    "-valued strong Gaussian white noise, e.g., a sequence of independent and identically distributed (i.i.d.)",
+    "-valued Gaussian random variables, where",
+    "is the space of continuous functions defined on the interval",
+    "It is also assumed that"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS1.p6.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Homoscedastic functional time series model"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Therefore, the estimation of the curve ￼ will be given by computing an estimator, say ￼, of the autoregression functional ￼. In the statistical literature, several authors have shown interest in the estimation of ￼. For instance, ￻Bosq (2000)￻ considered the case when ￼ is Hilbert-valued first order autoregressive function (ARH(1)). ￻Damon and Guillas (2002)￻ and ￻Antoniadis and Sapatinas (2003)￻ introduced a regularized version of ￼ based on projection, spline and wavelet techniques.",
+   "fragments": [
+    "Therefore, the estimation of the curve",
+    "will be given by computing an estimator, say",
+    "In the statistical literature, several authors have shown interest in the estimation of",
+    "is Hilbert-valued first order autoregressive function (ARH(1)).",
+    "introduced a regularized version of",
+    "based on projection, spline and wavelet techniques."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS1.p7.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Homoscedastic functional time series model"
+   ],
+   "level": null,
+   "number": null,
+   "text": "￻Antoniadis et al. (2006)￻ introduced a nonparametric estimator of the regression operator ￼. The proposed estimator represents a powerful modeling tool that can be seen as an alternative to the parametric statistical methods since it does not consider any form of linearity between ￼ and ￼. In addition, this family of nonparametric models does not assume any assumption on the theoretical distribution of the random variable. ￻Antoniadis et al. (2006)￻ introduced a wavelet-kernel based model for short-term estimation. This model was applied to estimate half-hourly aggregated load curves in Paris. ￻Antoniadis et al. (2012)￻ combined a calendar-based classification of segments and the wavelet-kernel predictor to deal with the nonstationarity of the half-hour French aggregated electricity consumption. ￻Chaouch (2013)￻ performed this model for the intraday household-level load curve estimation. His approach could be summarized in three steps: 1) cluster the historical segments using an unsupervised method, 2) use a nonparametric discrimination approach to assign a cluster to the last observed segment and finally, based on results of the previous steps, 3) apply the wavelet-kernel predictor to obtain an estimate of the next segment. ￻Paparoditis and Sapatinas (2013)￻ used the wavelet-kernel predictor and adapted it by implicitly using some exogenous variables (quantitative or qualitative) of the day to be estimated, such as the estimated temperature curve, the estimated humidity curve or the type of the day (e.g. week day, week end, bank holiday).",
+   "fragments": [
+    "introduced a nonparametric estimator of the regression operator",
+    "The proposed estimator represents a powerful modeling tool that can be seen as an alternative to the parametric statistical methods since it does not consider any form of linearity between",
+    "In addition, this family of nonparametric models does not assume any assumption on the theoretical distribution of the random variable.",
+    "introduced a wavelet-kernel based model for short-term estimation.",
+    "This model was applied to estimate half-hourly aggregated load curves in Paris.",
+    "combined a calendar-based classification of segments and the wavelet-kernel predictor to deal with the nonstationarity of the half-hour French aggregated electricity consumption.",
+    "performed this model for the intraday household-level load curve estimation.",
+    "His approach could be summarized in three steps: 1) cluster the historical segments using an unsupervised method, 2) use a nonparametric discrimination approach to assign a cluster to the last observed segment and finally, based on results of the previous steps, 3) apply the wavelet-kernel predictor to obtain an estimate of the next segment.",
+    "used the wavelet-kernel predictor and adapted it by implicitly using some exogenous variables (quantitative or qualitative) of the day to be estimated, such as the estimated temperature curve, the estimated humidity curve or the type of the day (e.g. week day, week end, bank holiday)."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS1.p8.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Homoscedastic functional time series model"
+   ],
+   "level": null,
+   "number": null,
+   "text": "In order to introduce the Nadaraya-Watson type estimator (NW) of the regression operator ￼, let us consider some useful notations. Let ￼ be an infinite dimensional vector space equipped with a semi-metric ￼. Here ￼ is a generic function space. Throughout the paper, this consists of real valued functions with domain ￼. In many applications ￼ will be equal to ￼, the Hilbert space of square integrable functions with norm ￼ which is generated by the inner product ￼ for any ￼ Another important example is ￼. This is the space of continuous functions on ￼ equipped with the sup-norm ￼. By ￼ we denote the set of non-negative functions in ￼",
+   "fragments": [
+    "In order to introduce the Nadaraya-Watson type estimator (NW) of the regression operator",
+    "let us consider some useful notations.",
+    "be an infinite dimensional vector space equipped with a semi-metric",
+    "is a generic function space.",
+    "Throughout the paper, this consists of real valued functions with domain",
+    "the Hilbert space of square integrable functions with norm",
+    "which is generated by the inner product",
+    "This is the space of continuous functions on",
+    "we denote the set of non-negative functions in"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS1.p9.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Homoscedastic functional time series model"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Given a sample of couples of curves ￼, the value of the Nadaraya-Watson type estimator of the regression operator ￼, applied in a fixed point ￼, is defined as follows:",
+   "fragments": [
+    "Given a sample of couples of curves",
+    "the value of the Nadaraya-Watson type estimator of the regression operator",
+    "applied in a fixed point"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS1.p9.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Homoscedastic functional time series model"
+   ],
+   "level": null,
+   "number": null,
+   "text": "where ￼ are the Nadaraya-Watson weights defined for ￼ by:",
+   "fragments": [
+    "are the Nadaraya-Watson weights defined for"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS1.p9.3",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Homoscedastic functional time series model"
+   ],
+   "level": null,
+   "number": null,
+   "text": "where ￼ is some kernel function, and ￼ is the bandwidth which is a sequence of positive real numbers which goes to zero as ￼ goes to infinity. Whereas the Euclidean norm is a standard distance in finite dimensional spaces, the notion of semi-metric arises in the infinite-dimensional functional space setup. Several options for the semi-metric ￼ are available in the statistical literature (see ￻Ferraty et al. (2006)￻ for an overview).",
+   "fragments": [
+    "is some kernel function, and",
+    "is the bandwidth which is a sequence of positive real numbers which goes to zero as",
+    "Whereas the Euclidean norm is a standard distance in finite dimensional spaces, the notion of semi-metric arises in the infinite-dimensional functional space setup.",
+    "Several options for the semi-metric",
+    "are available in the statistical literature (see"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS1.p10.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Homoscedastic functional time series model"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The semi-metric and the bandwidth are determinant for the accuracy of the predictor. In fact, the semi-metric plays a key role in relation to the so-called “curse of dimensionality” in the nonparametric functional estimation. From a practical point of view, the “curse of dimensionality” can be explained as the sparseness of the data in the observation region as the dimension of the data space grows. This problem is especially dramatic in the infinite-dimensional context of functional data. ￻Ferraty et al. (2006)￻ have proven that it is possible to construct a semi-metric in such a way that the rate of convergence of the nonparametric estimator in the functional setting is similar to that of the finite-dimensional one. The bandwidth ￼ determines the number of curves, in the neighborhood of the point ￼, that will be used to calculate the regression function ￼.",
+   "fragments": [
+    "The semi-metric and the bandwidth are determinant for the accuracy of the predictor.",
+    "In fact, the semi-metric plays a key role in relation to the so-called “curse of dimensionality” in the nonparametric functional estimation.",
+    "From a practical point of view, the “curse of dimensionality” can be explained as the sparseness of the data in the observation region as the dimension of the data space grows.",
+    "This problem is especially dramatic in the infinite-dimensional context of functional data.",
+    "have proven that it is possible to construct a semi-metric in such a way that the rate of convergence of the nonparametric estimator in the functional setting is similar to that of the finite-dimensional one.",
+    "determines the number of curves, in the neighborhood of the point",
+    "that will be used to calculate the regression function"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2",
+   "kind": "heading",
+   "section_path": [
+    "Materials and methods",
+    "Heteroscedastic functional time series"
+   ],
+   "level": 2,
+   "number": "2.2",
+   "text": "Heteroscedastic functional time series",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.SSS1",
+   "kind": "heading",
+   "section_path": [
+    "Materials and methods",
+    "Heteroscedastic functional time series",
+    "The model"
+   ],
+   "level": 3,
+   "number": "2.2.1",
+   "text": "The model",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.SSS1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Heteroscedastic functional time series",
+    "The model"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Before introducing the functional nonlinear autoregressive model with ARCH errors (FARCH), we consider that, if ￼ are two elements of ￼, then ￼ stands for pointwise multiplications, i.e. ￼; this is the operation used in the multiplicative term ￼ of the model introduced below. Let us now introduce the following general definition of the functional nonlinear autoregressive model with ARCH errors, denoted here by FARCH(1,1).",
+   "fragments": [
+    "Before introducing the functional nonlinear autoregressive model with ARCH errors (FARCH), we consider that, if",
+    "stands for pointwise multiplications, i.e.",
+    "this is the operation used in the multiplicative term",
+    "of the model introduced below.",
+    "Let us now introduce the following general definition of the functional nonlinear autoregressive model with ARCH errors, denoted here by FARCH(1,1)."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.SSS1.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Heteroscedastic functional time series",
+    "The model"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Let ￼ be a sequence of independent and identically distributed random functions in ￼ Let ￼ be an operator and let ￼ be a non-negative operator. Then an ￼-valued process ￼ is called a functional nonlinear ARCH(1,1) process in ￼ if the following holds:",
+   "fragments": [
+    "be a sequence of independent and identically distributed random functions in",
+    "be an operator and let",
+    "is called a functional nonlinear ARCH(1,1) process in"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.SSS1.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Heteroscedastic functional time series",
+    "The model"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Note from Equation (￺2.4￺) that for any fixed ￼, the regression operator can be seen as the conditional expectation and defined as ￼. This quantity may be interpreted as the estimated function (curve) based on the past information, while the conditional variance function ￼ measures the uncertainty or risk associated to this estimation.",
+   "fragments": [
+    "the regression operator can be seen as the conditional expectation and defined as",
+    "This quantity may be interpreted as the estimated function (curve) based on the past information, while the conditional variance function",
+    "measures the uncertainty or risk associated to this estimation."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.SSS1.p4.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Heteroscedastic functional time series",
+    "The model"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Note that recently ￻Hörmann et al. (2013)￻ studied a pure functional linear ARCH model, FARCH(0,1), defined as",
+   "fragments": [
+    "studied a pure functional linear ARCH model, FARCH(0,1), defined as"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.SSS1.p4.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Heteroscedastic functional time series",
+    "The model"
+   ],
+   "level": null,
+   "number": null,
+   "text": "where ￼ and ￼ is a non-negative operator and ￼.",
+   "fragments": [
+    "is a non-negative operator and"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.SSS1.p5.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Heteroscedastic functional time series",
+    "The model"
+   ],
+   "level": null,
+   "number": null,
+   "text": "As discussed in ￻Hörmann et al. (2013)￻ the assumption for the existence of processes satisfying (￺2.4￺) depends on the choice of the functional space ￼. In the sequel we specify the generic space of functions ￼ to be ￼ the Hilbert space.",
+   "fragments": [
+    "the assumption for the existence of processes satisfying",
+    "depends on the choice of the functional space",
+    "In the sequel we specify the generic space of functions"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.SSS1.p6.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Heteroscedastic functional time series",
+    "The model"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The conditional mean ￼ and the conditional variance function are estimated here with kernel smoothers. The conditional mean is estimated by the same Nadaraya–Watson estimator ￼ already introduced in Equation (￺2.2￺). To define the estimator of the variance function, let us introduce the following tensor production notation. For two functions ￼, the bivariate function ￼ belonging to the functional space ￼ is defined by ￼, for all ￼",
+   "fragments": [
+    "and the conditional variance function are estimated here with kernel smoothers.",
+    "The conditional mean is estimated by the same Nadaraya–Watson estimator",
+    "To define the estimator of the variance function, let us introduce the following tensor production notation.",
+    "belonging to the functional space"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.SSS1.p7.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Heteroscedastic functional time series",
+    "The model"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Then, for any fixed ￼, we can introduce, for all ￼, an estimator of the conditional variance function as follows:",
+   "fragments": [
+    "we can introduce, for all",
+    "an estimator of the conditional variance function as follows:"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.Thmthm1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Heteroscedastic functional time series",
+    "The model"
+   ],
+   "level": null,
+   "number": null,
+   "text": "In practice, when we deal with real data, curves are not observed at every ￼: only discretized, noisy trajectories are available. That is,",
+   "fragments": [
+    "In practice, when we deal with real data, curves are not observed at every",
+    "only discretized, noisy trajectories are available."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.Thmthm1.p1.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Heteroscedastic functional time series",
+    "The model"
+   ],
+   "level": null,
+   "number": null,
+   "text": "where ￼ are the design points at which curve ￼ is observed, ￼ may vary across trajectories, and ￼ is a white noise satisfying ￼ and ￼. Provided ￼ is large enough, a smooth approximation of the underlying trajectory can be recovered by regressing the noisy points ￼ with a classical nonparametric smoother (local polynomials, kernel smoothing, wavelets, or smoothing splines); this pre-smoothing step is what allows every curve to be compared on a common grid. In the absence of measurement error, with sufficiently regular trajectories and a sufficiently dense design, simple linear interpolation already provides an adequate approximation. Throughout the paper, ￼ denotes this curve, whether observed directly or recovered by smoothing from discretized data.",
+   "fragments": [
+    "are the design points at which curve",
+    "may vary across trajectories, and",
+    "is a white noise satisfying",
+    "is large enough, a smooth approximation of the underlying trajectory can be recovered by regressing the noisy points",
+    "with a classical nonparametric smoother (local polynomials, kernel smoothing, wavelets, or smoothing splines); this pre-smoothing step is what allows every curve to be compared on a common grid.",
+    "In the absence of measurement error, with sufficiently regular trajectories and a sufficiently dense design, simple linear interpolation already provides an adequate approximation.",
+    "denotes this curve, whether observed directly or recovered by smoothing from discretized data."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.SSS2",
+   "kind": "heading",
+   "section_path": [
+    "Materials and methods",
+    "Heteroscedastic functional time series",
+    "Tuning parameters selection"
+   ],
+   "level": 3,
+   "number": "2.2.2",
+   "text": "Tuning parameters selection",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.SSS2.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Heteroscedastic functional time series",
+    "Tuning parameters selection"
+   ],
+   "level": null,
+   "number": null,
+   "text": "As described in Section ￺2.1￺, applying FARCH and KWF in practice requires three choices to be made: the semi-metric ￼, the kernel ￼, and the smoothing parameter ￼. Unlike KWF, which estimates a single conditional mean operator, FARCH requires two such bandwidths — one for the conditional mean ￼ and one for the conditional variance ￼ — since the two regression targets need not share the same degree of smoothness. We describe each choice in turn.",
+   "fragments": [
+    "applying FARCH and KWF in practice requires three choices to be made: the semi-metric",
+    "Unlike KWF, which estimates a single conditional mean operator, FARCH requires two such bandwidths — one for the conditional mean",
+    "and one for the conditional variance",
+    "since the two regression targets need not share the same degree of smoothness.",
+    "We describe each choice in turn."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.SSS2.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Heteroscedastic functional time series",
+    "Tuning parameters selection"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Kernel choice. The kernel ￼ is taken to be the Gaussian kernel throughout. It is well documented in the nonparametric regression literature that, once the bandwidth is properly tuned, the choice of kernel shape has little practical effect on estimation quality relative to the choice of ￼ itself ￻(Ferraty et al., 2006)￻; we therefore do not treat ￼ as a further tuning parameter.",
+   "fragments": [
+    "is taken to be the Gaussian kernel throughout.",
+    "It is well documented in the nonparametric regression literature that, once the bandwidth is properly tuned, the choice of kernel shape has little practical effect on estimation quality relative to the choice of",
+    "we therefore do not treat",
+    "as a further tuning parameter."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.SSS2.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Heteroscedastic functional time series",
+    "Tuning parameters selection"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Semi-metric choice. The role of the semi-metric ￼ is to quantify the similarity between two curves. Several constructions have been proposed in the functional data literature. ￻Ferraty et al. (2006)￻ introduced the PCA semi-metric, based on a truncated functional principal component decomposition retaining the ￼ leading components,",
+   "fragments": [
+    "The role of the semi-metric",
+    "is to quantify the similarity between two curves.",
+    "Several constructions have been proposed in the functional data literature.",
+    "introduced the PCA semi-metric, based on a truncated functional principal component decomposition retaining the"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.SSS2.p3.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Heteroscedastic functional time series",
+    "Tuning parameters selection"
+   ],
+   "level": null,
+   "number": null,
+   "text": "where ￼ is the usual inner product on the space of square-integrable functions and ￼ is the sequence of eigenfunctions of the empirical covariance operator, as well as the Deriv semi-metric, based on a comparison of cubic-spline approximations of the curves’ second derivatives,",
+   "fragments": [
+    "is the usual inner product on the space of square-integrable functions and",
+    "is the sequence of eigenfunctions of the empirical covariance operator, as well as the Deriv semi-metric, based on a comparison of cubic-spline approximations of the curves’ second derivatives,"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.SSS2.p3.3",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Heteroscedastic functional time series",
+    "Tuning parameters selection"
+   ],
+   "level": null,
+   "number": null,
+   "text": "As noted by ￻Ferraty et al. (2006)￻, the PCA semi-metric is better suited to rough curves, whereas Deriv is preferable once the curves have already been smoothed.",
+   "fragments": [
+    "the PCA semi-metric is better suited to rough curves, whereas Deriv is preferable once the curves have already been smoothed."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.SSS2.p4.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Heteroscedastic functional time series",
+    "Tuning parameters selection"
+   ],
+   "level": null,
+   "number": null,
+   "text": "In this paper we adopt the wavelet-based semi-metric of ￻Antoniadis et al. (2006)￻: each curve is first represented by its discrete wavelet decomposition, and the distance between two curves ￼ and ￼ is obtained by aggregating, scale by scale, the Euclidean distance between their wavelet coefficients. This is the same semi-metric construction underlying the Kernel+Wavelet+Functional (KWF) predictor against which FARCH is compared in Section ￺4￺; adopting it here, rather than an alternative such as PCA or Deriv, ensures that the two methods share an identical notion of curve similarity, so that any difference in calibration documented in Section ￺4￺ can be attributed to the explicit modelling of ￼ rather than to a difference in how curve proximity is measured. This construction is used, unchanged, for both bandwidths ￼ and ￼ below: the wavelet coordinates of the curves are computed once and serve only to define the kernel weights ￼, which are then applied, in turn, to the raw curves to obtain ￼, and to the squared-residual curves to obtain ￼ (Section ￺2.2￺). Bandwidth selection. The bandwidth ￼ plays a more consequential role than the kernel shape, since it determines the effective size of the neighbourhood of historical curves contributing to the estimate at a given conditioning curve ￼, and thereby governs the usual bias–variance trade-off of nonparametric smoothing. Both the classical cross-validation approach and the empirical-risk-minimisation procedure of ￻Antoniadis et al. (2009)￻ have been proposed in the literature to select ￼ for functional kernel predictors. We adopt the former, in the specific form of a leave-future-out cross-validation, which is better suited to a forecasting context than a leave-one-out scheme, since it never allows the validation set to include curves observed after the point being predicted.",
+   "fragments": [
+    "In this paper we adopt the wavelet-based semi-metric of",
+    "each curve is first represented by its discrete wavelet decomposition, and the distance between two curves",
+    "is obtained by aggregating, scale by scale, the Euclidean distance between their wavelet coefficients.",
+    "This is the same semi-metric construction underlying the Kernel+Wavelet+Functional (KWF) predictor against which FARCH is compared in Section",
+    "adopting it here, rather than an alternative such as PCA or Deriv, ensures that the two methods share an identical notion of curve similarity, so that any difference in calibration documented in Section",
+    "can be attributed to the explicit modelling of",
+    "rather than to a difference in how curve proximity is measured.",
+    "This construction is used, unchanged, for both bandwidths",
+    "below: the wavelet coordinates of the curves are computed once and serve only to define the kernel weights",
+    "which are then applied, in turn, to the raw curves to obtain",
+    "and to the squared-residual curves to obtain",
+    "plays a more consequential role than the kernel shape, since it determines the effective size of the neighbourhood of historical curves contributing to the estimate at a given conditioning curve",
+    "and thereby governs the usual bias–variance trade-off of nonparametric smoothing.",
+    "Both the classical cross-validation approach and the empirical-risk-minimisation procedure of",
+    "have been proposed in the literature to select",
+    "We adopt the former, in the specific form of a leave-future-out cross-validation, which is better suited to a forecasting context than a leave-one-out scheme, since it never allows the validation set to include curves observed after the point being predicted."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.SSS2.p5.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Heteroscedastic functional time series",
+    "Tuning parameters selection"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Concretely, let ￼ denote the size of the training sample and let ￼ denote the ￼ most recent days of the training sample used for validation. For each ￼, the one-step-ahead prediction of ￼ is formed using only the curves ￼ observed strictly before day ￼,",
+   "fragments": [
+    "denote the size of the training sample and let",
+    "most recent days of the training sample used for validation.",
+    "is formed using only the curves"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.SSS2.p5.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Heteroscedastic functional time series",
+    "Tuning parameters selection"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The leave-future-out cross-validation score for the mean is then",
+   "fragments": [
+    "The leave-future-out cross-validation score for the mean is then"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.SSS2.p5.3",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Heteroscedastic functional time series",
+    "Tuning parameters selection"
+   ],
+   "level": null,
+   "number": null,
+   "text": "where ￼ is the ￼ norm, approximated in practice as ￼. The optimal mean bandwidth is ￼, where ￼ is a finite candidate grid.",
+   "fragments": [
+    "norm, approximated in practice as",
+    "The optimal mean bandwidth is",
+    "is a finite candidate grid."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.SSS2.p6.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Heteroscedastic functional time series",
+    "Tuning parameters selection"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The identical procedure is applied a second time, independently, to select the variance bandwidth ￼. The response series is replaced by the squared-residual curves ￼ defined in Eq. (￺2.5￺), yielding the leave-future-out score",
+   "fragments": [
+    "The identical procedure is applied a second time, independently, to select the variance bandwidth",
+    "The response series is replaced by the squared-residual curves"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.SSS2.p6.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Heteroscedastic functional time series",
+    "Tuning parameters selection"
+   ],
+   "level": null,
+   "number": null,
+   "text": "and the optimal variance bandwidth is ￼. Because the conditional variance is typically a less smooth, more locally variable function of the conditioning curve than the conditional mean, the two bandwidths need not, and in general do not, coincide. For the national-level application of Section ￺4￺, a grid of ten candidate bandwidths spanning ￼ MW (in the units of the wavelet-coefficient semi-metric) was searched with a validation window of ￼ of the most recent training days; this procedure selected ￼ for the conditional mean and ￼ for the conditional variance, confirming that the volatility surface required a wider neighbourhood — and hence more averaging — than the mean surface to be estimated reliably.",
+   "fragments": [
+    "and the optimal variance bandwidth is",
+    "Because the conditional variance is typically a less smooth, more locally variable function of the conditioning curve than the conditional mean, the two bandwidths need not, and in general do not, coincide.",
+    "For the national-level application of Section",
+    "a grid of ten candidate bandwidths spanning",
+    "MW (in the units of the wavelet-coefficient semi-metric) was searched with a validation window of",
+    "of the most recent training days; this procedure selected",
+    "for the conditional mean and",
+    "for the conditional variance, confirming that the volatility surface required a wider neighbourhood — and hence more averaging — than the mean surface to be estimated reliably."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.SSS3",
+   "kind": "heading",
+   "section_path": [
+    "Materials and methods",
+    "Heteroscedastic functional time series",
+    "Pointwise and uniform prediction bands"
+   ],
+   "level": 3,
+   "number": "2.2.3",
+   "text": "Pointwise and uniform prediction bands",
+   "fragments": [
+    "Pointwise and uniform prediction bands"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.SSS3.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Heteroscedastic functional time series",
+    "Pointwise and uniform prediction bands"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Heteroscedastic curve prediction. Given a conditioning curve ￼ (e.g., ￼), we estimate ￼ and ￼ operators nonparametrically as described in Equations (￺2.2￺) and (￺2.5￺). Throughout this subsection, to avoid division by a near-zero estimated volatility, ￼ denotes the floored quantity ￼ for some fixed ￼; this floor is omitted from subsequent displays for readability. Then, a prediction of the curve ￼ is given as follows:",
+   "fragments": [
+    "operators nonparametrically as described in Equations",
+    "Throughout this subsection, to avoid division by a near-zero estimated volatility,",
+    "this floor is omitted from subsequent displays for readability.",
+    "Then, a prediction of the curve"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.SSS3.p1.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Heteroscedastic functional time series",
+    "Pointwise and uniform prediction bands"
+   ],
+   "level": null,
+   "number": null,
+   "text": "where ￼ for a specified innovation law ￼ with ￼",
+   "fragments": [
+    "for a specified innovation law"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.SSS3.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Heteroscedastic functional time series",
+    "Pointwise and uniform prediction bands"
+   ],
+   "level": null,
+   "number": null,
+   "text": "In practice, one can for instance simulate the paths of ￼ as follows",
+   "fragments": [
+    "In practice, one can for instance simulate the paths of"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.SSS3.p2.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Heteroscedastic functional time series",
+    "Pointwise and uniform prediction bands"
+   ],
+   "level": null,
+   "number": null,
+   "text": "where ￼ are i.i.d. standard Brownian Bridges and ￼ are i.i.d. standard normals.",
+   "fragments": [
+    "are i.i.d. standard Brownian Bridges and"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.SSS3.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Heteroscedastic functional time series",
+    "Pointwise and uniform prediction bands"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Prediction bands. In this section we introduce two methods to build predictive bands.",
+   "fragments": [
+    "In this section we introduce two methods to build predictive bands."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.SSS3.p4.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Heteroscedastic functional time series",
+    "Pointwise and uniform prediction bands"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Method 1: Pointwise (marginal) Prediction Bands (PPB) For each fixed time ￼, let ￼ denote the conditional distribution function, and define the corresponding lower and upper quantiles",
+   "fragments": [
+    "Method 1: Pointwise (marginal) Prediction Bands (PPB) For each fixed time",
+    "denote the conditional distribution function, and define the corresponding lower and upper quantiles"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.SSS3.p4.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Heteroscedastic functional time series",
+    "Pointwise and uniform prediction bands"
+   ],
+   "level": null,
+   "number": null,
+   "text": "A ￼ pointwise predictive band at time ￼ is the interval ￼.",
+   "fragments": [
+    "pointwise predictive band at time"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.SSS3.p5.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Heteroscedastic functional time series",
+    "Pointwise and uniform prediction bands"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Since ￼ is unknown, we approximate it by Monte Carlo simulations. For this, generate ￼ next-day curves ￼ conditionally on ￼ by using either: (i) parametric innovation generator ￼ given in Equation (￺2.10￺), to obtain",
+   "fragments": [
+    "is unknown, we approximate it by Monte Carlo simulations.",
+    "by using either: (i) parametric innovation generator"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.SSS3.p5.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Heteroscedastic functional time series",
+    "Pointwise and uniform prediction bands"
+   ],
+   "level": null,
+   "number": null,
+   "text": "or (ii) a bootstrap generator based on standardized residual curves",
+   "fragments": [
+    "or (ii) a bootstrap generator based on standardized residual curves"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.SSS3.p5.3",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Heteroscedastic functional time series",
+    "Pointwise and uniform prediction bands"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The standardized residuals ￼ are resampled i.i.d. to form ￼, and then mapped as",
+   "fragments": [
+    "are resampled i.i.d. to form"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.SSS3.p5.4",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Heteroscedastic functional time series",
+    "Pointwise and uniform prediction bands"
+   ],
+   "level": null,
+   "number": null,
+   "text": "For each grid point ￼, define the empirical marginal distribution",
+   "fragments": [
+    "define the empirical marginal distribution"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.SSS3.p5.5",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Heteroscedastic functional time series",
+    "Pointwise and uniform prediction bands"
+   ],
+   "level": null,
+   "number": null,
+   "text": "where ￼ is the indicator function that takes 1 if ￼ occurs and zero otherwise, and ￼ is generated either according to the curve prediction process given in (￺2.11￺) to obtain a Parametric Pointwise Prediction Band (PPPB) or (￺2.13￺) to get a Bootstrap Pointwise Prediction Band (BPPB).",
+   "fragments": [
+    "is the indicator function that takes 1 if",
+    "occurs and zero otherwise, and",
+    "is generated either according to the curve prediction process given in",
+    "to obtain a Parametric Pointwise Prediction Band (PPPB) or",
+    "to get a Bootstrap Pointwise Prediction Band (BPPB)."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.SSS3.p6.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Heteroscedastic functional time series",
+    "Pointwise and uniform prediction bands"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Then, one obtains the empirical quantiles",
+   "fragments": [
+    "Then, one obtains the empirical quantiles"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.SSS3.p6.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Heteroscedastic functional time series",
+    "Pointwise and uniform prediction bands"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The pointwise prediction band function on the grid is",
+   "fragments": [
+    "The pointwise prediction band function on the grid is"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.SSS3.p6.3",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Heteroscedastic functional time series",
+    "Pointwise and uniform prediction bands"
+   ],
+   "level": null,
+   "number": null,
+   "text": "which can be interpolated to a continuous band on ￼",
+   "fragments": [
+    "which can be interpolated to a continuous band on"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.Thmthm2.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Heteroscedastic functional time series",
+    "Pointwise and uniform prediction bands"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Under the consistency of ￼ and ￼, a correctly specified parametric generator for ￼, and ￼—the empirical quantiles satisfy ￼ and ￼ for each fixed ￼. Consequently, for each ￼,",
+   "fragments": [
+    "a correctly specified parametric generator for"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.Thmthm2.p1.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Heteroscedastic functional time series",
+    "Pointwise and uniform prediction bands"
+   ],
+   "level": null,
+   "number": null,
+   "text": "This coverage is marginal in time and it holds pointwise for each ￼, but does not imply uniform (curve-wise) coverage over ￼. In practice, ￼ should be large enough to stabilize tail quantiles of ￼ We state these conditions to motivate the construction informally; verifying them rigorously for the present estimator is beyond the scope of this paper and is left for future work (see Section ￺5￺).",
+   "fragments": [
+    "This coverage is marginal in time and it holds pointwise for each",
+    "but does not imply uniform (curve-wise) coverage over",
+    "should be large enough to stabilize tail quantiles of",
+    "We state these conditions to motivate the construction informally; verifying them rigorously for the present estimator is beyond the scope of this paper and is left for future work (see Section"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.SSS3.p7.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Heteroscedastic functional time series",
+    "Pointwise and uniform prediction bands"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Method 2: Uniform Prediction Bands (UPB) A ￼ simultaneous (uniform-in-time) prediction band for ￼ is a random set ￼ such that ￼ i.e., the realized curve lies entirely inside the band with probability approximately ￼.",
+   "fragments": [
+    "Method 2: Uniform Prediction Bands (UPB) A",
+    "simultaneous (uniform-in-time) prediction band for",
+    "i.e., the realized curve lies entirely inside the band with probability approximately"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.SSS3.p8.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Heteroscedastic functional time series",
+    "Pointwise and uniform prediction bands"
+   ],
+   "level": null,
+   "number": null,
+   "text": "To build this band we construct ￼ next-day scenarios conditionally on ￼ by either:",
+   "fragments": [
+    "To build this band we construct"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.I1.ix1",
+   "kind": "list_item",
+   "section_path": [
+    "Materials and methods",
+    "Heteroscedastic functional time series",
+    "Pointwise and uniform prediction bands"
+   ],
+   "level": null,
+   "number": null,
+   "text": "parametric innovation generator ￼, to obtain or",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.I1.ix2",
+   "kind": "list_item",
+   "section_path": [
+    "Materials and methods",
+    "Heteroscedastic functional time series",
+    "Pointwise and uniform prediction bands"
+   ],
+   "level": null,
+   "number": null,
+   "text": "a bootstrap generator based on the standardized residual curves ￼ defined in Eq. (￺2.12￺) of Method 1 (computed, as there, by leave-one-out), resampled i.i.d. to form ￼, and mapped as",
+   "fragments": [
+    "a bootstrap generator based on the standardized residual curves",
+    "of Method 1 (computed, as there, by leave-one-out), resampled i.i.d. to form"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.SSS3.p9.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Heteroscedastic functional time series",
+    "Pointwise and uniform prediction bands"
+   ],
+   "level": null,
+   "number": null,
+   "text": "For each scenario (parametric or bootstrap), standardize on the prediction scale:",
+   "fragments": [
+    "For each scenario (parametric or bootstrap), standardize on the prediction scale:"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.SSS3.p9.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Heteroscedastic functional time series",
+    "Pointwise and uniform prediction bands"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Note that, since ￼ is itself constructed from ￼ and ￼ via Eq. (￺2.19￺) (or its parametric counterpart (￺2.18￺)), this standardization step recovers ￼ (resp. ￼) exactly; we retain it in the general form above since it remains valid under any scenario generator, including ones not tied to the same ￼ used here.",
+   "fragments": [
+    "exactly; we retain it in the general form above since it remains valid under any scenario generator, including ones not tied to the same"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.SSS3.p10.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Heteroscedastic functional time series",
+    "Pointwise and uniform prediction bands"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Compute the discrete sup-norm",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.SSS3.p10.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Heteroscedastic functional time series",
+    "Pointwise and uniform prediction bands"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Let ￼ be the empirical ￼ quantile of the suprema. The uniform prediction band for ￼ is",
+   "fragments": [
+    "The uniform prediction band for"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.SSS3.p10.3",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Heteroscedastic functional time series",
+    "Pointwise and uniform prediction bands"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Equivalently, for all time points ￼ on the grid, one has",
+   "fragments": [
+    "Equivalently, for all time points",
+    "on the grid, one has"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.Thmthm3.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Heteroscedastic functional time series",
+    "Pointwise and uniform prediction bands"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Under uniform consistency of ￼ and ￼, a dense grid (￼), and either (i) correct parametric specification in (￺2.18￺) so that ￼ where ￼, and ￼ is its probability distribution, or (ii) bootstrap consistency in (￺2.19￺), the empirical quantile ￼ consistently estimates the population threshold ￼ of ￼. Consequently,",
+   "fragments": [
+    "and either (i) correct parametric specification in",
+    "is its probability distribution, or (ii) bootstrap consistency in",
+    "consistently estimates the population threshold"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.Thmthm3.p1.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Materials and methods",
+    "Heteroscedastic functional time series",
+    "Pointwise and uniform prediction bands"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We state these conditions to motivate the construction informally; verifying them rigorously for the present estimator is beyond the scope of this paper and is left for future work (see Section ￺5￺).",
+   "fragments": [
+    "We state these conditions to motivate the construction informally; verifying them rigorously for the present estimator is beyond the scope of this paper and is left for future work (see Section"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3",
+   "kind": "heading",
+   "section_path": [
+    "Accuracy measures"
+   ],
+   "level": 1,
+   "number": "3",
+   "text": "Accuracy measures",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Accuracy measures"
+   ],
+   "level": null,
+   "number": null,
+   "text": "A band can always be made arbitrarily narrow at the cost of failing to contain the realised curve, or arbitrarily wide at the cost of being uninformative, and neither failure is visible unless width and validity are both assessed ￻(Gneiting and Katzfuss, 2014)￻. Following the evaluation protocol used for functional-data prediction intervals in ￻Antoniadis et al. (2016)￻, we report, for a band ￼ constructed at nominal level ￼ for day ￼ and half-hour ￼, ￼, over a test sample of ￼ days, the following three criteria.",
+   "fragments": [
+    "A band can always be made arbitrarily narrow at the cost of failing to contain the realised curve, or arbitrarily wide at the cost of being uninformative, and neither failure is visible unless width and validity are both assessed",
+    "Following the evaluation protocol used for functional-data prediction intervals in",
+    "we report, for a band",
+    "over a test sample of",
+    "days, the following three criteria."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SSx1",
+   "kind": "heading",
+   "section_path": [
+    "Accuracy measures",
+    "Mean amplitude."
+   ],
+   "level": 2,
+   "number": null,
+   "text": "Mean amplitude.",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SSx1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Accuracy measures",
+    "Mean amplitude."
+   ],
+   "level": null,
+   "number": null,
+   "text": "The average width of the band,",
+   "fragments": [
+    "The average width of the band,"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SSx1.p1.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Accuracy measures",
+    "Mean amplitude."
+   ],
+   "level": null,
+   "number": null,
+   "text": "measures the sharpness of the band: how informative it is, independently of whether it is correct. A narrower band is preferable, all else being equal, but amplitude is only meaningful when read jointly with coverage, since width can trivially be reduced by under-stating uncertainty.",
+   "fragments": [
+    "measures the sharpness of the band: how informative it is, independently of whether it is correct.",
+    "A narrower band is preferable, all else being equal, but amplitude is only meaningful when read jointly with coverage, since width can trivially be reduced by under-stating uncertainty."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SSx2",
+   "kind": "heading",
+   "section_path": [
+    "Accuracy measures",
+    "Mean pointwise coverage."
+   ],
+   "level": 2,
+   "number": null,
+   "text": "Mean pointwise coverage.",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SSx2.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Accuracy measures",
+    "Mean pointwise coverage."
+   ],
+   "level": null,
+   "number": null,
+   "text": "The empirical frequency, across the test sample, with which the realised curve falls inside the band at a given half-hour, averaged over the 48 half-hours of the day,",
+   "fragments": [
+    "The empirical frequency, across the test sample, with which the realised curve falls inside the band at a given half-hour, averaged over the 48 half-hours of the day,"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SSx2.p1.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Accuracy measures",
+    "Mean pointwise coverage."
+   ],
+   "level": null,
+   "number": null,
+   "text": "measures calibration: whether a band advertised at nominal level ￼ in fact contains the truth with that frequency. A method whose ￼ falls systematically below ￼ is overconfident, irrespective of how narrow or wide its bands appear in isolation.",
+   "fragments": [
+    "measures calibration: whether a band advertised at nominal level",
+    "in fact contains the truth with that frequency.",
+    "is overconfident, irrespective of how narrow or wide its bands appear in isolation."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SSx3",
+   "kind": "heading",
+   "section_path": [
+    "Accuracy measures",
+    "Curve-wise coverage."
+   ],
+   "level": 2,
+   "number": null,
+   "text": "Curve-wise coverage.",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SSx3.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Accuracy measures",
+    "Curve-wise coverage."
+   ],
+   "level": null,
+   "number": null,
+   "text": "Pointwise coverage is a marginal criterion: it can be satisfied on average across the 48 half-hours of a day even when the realised curve, taken as a whole path rather than as 48 separate scalars, is essentially never contained entirely within the band. Since a load curve is used operationally as a single trajectory — for scheduling, reserve sizing, or risk management over the full day-ahead horizon — the relevant notion of coverage for such decisions is simultaneous rather than marginal. We therefore also report the curve-wise coverage,",
+   "fragments": [
+    "Pointwise coverage is a marginal criterion: it can be satisfied on average across the 48 half-hours of a day even when the realised curve, taken as a whole path rather than as 48 separate scalars, is essentially never contained entirely within the band.",
+    "Since a load curve is used operationally as a single trajectory — for scheduling, reserve sizing, or risk management over the full day-ahead horizon — the relevant notion of coverage for such decisions is simultaneous rather than marginal.",
+    "We therefore also report the curve-wise coverage,"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SSx3.p1.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Accuracy measures",
+    "Curve-wise coverage."
+   ],
+   "level": null,
+   "number": null,
+   "text": "the proportion of test days on which at most ￼ of the 48 half-hourly points fall outside the band, for ￼, following the construction proposed by ￻Antoniadis et al. (2016)￻. Setting ￼ recovers the strict requirement that the entire daily path be contained in the band; allowing ￼ accommodates a forecaster willing to tolerate a small, pre-specified number of localised exceptions while still requiring the bulk of the day to be correctly bounded. Reporting ￼ alongside ￼ distinguishes a band that is valid only marginally, half-hour by half-hour, from one that delivers the stronger, operationally more meaningful guarantee of covering the whole forecasted trajectory.",
+   "fragments": [
+    "the proportion of test days on which at most",
+    "of the 48 half-hourly points fall outside the band, for",
+    "following the construction proposed by",
+    "recovers the strict requirement that the entire daily path be contained in the band; allowing",
+    "accommodates a forecaster willing to tolerate a small, pre-specified number of localised exceptions while still requiring the bulk of the day to be correctly bounded.",
+    "distinguishes a band that is valid only marginally, half-hour by half-hour, from one that delivers the stronger, operationally more meaningful guarantee of covering the whole forecasted trajectory."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SSx3.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Accuracy measures",
+    "Curve-wise coverage."
+   ],
+   "level": null,
+   "number": null,
+   "text": "Together, ￼, ￼ and ￼ give a complete sharpness–calibration picture of a prediction band at a chosen nominal level ￼: the first measures how informative the band is, the second whether it is marginally valid, and the third whether it is valid at the level of the whole forecasted curve. All three are reported jointly, and at several nominal levels, in Section ￺4￺, since no single one of them is sufficient on its own to judge whether a method’s stated uncertainty can be trusted.",
+   "fragments": [
+    "give a complete sharpness–calibration picture of a prediction band at a chosen nominal level",
+    "the first measures how informative the band is, the second whether it is marginally valid, and the third whether it is valid at the level of the whole forecasted curve.",
+    "All three are reported jointly, and at several nominal levels, in Section",
+    "since no single one of them is sufficient on its own to judge whether a method’s stated uncertainty can be trusted."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4",
+   "kind": "heading",
+   "section_path": [
+    "Application to French national level electrical load curve"
+   ],
+   "level": 1,
+   "number": "4",
+   "text": "Application to French national level electrical load curve",
+   "fragments": [
+    "Application to French national level electrical load curve"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Application to French national level electrical load curve"
+   ],
+   "level": null,
+   "number": null,
+   "text": "A half-hourly French national electricity consumption data set observed between 01/01/1996 and 31/12/2009 is considered. We focus on day-ahead forecast of the load curve for the year 2009. The model is fitted and the bandwidths ￼ and ￼ are selected by leave-future-out cross-validation using data from 01/01/1996 to 31/12/2008, while the data from 01/01/2009 to 31/12/2009 is reserved for testing. Following ￻Antoniadis et al. (2016)￻, the 30 calendar days surrounding public holidays are excluded from the test set, leaving 332 test days. Figure ￺1￺ displays the raw half-hourly demand series for the full sample period together with the resulting collection of 5,114 daily load curves; the marked annual cycle, the upward trend driven by demand growth, and the pronounced difference between the morning ramp/evening peak shape of working days and the flatter weekend profile are all visible in the overlaid curves.",
+   "fragments": [
+    "A half-hourly French national electricity consumption data set observed between 01/01/1996 and 31/12/2009 is considered.",
+    "We focus on day-ahead forecast of the load curve for the year 2009.",
+    "The model is fitted and the bandwidths",
+    "are selected by leave-future-out cross-validation using data from 01/01/1996 to 31/12/2008, while the data from 01/01/2009 to 31/12/2009 is reserved for testing.",
+    "the 30 calendar days surrounding public holidays are excluded from the test set, leaving 332 test days.",
+    "displays the raw half-hourly demand series for the full sample period together with the resulting collection of 5,114 daily load curves; the marked annual cycle, the upward trend driven by demand growth, and the pronounced difference between the morning ramp/evening peak shape of working days and the flatter weekend profile are all visible in the overlaid curves."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Application to French national level electrical load curve"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The conditional mean ￼ is estimated as in Eq. (￺2.2￺), and the conditional variance ￼ as in Eq. (￺2.5￺), with the wavelet-based semi-metric and the leave-future-out bandwidths ￼, ￼ described in Section ￺2.2￺. Pointwise (PPB) and uniform, sup-norm (UPB) prediction bands are constructed from ￼ scenarios drawn around these estimates, as described in Section ￺2.2￺. We use the bootstrap generator rather than the parametric one of Eq. (￺2.10￺) for two reasons. First, the parametric generator presupposes a specific innovation law ￼, built from a Brownian bridge and an independent normal term, and nothing in the data guarantees that the standardised innovations ￼ of national-level demand actually follow this, or any other, parametric law. Second, this matters empirically. Re-estimating both FARCH bands with the parametric generator in place of the bootstrap one, holding ￼ and ￼ fixed, shows that the parametric pointwise band reaches only 55.5% observed coverage at the 95% nominal level, against 85.7% for the bootstrap pointwise band, and that the parametric uniform band reaches 70.9%, against 96.8% for the bootstrap uniform band — a calibration shortfall far larger than any difference reported between methods in Tables ￺2￺–￺3￺. The bootstrap construction, by contrast, imposes no parametric assumption on ￼ and instead preserves the empirical shape of the observed residual curves.",
+   "fragments": [
+    "is estimated as in Eq.",
+    "with the wavelet-based semi-metric and the leave-future-out bandwidths",
+    "Pointwise (PPB) and uniform, sup-norm (UPB) prediction bands are constructed from",
+    "scenarios drawn around these estimates, as described in Section",
+    "We use the bootstrap generator rather than the parametric one of Eq.",
+    "First, the parametric generator presupposes a specific innovation law",
+    "built from a Brownian bridge and an independent normal term, and nothing in the data guarantees that the standardised innovations",
+    "of national-level demand actually follow this, or any other, parametric law.",
+    "Re-estimating both FARCH bands with the parametric generator in place of the bootstrap one, holding",
+    "fixed, shows that the parametric pointwise band reaches only 55.5% observed coverage at the 95% nominal level, against 85.7% for the bootstrap pointwise band, and that the parametric uniform band reaches 70.9%, against 96.8% for the bootstrap uniform band — a calibration shortfall far larger than any difference reported between methods in Tables",
+    "The bootstrap construction, by contrast, imposes no parametric assumption on",
+    "and instead preserves the empirical shape of the observed residual curves."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Application to French national level electrical load curve"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We compare these two FARCH-based bands against the four prediction-interval constructions proposed by ￻Antoniadis et al. (2016)￻ for their Kernel+Wavelet+Functional (KWF) predictor, which — unlike FARCH — does not estimate a conditional variance function. Instead, the dispersion of its prediction interval is inherited entirely from the spread of ￼ bootstrap pseudo-curves resampled with probability equal to the kernel weights themselves. We re-implemented all four variants on the present data set, using the same kernel weights and the same calendar-transition restriction as for FARCH, so that the comparison that follows isolates the effect of modelling ￼ explicitly. The four variants are the symmetric Gaussian-quantile band (S-KWF), the asymmetric empirical-quantile band of the disconnected detail/approximation residuals (NS-KWF), the family-wise-error-controlled band that tolerates ￼ uncovered half-hours by construction (￼-FWE, ￻Wolf and Wunderli, 2013￻), and the Nearest Path heuristic that iteratively discards the most extreme bootstrap trajectory (NP, ￻Staszewska-Bystrova, 2011￻).",
+   "fragments": [
+    "We compare these two FARCH-based bands against the four prediction-interval constructions proposed by",
+    "for their Kernel+Wavelet+Functional (KWF) predictor, which — unlike FARCH — does not estimate a conditional variance function.",
+    "Instead, the dispersion of its prediction interval is inherited entirely from the spread of",
+    "bootstrap pseudo-curves resampled with probability equal to the kernel weights themselves.",
+    "We re-implemented all four variants on the present data set, using the same kernel weights and the same calendar-transition restriction as for FARCH, so that the comparison that follows isolates the effect of modelling",
+    "The four variants are the symmetric Gaussian-quantile band (S-KWF), the asymmetric empirical-quantile band of the disconnected detail/approximation residuals (NS-KWF), the family-wise-error-controlled band that tolerates",
+    "and the Nearest Path heuristic that iteratively discards the most extreme bootstrap trajectory (NP,"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.p4.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Application to French national level electrical load curve"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Following ￻Antoniadis et al. (2016)￻, we report ￼ and ￼ (Section ￺3￺) at the 80%, 90% and 95% nominal levels (Tables ￺1￺–￺2￺), and ￼ at the 95% level for ￼ (Table ￺3￺), exactly as in ￻Antoniadis et al.￻’s own Table 3.",
+   "fragments": [
+    "at the 80%, 90% and 95% nominal levels (Tables",
+    "at the 95% level for"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.p5.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Application to French national level electrical load curve"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Two patterns emerge clearly from Tables ￺1￺–￺3￺, and both replicate, on an independent national-level data set, the central empirical finding of ￻Antoniadis et al. (2016)￻. First, pointwise band constructions that do not explicitly account for the dependence between half-hourly points within a day systematically undercover relative to their nominal level. S-KWF and NS-KWF reach only 74.0% and 66.6% observed coverage, respectively, against a 95% target, mirroring the 88% and 82% obtained by the corresponding variants in ￻Antoniadis et al.￻’s own French data. Tellingly, FARCH-PPB — which does model ￼ explicitly, but still constructs its band from marginal, time-by-time quantiles — undercovers in essentially the same way (85.7% at the 95% level). This indicates that the pointwise-coverage shortfall is a structural property of marginal band construction itself, not an artefact of ignoring conditional heteroscedasticity, since even a correctly specified, state-dependent dispersion does not, on its own, deliver a band that is valid simultaneously across the 48 points of the curve.",
+   "fragments": [
+    "Two patterns emerge clearly from Tables",
+    "and both replicate, on an independent national-level data set, the central empirical finding of",
+    "First, pointwise band constructions that do not explicitly account for the dependence between half-hourly points within a day systematically undercover relative to their nominal level.",
+    "S-KWF and NS-KWF reach only 74.0% and 66.6% observed coverage, respectively, against a 95% target, mirroring the 88% and 82% obtained by the corresponding variants in",
+    "Tellingly, FARCH-PPB — which does model",
+    "explicitly, but still constructs its band from marginal, time-by-time quantiles — undercovers in essentially the same way (85.7% at the 95% level).",
+    "This indicates that the pointwise-coverage shortfall is a structural property of marginal band construction itself, not an artefact of ignoring conditional heteroscedasticity, since even a correctly specified, state-dependent dispersion does not, on its own, deliver a band that is valid simultaneously across the 48 points of the curve."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.p6.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Application to French national level electrical load curve"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Figure ￺2￺ disaggregates both the amplitude and the coverage of all six methods by half-hour, at the 95% level, and shows exactly where this shortfall is concentrated. The amplitude of every method tracks the daily demand cycle, widening during the morning ramp and the late-afternoon peak and narrowing overnight when demand — and its variability — is lowest, consistent with the heteroscedastic, time-of-day-dependent scale function that motivates the FARCH construction in the first place. The coverage panel shows that every pointwise or bootstrap-only method’s coverage degrades, to varying degrees, precisely during the high-demand, high-volatility hours in the middle of the day — the hours at which a forecasting error is operationally most costly — while FARCH-UPB remains within a narrow band around its 95% target throughout the day.",
+   "fragments": [
+    "disaggregates both the amplitude and the coverage of all six methods by half-hour, at the 95% level, and shows exactly where this shortfall is concentrated.",
+    "The amplitude of every method tracks the daily demand cycle, widening during the morning ramp and the late-afternoon peak and narrowing overnight when demand — and its variability — is lowest, consistent with the heteroscedastic, time-of-day-dependent scale function that motivates the FARCH construction in the first place.",
+    "The coverage panel shows that every pointwise or bootstrap-only method’s coverage degrades, to varying degrees, precisely during the high-demand, high-volatility hours in the middle of the day — the hours at which a forecasting error is operationally most costly — while FARCH-UPB remains within a narrow band around its 95% target throughout the day."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.p7.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Application to French national level electrical load curve"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Figure ￺3￺ illustrates the mechanism underlying this pattern at the level of individual days, using FARCH’s own bootstrap scenario fan, point forecast and realised curve for four selected days: two days with stable, easily forecastable demand (3 July and 10 September 2009) and two days falling in the more volatile winter regime (15 January and 14 December 2009). On the two summer days the scenario fan is narrow and the target sits comfortably within it throughout the day; on the two winter days the fan widens substantially, reflecting the larger estimated ￼, and the realised curve occasionally tests the edge of the fan around the evening peak — precisely the behaviour a state-dependent volatility function is designed to produce, and the same qualitative pattern documented by ￻Antoniadis et al. (2016)￻ for their own selected cases.",
+   "fragments": [
+    "illustrates the mechanism underlying this pattern at the level of individual days, using FARCH’s own bootstrap scenario fan, point forecast and realised curve for four selected days: two days with stable, easily forecastable demand (3 July and 10 September 2009) and two days falling in the more volatile winter regime (15 January and 14 December 2009).",
+    "On the two summer days the scenario fan is narrow and the target sits comfortably within it throughout the day; on the two winter days the fan widens substantially, reflecting the larger estimated",
+    "and the realised curve occasionally tests the edge of the fan around the evening peak — precisely the behaviour a state-dependent volatility function is designed to produce, and the same qualitative pattern documented by",
+    "for their own selected cases."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.p8.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Application to French national level electrical load curve"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Second, and in direct response to the pointwise shortfall documented above, the bands that are built to control the simultaneous (curve-wise) coverage of the whole path — ￼-FWE on one side, and our uniform sup-norm construction FARCH-UPB on the other — both improve markedly on the pointwise variants, but only FARCH-UPB achieves coverage close to its nominal target at every level considered (86.4/93.9/97.2% observed against 80/90/95% nominal, Table ￺2￺), and a curve-wise coverage of 90.1% with zero half-hours allowed to fall outside the band (see Table ￺3￺). By comparison, ￼-FWE — despite being explicitly calibrated to tolerate ￼ uncovered half-hours, a strictly more permissive criterion — reaches only 70.8% curve-wise coverage at ￼ and 82.5% pointwise coverage at the 95% level on this data set. A paired comparison across the 332 test days confirms that this gap is not sampling noise, since both the amplitude and the coverage differences between FARCH-UPB and ￼-FWE are significant at ￼. Figure ￺4￺ summarises this comparison in a single calibration diagram that plots observed against nominal coverage for all six methods. FARCH-UPB is the only curve that tracks the diagonal of perfect calibration across the full range, while every KWF-family variant, including ￼-FWE, lies visibly and consistently below it.",
+   "fragments": [
+    "Second, and in direct response to the pointwise shortfall documented above, the bands that are built to control the simultaneous (curve-wise) coverage of the whole path",
+    "-FWE on one side, and our uniform sup-norm construction FARCH-UPB on the other — both improve markedly on the pointwise variants, but only FARCH-UPB achieves coverage close to its nominal target at every level considered (86.4/93.9/97.2% observed against 80/90/95% nominal, Table",
+    "and a curve-wise coverage of 90.1% with zero half-hours allowed to fall outside the band (see Table",
+    "-FWE — despite being explicitly calibrated to tolerate",
+    "uncovered half-hours, a strictly more permissive criterion — reaches only 70.8% curve-wise coverage at",
+    "and 82.5% pointwise coverage at the 95% level on this data set.",
+    "A paired comparison across the 332 test days confirms that this gap is not sampling noise, since both the amplitude and the coverage differences between FARCH-UPB and",
+    "summarises this comparison in a single calibration diagram that plots observed against nominal coverage for all six methods.",
+    "FARCH-UPB is the only curve that tracks the diagonal of perfect calibration across the full range, while every KWF-family variant, including",
+    "-FWE, lies visibly and consistently below it."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.p9.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Application to French national level electrical load curve"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The mechanism behind this difference is, we believe, the explanation that ￻Antoniadis et al. (2016)￻ themselves point to when motivating their own simultaneous-interval constructions. The KWF bootstrap pseudo-curves carry dispersion information only through the spread of resampled historical analogues, which is a function of how heterogeneous the matched historical pool happens to be, not of an explicitly estimated, state-dependent scale. FARCH ties the width of its uniform band directly to ￼, so that the band widens or narrows with the conditioning curve’s own estimated volatility regime rather than with the incidental composition of its bootstrap neighbourhood. Figure ￺5￺ offers a brief check on this mechanism, reporting the weight vector used to predict 10 September 2009 — the same calendar date used by ￻Antoniadis et al. (2016)￻ for their own illustrative example (their Fig. 5, for the year 2006). As in their analysis, the weights are concentrated on historical occurrences of the same date in earlier years (2003, 2006 and 2008 receive the largest weights here), confirming that the wavelet semi-metric is extracting genuine seasonal structure rather than an artefact of the construction.",
+   "fragments": [
+    "The mechanism behind this difference is, we believe, the explanation that",
+    "themselves point to when motivating their own simultaneous-interval constructions.",
+    "The KWF bootstrap pseudo-curves carry dispersion information only through the spread of resampled historical analogues, which is a function of how heterogeneous the matched historical pool happens to be, not of an explicitly estimated, state-dependent scale.",
+    "FARCH ties the width of its uniform band directly to",
+    "so that the band widens or narrows with the conditioning curve’s own estimated volatility regime rather than with the incidental composition of its bootstrap neighbourhood.",
+    "offers a brief check on this mechanism, reporting the weight vector used to predict 10 September 2009 — the same calendar date used by",
+    "for their own illustrative example (their Fig. 5, for the year 2006).",
+    "As in their analysis, the weights are concentrated on historical occurrences of the same date in earlier years (2003, 2006 and 2008 receive the largest weights here), confirming that the wavelet semi-metric is extracting genuine seasonal structure rather than an artefact of the construction."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.p10.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Application to French national level electrical load curve"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The cost of this better calibration is visible in Table ￺1￺. FARCH-UPB produces the widest interval of all six methods at every confidence level (21,799 MW at the 95% level, against 12,078 MW for ￼-FWE), or equivalently 39.5% of the test year’s mean load level of 55,248 MW. This is the expected price of a genuine simultaneous guarantee, and we report it for what it is: a calibrated band is, by definition, only as narrow as the data allow, and a narrower interval purchased by under-stating coverage is not a cheaper one, only a less honest one.",
+   "fragments": [
+    "The cost of this better calibration is visible in Table",
+    "FARCH-UPB produces the widest interval of all six methods at every confidence level (21,799 MW at the 95% level, against 12,078 MW for",
+    "-FWE), or equivalently 39.5% of the test year’s mean load level of 55,248 MW.",
+    "This is the expected price of a genuine simultaneous guarantee, and we report it for what it is: a calibrated band is, by definition, only as narrow as the data allow, and a narrower interval purchased by under-stating coverage is not a cheaper one, only a less honest one."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.p11.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Application to French national level electrical load curve"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We stress that the comparison above is internal. Both the FARCH bands and all four KWF-family baselines were estimated and evaluated on the same data, the same train/test split, the same calendar-transition restriction and the same bootstrap protocol, which is what allows the paired significance tests reported above to be informative. We do not claim that the absolute figures in Tables ￺1￺–￺3￺ improve on the absolute figures reported in ￻Antoniadis et al.￻’s own Tables 1–2, since their data set is a distinct, proprietary EDF series, evaluated over a different test period and, to judge from the load scale plotted in their Fig. 1, aggregated at a different level than the present national series (mean load 55,248 MW here); a numerical comparison across the two studies would conflate the effect of the method with the effect of the data. What the present, controlled comparison does establish is that, on identical national-level French demand data and under an identical evaluation protocol, replacing the implicit, bootstrap-only dispersion of the KWF construction with an explicitly estimated conditional volatility function yields a uniform prediction band whose coverage is statistically indistinguishable from its nominal target, while every variant that foregoes such a model — including the best of ￻Antoniadis et al.￻’s own proposals, ￼-FWE — falls significantly short of it on this data.",
+   "fragments": [
+    "We stress that the comparison above is internal.",
+    "Both the FARCH bands and all four KWF-family baselines were estimated and evaluated on the same data, the same train/test split, the same calendar-transition restriction and the same bootstrap protocol, which is what allows the paired significance tests reported above to be informative.",
+    "We do not claim that the absolute figures in Tables",
+    "improve on the absolute figures reported in",
+    "’s own Tables 1–2, since their data set is a distinct, proprietary EDF series, evaluated over a different test period and, to judge from the load scale plotted in their Fig. 1, aggregated at a different level than the present national series (mean load 55,248 MW here); a numerical comparison across the two studies would conflate the effect of the method with the effect of the data.",
+    "What the present, controlled comparison does establish is that, on identical national-level French demand data and under an identical evaluation protocol, replacing the implicit, bootstrap-only dispersion of the KWF construction with an explicitly estimated conditional volatility function yields a uniform prediction band whose coverage is statistically indistinguishable from its nominal target, while every variant that foregoes such a model — including the best of",
+    "-FWE — falls significantly short of it on this data."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5",
+   "kind": "heading",
+   "section_path": [
+    "Conclusion"
+   ],
+   "level": 1,
+   "number": "5",
+   "text": "Conclusion",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Conclusion"
+   ],
+   "level": null,
+   "number": null,
+   "text": "This paper has introduced FARCH, a functional nonlinear autoregressive model with ARCH-type errors, in which the conditional mean and the conditional volatility of an intraday load curve are estimated jointly and nonparametrically, by reusing a single kernel-weighting scheme built on a wavelet semi-metric between curves, first on the curves themselves and then on their squared residuals. From this pair of nonparametric estimators, two constructions of prediction bands were derived, pointwise and uniform, the latter calibrated from the sup-norm of standardised scenario paths, intended respectively for local and for whole-path operational decisions.",
+   "fragments": [
+    "This paper has introduced FARCH, a functional nonlinear autoregressive model with ARCH-type errors, in which the conditional mean and the conditional volatility of an intraday load curve are estimated jointly and nonparametrically, by reusing a single kernel-weighting scheme built on a wavelet semi-metric between curves, first on the curves themselves and then on their squared residuals.",
+    "From this pair of nonparametric estimators, two constructions of prediction bands were derived, pointwise and uniform, the latter calibrated from the sup-norm of standardised scenario paths, intended respectively for local and for whole-path operational decisions."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Conclusion"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Applied to day-ahead forecasting of the French national load, and compared under an identical protocol against four established constructions for the KWF predictor that do not model the conditional variance explicitly, the uniform FARCH band was the only method whose observed coverage tracked its nominal target across all three confidence levels considered, and the only one to deliver a curve-wise coverage close to its announced level, with both improvements found to be statistically significant. This better calibration was not free, since the uniform FARCH band was also the widest of the six methods compared, which we take to be the expected price of a genuine simultaneous guarantee rather than a shortcoming to be explained away. A further, more general finding emerged from this comparison, namely that pointwise band constructions undercovered relative to their nominal level whether or not the conditional variance was modelled explicitly. This suggests that marginal calibration and state-dependent volatility are two distinct properties, and that a load-curve prediction band needs both — an explicit volatility function and a simultaneous, path-level construction — to be trusted as a description of forecast uncertainty rather than as a pointwise artefact.",
+   "fragments": [
+    "Applied to day-ahead forecasting of the French national load, and compared under an identical protocol against four established constructions for the KWF predictor that do not model the conditional variance explicitly, the uniform FARCH band was the only method whose observed coverage tracked its nominal target across all three confidence levels considered, and the only one to deliver a curve-wise coverage close to its announced level, with both improvements found to be statistically significant.",
+    "This better calibration was not free, since the uniform FARCH band was also the widest of the six methods compared, which we take to be the expected price of a genuine simultaneous guarantee rather than a shortcoming to be explained away.",
+    "A further, more general finding emerged from this comparison, namely that pointwise band constructions undercovered relative to their nominal level whether or not the conditional variance was modelled explicitly.",
+    "This suggests that marginal calibration and state-dependent volatility are two distinct properties, and that a load-curve prediction band needs both — an explicit volatility function and a simultaneous, path-level construction — to be trusted as a description of forecast uncertainty rather than as a pointwise artefact."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Conclusion"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Looking ahead, this work opens several natural directions. A first perspective is theoretical, namely establishing the consistency of ￼ and ￼, building on results already available for related nonparametric functional estimators, which would place the calibration documented in this paper on the same firm theoretical footing as the kernel-weighting scheme itself. A second perspective is to enrich the conditioning information itself, since both ￼ and ￼ are currently estimated from the shape of the previous load curve alone. Exogenous covariates such as a genuine day-ahead temperature or humidity forecast, rather than their realised values, could be incorporated directly into the volatility function, allowing the width of the prediction band to widen in anticipation of an unusually cold or unstable day rather than only after the fact. Such covariates could be combined with the wavelet semi-metric already used here, through an extended distance that weighs curve shape and forecast weather jointly, or introduced as a separate conditioning step applied to the same kernel-weighting scheme.",
+   "fragments": [
+    "Looking ahead, this work opens several natural directions.",
+    "A first perspective is theoretical, namely establishing the consistency of",
+    "building on results already available for related nonparametric functional estimators, which would place the calibration documented in this paper on the same firm theoretical footing as the kernel-weighting scheme itself.",
+    "A second perspective is to enrich the conditioning information itself, since both",
+    "are currently estimated from the shape of the previous load curve alone.",
+    "Exogenous covariates such as a genuine day-ahead temperature or humidity forecast, rather than their realised values, could be incorporated directly into the volatility function, allowing the width of the prediction band to widen in anticipation of an unusually cold or unstable day rather than only after the fact.",
+    "Such covariates could be combined with the wavelet semi-metric already used here, through an extended distance that weighs curve shape and forecast weather jointly, or introduced as a separate conditioning step applied to the same kernel-weighting scheme."
+   ],
+   "in_appendix": false
+  }
+ ],
+ "tables": [
+  {
+   "id": "S4.T1",
+   "label": "Table 1",
+   "caption": "Mean amplitude ￼ (MW) of the prediction band, by method and nominal confidence level, test year 2009.",
+   "n_rows": 7,
+   "n_cols": 4,
+   "header_rows": 1,
+   "cells": [
+    {
+     "r": 0,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Method",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "80%",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "90%",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "95%",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 1,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "FARCH-PPB",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 1,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "5,926",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "9,147",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "12,290",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "FARCH-UPB",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 2,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "13,001",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "17,328",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "21,799",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼-FWE",
+     "has_math": true,
+     "is_header": true
+    },
+    {
+     "r": 3,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "7,525",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "10,077",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "12,078",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "NP",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 4,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "5,689",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "7,702",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "9,059",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "S-KWF",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 5,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "4,798",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "7,306",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "9,378",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "NS-KWF",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 6,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "4,218",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "6,482",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "8,091",
+     "has_math": false,
+     "is_header": false
+    }
+   ],
+   "in_appendix": false,
+   "nested": false
+  },
+  {
+   "id": "S4.T2",
+   "label": "Table 2",
+   "caption": "Mean pointwise coverage ￼ (%) of the prediction band, by method and nominal confidence level, test year 2009.",
+   "n_rows": 7,
+   "n_cols": 4,
+   "header_rows": 1,
+   "cells": [
+    {
+     "r": 0,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Method",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "80%",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "90%",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "95%",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 1,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "FARCH-PPB",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 1,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "55.7",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "74.0",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "85.7",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "FARCH-UPB",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 2,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "86.4",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "93.9",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "97.2",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼-FWE",
+     "has_math": true,
+     "is_header": true
+    },
+    {
+     "r": 3,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "66.6",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "76.9",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "82.5",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "NP",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 4,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "55.4",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "66.4",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "71.2",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "S-KWF",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 5,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "50.1",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "64.7",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "74.0",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "NS-KWF",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 6,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "44.3",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "59.9",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "66.6",
+     "has_math": false,
+     "is_header": false
+    }
+   ],
+   "in_appendix": false,
+   "nested": false
+  },
+  {
+   "id": "S4.T3",
+   "label": "Table 3",
+   "caption": "Curve-wise coverage ￼ (%) at the 95% nominal level: proportion of test days with at most ￼ half-hourly points outside the band.",
+   "n_rows": 7,
+   "n_cols": 5,
+   "header_rows": 1,
+   "cells": [
+    {
+     "r": 0,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Method",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": true
+    },
+    {
+     "r": 1,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "FARCH-PPB",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 1,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "68.1",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "71.7",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "73.5",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "74.1",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "FARCH-UPB",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 2,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "90.1",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "92.2",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "94.0",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "94.6",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼-FWE",
+     "has_math": true,
+     "is_header": true
+    },
+    {
+     "r": 3,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "70.8",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "71.7",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "72.9",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "74.4",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "NP",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 4,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "53.0",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "56.3",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "58.1",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "59.6",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "S-KWF",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 5,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "58.1",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "58.7",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "59.6",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "61.4",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "NS-KWF",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 6,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "47.3",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "49.1",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "51.2",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "54.2",
+     "has_math": false,
+     "is_header": false
+    }
+   ],
+   "in_appendix": false,
+   "nested": false
+  }
+ ],
+ "figures": [
+  {
+   "id": "S4.F1",
+   "label": "Figure 1",
+   "caption": "(a) Half-hourly French national electricity demand, 01/01/1996–31/12/2009. (b) All 5,114 daily load curves, with the mean (solid) and median (dashed) daily profile.",
+   "in_appendix": false
+  },
+  {
+   "id": "S4.F2",
+   "label": "Figure 2",
+   "caption": "Mean amplitude (top) and mean coverage (bottom) by half-hour, 95% confidence level.",
+   "in_appendix": false
+  },
+  {
+   "id": "S4.F3",
+   "label": "Figure 3",
+   "caption": "FARCH bootstrap scenario fan (grey), point forecast (black) and realised curve (red dots) for four days of the 2009 test year.",
+   "in_appendix": false
+  },
+  {
+   "id": "S4.F4",
+   "label": "Figure 4",
+   "caption": "Observed versus nominal coverage, all six methods, at the 80%, 90% and 95% confidence levels. The dashed diagonal is the locus of perfect calibration.",
+   "in_appendix": false
+  },
+  {
+   "id": "S4.F5",
+   "label": "Figure 5",
+   "caption": "FARCH kernel weight vector used to predict 10 September 2009, plotted against the calendar date of the contributing historical curve.",
+   "in_appendix": false
+  }
+ ],
+ "footnotes": [],
+ "equations": [
+  {
+   "id": "S1.Ex1",
+   "number": null,
+   "latex": "\\mathcal{X}_{i+1}(t)\\;=\\;\\mu(\\mathcal{X}_{i})(t)\\;+\\;\\sigma(\\mathcal{X}_{i})(t)\\,\\zeta_{i+1}(t),\\qquad t\\in[0,\\tau),"
+  },
+  {
+   "id": "S2.Ex1",
+   "number": null,
+   "latex": "\\mathcal{X}_{i}(t):=\\xi(t+(i-1)\\tau);\\quad\\forall t\\in[0,\\tau)."
+  },
+  {
+   "id": "S2.E1",
+   "number": "2.1",
+   "latex": ""
+  },
+  {
+   "id": "S2.E2",
+   "number": "2.2",
+   "latex": "\\displaystyle\\widehat{\\mu}_{h}(\\chi):=\\sum_{i=1}^{n-1}\\mathcal{W}_{h}(\\chi,\\mathcal{X}_{i})\\mathcal{X}_{i+1},"
+  },
+  {
+   "id": "S2.E3",
+   "number": "2.3",
+   "latex": "\\displaystyle\\mathcal{W}_{h}(\\chi,\\mathcal{X}_{i})=\\frac{\\mathcal{K}\\left(\\frac{d(\\chi,\\mathcal{X}_{i})}{h}\\right)}{\\sum_{j=1}^{n-1}\\mathcal{K}\\left(\\frac{d(\\chi,\\mathcal{X}_{j})}{h}\\right)},"
+  },
+  {
+   "id": "S2.E4",
+   "number": "2.4",
+   "latex": "\\displaystyle\\mathcal{X}_{i+1}=\\mu(\\mathcal{X}_{i})+\\sigma(\\mathcal{X}_{i})\\cdot\\zeta_{i+1}."
+  },
+  {
+   "id": "S2.Ex2",
+   "number": null,
+   "latex": "\\mathcal{X}_{i+1}=\\sigma(\\mathcal{X}_{i})\\cdot\\zeta_{i+1},"
+  },
+  {
+   "id": "S2.E5",
+   "number": "2.5",
+   "latex": "\\displaystyle\\widehat{\\sigma}_{h}^{2}(\\chi)=\\sum_{i=1}^{n-1}\\mathcal{W}_{h}(\\chi,\\mathcal{X}_{i})\\,\\widehat{R}_{i}(t,t),\\qquad\\widehat{R}_{i}:=\\big(\\mathcal{X}_{i+1}-\\widehat{\\mu}_{h}(\\mathcal{X}_{i})\\big)\\otimes\\big(\\mathcal{X}_{i+1}-\\widehat{\\mu}_{h}(\\mathcal{X}_{i})\\big)."
+  },
+  {
+   "id": "S2.Ex3",
+   "number": null,
+   "latex": ""
+  },
+  {
+   "id": "S2.Ex4",
+   "number": null,
+   "latex": "d^{\\texttt{PCA}}(\\mathcal{X}_{i},\\mathcal{X}_{j})=\\sqrt{\\sum_{k=1}^{q}\\langle\\mathcal{X}_{i}-\\mathcal{X}_{j},v_{k}\\rangle^{2}},"
+  },
+  {
+   "id": "S2.Ex5",
+   "number": null,
+   "latex": "d^{\\texttt{Deriv}}(\\mathcal{X}_{i},\\mathcal{X}_{j})=\\sqrt{\\langle{\\mathcal{X}}_{i}^{(2)}-{\\mathcal{X}}_{j}^{(2)},{\\mathcal{X}}_{i}^{(2)}-{\\mathcal{X}}_{j}^{(2)}\\rangle}."
+  },
+  {
+   "id": "S2.E6",
+   "number": "2.6",
+   "latex": "\\widehat{\\mu}_{h}^{(-i)}(\\mathcal{X}_{i}):=\\sum_{j=1}^{i-1}\\mathcal{W}_{h}(\\mathcal{X}_{i},\\mathcal{X}_{j})\\,\\mathcal{X}_{j+1},\\qquad\\mathcal{W}_{h}(\\mathcal{X}_{i},\\mathcal{X}_{j})=\\frac{\\mathcal{K}\\!\\left(\\dfrac{d(\\mathcal{X}_{i},\\mathcal{X}_{j})}{h}\\right)}{\\displaystyle\\sum_{k=1}^{i-1}\\mathcal{K}\\!\\left(\\dfrac{d(\\mathcal{X}_{i},\\mathcal{X}_{k})}{h}\\right)}."
+  },
+  {
+   "id": "S2.E7",
+   "number": "2.7",
+   "latex": "\\texttt{CV}_{\\mu}(h)=\\frac{1}{r}\\sum_{i\\in\\mathcal{V}}\\left\\|\\mathcal{X}_{i+1}-\\widehat{\\mu}_{h}^{(-i)}(\\mathcal{X}_{i})\\right\\|^{2},"
+  },
+  {
+   "id": "S2.E8",
+   "number": "2.8",
+   "latex": "\\texttt{CV}_{\\sigma}(h)=\\frac{1}{r}\\sum_{i\\in\\mathcal{V}}\\left\\|\\widehat{R}_{i+1}-\\widehat{\\sigma}_{h}^{2,(-i)}(\\mathcal{X}_{i})\\right\\|^{2},"
+  },
+  {
+   "id": "S2.E9",
+   "number": "2.9",
+   "latex": "\\widehat{\\mathcal{X}}_{n+1}(t)=\\widehat{\\mu}_{h}(\\chi^{\\star})(t)+\\widehat{\\sigma}_{h}(\\chi^{\\star})(t)\\times\\zeta_{n+1}(t),\\quad t\\in[0,\\tau),"
+  },
+  {
+   "id": "S2.E10",
+   "number": "2.10",
+   "latex": ""
+  },
+  {
+   "id": "S2.Ex6",
+   "number": null,
+   "latex": "q_{\\alpha}(t|\\chi^{\\star})=\\inf\\{x:\\ F_{t}(x|\\chi^{\\star})\\geq\\alpha\\},\\qquad q_{1-\\alpha}(t|\\chi^{\\star})=\\inf\\{x:\\ F_{t}(x|\\chi^{\\star})\\geq 1-\\alpha\\}."
+  },
+  {
+   "id": "S2.E11",
+   "number": "2.11",
+   "latex": "\\widehat{\\mathcal{X}}^{(s)}_{n+1}(t)=\\widehat{\\mu}_{h}(\\chi^{\\star})(t)+\\widehat{\\sigma}_{h}(\\chi^{\\star})(t)\\,\\zeta^{(s)}_{n+1}(t)."
+  },
+  {
+   "id": "S2.E12",
+   "number": "2.12",
+   "latex": ""
+  },
+  {
+   "id": "S2.E13",
+   "number": "2.13",
+   "latex": "\\widehat{\\mathcal{X}}^{(s)}_{n+1}(t)=\\widehat{\\mu}_{h}(\\chi^{\\star})(t)+\\widehat{\\sigma}_{h}(\\chi^{\\star})(t)\\,Z^{(s)}(t)."
+  },
+  {
+   "id": "S2.E14",
+   "number": "2.14",
+   "latex": ""
+  },
+  {
+   "id": "S2.E15",
+   "number": "2.15",
+   "latex": "\\widehat{q}_{\\alpha}(t_{j}|\\chi^{\\star})=\\inf\\{x:\\ \\widehat{F}_{t_{j}}(x|\\chi^{\\star})\\geq\\alpha\\},\\quad\\text{and}\\quad\\widehat{q}_{1-\\alpha}(t_{j}|\\chi^{\\star})=\\inf\\{x:\\ \\widehat{F}_{t_{j}}(x|\\chi^{\\star})\\geq 1-\\alpha\\}."
+  },
+  {
+   "id": "S2.E16",
+   "number": "2.16",
+   "latex": ""
+  },
+  {
+   "id": "S2.E17",
+   "number": "2.17",
+   "latex": ""
+  },
+  {
+   "id": "S2.E18",
+   "number": "2.18",
+   "latex": "\\widehat{\\mathcal{X}}^{(s)}_{n+1}(t)=\\widehat{\\mu}_{h}(\\chi^{\\star})(t)+\\widehat{\\sigma}_{h}(\\chi^{\\star})(t)\\,\\zeta^{(s)}_{n+1}(t),\\qquad\\zeta^{(s)}\\stackrel{{\\scriptstyle\\text{i.i.d.}}}{{\\sim}}\\mathbb{P}_{\\zeta},"
+  },
+  {
+   "id": "S2.E19",
+   "number": "2.19",
+   "latex": "\\widehat{\\mathcal{X}}^{(s)}_{n+1}(t)=\\widehat{\\mu}_{h}(\\chi^{\\star})(t)+\\widehat{\\sigma}_{h}(\\chi^{\\star})(t)\\,Z^{(s)}(t)."
+  },
+  {
+   "id": "S2.Ex7",
+   "number": null,
+   "latex": ""
+  },
+  {
+   "id": "S2.Ex8",
+   "number": null,
+   "latex": "M^{(s)}=\\max_{1\\leq j\\leq m}\\,\\big|Z^{(s)}_{\\text{std}}(t_{j})\\big|."
+  },
+  {
+   "id": "S2.E20",
+   "number": "2.20",
+   "latex": "\\ \\mathcal{B}_{\\text{sim},\\alpha}=\\Big\\{f\\in\\mathcal{E}:\\ \\max_{1\\leq j\\leq m}\\Big|\\dfrac{f(t_{j})-\\widehat{\\mu}_{h}(\\chi^{\\star})(t_{j})}{\\widehat{\\sigma}_{h}(\\chi^{\\star})(t_{j})}\\Big|\\leq\\widehat{c}_{\\alpha}\\Big\\}."
+  },
+  {
+   "id": "S2.E21",
+   "number": "2.21",
+   "latex": "\\mathcal{X}_{n+1}(t_{j})\\in\\Big[\\widehat{\\mu}_{h}(\\chi^{\\star})(t_{j})-\\widehat{c}_{\\alpha}\\,\\widehat{\\sigma}_{h}(\\chi^{\\star})(t_{j}),\\ \\widehat{\\mu}_{h}(\\chi^{\\star})(t_{j})+\\widehat{c}_{\\alpha}\\,\\widehat{\\sigma}_{h}(\\chi^{\\star})(t_{j})\\Big],\\qquad\\forall j\\in\\{1,\\ldots,m\\}."
+  },
+  {
+   "id": "S2.E22",
+   "number": "2.22",
+   "latex": ""
+  },
+  {
+   "id": "S3.Ex1",
+   "number": null,
+   "latex": "\\texttt{Amp}_{\\alpha}=\\frac{1}{n}\\sum_{j=1}^{n}\\frac{1}{48}\\sum_{h=1}^{48}\\Big(U_{j,\\alpha}(t_{h})-L_{j,\\alpha}(t_{h})\\Big),"
+  },
+  {
+   "id": "S3.Ex2",
+   "number": null,
+   "latex": ""
+  },
+  {
+   "id": "S3.Ex3",
+   "number": null,
+   "latex": ""
+  }
+ ],
+ "references": [
+  {
+   "id": "bib.bib1",
+   "index": 0,
+   "label": "Antoniadis and Sapatinas (2003)",
+   "raw": "Antoniadis, A. and Sapatinas, T. (2003). Wavelet methods for continuous-time prediction using Hilbert-valued autoregressive processes. J. Multivar. Anal., 87, pp. 133-158.",
+   "title": null,
+   "year": "2003",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib2",
+   "index": 1,
+   "label": "Antoniadis et al. (2006)",
+   "raw": "Antoniadis, A. Paparoditis, E. and Sapatinas, T. (2006). A functional wavelet-kernel approach for time series prediction. J. Roy. Stat. Soc. B, 68, pp. 837-857.",
+   "title": null,
+   "year": "2006",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib3",
+   "index": 2,
+   "label": "Antoniadis et al. (2009)",
+   "raw": "Antoniadis, A., Paparoditis, E. and Sapatinas, T. (2009). Bandwidth selection for functional time series prediction. Stat. Probab. Letters, 79, pp. 733-740.",
+   "title": null,
+   "year": "2009",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib4",
+   "index": 3,
+   "label": "Antoniadis et al. (2012)",
+   "raw": "Antoniadis, A., Brossat, X., Cugliari, J. and Poggi, J.M. (2012). Prévision d’un processus à valeurs fonctionnelles en présence de non stationnarités. Application à la consommation d’électricité. J. Soc. Fr. Stat., 153(2), pp. 52-78.",
+   "title": null,
+   "year": "2012",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib5",
+   "index": 4,
+   "label": "Antoniadis et al. (2016)",
+   "raw": "Antoniadis, A., Brossat, X., Cugliari, J. and Poggi, J.-M. (2016). A prediction interval for a function-valued forecast model: Application to load forecasting. International Journal of Forecasting, 32(4), 939–947.",
+   "title": null,
+   "year": "2016",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib6",
+   "index": 5,
+   "label": "Aue et al. (2015)",
+   "raw": "Aue, A., Dubart Norinho, D. and Hörmann, S. (2015). On the prediction of stationary functional time series. Journal of the American Statistical Association, 110(509), 378–392.",
+   "title": null,
+   "year": "2015",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib7",
+   "index": 6,
+   "label": "Aue et al. (2017)",
+   "raw": "Aue, A., Horváth, L. and Pellatt, D. F. (2017). Functional generalized autoregressive conditional heteroskedasticity. Journal of Time Series Analysis, 38(1), 3–21.",
+   "title": null,
+   "year": "2017",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib8",
+   "index": 7,
+   "label": "Bollerslev (1986)",
+   "raw": "Bollerslev, T. (1986). Generalized autoregressive conditional heteroskedasticity. Journal of Econometrics, 31(3), 307–327.",
+   "title": null,
+   "year": "1986",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib9",
+   "index": 8,
+   "label": "Bosq (2000)",
+   "raw": "Bosq, D. (2000). Linear Processes in Function Spaces: Theory and Applications. Springer, New York.",
+   "title": null,
+   "year": "2000",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib10",
+   "index": 9,
+   "label": "Chaouch (2013)",
+   "raw": "Chaouch, M. (2013). Clustering-based improvement of nonparametric functional time series forecasting. Application to intraday household-level load curves. IEEE Trans. Smart Grid, 99, pp. 1-9.",
+   "title": null,
+   "year": "2013",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib11",
+   "index": 10,
+   "label": "Chaouch (2023)",
+   "raw": "Chaouch, M. (2023). Probabilistic wind speed forecasting for wind turbines allocation in the power grid. Energies, 16(22), 7615.",
+   "title": null,
+   "year": "2023",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib12",
+   "index": 11,
+   "label": "Chaouch and Laïb (2015)",
+   "raw": "Chaouch, M. and Laïb, N. (2015). Vector-on-function quantile regression for stationary ergodic processes. Journal of the Korean Statistical Society, 44 (2), 161-178.",
+   "title": null,
+   "year": "2015",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib13",
+   "index": 12,
+   "label": "Chebana et al. (2012)",
+   "raw": "Chebana, F., Dabo-Niang, S. and Ouarda, T.B.M.J. (2012). Exploratory functional flood frequency analysis and outlier detection. Water Resour. Research, vol. 48, no. 4, pp. 504-514.",
+   "title": null,
+   "year": "2012",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib14",
+   "index": 13,
+   "label": "Damon and Guillas (2002)",
+   "raw": "Damon, J. and Guillas, S. (2002). The inclusion of exogenous variables in functional autoregressive ozone forecasting. Environmetrics, 13, pp. 759-774.",
+   "title": null,
+   "year": "2002",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib15",
+   "index": 14,
+   "label": "Degras (2011)",
+   "raw": "Degras, D. A. (2011). Simultaneous confidence bands for nonparametric regression with functional data. Statistica Sinica, 21, 1735–1765.",
+   "title": null,
+   "year": "2011",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib16",
+   "index": 15,
+   "label": "Engle (1982)",
+   "raw": "Engle, R. F. (1982). Autoregressive conditional heteroscedasticity with estimates of the variance of United Kingdom inflation. Econometrica, 50(4), 987–1007.",
+   "title": null,
+   "year": "1982",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib17",
+   "index": 16,
+   "label": "Ferraty et al. (2006)",
+   "raw": "Ferraty, F. and Vieu, P. (2006). Nonparametric Functional Data Analysis. Theory and Practice. Springer-Verlag, New-York.",
+   "title": null,
+   "year": "2006",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib18",
+   "index": 17,
+   "label": "Gneiting and Katzfuss (2014)",
+   "raw": "Gneiting, T. and Katzfuss, M. (2014). Probabilistic forecasting. Annual Review of Statistics and Its Application, 1(1), 125–151.",
+   "title": null,
+   "year": "2014",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib19",
+   "index": 18,
+   "label": "Hörmann et al. (2013)",
+   "raw": "Hörmann, S., Horváth, L. and Reeder, R. (2013). A functional version of the ARCH model. Econometric Theory, 29(2), 267–288.",
+   "title": null,
+   "year": "2013",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib20",
+   "index": 19,
+   "label": "Horváth and Kokoszka (2012)",
+   "raw": "Horváth, L. and Kokoszka, P. (2012). Inference for Functional Data with Applications. Springer, New York.",
+   "title": null,
+   "year": "2012",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib21",
+   "index": 20,
+   "label": "Hyndman and Ullah (2007)",
+   "raw": "Hyndman, R.J. and Ullah, M.S. (2007). Robust forecasting of mortality and fertility rates: A functional data approach. Comp. Stat. Data Analy., 51(10), pp. 4942-4956.",
+   "title": null,
+   "year": "2007",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib22",
+   "index": 21,
+   "label": "Hyndman and Shang (2009)",
+   "raw": "Hyndman, R. J. and Shang, H. L. (2009). Forecasting functional time series. Journal of the Korean Statistical Society, 38(3), 199–211.",
+   "title": null,
+   "year": "2009",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib23",
+   "index": 22,
+   "label": "Paparoditis and Sapatinas (2013)",
+   "raw": "Paparoditis, E. and Sapatinas, T. (2013). Short-Term Load Forecasting: The Similar Shape Functional Time Series Predictor. IEEE Trans. Power Syst., 28.",
+   "title": null,
+   "year": "2013",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib24",
+   "index": 23,
+   "label": "Paparoditis and Shang (2023)",
+   "raw": "Paparoditis, E. and Shang, H. L. (2023). Bootstrap prediction bands for functional time series. Journal of the American Statistical Association, in press.",
+   "title": null,
+   "year": "2023",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib25",
+   "index": 24,
+   "label": "Ramsay and Silverman (2005)",
+   "raw": "Ramsay, J. O. and Silverman, B. W. (2005). Functional Data Analysis (2nd ed.). Springer, New York.",
+   "title": null,
+   "year": "2005",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib26",
+   "index": 25,
+   "label": "Staszewska-Bystrova (2011)",
+   "raw": "Staszewska-Bystrova, A. (2011). Bootstrap prediction bands for forecast paths from vector autoregressive models. Journal of Forecasting, 30(8), 721–735.",
+   "title": null,
+   "year": "2011",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib27",
+   "index": 26,
+   "label": "Ternynck et al. (2016)",
+   "raw": "Ternynck, C., Ben Alaya, M.A., Chebana, F., Dabo-Niang, S. and Ouarda, T.B.M.J. (2016). Streamflow Hydrograph Classification Using Functional Data Analysis. Journal of Hydrometeorology, 17(1), 327-344.",
+   "title": null,
+   "year": "2016",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib28",
+   "index": 27,
+   "label": "Wolf and Wunderli (2013)",
+   "raw": "Wolf, M. and Wunderli, D. (2013). Bootstrap joint prediction regions. ECON Working Papers 64, Department of Economics, University of Zurich.",
+   "title": null,
+   "year": "2013",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib29",
+   "index": 28,
+   "label": "Yang et al. (2023)",
+   "raw": "Yang, C., Bu, S., Fan, Y., Wan, W. X., Wang, R., & Foley, A. (2023). Data-driven prediction and evaluation on future impact of energy transition policies in smart regions. Applied Energy, 332, 120523.",
+   "title": null,
+   "year": "2023",
+   "first_author_surname": null,
+   "fields_source": "html"
+  }
+ ],
+ "citations": [
+  {
+   "id": "cit1",
+   "context_before": "prediction techniques at the level of entire functions",
+   "ref_ids": [
+    "bib.bib25",
+    "bib.bib20",
+    "bib.bib9"
+   ],
+   "element_id": "S1.p1.1"
+  },
+  {
+   "id": "cit2",
+   "context_before": "before reconstructing the forecast curve; see, among others,",
+   "ref_ids": [
+    "bib.bib22"
+   ],
+   "element_id": "S1.p2.1"
+  },
+  {
+   "id": "cit3",
+   "context_before": "theoretical advances connecting functional and multivariate predictors in",
+   "ref_ids": [
+    "bib.bib6"
+   ],
+   "element_id": "S1.p2.1"
+  },
+  {
+   "id": "cit4",
+   "context_before": "and conditional expectations are estimated by local averaging",
+   "ref_ids": [
+    "bib.bib17"
+   ],
+   "element_id": "S1.p2.1"
+  },
+  {
+   "id": "cit5",
+   "context_before": "shapes closely resemble that of the current day",
+   "ref_ids": [
+    "bib.bib10",
+    "bib.bib12",
+    "bib.bib29"
+   ],
+   "element_id": "S1.p2.1"
+  },
+  {
+   "id": "cit6",
+   "context_before": "is classically modelled by ARCH and GARCH processes",
+   "ref_ids": [
+    "bib.bib16",
+    "bib.bib8"
+   ],
+   "element_id": "S1.p3.1"
+  },
+  {
+   "id": "cit7",
+   "context_before": "begun to address this challenge through parametric specifications.",
+   "ref_ids": [
+    "bib.bib19"
+   ],
+   "element_id": "S1.p3.1"
+  },
+  {
+   "id": "cit8",
+   "context_before": "and established its existence and basic properties, while",
+   "ref_ids": [
+    "bib.bib7"
+   ],
+   "element_id": "S1.p3.1"
+  },
+  {
+   "id": "cit9",
+   "context_before": "using Gaussian approximations and functional central limit theorems",
+   "ref_ids": [
+    "bib.bib15"
+   ],
+   "element_id": "S1.p3.1"
+  },
+  {
+   "id": "cit10",
+   "context_before": "score space and aggregating forecast and innovation uncertainty",
+   "ref_ids": [
+    "bib.bib24"
+   ],
+   "element_id": "S1.p3.1"
+  },
+  {
+   "id": "cit11",
+   "context_before": "nonparametrically, using semi-metric kernel smoothers",
+   "ref_ids": [
+    "bib.bib17"
+   ],
+   "element_id": "S1.p4.2"
+  },
+  {
+   "id": "cit12",
+   "context_before": "the state-dependent dispersion tied to the conditioning curve",
+   "ref_ids": [
+    "bib.bib22",
+    "bib.bib6",
+    "bib.bib10",
+    "bib.bib12"
+   ],
+   "element_id": "S1.p5.1"
+  },
+  {
+   "id": "cit13",
+   "context_before": "application domains and difficult to tune in practice",
+   "ref_ids": [
+    "bib.bib19",
+    "bib.bib7"
+   ],
+   "element_id": "S1.p5.1"
+  },
+  {
+   "id": "cit14",
+   "context_before": "prediction bands, in turn, either target mean objects",
+   "ref_ids": [
+    "bib.bib15"
+   ],
+   "element_id": "S1.p5.1"
+  },
+  {
+   "id": "cit15",
+   "context_before": "explicitly coupled to an estimated conditional volatility profile",
+   "ref_ids": [
+    "bib.bib24"
+   ],
+   "element_id": "S1.p5.1"
+  },
+  {
+   "id": "cit16",
+   "context_before": "flow—can naturally be regarded as functional data (see",
+   "ref_ids": [
+    "bib.bib27"
+   ],
+   "element_id": "S2.SS1.p1.1"
+  },
+  {
+   "id": "cit17",
+   "context_before": ",",
+   "ref_ids": [
+    "bib.bib13"
+   ],
+   "element_id": "S2.SS1.p1.1"
+  },
+  {
+   "id": "cit18",
+   "context_before": "rates represent further instances of functional data (see",
+   "ref_ids": [
+    "bib.bib21"
+   ],
+   "element_id": "S2.SS1.p1.1"
+  },
+  {
+   "id": "cit19",
+   "context_before": "). Similarly,",
+   "ref_ids": [
+    "bib.bib11"
+   ],
+   "element_id": "S2.SS1.p1.1"
+  },
+  {
+   "id": "cit20",
+   "context_before": "treated as functional data. Several recent studies, including",
+   "ref_ids": [
+    "bib.bib4"
+   ],
+   "element_id": "S2.SS1.p2.1"
+  },
+  {
+   "id": "cit21",
+   "context_before": ",",
+   "ref_ids": [
+    "bib.bib10"
+   ],
+   "element_id": "S2.SS1.p2.1"
+  },
+  {
+   "id": "cit22",
+   "context_before": ",",
+   "ref_ids": [
+    "bib.bib12"
+   ],
+   "element_id": "S2.SS1.p2.1"
+  },
+  {
+   "id": "cit23",
+   "context_before": ", and",
+   "ref_ids": [
+    "bib.bib23"
+   ],
+   "element_id": "S2.SS1.p2.1"
+  },
+  {
+   "id": "cit24",
+   "context_before": ". For instance,",
+   "ref_ids": [
+    "bib.bib9"
+   ],
+   "element_id": "S2.SS1.p6.1"
+  },
+  {
+   "id": "cit25",
+   "context_before": "is Hilbert-valued first order autoregressive function (ARH(1)).",
+   "ref_ids": [
+    "bib.bib14"
+   ],
+   "element_id": "S2.SS1.p6.1"
+  },
+  {
+   "id": "cit26",
+   "context_before": "and",
+   "ref_ids": [
+    "bib.bib1"
+   ],
+   "element_id": "S2.SS1.p6.1"
+  },
+  {
+   "id": "cit27",
+   "context_before": "",
+   "ref_ids": [
+    "bib.bib2"
+   ],
+   "element_id": "S2.SS1.p7.1"
+  },
+  {
+   "id": "cit28",
+   "context_before": "on the theoretical distribution of the random variable.",
+   "ref_ids": [
+    "bib.bib2"
+   ],
+   "element_id": "S2.SS1.p7.1"
+  },
+  {
+   "id": "cit29",
+   "context_before": "to estimate half-hourly aggregated load curves in Paris.",
+   "ref_ids": [
+    "bib.bib4"
+   ],
+   "element_id": "S2.SS1.p7.1"
+  },
+  {
+   "id": "cit30",
+   "context_before": "nonstationarity of the half-hour French aggregated electricity consumption.",
+   "ref_ids": [
+    "bib.bib10"
+   ],
+   "element_id": "S2.SS1.p7.1"
+  },
+  {
+   "id": "cit31",
+   "context_before": "to obtain an estimate of the next segment.",
+   "ref_ids": [
+    "bib.bib23"
+   ],
+   "element_id": "S2.SS1.p7.1"
+  },
+  {
+   "id": "cit32",
+   "context_before": "are available in the statistical literature (see",
+   "ref_ids": [
+    "bib.bib17"
+   ],
+   "element_id": "S2.SS1.p9.3"
+  },
+  {
+   "id": "cit33",
+   "context_before": "dramatic in the infinite-dimensional context of functional data.",
+   "ref_ids": [
+    "bib.bib17"
+   ],
+   "element_id": "S2.SS1.p10.1"
+  },
+  {
+   "id": "cit34",
+   "context_before": "Note that recently",
+   "ref_ids": [
+    "bib.bib19"
+   ],
+   "element_id": "S2.SS2.SSS1.p4.1"
+  },
+  {
+   "id": "cit35",
+   "context_before": "As discussed in",
+   "ref_ids": [
+    "bib.bib19"
+   ],
+   "element_id": "S2.SS2.SSS1.p5.1"
+  },
+  {
+   "id": "cit36",
+   "context_before": "itself",
+   "ref_ids": [
+    "bib.bib17"
+   ],
+   "element_id": "S2.SS2.SSS2.p2.1"
+  },
+  {
+   "id": "cit37",
+   "context_before": "have been proposed in the functional data literature.",
+   "ref_ids": [
+    "bib.bib17"
+   ],
+   "element_id": "S2.SS2.SSS2.p3.1"
+  },
+  {
+   "id": "cit38",
+   "context_before": "As noted by",
+   "ref_ids": [
+    "bib.bib17"
+   ],
+   "element_id": "S2.SS2.SSS2.p3.3"
+  },
+  {
+   "id": "cit39",
+   "context_before": "this paper we adopt the wavelet-based semi-metric of",
+   "ref_ids": [
+    "bib.bib2"
+   ],
+   "element_id": "S2.SS2.SSS2.p4.1"
+  },
+  {
+   "id": "cit40",
+   "context_before": "classical cross-validation approach and the empirical-risk-minimisation procedure of",
+   "ref_ids": [
+    "bib.bib3"
+   ],
+   "element_id": "S2.SS2.SSS2.p4.1"
+  },
+  {
+   "id": "cit41",
+   "context_before": "visible unless width and validity are both assessed",
+   "ref_ids": [
+    "bib.bib18"
+   ],
+   "element_id": "S3.p1.1"
+  },
+  {
+   "id": "cit42",
+   "context_before": "evaluation protocol used for functional-data prediction intervals in",
+   "ref_ids": [
+    "bib.bib5"
+   ],
+   "element_id": "S3.p1.1"
+  },
+  {
+   "id": "cit43",
+   "context_before": ", following the construction proposed by",
+   "ref_ids": [
+    "bib.bib5"
+   ],
+   "element_id": "S3.SSx3.p1.2"
+  },
+  {
+   "id": "cit44",
+   "context_before": "01/01/2009 to 31/12/2009 is reserved for testing. Following",
+   "ref_ids": [
+    "bib.bib5"
+   ],
+   "element_id": "S4.p1.1"
+  },
+  {
+   "id": "cit45",
+   "context_before": "bands against the four prediction-interval constructions proposed by",
+   "ref_ids": [
+    "bib.bib5"
+   ],
+   "element_id": "S4.p3.1"
+  },
+  {
+   "id": "cit46",
+   "context_before": "-FWE,",
+   "ref_ids": [
+    "bib.bib28"
+   ],
+   "element_id": "S4.p3.1"
+  },
+  {
+   "id": "cit47",
+   "context_before": "iteratively discards the most extreme bootstrap trajectory (NP,",
+   "ref_ids": [
+    "bib.bib26"
+   ],
+   "element_id": "S4.p3.1"
+  },
+  {
+   "id": "cit48",
+   "context_before": "Following",
+   "ref_ids": [
+    "bib.bib5"
+   ],
+   "element_id": "S4.p4.1"
+  },
+  {
+   "id": "cit49",
+   "context_before": "), exactly as in",
+   "ref_ids": [
+    "bib.bib5"
+   ],
+   "element_id": "S4.p4.1"
+  },
+  {
+   "id": "cit50",
+   "context_before": "national-level data set, the central empirical finding of",
+   "ref_ids": [
+    "bib.bib5"
+   ],
+   "element_id": "S4.p5.1"
+  },
+  {
+   "id": "cit51",
+   "context_before": "and 82% obtained by the corresponding variants in",
+   "ref_ids": [
+    "bib.bib5"
+   ],
+   "element_id": "S4.p5.1"
+  },
+  {
+   "id": "cit52",
+   "context_before": "produce, and the same qualitative pattern documented by",
+   "ref_ids": [
+    "bib.bib5"
+   ],
+   "element_id": "S4.p7.1"
+  },
+  {
+   "id": "cit53",
+   "context_before": "this difference is, we believe, the explanation that",
+   "ref_ids": [
+    "bib.bib5"
+   ],
+   "element_id": "S4.p9.1"
+  },
+  {
+   "id": "cit54",
+   "context_before": "2009 — the same calendar date used by",
+   "ref_ids": [
+    "bib.bib5"
+   ],
+   "element_id": "S4.p9.1"
+  },
+  {
+   "id": "cit55",
+   "context_before": "improve on the absolute figures reported in",
+   "ref_ids": [
+    "bib.bib5"
+   ],
+   "element_id": "S4.p11.1"
+  },
+  {
+   "id": "cit56",
+   "context_before": "such a model — including the best of",
+   "ref_ids": [
+    "bib.bib5"
+   ],
+   "element_id": "S4.p11.1"
+  }
+ ],
+ "urls": [],
+ "conversion_errors": 0
+}

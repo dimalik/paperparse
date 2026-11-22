@@ -1,0 +1,5403 @@
+{
+ "paper_id": "srinivasan2026-se-agents",
+ "arxiv_id": "2611.21515",
+ "html_source_url": "https://arxiv.org/html/2611.21515v1",
+ "title": "Beyond Leaderboard Ranks: Selecting Software Engineering Agents Under Budget Constraints",
+ "authors": [
+  {
+   "name": "Srinath Srinivasan",
+   "emails": [
+    "ssrini27@ncsu.edu"
+   ]
+  },
+  {
+   "name": "Tim Menzies",
+   "emails": [
+    "timm@ieee.org"
+   ]
+  }
+ ],
+ "elements": [
+  {
+   "id": "abstract1.1",
+   "kind": "abstract",
+   "section_path": [],
+   "level": null,
+   "number": null,
+   "text": "Teams that adopt LLM agents for issue resolution must decide which agent to pay for, and how much to spend finding out. Leaderboard ranks give weak evidence for this decision. Accuracy differences may be statistically unresolved, reported costs may be inconsistent, and evaluating candidate agents can itself be expensive. We investigate budget-constrained agent selection using 58,197 run–task records extracted from the Holistic Agent Leaderboard (HAL), focusing on SWE-bench and six additional benchmarks.",
+   "fragments": [
+    "Teams that adopt LLM agents for issue resolution must decide which agent to pay for, and how much to spend finding out.",
+    "Leaderboard ranks give weak evidence for this decision.",
+    "Accuracy differences may be statistically unresolved, reported costs may be inconsistent, and evaluating candidate agents can itself be expensive.",
+    "We investigate budget-constrained agent selection using 58,197 run–task records extracted from the Holistic Agent Leaderboard (HAL), focusing on SWE-bench and six additional benchmarks."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "abstract1.2",
+   "kind": "abstract",
+   "section_path": [],
+   "level": null,
+   "number": null,
+   "text": "Across seven benchmarks, 27 of 35 steps along the accuracy–cost Pareto frontiers are statistically unresolved. On SWE-bench, a run costing $34.16 trails the $170.78 leader by 14.6 percentage points, but the available tasks cannot statistically distinguish their accuracy. Reported costs also differ from standardized token-based estimates by up to 11.7￼, while selective task evaluation can bias estimates of full-benchmark execution cost.",
+   "fragments": [
+    "Across seven benchmarks, 27 of 35 steps along the accuracy–cost Pareto frontiers are statistically unresolved.",
+    "On SWE-bench, a run costing $34.16 trails the $170.78 leader by 14.6 percentage points, but the available tasks cannot statistically distinguish their accuracy.",
+    "Reported costs also differ from standardized token-based estimates by up to 11.7",
+    "while selective task evaluation can bias estimates of full-benchmark execution cost."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "abstract1.3",
+   "kind": "abstract",
+   "section_path": [],
+   "level": null,
+   "number": null,
+   "text": "We therefore compare evaluation strategies under explicit evaluation budgets and deployment-cost caps. Under advance knowledge of task costs, successive halving reaches our uncertainty-aware selection target on SWE-bench using 6.6% of exhaustive evaluation spend, achieving the lowest cost on six of seven benchmarks and tying on the seventh. Its advantage narrows when task costs are unknown before execution or exact-best selection is required.",
+   "fragments": [
+    "We therefore compare evaluation strategies under explicit evaluation budgets and deployment-cost caps.",
+    "Under advance knowledge of task costs, successive halving reaches our uncertainty-aware selection target on SWE-bench using 6.6% of exhaustive evaluation spend, achieving the lowest cost on six of seven benchmarks and tying on the seventh.",
+    "Its advantage narrows when task costs are unknown before execution or exact-best selection is required."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "abstract1.4",
+   "kind": "abstract",
+   "section_path": [],
+   "level": null,
+   "number": null,
+   "text": "Our findings motivate decision-oriented agent evaluation that accounts for accuracy uncertainty, validates execution costs, and compares complex selection methods against simple adaptive allocation.",
+   "fragments": [
+    "Our findings motivate decision-oriented agent evaluation that accounts for accuracy uncertainty, validates execution costs, and compares complex selection methods against simple adaptive allocation."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1",
+   "kind": "heading",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": 1,
+   "number": "I",
+   "text": "Introduction",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Software teams now use autonomous agents to resolve issues in their repositories ￻[1, 2, 3]￻. Each agent combines a language model with a scaffold that navigates the code, edits files, and runs tests. A team that adopts such an agent faces a maintenance budget question: which agent gives the most resolved issues per dollar on its backlog, and how much should the team spend to find that out? Two budgets apply. The evaluation budget pays for trial runs of candidate agents. The deployment budget pays for the chosen agent on future issues. Both matter, because one multi-turn repair attempt can consume many thousands of tokens, and small per-issue cost differences grow large over a backlog of hundreds of issues.",
+   "fragments": [
+    "Software teams now use autonomous agents to resolve issues in their repositories",
+    "Each agent combines a language model with a scaffold that navigates the code, edits files, and runs tests.",
+    "A team that adopts such an agent faces a maintenance budget question: which agent gives the most resolved issues per dollar on its backlog, and how much should the team spend to find that out?",
+    "The evaluation budget pays for trial runs of candidate agents.",
+    "The deployment budget pays for the chosen agent on future issues.",
+    "Both matter, because one multi-turn repair attempt can consume many thousands of tokens, and small per-issue cost differences grow large over a backlog of hundreds of issues."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Existing evaluations primarily compare agents through leaderboard rankings. Prior work has advocated cost-controlled agent benchmarking ￻[4]￻ and proposed task-subset sampling methods that preserve leaderboard rankings while reducing evaluation effort ￻[5]￻. However, reproducing a ranking does not necessarily identify the best agent for a given budget. Observed accuracy differences may be statistically unresolved, while reported or sampled execution costs may not reflect the expense of running an agent across the full benchmark. This raises a practical question: How can we select a competitive, affordable software engineering agent when evaluation itself is constrained by a dollar budget?",
+   "fragments": [
+    "Existing evaluations primarily compare agents through leaderboard rankings.",
+    "Prior work has advocated cost-controlled agent benchmarking",
+    "and proposed task-subset sampling methods that preserve leaderboard rankings while reducing evaluation effort",
+    "However, reproducing a ranking does not necessarily identify the best agent for a given budget.",
+    "Observed accuracy differences may be statistically unresolved, while reported or sampled execution costs may not reflect the expense of running an agent across the full benchmark.",
+    "This raises a practical question: How can we select a competitive, affordable software engineering agent when evaluation itself is constrained by a dollar budget?"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We investigate this question using execution traces from the Holistic Agent Leaderboard (HAL) ￻[6]￻, focusing on SWE-bench Verified Mini ￻[7, 8]￻. Across 48 shared tasks, the highest-scoring run costs $170.78, while a $34.16 contender trails by 14.6 percentage points. Yet their paired accuracy difference is statistically unresolved, making it unclear whether the fivefold cost premium is justified. Figure ￺1￺ illustrates this trade-off and shows how inconsistent cost accounting can further distort agent comparisons.",
+   "fragments": [
+    "We investigate this question using execution traces from the Holistic Agent Leaderboard (HAL)",
+    "focusing on SWE-bench Verified Mini",
+    "Across 48 shared tasks, the highest-scoring run costs $170.78, while a $34.16 contender trails by 14.6 percentage points.",
+    "Yet their paired accuracy difference is statistically unresolved, making it unclear whether the fivefold cost premium is justified.",
+    "illustrates this trade-off and shows how inconsistent cost accounting can further distort agent comparisons."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.p4.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Motivated by this observation, we study agent selection as a budget-constrained decision problem rather than a leaderboard-ranking problem.",
+   "fragments": [
+    "Motivated by this observation, we study agent selection as a budget-constrained decision problem rather than a leaderboard-ranking problem."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.p5.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "For repository-maintenance agents, this decision is shaped by the software repair workflow itself. Agents may repeatedly inspect source files, modify patches, execute tests, and diagnose failures, making execution cost dependent on the task and the agent’s scaffold. Consequently, selecting an agent requires comparing complete model-scaffold configurations under uncertain accuracy and execution costs, rather than ranking language models in isolation.",
+   "fragments": [
+    "For repository-maintenance agents, this decision is shaped by the software repair workflow itself.",
+    "Agents may repeatedly inspect source files, modify patches, execute tests, and diagnose failures, making execution cost dependent on the task and the agent’s scaffold.",
+    "Consequently, selecting an agent requires comparing complete model-scaffold configurations under uncertain accuracy and execution costs, rather than ranking language models in isolation."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.p6.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We address three research questions:",
+   "fragments": [
+    "We address three research questions:"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.I1.i1",
+   "kind": "list_item",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "RQ1: Which accuracy improvements among more expensive agents can benchmark evaluations statistically resolve? Across seven benchmarks, 27 of 35 steps along the reconstructed accuracy–cost Pareto frontiers remain statistically unresolved. This limits what leaderboard rankings can establish about the benefits of paying for higher-ranked agents.",
+   "fragments": [
+    "RQ1: Which accuracy improvements among more expensive agents can benchmark evaluations statistically resolve?",
+    "Across seven benchmarks, 27 of 35 steps along the reconstructed accuracy–cost Pareto frontiers remain statistically unresolved.",
+    "This limits what leaderboard rankings can establish about the benefits of paying for higher-ranked agents."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.I1.i2",
+   "kind": "list_item",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "RQ2: How reliable are reported and sampled estimates of agent execution cost? Leaderboard costs differ from standardized token-based estimates by as much as 11.7￼, while selectively evaluating medium-difficulty tasks can underestimate full-benchmark execution costs by 20.4% on SWE-bench. Both effects complicate cost-aware agent selection.",
+   "fragments": [
+    "RQ2: How reliable are reported and sampled estimates of agent execution cost?",
+    "Leaderboard costs differ from standardized token-based estimates by as much as 11.7",
+    "while selectively evaluating medium-difficulty tasks can underestimate full-benchmark execution costs by 20.4% on SWE-bench.",
+    "Both effects complicate cost-aware agent selection."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.I1.i3",
+   "kind": "list_item",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "RQ3: Which evaluation strategies efficiently identify affordable, competitive agents under a dollar budget? We compare simple allocation strategies with more complex acquisition and stopping methods. Under advance knowledge of individual task costs, successive halving reaches our uncertainty-aware selection target using 6.6% of exhaustive SWE-bench evaluation spend. It achieves the lowest spend on six of seven benchmarks and ties on the seventh, although its advantage narrows when task costs are unknown before execution.",
+   "fragments": [
+    "RQ3: Which evaluation strategies efficiently identify affordable, competitive agents under a dollar budget?",
+    "We compare simple allocation strategies with more complex acquisition and stopping methods.",
+    "Under advance knowledge of individual task costs, successive halving reaches our uncertainty-aware selection target using 6.6% of exhaustive SWE-bench evaluation spend.",
+    "It achieves the lowest spend on six of seven benchmarks and ties on the seventh, although its advantage narrows when task costs are unknown before execution."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.p8.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "To answer these questions, we extract 58,197 run–task records from HAL, reconstruct costs using standardized token accounting, analyze paired accuracy differences, and replay evaluation strategies under varying dollar budgets and cost-visibility assumptions. Rather than introducing a new optimization algorithm, our contribution is an empirical assessment of the evidence and evaluation strategies needed for budget-constrained agent selection.",
+   "fragments": [
+    "To answer these questions, we extract 58,197 run–task records from HAL, reconstruct costs using standardized token accounting, analyze paired accuracy differences, and replay evaluation strategies under varying dollar budgets and cost-visibility assumptions.",
+    "Rather than introducing a new optimization algorithm, our contribution is an empirical assessment of the evidence and evaluation strategies needed for budget-constrained agent selection."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.p9.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Scope. SWE-bench is our primary case. It is the only repository-level maintenance benchmark in HAL with complete binary outcomes and recoverable token traces. To check whether our findings depend on this one benchmark, we repeat the analysis on three programming benchmarks (CORE-Bench ￻[9]￻, SciCode ￻[10]￻, USACO ￻[11]￻) and summarize three general tool-use benchmarks (GAIA ￻[12]￻, TAU-bench ￻[13]￻, AssistantBench ￻[14]￻). Our software maintenance conclusions rest on SWE-bench alone.",
+   "fragments": [
+    "SWE-bench is our primary case.",
+    "It is the only repository-level maintenance benchmark in HAL with complete binary outcomes and recoverable token traces.",
+    "To check whether our findings depend on this one benchmark, we repeat the analysis on three programming benchmarks (CORE-Bench",
+    "and summarize three general tool-use benchmarks (GAIA",
+    "Our software maintenance conclusions rest on SWE-bench alone."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2",
+   "kind": "heading",
+   "section_path": [
+    "Background and Related Work"
+   ],
+   "level": 1,
+   "number": "II",
+   "text": "Background and Related Work",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS1",
+   "kind": "heading",
+   "section_path": [
+    "Background and Related Work",
+    "Software-Maintenance Benchmarks"
+   ],
+   "level": 2,
+   "number": "II-A",
+   "text": "Software-Maintenance Benchmarks",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Background and Related Work",
+    "Software-Maintenance Benchmarks"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Repository-level benchmarks evaluate software engineering agents by testing whether generated patches resolve real defects ￻[7]￻. Repair success depends not only on the underlying language model but also on the agent’s scaffold and tool-use strategy. SWE-agent demonstrates the importance of agent–computer interfaces ￻[2]￻, while Agentless shows that a fixed localization-and-repair pipeline can remain competitive without autonomous tool loops ￻[1]￻. SWE-bench Verified contains 500 human-screened repository issues ￻[8]￻, and the Holistic Agent Leaderboard (HAL) ￻[6]￻ uses a 50-task Verified Mini subset to reduce evaluation costs.",
+   "fragments": [
+    "Repository-level benchmarks evaluate software engineering agents by testing whether generated patches resolve real defects",
+    "Repair success depends not only on the underlying language model but also on the agent’s scaffold and tool-use strategy.",
+    "SWE-agent demonstrates the importance of agent–computer interfaces",
+    "while Agentless shows that a fixed localization-and-repair pipeline can remain competitive without autonomous tool loops",
+    "SWE-bench Verified contains 500 human-screened repository issues",
+    "and the Holistic Agent Leaderboard (HAL)",
+    "uses a 50-task Verified Mini subset to reduce evaluation costs."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS1.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Background and Related Work",
+    "Software-Maintenance Benchmarks"
+   ],
+   "level": null,
+   "number": null,
+   "text": "These benchmarks support comparisons between agent designs, but their rankings alone do not establish whether additional accuracy justifies higher execution costs. We study this selection problem using the 48 SWE-bench tasks shared by all complete runs in our retained HAL data (Section ￺III-A￺).",
+   "fragments": [
+    "These benchmarks support comparisons between agent designs, but their rankings alone do not establish whether additional accuracy justifies higher execution costs.",
+    "We study this selection problem using the 48 SWE-bench tasks shared by all complete runs in our retained HAL data (Section"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2",
+   "kind": "heading",
+   "section_path": [
+    "Background and Related Work",
+    "Effort-Aware Evaluation in Software Engineering"
+   ],
+   "level": 2,
+   "number": "II-B",
+   "text": "Effort-Aware Evaluation in Software Engineering",
+   "fragments": [
+    "Effort-Aware Evaluation in Software Engineering"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Background and Related Work",
+    "Effort-Aware Evaluation in Software Engineering"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Software engineering has a long history of evaluation that weighs benefit against the effort needed to obtain it. Effort-aware defect prediction ranks modules by predicted defects per line inspected, not by raw defect probability ￻[15, 16]￻. Under this measure, simple unsupervised predictors can match or beat complex supervised ones ￻[17, 18]￻. We apply the same view to agent selection. The “effort” is the dollar cost of agent execution, and the “benefit” is the number of resolved issues. As in effort-aware defect prediction, we test whether simple allocation rules match more complex ones once cost enters the evaluation.",
+   "fragments": [
+    "Software engineering has a long history of evaluation that weighs benefit against the effort needed to obtain it.",
+    "Effort-aware defect prediction ranks modules by predicted defects per line inspected, not by raw defect probability",
+    "Under this measure, simple unsupervised predictors can match or beat complex supervised ones",
+    "We apply the same view to agent selection.",
+    "The “effort” is the dollar cost of agent execution, and the “benefit” is the number of resolved issues.",
+    "As in effort-aware defect prediction, we test whether simple allocation rules match more complex ones once cost enters the evaluation."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Background and Related Work",
+    "Effort-Aware Evaluation in Software Engineering"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Prior work also questions whether leaderboard ranks give enough evidence for model selection ￻[19, 20, 21, 22]￻.",
+   "fragments": [
+    "Prior work also questions whether leaderboard ranks give enough evidence for model selection"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS3",
+   "kind": "heading",
+   "section_path": [
+    "Background and Related Work",
+    "Efficient Benchmark Evaluation"
+   ],
+   "level": 2,
+   "number": "II-C",
+   "text": "Efficient Benchmark Evaluation",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS3.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Background and Related Work",
+    "Efficient Benchmark Evaluation"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Existing approaches reduce evaluation effort by selecting informative benchmark examples. Anchor Points identifies representative subsets that preserve leaderboard rankings ￻[23, 24]￻, while Active Testing adaptively selects examples and corrects for sampling bias ￻[25]￻. Closer to our setting, Ndzomga et al. ￻[5]￻ study task-subset selection across agent scaffolds and models, including mid-range filtering that prioritizes tasks with intermediate historical pass rates.",
+   "fragments": [
+    "Existing approaches reduce evaluation effort by selecting informative benchmark examples.",
+    "Anchor Points identifies representative subsets that preserve leaderboard rankings",
+    "while Active Testing adaptively selects examples and corrects for sampling bias",
+    "Closer to our setting, Ndzomga et al.",
+    "study task-subset selection across agent scaffolds and models, including mid-range filtering that prioritizes tasks with intermediate historical pass rates."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS3.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Background and Related Work",
+    "Efficient Benchmark Evaluation"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Other approaches predict unobserved benchmark outcomes. Li et al. ￻[26]￻ use learned dependencies between examples to guide evaluation acquisition, while Zhang et al. ￻[27]￻ find that simple random sampling remains a strong baseline, particularly for unseen systems.",
+   "fragments": [
+    "Other approaches predict unobserved benchmark outcomes.",
+    "use learned dependencies between examples to guide evaluation acquisition, while Zhang et al.",
+    "find that simple random sampling remains a strong baseline, particularly for unseen systems."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS3.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Background and Related Work",
+    "Efficient Benchmark Evaluation"
+   ],
+   "level": null,
+   "number": null,
+   "text": "These studies primarily emphasize ranking preservation, score estimation, or reducing the number of evaluations. Our objective differs: each purchased evaluation incurs a dollar cost, and the resulting observations must support selection of an agent that satisfies a deployment-cost cap. We measure whether the selected agent is truly affordable and whether its accuracy difference from the best affordable contender remains statistically unresolved, rather than whether the full leaderboard ordering is reproduced.",
+   "fragments": [
+    "These studies primarily emphasize ranking preservation, score estimation, or reducing the number of evaluations.",
+    "Our objective differs: each purchased evaluation incurs a dollar cost, and the resulting observations must support selection of an agent that satisfies a deployment-cost cap.",
+    "We measure whether the selected agent is truly affordable and whether its accuracy difference from the best affordable contender remains statistically unresolved, rather than whether the full leaderboard ordering is reproduced."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS4",
+   "kind": "heading",
+   "section_path": [
+    "Background and Related Work",
+    "Budget Allocation and Configuration Search"
+   ],
+   "level": 2,
+   "number": "II-D",
+   "text": "Budget Allocation and Configuration Search",
+   "fragments": [
+    "Budget Allocation and Configuration Search"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS4.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Background and Related Work",
+    "Budget Allocation and Configuration Search"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Budget allocation methods provide an alternative to selecting individual informative tasks. Successive halving repeatedly allocates evaluation resources among candidates and eliminates weaker performers ￻[28]￻, building on sequential elimination methods ￻[29]￻. Hyperband extends this approach to configuration search ￻[30]￻. We adapt successive halving to agent evaluations with unequal per-task dollar costs.",
+   "fragments": [
+    "Budget allocation methods provide an alternative to selecting individual informative tasks.",
+    "Successive halving repeatedly allocates evaluation resources among candidates and eliminates weaker performers",
+    "building on sequential elimination methods",
+    "Hyperband extends this approach to configuration search",
+    "We adapt successive halving to agent evaluations with unequal per-task dollar costs."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS4.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Background and Related Work",
+    "Budget Allocation and Configuration Search"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We also compare learned and heuristic acquisition strategies. EZR uses lightweight active learning to identify promising software configurations from limited measurements ￻[31, 32]￻. Our adaptation acquires complete agent runs, while a cell-level Distance-to-Heaven (D2H)￻[33]￻ sampler prioritizes individual agent–task evaluations using observed accuracy and cost. These approaches differ in their acquisition granularity and use of observed information.",
+   "fragments": [
+    "We also compare learned and heuristic acquisition strategies.",
+    "EZR uses lightweight active learning to identify promising software configurations from limited measurements",
+    "Our adaptation acquires complete agent runs, while a cell-level Distance-to-Heaven (D2H)",
+    "sampler prioritizes individual agent–task evaluations using observed accuracy and cost.",
+    "These approaches differ in their acquisition granularity and use of observed information."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS4.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Background and Related Work",
+    "Budget Allocation and Configuration Search"
+   ],
+   "level": null,
+   "number": null,
+   "text": "By evaluating these strategies under common dollar budgets, we investigate whether more complex acquisition and stopping rules improve affordable agent selection over simple allocation. The policy adaptations and information constraints are detailed in Section ￺III-F￺.",
+   "fragments": [
+    "By evaluating these strategies under common dollar budgets, we investigate whether more complex acquisition and stopping rules improve affordable agent selection over simple allocation.",
+    "The policy adaptations and information constraints are detailed in Section"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3",
+   "kind": "heading",
+   "section_path": [
+    "Data and Study Design"
+   ],
+   "level": 1,
+   "number": "III",
+   "text": "Data and Study Design",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS1",
+   "kind": "heading",
+   "section_path": [
+    "Data and Study Design",
+    "Trace Reconstruction and Inclusion Criteria"
+   ],
+   "level": 2,
+   "number": "III-A",
+   "text": "Trace Reconstruction and Inclusion Criteria",
+   "fragments": [
+    "Trace Reconstruction and Inclusion Criteria"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Data and Study Design",
+    "Trace Reconstruction and Inclusion Criteria"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We reconstruct 58,197 run–task records from 379 of the 380 public HAL trace archives, spanning 11 benchmarks. Each run represents an executed agent configuration, including its model, scaffold, and parameter settings. We organize each benchmark into a matrix where rows represent runs, columns represent tasks, and each cell ￼ contains the outcome and execution cost of run ￼ on task ￼. Repeated executions of the same configuration remain separate rows to preserve run-to-run variation.",
+   "fragments": [
+    "We reconstruct 58,197 run–task records from 379 of the 380 public HAL trace archives, spanning 11 benchmarks.",
+    "Each run represents an executed agent configuration, including its model, scaffold, and parameter settings.",
+    "We organize each benchmark into a matrix where rows represent runs, columns represent tasks, and each cell",
+    "contains the outcome and execution cost of run",
+    "Repeated executions of the same configuration remain separate rows to preserve run-to-run variation."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS1.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Data and Study Design",
+    "Trace Reconstruction and Inclusion Criteria"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We exclude four benchmarks with incomplete outcome or token representations. For the remaining seven, we retain tasks shared across runs and remove runs whose recorded outcomes cover fewer than half their traced tasks or whose reconstructed costs are nonpositive. Missing or nonpositive individual cell costs are imputed using the corresponding run’s median positive cell cost. The resulting complete matrices contain 20,633 cells across 262 runs (Table ￺I￺).",
+   "fragments": [
+    "We exclude four benchmarks with incomplete outcome or token representations.",
+    "For the remaining seven, we retain tasks shared across runs and remove runs whose recorded outcomes cover fewer than half their traced tasks or whose reconstructed costs are nonpositive.",
+    "Missing or nonpositive individual cell costs are imputed using the corresponding run’s median positive cell cost.",
+    "The resulting complete matrices contain 20,633 cells across 262 runs (Table"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS1.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Data and Study Design",
+    "Trace Reconstruction and Inclusion Criteria"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Our primary software engineering benchmark, SWE-bench Verified Mini, retains 34 runs evaluated on 48 of its original 50 tasks. Recomputing accuracy on these shared tasks changes individual scores by at most 2.33 percentage points without reversing any strict pairwise ranking. For other benchmarks, binary outcomes sometimes simplify native grading: AssistantBench uses exact-match outcomes, while CORE-Bench and SciCode use full task-level success rather than finer subtask scores.",
+   "fragments": [
+    "Our primary software engineering benchmark, SWE-bench Verified Mini, retains 34 runs evaluated on 48 of its original 50 tasks.",
+    "Recomputing accuracy on these shared tasks changes individual scores by at most 2.33 percentage points without reversing any strict pairwise ranking.",
+    "For other benchmarks, binary outcomes sometimes simplify native grading: AssistantBench uses exact-match outcomes, while CORE-Bench and SciCode use full task-level success rather than finer subtask scores."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS1.p4.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Data and Study Design",
+    "Trace Reconstruction and Inclusion Criteria"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We distinguish three benchmark categories. SWE-bench is our primary repository-maintenance benchmark, evaluating agents that repair issues in existing software repositories. CORE-Bench, SciCode, and USACO provide programming-oriented comparisons, while GAIA, TAU-bench Airline, and AssistantBench serve as general tool-use stress tests. The additional benchmarks examine whether the statistical and budget-allocation findings extend beyond repository maintenance.",
+   "fragments": [
+    "We distinguish three benchmark categories.",
+    "SWE-bench is our primary repository-maintenance benchmark, evaluating agents that repair issues in existing software repositories.",
+    "CORE-Bench, SciCode, and USACO provide programming-oriented comparisons, while GAIA, TAU-bench Airline, and AssistantBench serve as general tool-use stress tests.",
+    "The additional benchmarks examine whether the statistical and budget-allocation findings extend beyond repository maintenance."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS2",
+   "kind": "heading",
+   "section_path": [
+    "Data and Study Design",
+    "Cost Reconstruction"
+   ],
+   "level": 2,
+   "number": "III-B",
+   "text": "Cost Reconstruction",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS2.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Data and Study Design",
+    "Cost Reconstruction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We reconstruct API execution costs from HAL token logs using a standardized price sheet. For each model call, let ￼, ￼, ￼, and ￼ denote inclusive input, cache-read, cache-write, and output token counts, with corresponding per-token prices ￼. The reconstructed cost is",
+   "fragments": [
+    "We reconstruct API execution costs from HAL token logs using a standardized price sheet.",
+    "For each model call, let",
+    "denote inclusive input, cache-read, cache-write, and output token counts, with corresponding per-token prices"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS2.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Data and Study Design",
+    "Cost Reconstruction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We normalize provider-specific token fields before applying Equation (￺1￺). When cache usage is available only at the run level, we allocate cached tokens across tasks proportionally to their prompt-token counts.",
+   "fragments": [
+    "We normalize provider-specific token fields before applying Equation",
+    "When cache usage is available only at the run level, we allocate cached tokens across tasks proportionally to their prompt-token counts."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS2.p4.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Data and Study Design",
+    "Cost Reconstruction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Because provider prices change over time, published leaderboard costs may reflect different historical rate cards. We recover token rates from single-model runs where possible and standardize each model to its latest fitted pricing period, using assumptions, documented in our artifact, when exact recovery is not possible. This enables comparisons on a common price basis rather than reproducing historical invoices.",
+   "fragments": [
+    "Because provider prices change over time, published leaderboard costs may reflect different historical rate cards.",
+    "We recover token rates from single-model runs where possible and standardize each model to its latest fitted pricing period, using assumptions, documented in our artifact, when exact recovery is not possible.",
+    "This enables comparisons on a common price basis rather than reproducing historical invoices."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS2.p5.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Data and Study Design",
+    "Cost Reconstruction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Our reconstructed costs represent API token spend only; they exclude hosting, external tools, and human-review costs. Incomplete cache records and multi-model scaffolds introduce additional uncertainty into task-level cost attribution.",
+   "fragments": [
+    "Our reconstructed costs represent API token spend only; they exclude hosting, external tools, and human-review costs.",
+    "Incomplete cache records and multi-model scaffolds introduce additional uncertainty into task-level cost attribution."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS3",
+   "kind": "heading",
+   "section_path": [
+    "Data and Study Design",
+    "Paired Ranking Analysis"
+   ],
+   "level": 2,
+   "number": "III-C",
+   "text": "Paired Ranking Analysis",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS3.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Data and Study Design",
+    "Paired Ranking Analysis"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Let ￼ indicate whether run ￼ succeeds on task ￼. We compare run accuracy using the exact two-sided McNemar test ￻[34]￻, which accounts for paired outcomes on the same tasks. We apply Benjamini–Hochberg (BH) correction ￻[35]￻ at false discovery rate ￼ separately within each benchmark, covering 5,371 pairwise comparisons.",
+   "fragments": [
+    "We compare run accuracy using the exact two-sided McNemar test",
+    "which accounts for paired outcomes on the same tasks.",
+    "We apply Benjamini–Hochberg (BH) correction",
+    "separately within each benchmark, covering 5,371 pairwise comparisons."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS3.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Data and Study Design",
+    "Paired Ranking Analysis"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We call a pair unresolved when its corrected test does not reject equal success probabilities. This indicates insufficient evidence to distinguish the runs, not proof of equivalent performance.",
+   "fragments": [
+    "We call a pair unresolved when its corrected test does not reject equal success probabilities.",
+    "This indicates insufficient evidence to distinguish the runs, not proof of equivalent performance."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS3.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Data and Study Design",
+    "Paired Ranking Analysis"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We also construct each benchmark’s accuracy–cost Pareto frontier, retaining runs for which no cheaper run achieves equal or higher observed accuracy. A frontier step connects adjacent runs ordered by increasing cost; it is unresolved when their paired accuracy difference is not statistically significant.",
+   "fragments": [
+    "We also construct each benchmark’s accuracy–cost Pareto frontier, retaining runs for which no cheaper run achieves equal or higher observed accuracy.",
+    "A frontier step connects adjacent runs ordered by increasing cost; it is unresolved when their paired accuracy difference is not statistically significant."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS3.p4.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Data and Study Design",
+    "Paired Ranking Analysis"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We assess robustness using alternative tests, bootstrap confidence intervals, and Bonferroni correction￻[36]￻. We additionally examine whether bootstrap intervals fall within specified accuracy margins to distinguish statistical non-rejection from evidence of practical equivalence ￻[37, 38]￻.",
+   "fragments": [
+    "We assess robustness using alternative tests, bootstrap confidence intervals, and Bonferroni correction",
+    "We additionally examine whether bootstrap intervals fall within specified accuracy margins to distinguish statistical non-rejection from evidence of practical equivalence"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS4",
+   "kind": "heading",
+   "section_path": [
+    "Data and Study Design",
+    "Evaluation Budget and Deployment Cap"
+   ],
+   "level": 2,
+   "number": "III-D",
+   "text": "Evaluation Budget and Deployment Cap",
+   "fragments": [
+    "Evaluation Budget and Deployment Cap"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS4.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Data and Study Design",
+    "Evaluation Budget and Deployment Cap"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We simulate budget-constrained evaluation using the retained historical outcome and cost matrices. Purchasing cell ￼ reveals its outcome ￼ and incurs its reconstructed cost ￼. Let ￼ denote the cost of exhaustively evaluating every run on every task. We test evaluation budgets of 1%, 2.5%, 5%, 10%, and 25% of ￼, rounded to the nearest dollar.",
+   "fragments": [
+    "We simulate budget-constrained evaluation using the retained historical outcome and cost matrices.",
+    "and incurs its reconstructed cost",
+    "denote the cost of exhaustively evaluating every run on every task.",
+    "We test evaluation budgets of 1%, 2.5%, 5%, 10%, and 25% of",
+    "rounded to the nearest dollar."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS4.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Data and Study Design",
+    "Evaluation Budget and Deployment Cap"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We distinguish two constraints: the evaluation budget limits spending on comparing candidate agents, while the deployment cap ￼ limits the reconstructed API cost of executing the selected agent across all retained benchmark tasks. We use this complete-benchmark cost as a workload-level proxy for agent operating expense.",
+   "fragments": [
+    "We distinguish two constraints: the evaluation budget limits spending on comparing candidate agents, while the deployment cap",
+    "limits the reconstructed API cost of executing the selected agent across all retained benchmark tasks.",
+    "We use this complete-benchmark cost as a workload-level proxy for agent operating expense."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS4.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Data and Study Design",
+    "Evaluation Budget and Deployment Cap"
+   ],
+   "level": null,
+   "number": null,
+   "text": "For each benchmark, we consider three deployment caps at the 25th, 50th, and 100th percentiles of true reconstructed complete-run costs. The 100th-percentile cap admits all retained runs.",
+   "fragments": [
+    "For each benchmark, we consider three deployment caps at the 25th, 50th, and 100th percentiles of true reconstructed complete-run costs.",
+    "The 100th-percentile cap admits all retained runs."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS4.p4.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Data and Study Design",
+    "Evaluation Budget and Deployment Cap"
+   ],
+   "level": null,
+   "number": null,
+   "text": "After evaluation, each policy recommends the run with the highest estimated accuracy whose estimated complete-run cost does not exceed ￼. Unless otherwise specified, accuracy is estimated from observed task outcomes, and complete-run cost is estimated as ￼ times the observed mean cell cost. Runs without observations receive an accuracy prior of 0.5 and a pooled mean cost estimate from observed cells.",
+   "fragments": [
+    "After evaluation, each policy recommends the run with the highest estimated accuracy whose estimated complete-run cost does not exceed",
+    "Unless otherwise specified, accuracy is estimated from observed task outcomes, and complete-run cost is estimated as",
+    "times the observed mean cell cost.",
+    "Runs without observations receive an accuracy prior of 0.5 and a pooled mean cost estimate from observed cells."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS5",
+   "kind": "heading",
+   "section_path": [
+    "Data and Study Design",
+    "Selection Quality and Uncertainty"
+   ],
+   "level": 2,
+   "number": "III-E",
+   "text": "Selection Quality and Uncertainty",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS5.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Data and Study Design",
+    "Selection Quality and Uncertainty"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Our objective is to select an affordable agent whose accuracy is not statistically distinguishable from the best affordable contender.",
+   "fragments": [
+    "Our objective is to select an affordable agent whose accuracy is not statistically distinguishable from the best affordable contender."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS5.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Data and Study Design",
+    "Selection Quality and Uncertainty"
+   ],
+   "level": null,
+   "number": null,
+   "text": "For deployment cap ￼, let ￼ denote the most accurate run whose actual complete-run cost does not exceed ￼. Let ￼ contain all truly affordable runs whose BH-corrected accuracy differences from ￼ are unresolved, including ￼ itself.",
+   "fragments": [
+    "denote the most accurate run whose actual complete-run cost does not exceed",
+    "contain all truly affordable runs whose BH-corrected accuracy differences from"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS5.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Data and Study Design",
+    "Selection Quality and Uncertainty"
+   ],
+   "level": null,
+   "number": null,
+   "text": "If a policy selects run ￼, its selection score is",
+   "fragments": [
+    "If a policy selects run"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS5.p5.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Data and Study Design",
+    "Selection Quality and Uncertainty"
+   ],
+   "level": null,
+   "number": null,
+   "text": "where ￼ contains deployment caps for which the policy makes a recommendation. Caps without a recommendation are omitted, and ￼ is missing if no recommendation is made.",
+   "fragments": [
+    "contains deployment caps for which the policy makes a recommendation.",
+    "Caps without a recommendation are omitted, and",
+    "is missing if no recommendation is made."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS5.p6.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Data and Study Design",
+    "Selection Quality and Uncertainty"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Because ￼ conditions on a recommendation, we also report an all-caps score that counts omitted recommendations as failures. To assess the quality of selected agents beyond statistical non-rejection, we additionally measure true affordability, accuracy regret relative to ￼, and an exact-best score that requires selecting a truly affordable run attaining the highest observed accuracy.",
+   "fragments": [
+    "conditions on a recommendation, we also report an all-caps score that counts omitted recommendations as failures.",
+    "To assess the quality of selected agents beyond statistical non-rejection, we additionally measure true affordability, accuracy regret relative to",
+    "and an exact-best score that requires selecting a truly affordable run attaining the highest observed accuracy."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS5.p7.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Data and Study Design",
+    "Selection Quality and Uncertainty"
+   ],
+   "level": null,
+   "number": null,
+   "text": "These complementary metrics are important because a high ￼ on a low-resolution benchmark does not establish that the selected agent matches the best agent on future tasks.",
+   "fragments": [
+    "These complementary metrics are important because a high",
+    "on a low-resolution benchmark does not establish that the selected agent matches the best agent on future tasks."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS5.p8.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Data and Study Design",
+    "Selection Quality and Uncertainty"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Our primary experiments use 300 randomized replicates per condition. We compare policy differences using paired bootstrap intervals. To estimate the spending required to reach selection quality ￼, we additionally run 200 replicates across ten budget levels from 0.5% to 40% of ￼ and interpolate the first crossing of each policy’s mean quality curve. Additional thresholds and sensitivity analyses are reported in the replication artifact.",
+   "fragments": [
+    "Our primary experiments use 300 randomized replicates per condition.",
+    "We compare policy differences using paired bootstrap intervals.",
+    "To estimate the spending required to reach selection quality",
+    "we additionally run 200 replicates across ten budget levels from 0.5% to 40% of",
+    "and interpolate the first crossing of each policy’s mean quality curve.",
+    "Additional thresholds and sensitivity analyses are reported in the replication artifact."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS6",
+   "kind": "heading",
+   "section_path": [
+    "Data and Study Design",
+    "Evaluation Policies and Information Boundaries"
+   ],
+   "level": 2,
+   "number": "III-F",
+   "text": "Evaluation Policies and Information Boundaries",
+   "fragments": [
+    "Evaluation Policies and Information Boundaries"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS6.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Data and Study Design",
+    "Evaluation Policies and Information Boundaries"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We compare simple allocation baselines, adaptive selection strategies, and cost-aware extensions.",
+   "fragments": [
+    "We compare simple allocation baselines, adaptive selection strategies, and cost-aware extensions."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS6.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Data and Study Design",
+    "Evaluation Policies and Information Boundaries"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Simple allocation. Our non-adaptive baselines include random-cell sampling, random-task sampling (evaluating all runs on sampled tasks), round robin across runs, and cheapest-first acquisition.",
+   "fragments": [
+    "Our non-adaptive baselines include random-cell sampling, random-task sampling (evaluating all runs on sampled tasks), round robin across runs, and cheapest-first acquisition."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS6.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Data and Study Design",
+    "Evaluation Policies and Information Boundaries"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We also adapt successive halving (SH) ￻[28]￻, which assigns equal dollar-spending targets to surviving runs within each round. Each run purchases unseen tasks until its spending reaches its target, with individual purchases allowed to exceed the local target if sufficient global evaluation budget remains. Unused funds remain available globally rather than carrying over as run-specific allocations.",
+   "fragments": [
+    "We also adapt successive halving (SH)",
+    "which assigns equal dollar-spending targets to surviving runs within each round.",
+    "Each run purchases unseen tasks until its spending reaches its target, with individual purchases allowed to exceed the local target if sufficient global evaluation budget remains.",
+    "Unused funds remain available globally rather than carrying over as run-specific allocations."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS6.p4.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Data and Study Design",
+    "Evaluation Policies and Information Boundaries"
+   ],
+   "level": null,
+   "number": null,
+   "text": "After each round, SH eliminates the lower-scoring half of surviving runs based on observed accuracy. Runs without observations rank below observed runs, with ties preserving the current survivor order. Consequently, at tight budgets, some candidates may be eliminated without an accuracy observation.",
+   "fragments": [
+    "After each round, SH eliminates the lower-scoring half of surviving runs based on observed accuracy.",
+    "Runs without observations rank below observed runs, with ties preserving the current survivor order.",
+    "Consequently, at tight budgets, some candidates may be eliminated without an accuracy observation."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS6.p5.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Data and Study Design",
+    "Evaluation Policies and Information Boundaries"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Selective task sampling. We adapt mid-range filtering (MR) ￻[5]￻, which initially spends 10% of its evaluation budget on random-cell probes to estimate task success rates. Subsequent purchases prioritize tasks with estimated success rates between 0.30 and 0.70, using remaining tasks when necessary. An oracle variant uses true full-matrix task success rates as a diagnostic upper-information condition.",
+   "fragments": [
+    "We adapt mid-range filtering (MR)",
+    "which initially spends 10% of its evaluation budget on random-cell probes to estimate task success rates.",
+    "Subsequent purchases prioritize tasks with estimated success rates between 0.30 and 0.70, using remaining tasks when necessary.",
+    "An oracle variant uses true full-matrix task success rates as a diagnostic upper-information condition."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS6.p6.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Data and Study Design",
+    "Evaluation Policies and Information Boundaries"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Learned and heuristic acquisition. Our row-level EZR adaptation ￻[31, 32]￻ uses a best-versus-rest ￻[39]￻ Naive Bayes classifier￻[40]￻ over model identifier, model family, provider, reasoning effort, scaffold, and token price rates. It begins with up to four complete runs and subsequently acquires one unobserved run at a time.",
+   "fragments": [
+    "over model identifier, model family, provider, reasoning effort, scaffold, and token price rates.",
+    "It begins with up to four complete runs and subsequently acquires one unobserved run at a time."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS6.p7.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Data and Study Design",
+    "Evaluation Policies and Information Boundaries"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Cell-level Distance-to-Heaven (D2H) instead prioritizes individual agent–task evaluations. It first attempts two randomly selected task purchases per run, subject to budget feasibility. For each run ￼, D2H computes",
+   "fragments": [
+    "Cell-level Distance-to-Heaven (D2H) instead prioritizes individual agent–task evaluations.",
+    "It first attempts two randomly selected task purchases per run, subject to budget feasibility."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS6.p9.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Data and Study Design",
+    "Evaluation Policies and Information Boundaries"
+   ],
+   "level": null,
+   "number": null,
+   "text": "where ￼ and ￼ are min–max normalized observed accuracy and ￼ across candidate runs. Here, ￼ estimates complete-run cost as the observed mean cell cost multiplied by the benchmark task count, and ￼ is the number of purchased cells.",
+   "fragments": [
+    "are min–max normalized observed accuracy and",
+    "estimates complete-run cost as the observed mean cell cost multiplied by the benchmark task count, and",
+    "is the number of purchased cells."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS6.p10.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Data and Study Design",
+    "Evaluation Policies and Information Boundaries"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The weight ￼ is 1 for the ￼ runs with smallest ￼, and 0.15 otherwise, where ￼ is the number of candidate runs. D2H visits runs in descending acquisition score ￼, breaking ties randomly, and selects an unseen task uniformly at random. Under advance cost checks, unaffordable purchases are skipped in favor of the next candidate.",
+   "fragments": [
+    "is the number of candidate runs.",
+    "D2H visits runs in descending acquisition score",
+    "breaking ties randomly, and selects an unseen task uniformly at random.",
+    "Under advance cost checks, unaffordable purchases are skipped in favor of the next candidate."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS6.p11.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Data and Study Design",
+    "Evaluation Policies and Information Boundaries"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We also test additional acquisition heuristics, cost estimators, and early-stopping rules. Detailed variants and ablations are provided in the replication artifact.",
+   "fragments": [
+    "We also test additional acquisition heuristics, cost estimators, and early-stopping rules.",
+    "Detailed variants and ablations are provided in the replication artifact."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS6.p12.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Data and Study Design",
+    "Evaluation Policies and Information Boundaries"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Cost visibility. Our primary replay assumes advance cost checks: policies can inspect the exact historical cost ￼ before purchasing a cell and skip purchases exceeding the remaining budget. This is an idealized setting because an agent’s actual token usage is generally unknown before execution.",
+   "fragments": [
+    "Our primary replay assumes advance cost checks: policies can inspect the exact historical cost",
+    "before purchasing a cell and skip purchases exceeding the remaining budget.",
+    "This is an idealized setting because an agent’s actual token usage is generally unknown before execution."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS6.p13.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Data and Study Design",
+    "Evaluation Policies and Information Boundaries"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We therefore also evaluate a prospective setting without advance cost checks. Here, policies observe execution costs only after purchasing cells and may exceed their nominal budgets. All oracle conditions are separated from deployable policies that rely only on purchased observations.",
+   "fragments": [
+    "We therefore also evaluate a prospective setting without advance cost checks.",
+    "Here, policies observe execution costs only after purchasing cells and may exceed their nominal budgets.",
+    "All oracle conditions are separated from deployable policies that rely only on purchased observations."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4",
+   "kind": "heading",
+   "section_path": [
+    "RQ1: Statistical Support for Accuracy Gains"
+   ],
+   "level": 1,
+   "number": "IV",
+   "text": "RQ1: Statistical Support for Accuracy Gains",
+   "fragments": [
+    "RQ1: Statistical Support for Accuracy Gains"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS1",
+   "kind": "heading",
+   "section_path": [
+    "RQ1: Statistical Support for Accuracy Gains",
+    "Resolution of Accuracy-Cost Trade-offs"
+   ],
+   "level": 2,
+   "number": "IV-A",
+   "text": "Resolution of Accuracy-Cost Trade-offs",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "RQ1: Statistical Support for Accuracy Gains",
+    "Resolution of Accuracy-Cost Trade-offs"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Paying more for a higher-ranked agent does not necessarily yield a statistically distinguishable accuracy improvement. On SWE-bench Verified Mini, three of four steps along the accuracy-cost Pareto frontier remain statistically unresolved. Among 34 runs evaluated on 48 shared tasks, 225 of 561 pairwise comparisons (40.1%) are unresolved after BH correction.",
+   "fragments": [
+    "Paying more for a higher-ranked agent does not necessarily yield a statistically distinguishable accuracy improvement.",
+    "On SWE-bench Verified Mini, three of four steps along the accuracy-cost Pareto frontier remain statistically unresolved.",
+    "Among 34 runs evaluated on 48 shared tasks, 225 of 561 pairwise comparisons (40.1%) are unresolved after BH correction."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS1.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "RQ1: Statistical Support for Accuracy Gains",
+    "Resolution of Accuracy-Cost Trade-offs"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Figure ￺1￺ illustrates this trade-off. The cheapest contender statistically unresolved from the leader costs $34.16, compared with $170.78 for the leader, despite trailing by 14.6 percentage points in accuracy. The available evidence cannot establish whether this fivefold cost premium is justified. This does not imply equivalent performance, but identifies a cheaper candidate worth further evaluation.",
+   "fragments": [
+    "The cheapest contender statistically unresolved from the leader costs $34.16, compared with $170.78 for the leader, despite trailing by 14.6 percentage points in accuracy.",
+    "The available evidence cannot establish whether this fivefold cost premium is justified.",
+    "This does not imply equivalent performance, but identifies a cheaper candidate worth further evaluation."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS1.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "RQ1: Statistical Support for Accuracy Gains",
+    "Resolution of Accuracy-Cost Trade-offs"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The limitation extends beyond software maintenance. Across seven HAL benchmarks, 27 of 35 accuracy-cost frontier steps remain unresolved (Table ￺I￺). Six benchmarks contain at least one unresolved step, with USACO the only exception. Across all 5,371 pairwise comparisons, unresolved fractions range from 21.9% on USACO to 100% on SciCode and AssistantBench. Thus, leaderboard rankings often imply finer distinctions than the available statistical evidence supports.",
+   "fragments": [
+    "The limitation extends beyond software maintenance.",
+    "Across seven HAL benchmarks, 27 of 35 accuracy-cost frontier steps remain unresolved (Table",
+    "Six benchmarks contain at least one unresolved step, with USACO the only exception.",
+    "Across all 5,371 pairwise comparisons, unresolved fractions range from 21.9% on USACO to 100% on SciCode and AssistantBench.",
+    "Thus, leaderboard rankings often imply finer distinctions than the available statistical evidence supports."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS2",
+   "kind": "heading",
+   "section_path": [
+    "RQ1: Statistical Support for Accuracy Gains",
+    "Why Small Benchmarks Cannot Resolve Accuracy Gaps"
+   ],
+   "level": 2,
+   "number": "IV-B",
+   "text": "Why Small Benchmarks Cannot Resolve Accuracy Gaps",
+   "fragments": [
+    "Why Small Benchmarks Cannot Resolve Accuracy Gaps"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS2.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "RQ1: Statistical Support for Accuracy Gains",
+    "Why Small Benchmarks Cannot Resolve Accuracy Gaps"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Limited statistical resolution is partly a mathematical consequence of benchmark size ￻[19]￻. Consider two runs evaluated on ￼ shared tasks. If they disagree on ￼ tasks and every disagreement favors the same run, the exact two-sided McNemar test yields ￼. At significance level ￼, at least six such disagreements are needed to reject equal success probabilities. Therefore, the smallest observable accuracy gap that an uncorrected exact test can resolve is ￼ ￻[41]￻. Multiple-testing correction and disagreements in both directions can only increase this requirement.",
+   "fragments": [
+    "Limited statistical resolution is partly a mathematical consequence of benchmark size",
+    "Consider two runs evaluated on",
+    "tasks and every disagreement favors the same run, the exact two-sided McNemar test yields",
+    "at least six such disagreements are needed to reject equal success probabilities.",
+    "Therefore, the smallest observable accuracy gap that an uncorrected exact test can resolve is",
+    "Multiple-testing correction and disagreements in both directions can only increase this requirement."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS2.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "RQ1: Statistical Support for Accuracy Gains",
+    "Why Small Benchmarks Cannot Resolve Accuracy Gaps"
+   ],
+   "level": null,
+   "number": null,
+   "text": "For SWE-bench (￼), this best-case resolution floor is 12.5 percentage points. In practice, competing agents often succeed on different subsets of tasks, further reducing statistical power. Simulations incorporating observed disagreement patterns estimate that SWE-bench requires a true accuracy gap of 20.7 percentage points to achieve 80% rejection power at uncorrected ￼ (Table ￺II￺).",
+   "fragments": [
+    "this best-case resolution floor is 12.5 percentage points.",
+    "In practice, competing agents often succeed on different subsets of tasks, further reducing statistical power.",
+    "Simulations incorporating observed disagreement patterns estimate that SWE-bench requires a true accuracy gap of 20.7 percentage points to achieve 80% rejection power at uncorrected"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS2.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "RQ1: Statistical Support for Accuracy Gains",
+    "Why Small Benchmarks Cannot Resolve Accuracy Gaps"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The same limitation is more severe on smaller or lower-variance benchmarks. AssistantBench (￼) has an exact-test floor of 18.2 percentage points, exceeding its entire observed accuracy range of 15.2 points. Consequently, no pair can pass even an uncorrected exact test under the retained binary outcomes. On SciCode (￼), the 9.2-point resolution floor matches the observed score range, and no comparisons survive BH correction.",
+   "fragments": [
+    "The same limitation is more severe on smaller or lower-variance benchmarks.",
+    "has an exact-test floor of 18.2 percentage points, exceeding its entire observed accuracy range of 15.2 points.",
+    "Consequently, no pair can pass even an uncorrected exact test under the retained binary outcomes.",
+    "the 9.2-point resolution floor matches the observed score range, and no comparisons survive BH correction."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS3",
+   "kind": "heading",
+   "section_path": [
+    "RQ1: Statistical Support for Accuracy Gains",
+    "Robustness and Practical Interpretation"
+   ],
+   "level": 2,
+   "number": "IV-C",
+   "text": "Robustness and Practical Interpretation",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS3.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "RQ1: Statistical Support for Accuracy Gains",
+    "Robustness and Practical Interpretation"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Low ranking resolution is not solely an artifact of BH correction. Without multiple-testing correction, 21.0% to 100% of run pairs remain unresolved under exact McNemar tests, with similar results from unadjusted bootstrap intervals (Table ￺II￺). Alternative tests and Bonferroni correction provide additional sensitivity checks.",
+   "fragments": [
+    "Low ranking resolution is not solely an artifact of BH correction.",
+    "Without multiple-testing correction, 21.0% to 100% of run pairs remain unresolved under exact McNemar tests, with similar results from unadjusted bootstrap intervals (Table",
+    "Alternative tests and Bonferroni correction provide additional sensitivity checks."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS3.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "RQ1: Statistical Support for Accuracy Gains",
+    "Robustness and Practical Interpretation"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Importantly, statistical non-rejection does not establish practical equivalence. On SWE-bench, only 4.8% of run pairs have 90% bootstrap accuracy-difference intervals entirely within ￼ percentage points. Thus, many unresolved comparisons still permit differences large enough to matter in deployment.",
+   "fragments": [
+    "Importantly, statistical non-rejection does not establish practical equivalence.",
+    "On SWE-bench, only 4.8% of run pairs have 90% bootstrap accuracy-difference intervals entirely within",
+    "Thus, many unresolved comparisons still permit differences large enough to matter in deployment."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS3.p3.pic1.1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "RQ1: Statistical Support for Accuracy Gains",
+    "Robustness and Practical Interpretation"
+   ],
+   "level": null,
+   "number": null,
+   "text": "RQ1 Takeaway. Most accuracy–cost frontier improvements remain statistically unresolved due to limited benchmark size and disagreements between agents. Preserving leaderboard order alone cannot justify paying more for a higher-ranked agent; selection must account for accuracy uncertainty and cost.",
+   "fragments": [
+    "Most accuracy–cost frontier improvements remain statistically unresolved due to limited benchmark size and disagreements between agents.",
+    "Preserving leaderboard order alone cannot justify paying more for a higher-ranked agent; selection must account for accuracy uncertainty and cost."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5",
+   "kind": "heading",
+   "section_path": [
+    "RQ2: Reliability of Agent Cost Estimates"
+   ],
+   "level": 1,
+   "number": "V",
+   "text": "RQ2: Reliability of Agent Cost Estimates",
+   "fragments": [
+    "RQ2: Reliability of Agent Cost Estimates"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "RQ2: Reliability of Agent Cost Estimates"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Reliable agent selection requires comparable execution costs and accurate estimates of full-benchmark deployment spend. We examine two sources of uncertainty: discrepancies in published leaderboard costs and bias introduced when deployment costs are estimated from sampled tasks.",
+   "fragments": [
+    "Reliable agent selection requires comparable execution costs and accurate estimates of full-benchmark deployment spend.",
+    "We examine two sources of uncertainty: discrepancies in published leaderboard costs and bias introduced when deployment costs are estimated from sampled tasks."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.SS1",
+   "kind": "heading",
+   "section_path": [
+    "RQ2: Reliability of Agent Cost Estimates",
+    "Discrepancies in Reported Execution Costs"
+   ],
+   "level": 2,
+   "number": "V-A",
+   "text": "Discrepancies in Reported Execution Costs",
+   "fragments": [
+    "Discrepancies in Reported Execution Costs"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.SS1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "RQ2: Reliability of Agent Cost Estimates",
+    "Discrepancies in Reported Execution Costs"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Across 333 runs with positive published and reconstructed costs, the published-to-reconstructed cost ratio has a median of 1.00, a 95th percentile of 5.00, and a maximum of 11.7￼. These discrepancies reflect accounting inconsistencies and historical pricing differences.",
+   "fragments": [
+    "Across 333 runs with positive published and reconstructed costs, the published-to-reconstructed cost ratio has a median of 1.00, a 95th percentile of 5.00, and a maximum of 11.7",
+    "These discrepancies reflect accounting inconsistencies and historical pricing differences."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.SS1.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "RQ2: Reliability of Agent Cost Estimates",
+    "Discrepancies in Reported Execution Costs"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Prompt-cache accounting. In two Anthropic agent runs, logged token totals are consistent with cached tokens being counted twice, producing recorded-to-reconstructed cost ratios of 11.7￼ and 9.9￼. The inset of Figure ￺1￺ illustrates the 11.7￼ cache-accounting discrepancy. For one run, HAL reports $1,789.67, compared with $180.13 under our standardized reconstruction. An execution of the same configuration approximately five hours earlier has substantially different reported costs despite similar reconstructed spend. This illustrates how inconsistent cache accounting can distort comparisons between agent runs.",
+   "fragments": [
+    "In two Anthropic agent runs, logged token totals are consistent with cached tokens being counted twice, producing recorded-to-reconstructed cost ratios of 11.7",
+    "For one run, HAL reports $1,789.67, compared with $180.13 under our standardized reconstruction.",
+    "An execution of the same configuration approximately five hours earlier has substantially different reported costs despite similar reconstructed spend.",
+    "This illustrates how inconsistent cache accounting can distort comparisons between agent runs."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.SS1.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "RQ2: Reliability of Agent Cost Estimates",
+    "Discrepancies in Reported Execution Costs"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Historical pricing. Leaderboard costs also reflect different provider price periods. For 16 runs using OpenAI’s o3, recorded costs reflect an earlier $10/$40 per-million-token input/output price sheet, compared with the $2/$8 rates used in our standardized reconstruction. This produces a 5.0￼ difference attributable to pricing rather than token consumption. Some runs also applied legacy rates after the price change, further complicating historical comparisons.",
+   "fragments": [
+    "Leaderboard costs also reflect different provider price periods.",
+    "For 16 runs using OpenAI’s o3, recorded costs reflect an earlier $10/$40 per-million-token input/output price sheet, compared with the $2/$8 rates used in our standardized reconstruction.",
+    "difference attributable to pricing rather than token consumption.",
+    "Some runs also applied legacy rates after the price change, further complicating historical comparisons."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.SS1.p4.1",
+   "kind": "paragraph",
+   "section_path": [
+    "RQ2: Reliability of Agent Cost Estimates",
+    "Discrepancies in Reported Execution Costs"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Reconstruction limits. Cost reconstruction is constrained by incomplete traces and multi-model scaffolds. Forty-two extracted runs lack recoverable token records, while multi-model executions do not always preserve sufficient information for precise cache attribution. Regression checks recover exact input/output rates for 14 model identifiers, but cache-rate assumptions remain necessary where the available logs are insufficient. Thus, reconstructed costs provide a consistent comparison basis rather than exact historical invoices.",
+   "fragments": [
+    "Cost reconstruction is constrained by incomplete traces and multi-model scaffolds.",
+    "Forty-two extracted runs lack recoverable token records, while multi-model executions do not always preserve sufficient information for precise cache attribution.",
+    "Regression checks recover exact input/output rates for 14 model identifiers, but cache-rate assumptions remain necessary where the available logs are insufficient.",
+    "Thus, reconstructed costs provide a consistent comparison basis rather than exact historical invoices."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.SS2",
+   "kind": "heading",
+   "section_path": [
+    "RQ2: Reliability of Agent Cost Estimates",
+    "Sampling Bias in Deployment-Cost Estimates"
+   ],
+   "level": 2,
+   "number": "V-B",
+   "text": "Sampling Bias in Deployment-Cost Estimates",
+   "fragments": [
+    "Sampling Bias in Deployment-Cost Estimates"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.SS2.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "RQ2: Reliability of Agent Cost Estimates",
+    "Sampling Bias in Deployment-Cost Estimates"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Even with standardized prices, evaluating only a subset of tasks can bias estimates of complete-run cost. We compare the estimated-to-true cost ratio across sampling strategies at a 10% evaluation budget (Table ￺III￺).",
+   "fragments": [
+    "Even with standardized prices, evaluating only a subset of tasks can bias estimates of complete-run cost.",
+    "We compare the estimated-to-true cost ratio across sampling strategies at a 10% evaluation budget (Table"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.SS2.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "RQ2: Reliability of Agent Cost Estimates",
+    "Sampling Bias in Deployment-Cost Estimates"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Under oracle mid-range filtering, which selects tasks with full-matrix pass rates between 0.30 and 0.70, the median estimated-to-true cost ratio falls to 0.796 on SWE-bench and 0.834 on CORE-Bench. These correspond to underestimates of 20.4% and 16.6%, respectively. By contrast, random-task sampling yields ratios of 0.985 and 0.933 on the same benchmarks, despite purchasing fewer cells.",
+   "fragments": [
+    "Under oracle mid-range filtering, which selects tasks with full-matrix pass rates between 0.30 and 0.70, the median estimated-to-true cost ratio falls to 0.796 on SWE-bench and 0.834 on CORE-Bench.",
+    "These correspond to underestimates of 20.4% and 16.6%, respectively.",
+    "By contrast, random-task sampling yields ratios of 0.985 and 0.933 on the same benchmarks, despite purchasing fewer cells."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.SS2.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "RQ2: Reliability of Agent Cost Estimates",
+    "Sampling Bias in Deployment-Cost Estimates"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Tasks selected for accuracy discrimination may not represent the full distribution of execution costs. Across 34 retained SWE-bench runs, the 20 tasks with pass rates below 0.30 incur a mean cost of $4.38 per run–task cell, compared with $2.59 for the 27 mid-range tasks (pass rates 0.30–0.70). Thus, the hardest issues cost 1.69￼ more per attempt and fail more often. For a maintenance team, the cost of failed attempts falls on the hardest items in the backlog. A sampler that skips these issues to sharpen accuracy comparisons also skips the most expensive part of the workload.",
+   "fragments": [
+    "Tasks selected for accuracy discrimination may not represent the full distribution of execution costs.",
+    "Across 34 retained SWE-bench runs, the 20 tasks with pass rates below 0.30 incur a mean cost of $4.38 per run–task cell, compared with $2.59 for the 27 mid-range tasks (pass rates 0.30–0.70).",
+    "Thus, the hardest issues cost 1.69",
+    "more per attempt and fail more often.",
+    "For a maintenance team, the cost of failed attempts falls on the hardest items in the backlog.",
+    "A sampler that skips these issues to sharpen accuracy comparisons also skips the most expensive part of the workload."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.SS2.p4.1",
+   "kind": "paragraph",
+   "section_path": [
+    "RQ2: Reliability of Agent Cost Estimates",
+    "Sampling Bias in Deployment-Cost Estimates"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The practical mid-range sampler, which includes an initial random probe and purchases tasks outside the preferred difficulty band when necessary, shows substantially less bias on SWE-bench (0.973). Separating cost estimation from accuracy-driven sampling also improves cost ratios: a dedicated uniform probe yields 1.006 on SWE-bench and 1.037 on CORE-Bench, although residual bias remains on SciCode (0.848). These results suggest that representative cost observations are important when task selection is optimized for accuracy discrimination.",
+   "fragments": [
+    "The practical mid-range sampler, which includes an initial random probe and purchases tasks outside the preferred difficulty band when necessary, shows substantially less bias on SWE-bench (0.973).",
+    "Separating cost estimation from accuracy-driven sampling also improves cost ratios: a dedicated uniform probe yields 1.006 on SWE-bench and 1.037 on CORE-Bench, although residual bias remains on SciCode (0.848).",
+    "These results suggest that representative cost observations are important when task selection is optimized for accuracy discrimination."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.SS2.p5.pic1.1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "RQ2: Reliability of Agent Cost Estimates",
+    "Sampling Bias in Deployment-Cost Estimates"
+   ],
+   "level": null,
+   "number": null,
+   "text": "RQ2 Takeaway. Leaderboard costs can be wrong by up to 11.7￼ due to cache accounting and old price sheets. Hard issues cost more and fail more, so samplers that skip them underestimate deployment cost by up to 20%. Teams need standardized costs and a separate, uniform cost sample.",
+   "fragments": [
+    "Leaderboard costs can be wrong by up to 11.7",
+    "due to cache accounting and old price sheets.",
+    "Hard issues cost more and fail more, so samplers that skip them underestimate deployment cost by up to 20%.",
+    "Teams need standardized costs and a separate, uniform cost sample."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6",
+   "kind": "heading",
+   "section_path": [
+    "RQ3: Budgeted Agent Selection"
+   ],
+   "level": 1,
+   "number": "VI",
+   "text": "RQ3: Budgeted Agent Selection",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.SS1",
+   "kind": "heading",
+   "section_path": [
+    "RQ3: Budgeted Agent Selection",
+    "Evaluation Cost of Competitive Selection"
+   ],
+   "level": 2,
+   "number": "VI-A",
+   "text": "Evaluation Cost of Competitive Selection",
+   "fragments": [
+    "Evaluation Cost of Competitive Selection"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.SS1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "RQ3: Budgeted Agent Selection",
+    "Evaluation Cost of Competitive Selection"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Successive halving (SH) provides a strong baseline for selecting affordable, competitive agents under limited evaluation budgets. When policies can check individual task costs before execution, SH reaches the uncertainty-aware selection targets ￼ and ￼ on all seven benchmarks. For ￼, it achieves the lowest interpolated evaluation spend on six benchmarks and ties on the seventh (Table ￺IV￺).",
+   "fragments": [
+    "Successive halving (SH) provides a strong baseline for selecting affordable, competitive agents under limited evaluation budgets.",
+    "When policies can check individual task costs before execution, SH reaches the uncertainty-aware selection targets",
+    "it achieves the lowest interpolated evaluation spend on six benchmarks and ties on the seventh (Table"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.SS1.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "RQ3: Budgeted Agent Selection",
+    "Evaluation Cost of Competitive Selection"
+   ],
+   "level": null,
+   "number": null,
+   "text": "On SWE-bench Verified Mini, exhaustively evaluating 34 runs across 48 tasks costs $5,399.89. SH reaches ￼ after spending $353.62, just 6.55% of exhaustive evaluation cost. Cell-level D2H follows closely at $379.19, whereas row-level EZR requires $942.20. These differences describe crossings of interpolated mean curves rather than statistically established differences in minimum evaluation cost.",
+   "fragments": [
+    "On SWE-bench Verified Mini, exhaustively evaluating 34 runs across 48 tasks costs $5,399.89.",
+    "after spending $353.62, just 6.55% of exhaustive evaluation cost.",
+    "Cell-level D2H follows closely at $379.19, whereas row-level EZR requires $942.20.",
+    "These differences describe crossings of interpolated mean curves rather than statistically established differences in minimum evaluation cost."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.SS1.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "RQ3: Budgeted Agent Selection",
+    "Evaluation Cost of Competitive Selection"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The result extends across the programming-oriented benchmarks. SH achieves the lowest interpolated spend on SWE-bench, USACO, and CORE-Bench, and ties with other policies on SciCode. On CORE-Bench, SH requires $744.44 compared with $1,292.27 for random-task sampling. Its advantage is smaller on USACO, where the two policies require nearly identical budgets ($72.69 and $72.93). Among general tool-use benchmarks, SH reaches ￼ on GAIA for $1,171.54, while random-task sampling does not reach the target within 40% of exhaustive evaluation spend (Figure ￺2￺).",
+   "fragments": [
+    "The result extends across the programming-oriented benchmarks.",
+    "SH achieves the lowest interpolated spend on SWE-bench, USACO, and CORE-Bench, and ties with other policies on SciCode.",
+    "On CORE-Bench, SH requires $744.44 compared with $1,292.27 for random-task sampling.",
+    "Its advantage is smaller on USACO, where the two policies require nearly identical budgets ($72.69 and $72.93).",
+    "Among general tool-use benchmarks, SH reaches",
+    "on GAIA for $1,171.54, while random-task sampling does not reach the target within 40% of exhaustive evaluation spend (Figure"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.SS1.p4.1",
+   "kind": "paragraph",
+   "section_path": [
+    "RQ3: Budgeted Agent Selection",
+    "Evaluation Cost of Competitive Selection"
+   ],
+   "level": null,
+   "number": null,
+   "text": "However, selection quality also depends on benchmark resolution. On SciCode, all corrected pairwise accuracy comparisons are unresolved, so any truly affordable selection receives full credit under ￼. Several policies consequently reach the target at the first tested budget level. Their apparent tie therefore reflects the tested budget grid and limited statistical resolution, not necessarily identical minimum evaluation costs. This illustrates why selection scores must be interpreted alongside ranking uncertainty (Section ￺IV￺).",
+   "fragments": [
+    "However, selection quality also depends on benchmark resolution.",
+    "On SciCode, all corrected pairwise accuracy comparisons are unresolved, so any truly affordable selection receives full credit under",
+    "Several policies consequently reach the target at the first tested budget level.",
+    "Their apparent tie therefore reflects the tested budget grid and limited statistical resolution, not necessarily identical minimum evaluation costs.",
+    "This illustrates why selection scores must be interpreted alongside ranking uncertainty (Section"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.SS2",
+   "kind": "heading",
+   "section_path": [
+    "RQ3: Budgeted Agent Selection",
+    "Selection Quality Beyond Statistical Ties"
+   ],
+   "level": 2,
+   "number": "VI-B",
+   "text": "Selection Quality Beyond Statistical Ties",
+   "fragments": [
+    "Selection Quality Beyond Statistical Ties"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.SS2.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "RQ3: Budgeted Agent Selection",
+    "Selection Quality Beyond Statistical Ties"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Our primary selection score ￼ becomes less discriminative when many accuracy comparisons are statistically unresolved. We therefore assess whether high ￼ corresponds to genuinely affordable selections with small observed accuracy regret (Table ￺V￺).",
+   "fragments": [
+    "becomes less discriminative when many accuracy comparisons are statistically unresolved.",
+    "We therefore assess whether high",
+    "corresponds to genuinely affordable selections with small observed accuracy regret (Table"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.SS2.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "RQ3: Budgeted Agent Selection",
+    "Selection Quality Beyond Statistical Ties"
+   ],
+   "level": null,
+   "number": null,
+   "text": "At a 25% evaluation budget, SH selects truly affordable runs in 91.2%-100% of cap decisions across benchmarks, with mean accuracy regret between 0.0 and 3.2 percentage points. On SWE-bench, all selections are affordable, with mean regret of 1.4 percentage points, although only 60.5% select the exact highest-scoring affordable run.",
+   "fragments": [
+    "At a 25% evaluation budget, SH selects truly affordable runs in 91.2%-100% of cap decisions across benchmarks, with mean accuracy regret between 0.0 and 3.2 percentage points.",
+    "On SWE-bench, all selections are affordable, with mean regret of 1.4 percentage points, although only 60.5% select the exact highest-scoring affordable run."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.SS2.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "RQ3: Budgeted Agent Selection",
+    "Selection Quality Beyond Statistical Ties"
+   ],
+   "level": null,
+   "number": null,
+   "text": "These results indicate that SH often identifies affordable candidates with low observed regret, even when it does not identify the exact-best configuration.",
+   "fragments": [
+    "These results indicate that SH often identifies affordable candidates with low observed regret, even when it does not identify the exact-best configuration."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.SS3",
+   "kind": "heading",
+   "section_path": [
+    "RQ3: Budgeted Agent Selection",
+    "Evaluation Without Advance Cost Checks"
+   ],
+   "level": 2,
+   "number": "VI-C",
+   "text": "Evaluation Without Advance Cost Checks",
+   "fragments": [
+    "Evaluation Without Advance Cost Checks"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.SS3.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "RQ3: Budgeted Agent Selection",
+    "Evaluation Without Advance Cost Checks"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The preceding results assume advance knowledge of each cell’s execution cost. In live evaluations, however, token consumption is generally unknown until an agent completes its task. We therefore repeat the replay without advance cost checks, allowing purchases to exceed the nominal evaluation budget.",
+   "fragments": [
+    "The preceding results assume advance knowledge of each cell’s execution cost.",
+    "In live evaluations, however, token consumption is generally unknown until an agent completes its task.",
+    "We therefore repeat the replay without advance cost checks, allowing purchases to exceed the nominal evaluation budget."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.SS3.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "RQ3: Budgeted Agent Selection",
+    "Evaluation Without Advance Cost Checks"
+   ],
+   "level": null,
+   "number": null,
+   "text": "SH remains competitive but no longer leads on nearly every benchmark. Under the all-caps ￼ criterion, it achieves the lowest mean actual spend on four of seven benchmarks. Random-task sampling leads on USACO, mid-range filtering on SciCode, and D2H on GAIA.",
+   "fragments": [
+    "SH remains competitive but no longer leads on nearly every benchmark.",
+    "criterion, it achieves the lowest mean actual spend on four of seven benchmarks.",
+    "Random-task sampling leads on USACO, mid-range filtering on SciCode, and D2H on GAIA."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.SS3.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "RQ3: Budgeted Agent Selection",
+    "Evaluation Without Advance Cost Checks"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Unknown execution costs also introduce budget overruns. At a 10% SWE-bench evaluation budget, every SH replicate exceeds its allocation, although the mean overrun is only $3.04. Row-level EZR incurs larger overruns because acquiring a complete run commits the evaluator to many task executions at once. Cell-level policies offer finer budget control by purchasing individual agent–task evaluations.",
+   "fragments": [
+    "Unknown execution costs also introduce budget overruns.",
+    "At a 10% SWE-bench evaluation budget, every SH replicate exceeds its allocation, although the mean overrun is only $3.04.",
+    "Row-level EZR incurs larger overruns because acquiring a complete run commits the evaluator to many task executions at once.",
+    "Cell-level policies offer finer budget control by purchasing individual agent–task evaluations."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.SS3.p4.1",
+   "kind": "paragraph",
+   "section_path": [
+    "RQ3: Budgeted Agent Selection",
+    "Evaluation Without Advance Cost Checks"
+   ],
+   "level": null,
+   "number": null,
+   "text": "These results indicate that both cost visibility and acquisition granularity influence the effectiveness of budgeted agent selection.",
+   "fragments": [
+    "These results indicate that both cost visibility and acquisition granularity influence the effectiveness of budgeted agent selection."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.SS4",
+   "kind": "heading",
+   "section_path": [
+    "RQ3: Budgeted Agent Selection",
+    "Do More Complex Acquisition Heuristics Help?"
+   ],
+   "level": 2,
+   "number": "VI-D",
+   "text": "Do More Complex Acquisition Heuristics Help?",
+   "fragments": [
+    "Do More Complex Acquisition Heuristics Help?"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.SS4.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "RQ3: Budgeted Agent Selection",
+    "Do More Complex Acquisition Heuristics Help?"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Variants of row-level EZR yield mixed results across benchmarks. Although expected-improvement (EI) ￻[42]￻ acquisition improves selection quality in several settings, it reduces SWE-bench ￼ by 0.132 at the 25% budget (95% CI ￼). Alternative token-price feature variants likewise provide no consistent benefit.",
+   "fragments": [
+    "Variants of row-level EZR yield mixed results across benchmarks.",
+    "acquisition improves selection quality in several settings, it reduces SWE-bench",
+    "by 0.132 at the 25% budget (95% CI",
+    "Alternative token-price feature variants likewise provide no consistent benefit."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.SS4.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "RQ3: Budgeted Agent Selection",
+    "Do More Complex Acquisition Heuristics Help?"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Additional heuristics also fail to consistently improve cell-level D2H. Adding cost-normalized acquisition weights and mixed-outcome task prioritization reduces ￼ at a 25% budget on SWE-bench (￼ versus ￼ for D2H), USACO (￼ versus ￼), and CORE-Bench (￼ versus ￼). Thus, simpler acquisition rules can outperform more elaborate alternatives.",
+   "fragments": [
+    "Additional heuristics also fail to consistently improve cell-level D2H.",
+    "Adding cost-normalized acquisition weights and mixed-outcome task prioritization reduces",
+    "at a 25% budget on SWE-bench",
+    "Thus, simpler acquisition rules can outperform more elaborate alternatives."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.SS4.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "RQ3: Budgeted Agent Selection",
+    "Do More Complex Acquisition Heuristics Help?"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Cost-estimation choices also affect selection. Using median rather than mean cell costs can underestimate complete-run costs for right-skewed execution distributions. Under median-based estimation, D2H reaches ￼ at lower spend than SH on SWE-bench ($449.04 versus $477.87), while no policy reaches the target on GAIA within the tested range. By contrast, stress tests of token rates and cache allocation leave SH’s leading position largely unchanged in the examined cases.",
+   "fragments": [
+    "Cost-estimation choices also affect selection.",
+    "Using median rather than mean cell costs can underestimate complete-run costs for right-skewed execution distributions.",
+    "Under median-based estimation, D2H reaches",
+    "at lower spend than SH on SWE-bench ($449.04 versus $477.87), while no policy reaches the target on GAIA within the tested range.",
+    "By contrast, stress tests of token rates and cache allocation leave SH’s leading position largely unchanged in the examined cases."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.SS5",
+   "kind": "heading",
+   "section_path": [
+    "RQ3: Budgeted Agent Selection",
+    "Early Stopping and Selection Quality"
+   ],
+   "level": 2,
+   "number": "VI-E",
+   "text": "Early Stopping and Selection Quality",
+   "fragments": [
+    "Early Stopping and Selection Quality"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.SS5.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "RQ3: Budgeted Agent Selection",
+    "Early Stopping and Selection Quality"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Finally, we examine whether stopping evaluation when predicted improvements become small can reduce spending without compromising selection.",
+   "fragments": [
+    "Finally, we examine whether stopping evaluation when predicted improvements become small can reduce spending without compromising selection."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.SS5.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "RQ3: Budgeted Agent Selection",
+    "Early Stopping and Selection Quality"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Our stopping rule halts evaluation when every candidate’s predicted one-step accuracy improvement falls below ￼, where ￼ is the benchmark’s uncorrected exact-test resolution floor. We vary the threshold scale ￼ to examine the trade-off between evaluation spending and selection quality.",
+   "fragments": [
+    "Our stopping rule halts evaluation when every candidate’s predicted one-step accuracy improvement falls below",
+    "is the benchmark’s uncorrected exact-test resolution floor.",
+    "We vary the threshold scale",
+    "to examine the trade-off between evaluation spending and selection quality."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.SS5.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "RQ3: Budgeted Agent Selection",
+    "Early Stopping and Selection Quality"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Early stopping produces a clear cost–quality trade-off. At the 25% SWE-bench budget, stopping at a threshold scale of 0.25 reduces budget use by 16.1 percentage points but lowers ￼ from 0.756 to 0.614. On benchmarks with limited ranking resolution, stopping can save substantially more budget with little change in selection score.",
+   "fragments": [
+    "Early stopping produces a clear cost–quality trade-off.",
+    "At the 25% SWE-bench budget, stopping at a threshold scale of 0.25 reduces budget use by 16.1 percentage points but lowers",
+    "On benchmarks with limited ranking resolution, stopping can save substantially more budget with little change in selection score."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.SS5.p4.1",
+   "kind": "paragraph",
+   "section_path": [
+    "RQ3: Budgeted Agent Selection",
+    "Early Stopping and Selection Quality"
+   ],
+   "level": null,
+   "number": null,
+   "text": "However, this apparent efficiency can reflect the inability of a benchmark to distinguish candidate agents rather than successful identification of the best candidate. Aggressive stopping is therefore difficult to justify when meaningful accuracy differences remain unresolved.",
+   "fragments": [
+    "However, this apparent efficiency can reflect the inability of a benchmark to distinguish candidate agents rather than successful identification of the best candidate.",
+    "Aggressive stopping is therefore difficult to justify when meaningful accuracy differences remain unresolved."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.SS5.p5.pic1.1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "RQ3: Budgeted Agent Selection",
+    "Early Stopping and Selection Quality"
+   ],
+   "level": null,
+   "number": null,
+   "text": "RQ3 Takeaway. Under advance cost checks, successive halving reaches the uncertainty-aware SWE-bench selection target using 6.55% of exhaustive evaluation spend. Its advantage narrows under unknown execution costs and stricter selection criteria, while more complex heuristics offer inconsistent improvements.",
+   "fragments": [
+    "Under advance cost checks, successive halving reaches the uncertainty-aware SWE-bench selection target using 6.55% of exhaustive evaluation spend.",
+    "Its advantage narrows under unknown execution costs and stricter selection criteria, while more complex heuristics offer inconsistent improvements."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S7",
+   "kind": "heading",
+   "section_path": [
+    "Threats to Validity"
+   ],
+   "level": 1,
+   "number": "VII",
+   "text": "Threats to Validity",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S7.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Threats to Validity"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Outcome validity. We treat SWE-bench’s test-based “resolved” label as ground truth. Prior work shows that some test-passing patches are incorrect or only plausible ￻[43, 44]￻. Such errors add noise to accuracy estimates and can further reduce ranking resolution. Our cost findings do not depend on this label.",
+   "fragments": [
+    "We treat SWE-bench’s test-based “resolved” label as ground truth.",
+    "Prior work shows that some test-passing patches are incorrect or only plausible",
+    "Such errors add noise to accuracy estimates and can further reduce ranking resolution.",
+    "Our cost findings do not depend on this label."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S7.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Threats to Validity"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Dataset validity. HAL provides a convenience sample of agent executions, and our completeness filters exclude benchmarks and runs with insufficient traces or outcomes. SWE-bench analysis uses 48 shared tasks rather than the full 50-task subset. Other benchmarks sometimes use simplified binary outcomes instead of native grading metrics. These choices limit generalizability, particularly beyond repository-level maintenance tasks.",
+   "fragments": [
+    "HAL provides a convenience sample of agent executions, and our completeness filters exclude benchmarks and runs with insufficient traces or outcomes.",
+    "SWE-bench analysis uses 48 shared tasks rather than the full 50-task subset.",
+    "Other benchmarks sometimes use simplified binary outcomes instead of native grading metrics.",
+    "These choices limit generalizability, particularly beyond repository-level maintenance tasks."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S7.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Threats to Validity"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Statistical validity. Paired tests treat benchmark tasks as evaluation units, potentially overlooking dependencies between issues from the same repository ￻[45, 20]￻. Because comparisons share runs and tasks, BH correction does not guarantee false discovery rate control under arbitrary dependence ￻[46]￻. We therefore report alternative tests and correction procedures as sensitivity checks. Moreover, statistical non-rejection does not establish practical equivalence. Only four repeated-configuration groups are available, limiting conclusions about agent execution variability ￻[47]￻.",
+   "fragments": [
+    "Paired tests treat benchmark tasks as evaluation units, potentially overlooking dependencies between issues from the same repository",
+    "Because comparisons share runs and tasks, BH correction does not guarantee false discovery rate control under arbitrary dependence",
+    "We therefore report alternative tests and correction procedures as sensitivity checks.",
+    "Moreover, statistical non-rejection does not establish practical equivalence.",
+    "Only four repeated-configuration groups are available, limiting conclusions about agent execution variability"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S7.p4.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Threats to Validity"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Cost validity. Reconstructed costs rely on standardized pricing, cache-allocation assumptions, and occasional imputation. Incomplete traces and multi-model scaffolds further limit exact attribution. Our estimates capture API token spending but exclude hosting, external tools, and human-review costs. Consequently, reconstructed dollar amounts support comparative analysis rather than exact historical invoices or future deployment quotes.",
+   "fragments": [
+    "Reconstructed costs rely on standardized pricing, cache-allocation assumptions, and occasional imputation.",
+    "Incomplete traces and multi-model scaffolds further limit exact attribution.",
+    "Our estimates capture API token spending but exclude hosting, external tools, and human-review costs.",
+    "Consequently, reconstructed dollar amounts support comparative analysis rather than exact historical invoices or future deployment quotes."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S7.p5.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Threats to Validity"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Replay and selection validity. Budget policies operate on fixed historical outcomes rather than fresh agent executions. The primary replay assumes advance knowledge of individual task costs, which is generally unavailable in live evaluations. Our prospective replay relaxes this assumption but can exceed nominal budgets. Furthermore, the selection score ￼ credits unresolved accuracy differences and omits caps without a recommendation, potentially favoring policies on low-resolution benchmarks. We address these limitations through affordability, all-caps, regret, and exact-best analyses, but prospective validation remains necessary.",
+   "fragments": [
+    "Budget policies operate on fixed historical outcomes rather than fresh agent executions.",
+    "The primary replay assumes advance knowledge of individual task costs, which is generally unavailable in live evaluations.",
+    "Our prospective replay relaxes this assumption but can exceed nominal budgets.",
+    "credits unresolved accuracy differences and omits caps without a recommendation, potentially favoring policies on low-resolution benchmarks.",
+    "We address these limitations through affordability, all-caps, regret, and exact-best analyses, but prospective validation remains necessary."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S7.p6.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Threats to Validity"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Comparison validity. Evaluated strategies differ in acquisition granularity, initialization, features, and cost estimators. Their observed performance therefore reflects complete policy implementations rather than isolated algorithmic components. Because all strategies were explored on the same historical corpus, our findings establish comparative evidence within this setting, not universal superiority of successive halving.",
+   "fragments": [
+    "Evaluated strategies differ in acquisition granularity, initialization, features, and cost estimators.",
+    "Their observed performance therefore reflects complete policy implementations rather than isolated algorithmic components.",
+    "Because all strategies were explored on the same historical corpus, our findings establish comparative evidence within this setting, not universal superiority of successive halving."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S7.p7.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Threats to Validity"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Our SH implementation also uses soft per-run spending targets and does not guarantee an initial observation for every candidate. At tight budgets, runs receiving no observations can be eliminated before their accuracy is measured, potentially disadvantaging expensive configurations.",
+   "fragments": [
+    "Our SH implementation also uses soft per-run spending targets and does not guarantee an initial observation for every candidate.",
+    "At tight budgets, runs receiving no observations can be eliminated before their accuracy is measured, potentially disadvantaging expensive configurations."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S8",
+   "kind": "heading",
+   "section_path": [
+    "Discussion and Practical Implications"
+   ],
+   "level": 1,
+   "number": "VIII",
+   "text": "Discussion and Practical Implications",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S8.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Discussion and Practical Implications"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Our findings suggest that evaluating software engineering agents should focus on supporting reliable, affordable selection decisions rather than reproducing leaderboard rankings alone. We discuss three implications for agent evaluation and software maintenance practice.",
+   "fragments": [
+    "Our findings suggest that evaluating software engineering agents should focus on supporting reliable, affordable selection decisions rather than reproducing leaderboard rankings alone.",
+    "We discuss three implications for agent evaluation and software maintenance practice."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S8.SS1",
+   "kind": "heading",
+   "section_path": [
+    "Discussion and Practical Implications",
+    "From Leaderboard Rankings to Agent Selection"
+   ],
+   "level": 2,
+   "number": "VIII-A",
+   "text": "From Leaderboard Rankings to Agent Selection",
+   "fragments": [
+    "From Leaderboard Rankings to Agent Selection"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S8.SS1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Discussion and Practical Implications",
+    "From Leaderboard Rankings to Agent Selection"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Report supported accuracy–cost trade-offs. Agent leaderboards should report accuracy uncertainty alongside execution costs, rather than relying solely on point estimates and ranks. As RQ1 demonstrates, higher-ranked agents frequently lack statistically distinguishable gains over cheaper alternatives. For software teams selecting maintenance agents, an observed accuracy improvement should therefore be weighed against its additional execution cost and the uncertainty of the measured difference. Statistically unresolved comparisons do not establish equivalent patch quality; instead, they identify candidates that warrant further evaluation before committing to a more expensive configuration.",
+   "fragments": [
+    "Agent leaderboards should report accuracy uncertainty alongside execution costs, rather than relying solely on point estimates and ranks.",
+    "As RQ1 demonstrates, higher-ranked agents frequently lack statistically distinguishable gains over cheaper alternatives.",
+    "For software teams selecting maintenance agents, an observed accuracy improvement should therefore be weighed against its additional execution cost and the uncertainty of the measured difference.",
+    "Statistically unresolved comparisons do not establish equivalent patch quality; instead, they identify candidates that warrant further evaluation before committing to a more expensive configuration."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S8.SS2",
+   "kind": "heading",
+   "section_path": [
+    "Discussion and Practical Implications",
+    "Reliable Cost Measurement and Estimation"
+   ],
+   "level": 2,
+   "number": "VIII-B",
+   "text": "Reliable Cost Measurement and Estimation",
+   "fragments": [
+    "Reliable Cost Measurement and Estimation"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S8.SS2.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Discussion and Practical Implications",
+    "Reliable Cost Measurement and Estimation"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Separate evaluation budgets from deployment costs. Agent evaluation involves deciding both how much to spend comparing candidate systems and how much to spend executing the selected agent. These costs should be reported separately, with task-level token usage, cache accounting, and model pricing preserved for reproducibility. Standardized price sheets can prevent historical pricing differences from distorting comparisons.",
+   "fragments": [
+    "Separate evaluation budgets from deployment costs.",
+    "Agent evaluation involves deciding both how much to spend comparing candidate systems and how much to spend executing the selected agent.",
+    "These costs should be reported separately, with task-level token usage, cache accounting, and model pricing preserved for reproducibility.",
+    "Standardized price sheets can prevent historical pricing differences from distorting comparisons."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S8.SS2.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Discussion and Practical Implications",
+    "Reliable Cost Measurement and Estimation"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Validate costs independently of accuracy sampling. Tasks selected for their ability to distinguish agent accuracy may not represent the execution costs of the complete workload. As RQ2 shows, difficulty-based filtering can underestimate full-benchmark costs, while separate uniform cost probes reduce this bias in several cases. Evaluators should therefore check whether accuracy-oriented task subsets also provide representative cost estimates before using them to enforce deployment budgets.",
+   "fragments": [
+    "Validate costs independently of accuracy sampling.",
+    "Tasks selected for their ability to distinguish agent accuracy may not represent the execution costs of the complete workload.",
+    "As RQ2 shows, difficulty-based filtering can underestimate full-benchmark costs, while separate uniform cost probes reduce this bias in several cases.",
+    "Evaluators should therefore check whether accuracy-oriented task subsets also provide representative cost estimates before using them to enforce deployment budgets."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S8.SS3",
+   "kind": "heading",
+   "section_path": [
+    "Discussion and Practical Implications",
+    "Toward Budget-Aware Agent Evaluation"
+   ],
+   "level": 2,
+   "number": "VIII-C",
+   "text": "Toward Budget-Aware Agent Evaluation",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S8.SS3.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Discussion and Practical Implications",
+    "Toward Budget-Aware Agent Evaluation"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Establish simple adaptive allocation baselines. Successive halving provides a strong starting point for evaluating multiple agent configurations under limited budgets. By allocating initial resources broadly and progressively concentrating evaluation on promising candidates, it can substantially reduce evaluation spending without requiring complex acquisition models. Our results suggest that additional cost-aware heuristics and early-stopping rules should be justified by consistent improvements in selection quality over such simple baselines.",
+   "fragments": [
+    "Establish simple adaptive allocation baselines.",
+    "Successive halving provides a strong starting point for evaluating multiple agent configurations under limited budgets.",
+    "By allocating initial resources broadly and progressively concentrating evaluation on promising candidates, it can substantially reduce evaluation spending without requiring complex acquisition models.",
+    "Our results suggest that additional cost-aware heuristics and early-stopping rules should be justified by consistent improvements in selection quality over such simple baselines."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S8.SS3.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Discussion and Practical Implications",
+    "Toward Budget-Aware Agent Evaluation"
+   ],
+   "level": null,
+   "number": null,
+   "text": "However, budget-aware evaluation must also reflect the unpredictability of agent execution. In practice, multi-turn tool-use trajectories have unknown costs before completion, and successive halving’s advantage narrows when advance cost checks are unavailable. Practical evaluation systems should therefore track realized spending, account for possible overruns, and assess selection quality beyond statistical ties.",
+   "fragments": [
+    "However, budget-aware evaluation must also reflect the unpredictability of agent execution.",
+    "In practice, multi-turn tool-use trajectories have unknown costs before completion, and successive halving’s advantage narrows when advance cost checks are unavailable.",
+    "Practical evaluation systems should therefore track realized spending, account for possible overruns, and assess selection quality beyond statistical ties."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S8.SS3.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Discussion and Practical Implications",
+    "Toward Budget-Aware Agent Evaluation"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Validate selection on live backlogs. A natural next step is to run budgeted selection on a team’s own issue backlog, with patch review as the outcome measure. Our analysis considers complete agent configurations, including models and scaffolds, but measures historical benchmark outcomes and API token costs rather than the downstream quality of deployed patches. Future work should validate budgeted selection through fresh repository-level executions that account for agent stochasticity, patch correctness, maintainability, and operational costs. This would establish whether efficient benchmark selection translates into reliable software maintenance decisions.",
+   "fragments": [
+    "Validate selection on live backlogs.",
+    "A natural next step is to run budgeted selection on a team’s own issue backlog, with patch review as the outcome measure.",
+    "Our analysis considers complete agent configurations, including models and scaffolds, but measures historical benchmark outcomes and API token costs rather than the downstream quality of deployed patches.",
+    "Future work should validate budgeted selection through fresh repository-level executions that account for agent stochasticity, patch correctness, maintainability, and operational costs.",
+    "This would establish whether efficient benchmark selection translates into reliable software maintenance decisions."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S8.SS3.p4.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Discussion and Practical Implications",
+    "Toward Budget-Aware Agent Evaluation"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Closing perspective. Across seven HAL benchmarks, 27 of 35 accuracy-cost frontier steps remain statistically unresolved, while successive halving reaches our uncertainty-aware selection target on SWE-bench using only 6.6% of exhaustive evaluation spend under advance cost checks. Together with the cost-accounting and sampling-bias findings, these results motivate a decision-oriented approach to agentic software engineering evaluation. Progress should be measured not only by higher benchmark scores, but by how reliably and economically those scores support agent-selection decisions.",
+   "fragments": [
+    "Across seven HAL benchmarks, 27 of 35 accuracy-cost frontier steps remain statistically unresolved, while successive halving reaches our uncertainty-aware selection target on SWE-bench using only 6.6% of exhaustive evaluation spend under advance cost checks.",
+    "Together with the cost-accounting and sampling-bias findings, these results motivate a decision-oriented approach to agentic software engineering evaluation.",
+    "Progress should be measured not only by higher benchmark scores, but by how reliably and economically those scores support agent-selection decisions."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "Sx1",
+   "kind": "heading",
+   "section_path": [
+    "Data Availability"
+   ],
+   "level": 1,
+   "number": null,
+   "text": "Data Availability",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "Sx1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Data Availability"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The source execution traces are publicly available in the HAL dataset ￻[6]￻: ￺https://huggingface.co/datasets/agent-evals/hal_traces￺. The study uses the released task outcomes and token-usage records to construct its analysis matrices.",
+   "fragments": [
+    "The source execution traces are publicly available in the HAL dataset",
+    "The study uses the released task outcomes and token-usage records to construct its analysis matrices."
+   ],
+   "in_appendix": false
+  }
+ ],
+ "tables": [
+  {
+   "id": "S3.T1",
+   "label": "TABLE I",
+   "caption": "Retained matrices and ranking resolution, grouped by benchmark domain. ￼: run rows; ￼: tasks; Unres.: unresolved pairs after BH correction; Steps: unresolved/all accuracy–cost frontier steps; Floor: best-case exact-test gap (￼ pp, uncorrected; Section ￺IV￺).",
+   "n_rows": 11,
+   "n_cols": 6,
+   "header_rows": 0,
+   "cells": [
+    {
+     "r": 0,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Benchmark",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 0,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 0,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 0,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "Unres. (%)",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 0,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "Steps",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 0,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "Floor (pp)",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 0,
+     "rs": 1,
+     "cs": 6,
+     "text": "Repository maintenance",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "SWE-bench Mini",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "34",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "48",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "40.1",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "3/4",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "12.5",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 0,
+     "rs": 1,
+     "cs": 6,
+     "text": "Programming-oriented tasks",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "USACO",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "15",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "307",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "21.9",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "0/4",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "2.0",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "SciCode",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "38",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "65",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "100.0",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "2/2",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "9.2",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "CORE-Bench",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "61",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "45",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "67.5",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "7/8",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "13.3",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 0,
+     "rs": 1,
+     "cs": 6,
+     "text": "General tool-use",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "GAIA",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "35",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "165",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "32.4",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "7/9",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "3.6",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 9,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "TAU Airline",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 9,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "47",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 9,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "50",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 9,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "79.8",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 9,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "6/6",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 9,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "12.0",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 10,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "AssistantBench",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 10,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "32",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 10,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "33",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 10,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "100.0",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 10,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "2/2",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 10,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "18.2",
+     "has_math": false,
+     "is_header": false
+    }
+   ],
+   "in_appendix": false,
+   "nested": false
+  },
+  {
+   "id": "S4.T2",
+   "label": "TABLE II",
+   "caption": "Ranking-resolution sensitivity checks grouped by benchmark domain. Exact and Boot.: unresolved percentages without correction under exact McNemar and 95% bootstrap intervals. Bonf.: Bonferroni-corrected unresolved percentages. Within: percentage of 90% intervals inside ￼ percentage points. MDE: simulated 80%-power accuracy gap in percentage points.",
+   "n_rows": 11,
+   "n_cols": 6,
+   "header_rows": 0,
+   "cells": [
+    {
+     "r": 0,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Benchmark",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "Exact",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 0,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "Boot.",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 0,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "Bonf.",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 0,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "Within",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 0,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "MDE",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 0,
+     "rs": 1,
+     "cs": 6,
+     "text": "Repository maintenance",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 2,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "SWE-bench Mini",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 2,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "36.9",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "33.2",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "62.6",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "4.8",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "20.7",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 0,
+     "rs": 1,
+     "cs": 6,
+     "text": "Programming-oriented tasks",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 4,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "USACO",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 4,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "21.0",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "20.0",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "36.2",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "21.9",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "6.6",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "SciCode",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 5,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "97.7",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "83.4",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "100.0",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "75.7",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "12.2",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "CORE-Bench",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 6,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "58.7",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "52.9",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "95.4",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "2.1",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "24.9",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 0,
+     "rs": 1,
+     "cs": 6,
+     "text": "General tool-use",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 8,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "GAIA",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 8,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "31.1",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "29.4",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "52.1",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "10.9",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "13.3",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 9,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "TAU Airline",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 9,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "68.1",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 9,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "64.0",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 9,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "96.4",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 9,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.2",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 9,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "30.2",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 10,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "AssistantBench",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 10,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "100.0",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 10,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "94.6",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 10,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "100.0",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 10,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "47.8",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 10,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "22.8",
+     "has_math": false,
+     "is_header": false
+    }
+   ],
+   "in_appendix": false,
+   "nested": false
+  },
+  {
+   "id": "S5.T3",
+   "label": "TABLE III",
+   "caption": "Median estimated/true complete-run cost ratio at a 10% evaluation budget (100 replicates). Values below 1 indicate underestimation. Oracle conditions use full-matrix task pass rates.",
+   "n_rows": 8,
+   "n_cols": 5,
+   "header_rows": 1,
+   "cells": [
+    {
+     "r": 0,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Estimator / sampler",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "SWE",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "USACO",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "SciCode",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "CORE",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 1,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Oracle MR",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 1,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.796",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.986",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.822",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.834",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Probed MR",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 2,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.973",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.994",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.991",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.934",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Random tasks",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 3,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.985",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.992",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.909",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.933",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Oracle MR + probe",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 4,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.793",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.988",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.827",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.827",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Oracle MR + cost model",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 5,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.795",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.965",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.714",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.805",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Oracle MR + both",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 6,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.982",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.981",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.884",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "1.055",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Oracle MR, separate costs",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 7,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "1.006",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "1.007",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.848",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "1.037",
+     "has_math": false,
+     "is_header": false
+    }
+   ],
+   "in_appendix": false,
+   "nested": false
+  },
+  {
+   "id": "S6.T4",
+   "label": "TABLE IV",
+   "caption": "Interpolated mean evaluation spend (USD) required to reach ￼ under advance cost checks, grouped by benchmark domain. Bold indicates the lowest spend among five policies. A dash indicates the target was not reached within 40% of exhaustive evaluation cost.",
+   "n_rows": 11,
+   "n_cols": 6,
+   "header_rows": 0,
+   "cells": [
+    {
+     "r": 0,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Benchmark",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "SH",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 0,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "Random",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 0,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "MR",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 0,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "D2H",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 0,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "EZR",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 0,
+     "rs": 1,
+     "cs": 6,
+     "text": "Repository maintenance",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 2,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "SWE-bench Mini",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 2,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "353.62",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "755.98",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "655.06",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "379.19",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "942.20",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 0,
+     "rs": 1,
+     "cs": 6,
+     "text": "Programming-oriented tasks",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 4,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "USACO",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 4,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "72.69",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "72.93",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "83.12",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "173.55",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "–",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "SciCode",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 5,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "25.29",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "25.29",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "25.29",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "25.29",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "36.73",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "CORE-Bench",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 6,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "744.44",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "1,292.27",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "1,528.52",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "931.82",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "–",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 0,
+     "rs": 1,
+     "cs": 6,
+     "text": "General tool-use",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 8,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "GAIA",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 8,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "1,171.54",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "–",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "4,174.73",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "1,214.07",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "2,371.57",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 9,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "TAU Airline",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 9,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "156.11",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 9,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "235.16",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 9,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "218.63",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 9,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "160.55",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 9,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "280.07",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 10,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "AssistantBench",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 10,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "81.87",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 10,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "200.61",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 10,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "158.50",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 10,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "140.32",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 10,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "124.48",
+     "has_math": false,
+     "is_header": false
+    }
+   ],
+   "in_appendix": false,
+   "nested": false
+  },
+  {
+   "id": "S6.T5",
+   "label": "TABLE V",
+   "caption": "Successive halving selection quality at a 25% evaluation budget. Aff.: percentage of selections that are truly affordable; Regret: mean accuracy regret in percentage points among affordable selections; Exact best: percentage selecting a truly affordable run with the highest observed accuracy.",
+   "n_rows": 8,
+   "n_cols": 4,
+   "header_rows": 0,
+   "cells": [
+    {
+     "r": 0,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Benchmark",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "Aff. (%)",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 0,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "Regret (pp)",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 0,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "Exact best (%)",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "SWE-bench Mini",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 1,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "100.0",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "1.4",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "60.5",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "USACO",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 2,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "99.8",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.5",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "91.3",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "SciCode",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 3,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "100.0",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.0",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "99.7",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "CORE-Bench",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 4,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "93.8",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "3.2",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "58.3",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "GAIA",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 5,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "91.2",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.8",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "79.3",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "TAU Airline",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 6,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "99.8",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "2.5",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "58.0",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "AssistantBench",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 7,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "100.0",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.8",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "74.8",
+     "has_math": false,
+     "is_header": false
+    }
+   ],
+   "in_appendix": false,
+   "nested": false
+  }
+ ],
+ "figures": [
+  {
+   "id": "S1.F1",
+   "label": "Fig. 1",
+   "caption": "Reconstructed API cost and accuracy of 34 SWE-bench Verified Mini runs on 48 shared tasks. The teal line traces the observed accuracy–cost Pareto frontier. At deployment cap ￼, the affordable unresolved set ￼ contains the leader and four cheaper runs whose paired accuracy differences from the leader remain unresolved after BH correction (￼). The $34.16 contender costs 5.0￼ less than the leader. Shading indicates the observed accuracy range. The inset shows a separate 50-task run whose published cost ($489.29) is 11.7￼ its reconstructed cost ($41.76) due to prompt-cache accounting discrepancies.",
+   "in_appendix": false
+  },
+  {
+   "id": "S6.F2",
+   "label": "Fig. 2",
+   "caption": "Mean selection score ￼ versus reconstructed evaluation spend on three benchmarks (200 replay replicates per point). The dotted line marks the target ￼.",
+   "in_appendix": false
+  }
+ ],
+ "footnotes": [],
+ "equations": [
+  {
+   "id": "S3.E1",
+   "number": "1",
+   "latex": "C=(I-R-W)p_{I}+Rp_{R}+Wp_{W}+Op_{O}."
+  },
+  {
+   "id": "S3.E2",
+   "number": "2",
+   "latex": ""
+  },
+  {
+   "id": "S3.E3",
+   "number": "3",
+   "latex": "d_{i}=\\sqrt{\\frac{(1-\\tilde{a}_{i})^{2}+\\tilde{c}_{i}^{2}}{2}},\\qquad s_{i}=\\frac{w_{i}}{\\sqrt{n_{i}+1}},"
+  }
+ ],
+ "references": [
+  {
+   "id": "bib.bib5",
+   "index": 0,
+   "label": "[1]",
+   "raw": "C. S. Xia, Y. Deng, S. Dunn, and L. Zhang (2024) Agentless: demystifying LLM-based software engineering agents. External Links: ￺Link￺ Cited by: ￺§I￺, ￺§II-A￺.",
+   "title": "Agentless: demystifying LLM-based software engineering agents",
+   "year": "2024",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib4",
+   "index": 1,
+   "label": "[2]",
+   "raw": "J. Yang, C. E. Jimenez, A. Wettig, et al. (2024) SWE-agent: agent-computer interfaces enable automated software engineering. External Links: ￺Link￺ Cited by: ￺§I￺, ￺§II-A￺.",
+   "title": "SWE-agent: agent-computer interfaces enable automated software engineering",
+   "year": "2024",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib7",
+   "index": 2,
+   "label": "[3]",
+   "raw": "X. Wang, B. Li, Y. Song, et al. (2025) OpenHands: an open platform for AI software developers as generalist agents. In Proc. ICLR, External Links: ￺Link￺ Cited by: ￺§I￺.",
+   "title": "OpenHands: an open platform for AI software developers as generalist agents",
+   "year": "2025",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib3",
+   "index": 3,
+   "label": "[4]",
+   "raw": "S. Kapoor, B. Stroebl, Z. S. Siegel, et al. (2024) AI agents that matter. External Links: ￺Link￺ Cited by: ￺§I￺.",
+   "title": "AI agents that matter",
+   "year": "2024",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib16",
+   "index": 4,
+   "label": "[5]",
+   "raw": "F. Ndzomga (2026) Efficient benchmarking of AI agents. External Links: ￺Link￺ Cited by: ￺§I￺, ￺§II-C￺, ￺§III-F￺.",
+   "title": "Efficient benchmarking of AI agents",
+   "year": "2026",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib1",
+   "index": 5,
+   "label": "[6]",
+   "raw": "S. Kapoor, B. Stroebl, P. Kirgis, et al. (2026) Holistic agent leaderboard: the missing infrastructure for AI agent evaluation. In Proc. ICLR, External Links: ￺Link￺ Cited by: ￺§I￺, ￺§II-A￺, ￺Data Availability￺.",
+   "title": "Holistic agent leaderboard: the missing infrastructure for AI agent evaluation",
+   "year": "2026",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib2",
+   "index": 6,
+   "label": "[7]",
+   "raw": "C. E. Jimenez, J. Yang, A. Wettig, et al. (2024) SWE-bench: can language models resolve real-world GitHub issues?. In Proc. ICLR, External Links: ￺Link￺ Cited by: ￺§I￺, ￺§II-A￺.",
+   "title": "SWE-bench: can language models resolve real-world GitHub issues?",
+   "year": "2024",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib6",
+   "index": 7,
+   "label": "[8]",
+   "raw": "OpenAI (2024) Introducing SWE-bench Verified. External Links: ￺Link￺ Cited by: ￺§I￺, ￺§II-A￺.",
+   "title": "Introducing SWE-bench Verified",
+   "year": "2024",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib8",
+   "index": 8,
+   "label": "[9]",
+   "raw": "Z. S. Siegel, S. Kapoor, N. Nadgir, et al. (2024) CORE-Bench: fostering the credibility of published research through a computational reproducibility agent benchmark. External Links: ￺Link￺ Cited by: ￺§I￺.",
+   "title": "CORE-Bench: fostering the credibility of published research through a computational reproducibility agent benchmark",
+   "year": "2024",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib9",
+   "index": 9,
+   "label": "[10]",
+   "raw": "M. Tian, L. Gao, S. D. Zhang, et al. (2024) SciCode: a research coding benchmark curated by scientists. In Proc. NeurIPS, External Links: ￺Link￺ Cited by: ￺§I￺.",
+   "title": "SciCode: a research coding benchmark curated by scientists",
+   "year": "2024",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib10",
+   "index": 10,
+   "label": "[11]",
+   "raw": "Q. Shi, M. Tang, K. Narasimhan, and S. Yao (2024) Can language models solve olympiad programming?. External Links: ￺Link￺ Cited by: ￺§I￺.",
+   "title": "Can language models solve olympiad programming?",
+   "year": "2024",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib11",
+   "index": 11,
+   "label": "[12]",
+   "raw": "G. Mialon, C. Fourrier, T. Wolf, et al. (2024) GAIA: a benchmark for general AI assistants. In Proc. ICLR, External Links: ￺Link￺ Cited by: ￺§I￺.",
+   "title": "GAIA: a benchmark for general AI assistants",
+   "year": "2024",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib13",
+   "index": 12,
+   "label": "[13]",
+   "raw": "S. Yao, N. Shinn, P. Razavi, and K. R. Narasimhan (2025) ￼-Bench: a benchmark for tool-agent-user interaction in real-world domains. In Proc. ICLR, External Links: ￺Link￺ Cited by: ￺§I￺.",
+   "title": null,
+   "year": "2025",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib12",
+   "index": 13,
+   "label": "[14]",
+   "raw": "O. Yoran, S. J. Amouyal, C. Malaviya, et al. (2024) AssistantBench: can web agents solve realistic and time-consuming tasks?. In Proc. EMNLP, External Links: ￺Link￺ Cited by: ￺§I￺.",
+   "title": "AssistantBench: can web agents solve realistic and time-consuming tasks?",
+   "year": "2024",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib42",
+   "index": 14,
+   "label": "[15]",
+   "raw": "T. Mende and R. Koschke (2010) Effort-aware defect prediction models. In 2010 14th European Conference on Software Maintenance and Reengineering, pp. 107–116. Cited by: ￺§II-B￺.",
+   "title": "Effort-aware defect prediction models",
+   "year": "2010",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib43",
+   "index": 15,
+   "label": "[16]",
+   "raw": "Y. Kamei, E. Shihab, B. Adams, A. E. Hassan, A. Mockus, A. Sinha, and N. Ubayashi (2012) A large-scale empirical study of just-in-time quality assurance. IEEE Transactions on Software Engineering 39 (6), pp. 757–773. Cited by: ￺§II-B￺.",
+   "title": "A large-scale empirical study of just-in-time quality assurance",
+   "year": "2012",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib44",
+   "index": 16,
+   "label": "[17]",
+   "raw": "Y. Yang, Y. Zhou, J. Liu, Y. Zhao, H. Lu, L. Xu, B. Xu, and H. Leung (2016) Effort-aware just-in-time defect prediction: simple unsupervised models could be better than supervised models. In Proceedings of the 2016 24th ACM SIGSOFT international symposium on foundations of software engineering, pp. 157–168. Cited by: ￺§II-B￺.",
+   "title": "Effort-aware just-in-time defect prediction: simple unsupervised models could be better than supervised models",
+   "year": "2016",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib45",
+   "index": 17,
+   "label": "[18]",
+   "raw": "W. Fu and T. Menzies (2017) Revisiting unsupervised learning for defect prediction. In Proceedings of the 2017 11th joint meeting on foundations of software engineering, pp. 72–83. Cited by: ￺§II-B￺.",
+   "title": "Revisiting unsupervised learning for defect prediction",
+   "year": "2017",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib24",
+   "index": 18,
+   "label": "[19]",
+   "raw": "D. Card, P. Henderson, U. Khandelwal, et al. (2020) With little power comes great responsibility. In Proc. EMNLP, External Links: ￺Link￺ Cited by: ￺§II-B￺, ￺§IV-B￺.",
+   "title": "With little power comes great responsibility",
+   "year": "2020",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib25",
+   "index": 19,
+   "label": "[20]",
+   "raw": "E. Miller (2024) Adding error bars to evals: a statistical approach to language model evaluations. External Links: ￺Link￺ Cited by: ￺§II-B￺, ￺§VII￺.",
+   "title": "Adding error bars to evals: a statistical approach to language model evaluations",
+   "year": "2024",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib19",
+   "index": 20,
+   "label": "[21]",
+   "raw": "P. Rodriguez, J. Barrow, A. Hoyle, et al. (2021) Evaluation examples are not equally informative: how should that change NLP leaderboards?. In Proc. ACL, External Links: ￺Link￺ Cited by: ￺§II-B￺.",
+   "title": "Evaluation examples are not equally informative: how should that change NLP leaderboards?",
+   "year": "2021",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib20",
+   "index": 21,
+   "label": "[22]",
+   "raw": "Y. Perlitz, E. Bandel, A. Gera, et al. (2024) Efficient benchmarking (of language models). In Proc. NAACL, External Links: ￺Link￺ Cited by: ￺§II-B￺.",
+   "title": "Efficient benchmarking (of language models)",
+   "year": "2024",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib21",
+   "index": 22,
+   "label": "[23]",
+   "raw": "R. Vivek, K. Ethayarajh, D. Yang, and D. Kiela (2024) Anchor points: benchmarking models with much fewer examples. In Proc. EACL, External Links: ￺Link￺ Cited by: ￺§II-C￺.",
+   "title": "Anchor points: benchmarking models with much fewer examples",
+   "year": "2024",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib23",
+   "index": 23,
+   "label": "[24]",
+   "raw": "F. M. Polo, L. Weber, L. Choshen, et al. (2024) tinyBenchmarks: evaluating LLMs with fewer examples. External Links: ￺Link￺ Cited by: ￺§II-C￺.",
+   "title": "tinyBenchmarks: evaluating LLMs with fewer examples",
+   "year": "2024",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib22",
+   "index": 24,
+   "label": "[25]",
+   "raw": "J. Kossen, S. Farquhar, Y. Gal, and T. Rainforth (2021) Active testing: sample-efficient model evaluation. In Proc. ICML, External Links: ￺Link￺ Cited by: ￺§II-C￺.",
+   "title": "Active testing: sample-efficient model evaluation",
+   "year": "2021",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib17",
+   "index": 25,
+   "label": "[26]",
+   "raw": "Y. Li, J. Ma, M. Ballesteros, et al. (2024) Active evaluation acquisition for efficient LLM benchmarking. External Links: ￺Link￺ Cited by: ￺§II-C￺.",
+   "title": "Active evaluation acquisition for efficient LLM benchmarking",
+   "year": "2024",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib18",
+   "index": 26,
+   "label": "[27]",
+   "raw": "G. Zhang, F. E. Dorner, and M. Hardt (2026) How benchmark prediction from fewer data misses the mark. External Links: ￺Link￺ Cited by: ￺§II-C￺.",
+   "title": "How benchmark prediction from fewer data misses the mark",
+   "year": "2026",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib26",
+   "index": 27,
+   "label": "[28]",
+   "raw": "K. Jamieson and A. Talwalkar (2016) Non-stochastic best arm identification and hyperparameter optimization. In Proc. AISTATS, External Links: ￺Link￺ Cited by: ￺§II-D￺, ￺§III-F￺.",
+   "title": "Non-stochastic best arm identification and hyperparameter optimization",
+   "year": "2016",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib27",
+   "index": 28,
+   "label": "[29]",
+   "raw": "Z. Karnin, T. Koren, and O. Somekh (2013) Almost optimal exploration in multi-armed bandits. In Proc. ICML, External Links: ￺Link￺ Cited by: ￺§II-D￺.",
+   "title": "Almost optimal exploration in multi-armed bandits",
+   "year": "2013",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib28",
+   "index": 29,
+   "label": "[30]",
+   "raw": "L. Li, K. Jamieson, G. DeSalvo, et al. (2018) Hyperband: a novel bandit-based approach to hyperparameter optimization. J. Mach. Learn. Res. 18. External Links: ￺Link￺ Cited by: ￺§II-D￺.",
+   "title": "Hyperband: a novel bandit-based approach to hyperparameter optimization",
+   "year": "2018",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib32",
+   "index": 30,
+   "label": "[31]",
+   "raw": "T. Menzies and S. Srinivasan (2026) Can AI be easy? lessons learned from the EZR.py toolkit. External Links: ￺Link￺ Cited by: ￺§II-D￺, ￺§III-F￺.",
+   "title": "Can AI be easy? lessons learned from the EZR.py toolkit",
+   "year": "2026",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib33",
+   "index": 31,
+   "label": "[32]",
+   "raw": "T. Menzies (2026) EZR: explanation system for semi-supervised multi-objective optimization. External Links: ￺Link￺ Cited by: ￺§II-D￺, ￺§III-F￺.",
+   "title": "EZR: explanation system for semi-supervised multi-objective optimization",
+   "year": "2026",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib34",
+   "index": 32,
+   "label": "[33]",
+   "raw": "T. Menzies, T. Chen, Y. Ye, et al. (2026) MOOT: a repository of many multi-objective optimization tasks. In Proc. MSR, External Links: ￺Link￺ Cited by: ￺§II-D￺.",
+   "title": "MOOT: a repository of many multi-objective optimization tasks",
+   "year": "2026",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib35",
+   "index": 33,
+   "label": "[34]",
+   "raw": "Q. McNemar (1947) Note on the sampling error of the difference between correlated proportions or percentages. Psychometrika 12. External Links: ￺Link￺ Cited by: ￺§III-C￺.",
+   "title": "Note on the sampling error of the difference between correlated proportions or percentages",
+   "year": "1947",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib36",
+   "index": 34,
+   "label": "[35]",
+   "raw": "Y. Benjamini and Y. Hochberg (1995) Controlling the false discovery rate: a practical and powerful approach to multiple testing. J. R. Stat. Soc. B 57. External Links: ￺Link￺ Cited by: ￺§III-C￺.",
+   "title": "Controlling the false discovery rate: a practical and powerful approach to multiple testing",
+   "year": "1995",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib38",
+   "index": 35,
+   "label": "[36]",
+   "raw": "C. E. Bonferroni (1936) Teoria statistica delle classi e calcolo delle probabilità. Pubbl. R. Ist. Sup. Sci. Econ. Comm. Firenze 8. Cited by: ￺§III-C￺.",
+   "title": "Teoria statistica delle classi e calcolo delle probabilità",
+   "year": "1936",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib39",
+   "index": 36,
+   "label": "[37]",
+   "raw": "K. F. Phillips (1990) Power of the two one-sided tests procedure in bioequivalence. J. Pharmacokinet. Biopharm. 18. External Links: ￺Link￺ Cited by: ￺§III-C￺.",
+   "title": "Power of the two one-sided tests procedure in bioequivalence",
+   "year": "1990",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib40",
+   "index": 37,
+   "label": "[38]",
+   "raw": "D. Lakens (2017) Equivalence tests: a practical primer for ￼ tests, correlations, and meta-analyses. Soc. Psychol. Personal. Sci. 8. External Links: ￺Link￺ Cited by: ￺§III-C￺.",
+   "title": null,
+   "year": "2017",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib30",
+   "index": 38,
+   "label": "[39]",
+   "raw": "L. C. Tiao, A. Klein, M. W. Seeger, et al. (2021) BORE: bayesian optimization by density-ratio estimation. In Proc. ICML, External Links: ￺Link￺ Cited by: ￺§III-F￺.",
+   "title": "BORE: bayesian optimization by density-ratio estimation",
+   "year": "2021",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib31",
+   "index": 39,
+   "label": "[40]",
+   "raw": "G. I. Webb (2010) Naïve Bayes. In Encyclopedia of Machine Learning, External Links: ￺Link￺ Cited by: ￺§III-F￺.",
+   "title": "Naïve Bayes",
+   "year": "2010",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib41",
+   "index": 40,
+   "label": "[41]",
+   "raw": "R. J. Connor (1987) Sample size for testing differences in proportions for the paired-sample design. Biometrics 43. External Links: ￺Link￺ Cited by: ￺§IV-B￺.",
+   "title": "Sample size for testing differences in proportions for the paired-sample design",
+   "year": "1987",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib29",
+   "index": 41,
+   "label": "[42]",
+   "raw": "D. R. Jones, M. Schonlau, and W. J. Welch (1998) Efficient global optimization of expensive black-box functions. J. Global Optim. 13. External Links: ￺Link￺ Cited by: ￺§VI-D￺.",
+   "title": "Efficient global optimization of expensive black-box functions",
+   "year": "1998",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib46",
+   "index": 42,
+   "label": "[43]",
+   "raw": "Y. Wang, M. Pradel, and Z. Liu (2026) Are “solved issues” in swe-bench really solved correctly? an empirical study. In Proceedings of the 2026 IEEE/ACM 48th International Conference on Software Engineering, pp. 169–181. Cited by: ￺§VII￺.",
+   "title": "Are “solved issues” in swe-bench really solved correctly? an empirical study",
+   "year": "2026",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib47",
+   "index": 43,
+   "label": "[44]",
+   "raw": "R. Aleithan, H. Xue, M. M. Mohajer, E. Nnorom, G. Uddin, and S. Wang (2024) Swe-bench+: enhanced coding benchmark for llms. arXiv preprint arXiv:2410.06992. Cited by: ￺§VII￺.",
+   "title": "Swe-bench+: enhanced coding benchmark for llms",
+   "year": "2024",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib14",
+   "index": 44,
+   "label": "[45]",
+   "raw": "J. Du, Y. Liu, H. Guo, et al. (2025) DependEval: benchmarking LLMs for repository dependency understanding. In Findings ACL, External Links: ￺Link￺ Cited by: ￺§VII￺.",
+   "title": "DependEval: benchmarking LLMs for repository dependency understanding",
+   "year": "2025",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib37",
+   "index": 45,
+   "label": "[46]",
+   "raw": "Y. Benjamini and D. Yekutieli (2001) The control of the false discovery rate in multiple testing under dependency. Ann. Stat. 29. External Links: ￺Link￺ Cited by: ￺§VII￺.",
+   "title": "The control of the false discovery rate in multiple testing under dependency",
+   "year": "2001",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib15",
+   "index": 46,
+   "label": "[47]",
+   "raw": "S. Ouyang, J. M. Zhang, M. Harman, and M. Wang (2025) An empirical study of the non-determinism of ChatGPT in code generation. ACM Trans. Softw. Eng. Methodol. 34 (2). External Links: ￺Link￺ Cited by: ￺§VII￺.",
+   "title": "An empirical study of the non-determinism of ChatGPT in code generation",
+   "year": "2025",
+   "first_author_surname": null,
+   "fields_source": "html"
+  }
+ ],
+ "citations": [
+  {
+   "id": "cit1",
+   "context_before": "autonomous agents to resolve issues in their repositories",
+   "ref_ids": [
+    "bib.bib5",
+    "bib.bib4",
+    "bib.bib7"
+   ],
+   "element_id": "S1.p1.1"
+  },
+  {
+   "id": "cit2",
+   "context_before": "rankings. Prior work has advocated cost-controlled agent benchmarking",
+   "ref_ids": [
+    "bib.bib3"
+   ],
+   "element_id": "S1.p2.1"
+  },
+  {
+   "id": "cit3",
+   "context_before": "that preserve leaderboard rankings while reducing evaluation effort",
+   "ref_ids": [
+    "bib.bib16"
+   ],
+   "element_id": "S1.p2.1"
+  },
+  {
+   "id": "cit4",
+   "context_before": "execution traces from the Holistic Agent Leaderboard (HAL)",
+   "ref_ids": [
+    "bib.bib1"
+   ],
+   "element_id": "S1.p3.1"
+  },
+  {
+   "id": "cit5",
+   "context_before": ", focusing on SWE-bench Verified Mini",
+   "ref_ids": [
+    "bib.bib2",
+    "bib.bib6"
+   ],
+   "element_id": "S1.p3.1"
+  },
+  {
+   "id": "cit6",
+   "context_before": "repeat the analysis on three programming benchmarks (CORE-Bench",
+   "ref_ids": [
+    "bib.bib8"
+   ],
+   "element_id": "S1.p9.1"
+  },
+  {
+   "id": "cit7",
+   "context_before": ", SciCode",
+   "ref_ids": [
+    "bib.bib9"
+   ],
+   "element_id": "S1.p9.1"
+  },
+  {
+   "id": "cit8",
+   "context_before": ", USACO",
+   "ref_ids": [
+    "bib.bib10"
+   ],
+   "element_id": "S1.p9.1"
+  },
+  {
+   "id": "cit9",
+   "context_before": ") and summarize three general tool-use benchmarks (GAIA",
+   "ref_ids": [
+    "bib.bib11"
+   ],
+   "element_id": "S1.p9.1"
+  },
+  {
+   "id": "cit10",
+   "context_before": ", TAU-bench",
+   "ref_ids": [
+    "bib.bib13"
+   ],
+   "element_id": "S1.p9.1"
+  },
+  {
+   "id": "cit11",
+   "context_before": ", AssistantBench",
+   "ref_ids": [
+    "bib.bib12"
+   ],
+   "element_id": "S1.p9.1"
+  },
+  {
+   "id": "cit12",
+   "context_before": "by testing whether generated patches resolve real defects",
+   "ref_ids": [
+    "bib.bib2"
+   ],
+   "element_id": "S2.SS1.p1.1"
+  },
+  {
+   "id": "cit13",
+   "context_before": "strategy. SWE-agent demonstrates the importance of agent–computer interfaces",
+   "ref_ids": [
+    "bib.bib4"
+   ],
+   "element_id": "S2.SS1.p1.1"
+  },
+  {
+   "id": "cit14",
+   "context_before": "pipeline can remain competitive without autonomous tool loops",
+   "ref_ids": [
+    "bib.bib5"
+   ],
+   "element_id": "S2.SS1.p1.1"
+  },
+  {
+   "id": "cit15",
+   "context_before": ". SWE-bench Verified contains 500 human-screened repository issues",
+   "ref_ids": [
+    "bib.bib6"
+   ],
+   "element_id": "S2.SS1.p1.1"
+  },
+  {
+   "id": "cit16",
+   "context_before": ", and the Holistic Agent Leaderboard (HAL)",
+   "ref_ids": [
+    "bib.bib1"
+   ],
+   "element_id": "S2.SS1.p1.1"
+  },
+  {
+   "id": "cit17",
+   "context_before": "per line inspected, not by raw defect probability",
+   "ref_ids": [
+    "bib.bib42",
+    "bib.bib43"
+   ],
+   "element_id": "S2.SS2.p1.1"
+  },
+  {
+   "id": "cit18",
+   "context_before": "predictors can match or beat complex supervised ones",
+   "ref_ids": [
+    "bib.bib44",
+    "bib.bib45"
+   ],
+   "element_id": "S2.SS2.p1.1"
+  },
+  {
+   "id": "cit19",
+   "context_before": "leaderboard ranks give enough evidence for model selection",
+   "ref_ids": [
+    "bib.bib24",
+    "bib.bib25",
+    "bib.bib19",
+    "bib.bib20"
+   ],
+   "element_id": "S2.SS2.p2.1"
+  },
+  {
+   "id": "cit20",
+   "context_before": "Points identifies representative subsets that preserve leaderboard rankings",
+   "ref_ids": [
+    "bib.bib21",
+    "bib.bib23"
+   ],
+   "element_id": "S2.SS3.p1.1"
+  },
+  {
+   "id": "cit21",
+   "context_before": "adaptively selects examples and corrects for sampling bias",
+   "ref_ids": [
+    "bib.bib22"
+   ],
+   "element_id": "S2.SS3.p1.1"
+  },
+  {
+   "id": "cit22",
+   "context_before": ". Closer to our setting, Ndzomga et al.",
+   "ref_ids": [
+    "bib.bib16"
+   ],
+   "element_id": "S2.SS3.p1.1"
+  },
+  {
+   "id": "cit23",
+   "context_before": "approaches predict unobserved benchmark outcomes. Li et al.",
+   "ref_ids": [
+    "bib.bib17"
+   ],
+   "element_id": "S2.SS3.p2.1"
+  },
+  {
+   "id": "cit24",
+   "context_before": "to guide evaluation acquisition, while Zhang et al.",
+   "ref_ids": [
+    "bib.bib18"
+   ],
+   "element_id": "S2.SS3.p2.1"
+  },
+  {
+   "id": "cit25",
+   "context_before": "evaluation resources among candidates and eliminates weaker performers",
+   "ref_ids": [
+    "bib.bib26"
+   ],
+   "element_id": "S2.SS4.p1.1"
+  },
+  {
+   "id": "cit26",
+   "context_before": ", building on sequential elimination methods",
+   "ref_ids": [
+    "bib.bib27"
+   ],
+   "element_id": "S2.SS4.p1.1"
+  },
+  {
+   "id": "cit27",
+   "context_before": ". Hyperband extends this approach to configuration search",
+   "ref_ids": [
+    "bib.bib28"
+   ],
+   "element_id": "S2.SS4.p1.1"
+  },
+  {
+   "id": "cit28",
+   "context_before": "to identify promising software configurations from limited measurements",
+   "ref_ids": [
+    "bib.bib32",
+    "bib.bib33"
+   ],
+   "element_id": "S2.SS4.p2.1"
+  },
+  {
+   "id": "cit29",
+   "context_before": "complete agent runs, while a cell-level Distance-to-Heaven (D2H)",
+   "ref_ids": [
+    "bib.bib34"
+   ],
+   "element_id": "S2.SS4.p2.1"
+  },
+  {
+   "id": "cit30",
+   "context_before": "run accuracy using the exact two-sided McNemar test",
+   "ref_ids": [
+    "bib.bib35"
+   ],
+   "element_id": "S3.SS3.p1.1"
+  },
+  {
+   "id": "cit31",
+   "context_before": "the same tasks. We apply Benjamini–Hochberg (BH) correction",
+   "ref_ids": [
+    "bib.bib36"
+   ],
+   "element_id": "S3.SS3.p1.1"
+  },
+  {
+   "id": "cit32",
+   "context_before": "alternative tests, bootstrap confidence intervals, and Bonferroni correction",
+   "ref_ids": [
+    "bib.bib38"
+   ],
+   "element_id": "S3.SS3.p4.1"
+  },
+  {
+   "id": "cit33",
+   "context_before": "distinguish statistical non-rejection from evidence of practical equivalence",
+   "ref_ids": [
+    "bib.bib39",
+    "bib.bib40"
+   ],
+   "element_id": "S3.SS3.p4.1"
+  },
+  {
+   "id": "cit34",
+   "context_before": "We also adapt successive halving (SH)",
+   "ref_ids": [
+    "bib.bib26"
+   ],
+   "element_id": "S3.SS6.p3.1"
+  },
+  {
+   "id": "cit35",
+   "context_before": "Selective task sampling. We adapt mid-range filtering (MR)",
+   "ref_ids": [
+    "bib.bib16"
+   ],
+   "element_id": "S3.SS6.p5.1"
+  },
+  {
+   "id": "cit36",
+   "context_before": "Learned and heuristic acquisition. Our row-level EZR adaptation",
+   "ref_ids": [
+    "bib.bib32",
+    "bib.bib33"
+   ],
+   "element_id": "S3.SS6.p6.1"
+  },
+  {
+   "id": "cit37",
+   "context_before": "uses a best-versus-rest",
+   "ref_ids": [
+    "bib.bib30"
+   ],
+   "element_id": "S3.SS6.p6.1"
+  },
+  {
+   "id": "cit38",
+   "context_before": "Naive Bayes classifier",
+   "ref_ids": [
+    "bib.bib31"
+   ],
+   "element_id": "S3.SS6.p6.1"
+  },
+  {
+   "id": "cit39",
+   "context_before": "is partly a mathematical consequence of benchmark size",
+   "ref_ids": [
+    "bib.bib24"
+   ],
+   "element_id": "S4.SS2.p1.1"
+  },
+  {
+   "id": "cit40",
+   "context_before": "",
+   "ref_ids": [
+    "bib.bib41"
+   ],
+   "element_id": "S4.SS2.p1.1"
+  },
+  {
+   "id": "cit41",
+   "context_before": "yield mixed results across benchmarks. Although expected-improvement (EI)",
+   "ref_ids": [
+    "bib.bib29"
+   ],
+   "element_id": "S6.SS4.p1.1"
+  },
+  {
+   "id": "cit42",
+   "context_before": "some test-passing patches are incorrect or only plausible",
+   "ref_ids": [
+    "bib.bib46",
+    "bib.bib47"
+   ],
+   "element_id": "S7.p1.1"
+  },
+  {
+   "id": "cit43",
+   "context_before": "overlooking dependencies between issues from the same repository",
+   "ref_ids": [
+    "bib.bib14",
+    "bib.bib25"
+   ],
+   "element_id": "S7.p3.1"
+  },
+  {
+   "id": "cit44",
+   "context_before": "guarantee false discovery rate control under arbitrary dependence",
+   "ref_ids": [
+    "bib.bib37"
+   ],
+   "element_id": "S7.p3.1"
+  },
+  {
+   "id": "cit45",
+   "context_before": "are available, limiting conclusions about agent execution variability",
+   "ref_ids": [
+    "bib.bib15"
+   ],
+   "element_id": "S7.p3.1"
+  },
+  {
+   "id": "cit46",
+   "context_before": "traces are publicly available in the HAL dataset",
+   "ref_ids": [
+    "bib.bib1"
+   ],
+   "element_id": "Sx1.p1.1"
+  }
+ ],
+ "urls": [
+  "https://huggingface.co/datasets/agent-evals/hal_traces",
+  "https://openai.com/index/introducing-swe-bench-verified",
+  "https://openreview.net/forum?id=roNSXZpUDN",
+  "https://doi.org/10.18653/v1/2020.emnlp-main.745",
+  "https://doi.org/10.18653/v1/2021.acl-long.346",
+  "https://doi.org/10.18653/v1/2024.naacl-long.139",
+  "https://aclanthology.org/2024.eacl-long.95",
+  "https://proceedings.mlr.press/v139/kossen21a.html",
+  "https://proceedings.mlr.press/v51/jamieson16.html",
+  "https://proceedings.mlr.press/v28/karnin13.html",
+  "https://jmlr.org/papers/v18/16-558.html",
+  "https://github.com/timm/ezr",
+  "https://github.com/timm/moot",
+  "https://doi.org/10.1007/BF02295996",
+  "https://doi.org/10.1111/j.2517-6161.1995.tb02031.x",
+  "https://doi.org/10.1007/BF01068703",
+  "https://doi.org/10.1177/1948550617697177",
+  "https://proceedings.mlr.press/v139/tiao21a.html",
+  "https://doi.org/10.1007/978-0-387-30164-8_576",
+  "https://doi.org/10.2307/2531961",
+  "https://doi.org/10.1023/A:1008306431147",
+  "https://aclanthology.org/2025.findings-acl.373",
+  "https://doi.org/10.1214/aos/1013699998",
+  "https://doi.org/10.1145/3697010"
+ ],
+ "conversion_errors": 0
+}

@@ -1,0 +1,3478 @@
+{
+ "paper_id": "finn2017-maml",
+ "arxiv_id": "1703.03400",
+ "html_source_url": "https://arxiv.org/html/1703.03400v3",
+ "title": "Model-Agnostic Meta-Learning for Fast Adaptation of Deep Networks",
+ "authors": [
+  {
+   "name": "Chelsea Finn",
+   "emails": [
+    "cbfinn@eecs.berkeley.edu"
+   ]
+  },
+  {
+   "name": "Pieter Abbeel",
+   "emails": []
+  },
+  {
+   "name": "Sergey Levine",
+   "emails": []
+  }
+ ],
+ "elements": [
+  {
+   "id": "abstract1.1",
+   "kind": "abstract",
+   "section_path": [],
+   "level": null,
+   "number": null,
+   "text": "We propose an algorithm for meta-learning that is model-agnostic, in the sense that it is compatible with any model trained with gradient descent and applicable to a variety of different learning problems, including classification, regression, and reinforcement learning. The goal of meta-learning is to train a model on a variety of learning tasks, such that it can solve new learning tasks using only a small number of training samples. In our approach, the parameters of the model are explicitly trained such that a small number of gradient steps with a small amount of training data from a new task will produce good generalization performance on that task. In effect, our method trains the model to be easy to fine-tune. We demonstrate that this approach leads to state-of-the-art performance on two few-shot image classification benchmarks, produces good results on few-shot regression, and accelerates fine-tuning for policy gradient reinforcement learning with neural network policies.",
+   "fragments": [
+    "We propose an algorithm for meta-learning that is model-agnostic, in the sense that it is compatible with any model trained with gradient descent and applicable to a variety of different learning problems, including classification, regression, and reinforcement learning.",
+    "The goal of meta-learning is to train a model on a variety of learning tasks, such that it can solve new learning tasks using only a small number of training samples.",
+    "In our approach, the parameters of the model are explicitly trained such that a small number of gradient steps with a small amount of training data from a new task will produce good generalization performance on that task.",
+    "In effect, our method trains the model to be easy to fine-tune.",
+    "We demonstrate that this approach leads to state-of-the-art performance on two few-shot image classification benchmarks, produces good results on few-shot regression, and accelerates fine-tuning for policy gradient reinforcement learning with neural network policies."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1",
+   "kind": "heading",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": 1,
+   "number": "1",
+   "text": "Introduction",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Learning quickly is a hallmark of human intelligence, whether it involves recognizing objects from a few examples or quickly learning new skills after just minutes of experience. Our artificial agents should be able to do the same, learning and adapting quickly from only a few examples, and continuing to adapt as more data becomes available. This kind of fast and flexible learning is challenging, since the agent must integrate its prior experience with a small amount of new information, while avoiding overfitting to the new data. Furthermore, the form of prior experience and new data will depend on the task. As such, for the greatest applicability, the mechanism for learning to learn (or meta-learning) should be general to the task and the form of computation required to complete the task.",
+   "fragments": [
+    "Learning quickly is a hallmark of human intelligence, whether it involves recognizing objects from a few examples or quickly learning new skills after just minutes of experience.",
+    "Our artificial agents should be able to do the same, learning and adapting quickly from only a few examples, and continuing to adapt as more data becomes available.",
+    "This kind of fast and flexible learning is challenging, since the agent must integrate its prior experience with a small amount of new information, while avoiding overfitting to the new data.",
+    "Furthermore, the form of prior experience and new data will depend on the task.",
+    "As such, for the greatest applicability, the mechanism for learning to learn (or meta-learning) should be general to the task and the form of computation required to complete the task."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "In this work, we propose a meta-learning algorithm that is general and model-agnostic, in the sense that it can be directly applied to any learning problem and model that is trained with a gradient descent procedure. Our focus is on deep neural network models, but we illustrate how our approach can easily handle different architectures and different problem settings, including classification, regression, and policy gradient reinforcement learning, with minimal modification. In meta-learning, the goal of the trained model is to quickly learn a new task from a small amount of new data, and the model is trained by the meta-learner to be able to learn on a large number of different tasks. The key idea underlying our method is to train the model’s initial parameters such that the model has maximal performance on a new task after the parameters have been updated through one or more gradient steps computed with a small amount of data from that new task. Unlike prior meta-learning methods that learn an update function or learning rule ￻(Schmidhuber, 1987; Bengio et al., 1992; Andrychowicz et al., 2016; Ravi & Larochelle, 2017)￻, our algorithm does not expand the number of learned parameters nor place constraints on the model architecture (e.g. by requiring a recurrent model ￻(Santoro et al., 2016)￻ or a Siamese network ￻(Koch, 2015)￻), and it can be readily combined with fully connected, convolutional, or recurrent neural networks. It can also be used with a variety of loss functions, including differentiable supervised losses and non-differentiable reinforcement learning objectives.",
+   "fragments": [
+    "In this work, we propose a meta-learning algorithm that is general and model-agnostic, in the sense that it can be directly applied to any learning problem and model that is trained with a gradient descent procedure.",
+    "Our focus is on deep neural network models, but we illustrate how our approach can easily handle different architectures and different problem settings, including classification, regression, and policy gradient reinforcement learning, with minimal modification.",
+    "In meta-learning, the goal of the trained model is to quickly learn a new task from a small amount of new data, and the model is trained by the meta-learner to be able to learn on a large number of different tasks.",
+    "The key idea underlying our method is to train the model’s initial parameters such that the model has maximal performance on a new task after the parameters have been updated through one or more gradient steps computed with a small amount of data from that new task.",
+    "Unlike prior meta-learning methods that learn an update function or learning rule",
+    "our algorithm does not expand the number of learned parameters nor place constraints on the model architecture (e.g. by requiring a recurrent model",
+    "and it can be readily combined with fully connected, convolutional, or recurrent neural networks.",
+    "It can also be used with a variety of loss functions, including differentiable supervised losses and non-differentiable reinforcement learning objectives."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The process of training a model’s parameters such that a few gradient steps, or even a single gradient step, can produce good results on a new task can be viewed from a feature learning standpoint as building an internal representation that is broadly suitable for many tasks. If the internal representation is suitable to many tasks, simply fine-tuning the parameters slightly (e.g. by primarily modifying the top layer weights in a feedforward model) can produce good results. In effect, our procedure optimizes for models that are easy and fast to fine-tune, allowing the adaptation to happen in the right space for fast learning. From a dynamical systems standpoint, our learning process can be viewed as maximizing the sensitivity of the loss functions of new tasks with respect to the parameters: when the sensitivity is high, small local changes to the parameters can lead to large improvements in the task loss.",
+   "fragments": [
+    "The process of training a model’s parameters such that a few gradient steps, or even a single gradient step, can produce good results on a new task can be viewed from a feature learning standpoint as building an internal representation that is broadly suitable for many tasks.",
+    "If the internal representation is suitable to many tasks, simply fine-tuning the parameters slightly (e.g. by primarily modifying the top layer weights in a feedforward model) can produce good results.",
+    "In effect, our procedure optimizes for models that are easy and fast to fine-tune, allowing the adaptation to happen in the right space for fast learning.",
+    "From a dynamical systems standpoint, our learning process can be viewed as maximizing the sensitivity of the loss functions of new tasks with respect to the parameters: when the sensitivity is high, small local changes to the parameters can lead to large improvements in the task loss."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.p4.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The primary contribution of this work is a simple model- and task-agnostic algorithm for meta-learning that trains a model’s parameters such that a small number of gradient updates will lead to fast learning on a new task. We demonstrate the algorithm on different model types, including fully connected and convolutional networks, and in several distinct domains, including few-shot regression, image classification, and reinforcement learning. Our evaluation shows that our meta-learning algorithm compares favorably to state-of-the-art one-shot learning methods designed specifically for supervised classification, while using fewer parameters, but that it can also be readily applied to regression and can accelerate reinforcement learning in the presence of task variability, substantially outperforming direct pretraining as initialization.",
+   "fragments": [
+    "The primary contribution of this work is a simple model- and task-agnostic algorithm for meta-learning that trains a model’s parameters such that a small number of gradient updates will lead to fast learning on a new task.",
+    "We demonstrate the algorithm on different model types, including fully connected and convolutional networks, and in several distinct domains, including few-shot regression, image classification, and reinforcement learning.",
+    "Our evaluation shows that our meta-learning algorithm compares favorably to state-of-the-art one-shot learning methods designed specifically for supervised classification, while using fewer parameters, but that it can also be readily applied to regression and can accelerate reinforcement learning in the presence of task variability, substantially outperforming direct pretraining as initialization."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2",
+   "kind": "heading",
+   "section_path": [
+    "Model-Agnostic Meta-Learning"
+   ],
+   "level": 1,
+   "number": "2",
+   "text": "Model-Agnostic Meta-Learning",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Model-Agnostic Meta-Learning"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We aim to train models that can achieve rapid adaptation, a problem setting that is often formalized as few-shot learning. In this section, we will define the problem setup and present the general form of our algorithm.",
+   "fragments": [
+    "We aim to train models that can achieve rapid adaptation, a problem setting that is often formalized as few-shot learning.",
+    "In this section, we will define the problem setup and present the general form of our algorithm."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS1",
+   "kind": "heading",
+   "section_path": [
+    "Model-Agnostic Meta-Learning",
+    "Meta-Learning Problem Set-Up"
+   ],
+   "level": 2,
+   "number": "2.1",
+   "text": "Meta-Learning Problem Set-Up",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Model-Agnostic Meta-Learning",
+    "Meta-Learning Problem Set-Up"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The goal of few-shot meta-learning is to train a model that can quickly adapt to a new task using only a few datapoints and training iterations. To accomplish this, the model or learner is trained during a meta-learning phase on a set of tasks, such that the trained model can quickly adapt to new tasks using only a small number of examples or trials. In effect, the meta-learning problem treats entire tasks as training examples. In this section, we formalize this meta-learning problem setting in a general manner, including brief examples of different learning domains. We will discuss two different learning domains in detail in Section ￺3￺.",
+   "fragments": [
+    "The goal of few-shot meta-learning is to train a model that can quickly adapt to a new task using only a few datapoints and training iterations.",
+    "To accomplish this, the model or learner is trained during a meta-learning phase on a set of tasks, such that the trained model can quickly adapt to new tasks using only a small number of examples or trials.",
+    "In effect, the meta-learning problem treats entire tasks as training examples.",
+    "In this section, we formalize this meta-learning problem setting in a general manner, including brief examples of different learning domains.",
+    "We will discuss two different learning domains in detail in Section"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS1.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Model-Agnostic Meta-Learning",
+    "Meta-Learning Problem Set-Up"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We consider a model, denoted ￼, that maps observations ￼ to outputs ￼. During meta-learning, the model is trained to be able to adapt to a large or infinite number of tasks. Since we would like to apply our framework to a variety of learning problems, from classification to reinforcement learning, we introduce a generic notion of a learning task below. Formally, each task ￼ consists of a loss function ￼, a distribution over initial observations ￼, a transition distribution ￼, and an episode length ￼. In i.i.d. supervised learning problems, the length ￼. The model may generate samples of length ￼ by choosing an output ￼ at each time ￼. The loss ￼, provides task-specific feedback, which might be in the form of a misclassification loss or a cost function in a Markov decision process.",
+   "fragments": [
+    "We consider a model, denoted",
+    "During meta-learning, the model is trained to be able to adapt to a large or infinite number of tasks.",
+    "Since we would like to apply our framework to a variety of learning problems, from classification to reinforcement learning, we introduce a generic notion of a learning task below.",
+    "consists of a loss function",
+    "a distribution over initial observations",
+    "In i.i.d. supervised learning problems, the length",
+    "The model may generate samples of length",
+    "provides task-specific feedback, which might be in the form of a misclassification loss or a cost function in a Markov decision process."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS1.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Model-Agnostic Meta-Learning",
+    "Meta-Learning Problem Set-Up"
+   ],
+   "level": null,
+   "number": null,
+   "text": "In our meta-learning scenario, we consider a distribution over tasks ￼ that we want our model to be able to adapt to. In the ￼-shot learning setting, the model is trained to learn a new task ￼ drawn from ￼ from only ￼ samples drawn from ￼ and feedback ￼ generated by ￼. During meta-training, a task ￼ is sampled from ￼, the model is trained with ￼ samples and feedback from the corresponding loss ￼ from ￼, and then tested on new samples from ￼. The model ￼ is then improved by considering how the test error on new data from ￼ changes with respect to the parameters. In effect, the test error on sampled tasks ￼ serves as the training error of the meta-learning process. At the end of meta-training, new tasks are sampled from ￼, and meta-performance is measured by the model’s performance after learning from ￼ samples. Generally, tasks used for meta-testing are held out during meta-training.",
+   "fragments": [
+    "In our meta-learning scenario, we consider a distribution over tasks",
+    "that we want our model to be able to adapt to.",
+    "-shot learning setting, the model is trained to learn a new task",
+    "the model is trained with",
+    "samples and feedback from the corresponding loss",
+    "and then tested on new samples from",
+    "is then improved by considering how the test error on new data from",
+    "changes with respect to the parameters.",
+    "In effect, the test error on sampled tasks",
+    "serves as the training error of the meta-learning process.",
+    "At the end of meta-training, new tasks are sampled from",
+    "and meta-performance is measured by the model’s performance after learning from",
+    "Generally, tasks used for meta-testing are held out during meta-training."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2",
+   "kind": "heading",
+   "section_path": [
+    "Model-Agnostic Meta-Learning",
+    "A Model-Agnostic Meta-Learning Algorithm"
+   ],
+   "level": 2,
+   "number": "2.2",
+   "text": "A Model-Agnostic Meta-Learning Algorithm",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Model-Agnostic Meta-Learning",
+    "A Model-Agnostic Meta-Learning Algorithm"
+   ],
+   "level": null,
+   "number": null,
+   "text": "In contrast to prior work, which has sought to train recurrent neural networks that ingest entire datasets ￻(Santoro et al., 2016; Duan et al., 2016b)￻ or feature embeddings that can be combined with nonparametric methods at test time ￻(Vinyals et al., 2016; Koch, 2015)￻, we propose a method that can learn the parameters of any standard model via meta-learning in such a way as to prepare that model for fast adaptation. The intuition behind this approach is that some internal representations are more transferrable than others. For example, a neural network might learn internal features that are broadly applicable to all tasks in ￼, rather than a single individual task. How can we encourage the emergence of such general-purpose representations? We take an explicit approach to this problem: since the model will be fine-tuned using a gradient-based learning rule on a new task, we will aim to learn a model in such a way that this gradient-based learning rule can make rapid progress on new tasks drawn from ￼, without overfitting. In effect, we will aim to find model parameters that are sensitive to changes in the task, such that small changes in the parameters will produce large improvements on the loss function of any task drawn from ￼, when altered in the direction of the gradient of that loss (see Figure ￺1￺). We make no assumption on the form of the model, other than to assume that it is parametrized by some parameter vector ￼, and that the loss function is smooth enough in ￼ that we can use gradient-based learning techniques.",
+   "fragments": [
+    "In contrast to prior work, which has sought to train recurrent neural networks that ingest entire datasets",
+    "or feature embeddings that can be combined with nonparametric methods at test time",
+    "we propose a method that can learn the parameters of any standard model via meta-learning in such a way as to prepare that model for fast adaptation.",
+    "The intuition behind this approach is that some internal representations are more transferrable than others.",
+    "For example, a neural network might learn internal features that are broadly applicable to all tasks in",
+    "rather than a single individual task.",
+    "How can we encourage the emergence of such general-purpose representations?",
+    "We take an explicit approach to this problem: since the model will be fine-tuned using a gradient-based learning rule on a new task, we will aim to learn a model in such a way that this gradient-based learning rule can make rapid progress on new tasks drawn from",
+    "In effect, we will aim to find model parameters that are sensitive to changes in the task, such that small changes in the parameters will produce large improvements on the loss function of any task drawn from",
+    "when altered in the direction of the gradient of that loss (see Figure",
+    "We make no assumption on the form of the model, other than to assume that it is parametrized by some parameter vector",
+    "and that the loss function is smooth enough in",
+    "that we can use gradient-based learning techniques."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Model-Agnostic Meta-Learning",
+    "A Model-Agnostic Meta-Learning Algorithm"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Formally, we consider a model represented by a parametrized function ￼ with parameters ￼. When adapting to a new task ￼, the model’s parameters ￼ become ￼. In our method, the updated parameter vector ￼ is computed using one or more gradient descent updates on task ￼. For example, when using one gradient update,",
+   "fragments": [
+    "Formally, we consider a model represented by a parametrized function",
+    "When adapting to a new task",
+    "In our method, the updated parameter vector",
+    "is computed using one or more gradient descent updates on task",
+    "For example, when using one gradient update,"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.p2.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Model-Agnostic Meta-Learning",
+    "A Model-Agnostic Meta-Learning Algorithm"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The step size ￼ may be fixed as a hyperparameter or meta-learned. For simplicity of notation, we will consider one gradient update for the rest of this section, but using multiple gradient updates is a straightforward extension.",
+   "fragments": [
+    "may be fixed as a hyperparameter or meta-learned.",
+    "For simplicity of notation, we will consider one gradient update for the rest of this section, but using multiple gradient updates is a straightforward extension."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Model-Agnostic Meta-Learning",
+    "A Model-Agnostic Meta-Learning Algorithm"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The model parameters are trained by optimizing for the performance of ￼ with respect to ￼ across tasks sampled from ￼. More concretely, the meta-objective is as follows:",
+   "fragments": [
+    "The model parameters are trained by optimizing for the performance of",
+    "More concretely, the meta-objective is as follows:"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.p3.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Model-Agnostic Meta-Learning",
+    "A Model-Agnostic Meta-Learning Algorithm"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Note that the meta-optimization is performed over the model parameters ￼, whereas the objective is computed using the updated model parameters ￼. In effect, our proposed method aims to optimize the model parameters such that one or a small number of gradient steps on a new task will produce maximally effective behavior on that task.",
+   "fragments": [
+    "Note that the meta-optimization is performed over the model parameters",
+    "whereas the objective is computed using the updated model parameters",
+    "In effect, our proposed method aims to optimize the model parameters such that one or a small number of gradient steps on a new task will produce maximally effective behavior on that task."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.p4.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Model-Agnostic Meta-Learning",
+    "A Model-Agnostic Meta-Learning Algorithm"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The meta-optimization across tasks is performed via stochastic gradient descent (SGD), such that the model parameters ￼ are updated as follows:",
+   "fragments": [
+    "The meta-optimization across tasks is performed via stochastic gradient descent (SGD), such that the model parameters"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.p4.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Model-Agnostic Meta-Learning",
+    "A Model-Agnostic Meta-Learning Algorithm"
+   ],
+   "level": null,
+   "number": null,
+   "text": "where ￼ is the meta step size. The full algorithm, in the general case, is outlined in Algorithm ￺1￺.",
+   "fragments": [
+    "is the meta step size.",
+    "The full algorithm, in the general case, is outlined in Algorithm"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.p5.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Model-Agnostic Meta-Learning",
+    "A Model-Agnostic Meta-Learning Algorithm"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The MAML meta-gradient update involves a gradient through a gradient. Computationally, this requires an additional backward pass through ￼ to compute Hessian-vector products, which is supported by standard deep learning libraries such as TensorFlow ￻(Abadi et al., 2016)￻. In our experiments, we also include a comparison to dropping this backward pass and using a first-order approximation, which we discuss in Section ￺5.2￺.",
+   "fragments": [
+    "The MAML meta-gradient update involves a gradient through a gradient.",
+    "Computationally, this requires an additional backward pass through",
+    "to compute Hessian-vector products, which is supported by standard deep learning libraries such as TensorFlow",
+    "In our experiments, we also include a comparison to dropping this backward pass and using a first-order approximation, which we discuss in Section"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3",
+   "kind": "heading",
+   "section_path": [
+    "Species of MAML"
+   ],
+   "level": 1,
+   "number": "3",
+   "text": "Species of MAML",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Species of MAML"
+   ],
+   "level": null,
+   "number": null,
+   "text": "In this section, we discuss specific instantiations of our meta-learning algorithm for supervised learning and reinforcement learning. The domains differ in the form of loss function and in how data is generated by the task and presented to the model, but the same basic adaptation mechanism can be applied in both cases.",
+   "fragments": [
+    "In this section, we discuss specific instantiations of our meta-learning algorithm for supervised learning and reinforcement learning.",
+    "The domains differ in the form of loss function and in how data is generated by the task and presented to the model, but the same basic adaptation mechanism can be applied in both cases."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS1",
+   "kind": "heading",
+   "section_path": [
+    "Species of MAML",
+    "Supervised Regression and Classification"
+   ],
+   "level": 2,
+   "number": "3.1",
+   "text": "Supervised Regression and Classification",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Species of MAML",
+    "Supervised Regression and Classification"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Few-shot learning is well-studied in the domain of supervised tasks, where the goal is to learn a new function from only a few input/output pairs for that task, using prior data from similar tasks for meta-learning. For example, the goal might be to classify images of a Segway after seeing only one or a few examples of a Segway, with a model that has previously seen many other types of objects. Likewise, in few-shot regression, the goal is to predict the outputs of a continuous-valued function from only a few datapoints sampled from that function, after training on many functions with similar statistical properties.",
+   "fragments": [
+    "Few-shot learning is well-studied in the domain of supervised tasks, where the goal is to learn a new function from only a few input/output pairs for that task, using prior data from similar tasks for meta-learning.",
+    "For example, the goal might be to classify images of a Segway after seeing only one or a few examples of a Segway, with a model that has previously seen many other types of objects.",
+    "Likewise, in few-shot regression, the goal is to predict the outputs of a continuous-valued function from only a few datapoints sampled from that function, after training on many functions with similar statistical properties."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS1.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Species of MAML",
+    "Supervised Regression and Classification"
+   ],
+   "level": null,
+   "number": null,
+   "text": "To formalize the supervised regression and classification problems in the context of the meta-learning definitions in Section ￺2.1￺, we can define the horizon ￼ and drop the timestep subscript on ￼, since the model accepts a single input and produces a single output, rather than a sequence of inputs and outputs. The task ￼ generates ￼ i.i.d. observations ￼ from ￼, and the task loss is represented by the error between the model’s output for ￼ and the corresponding target values ￼ for that observation and task.",
+   "fragments": [
+    "To formalize the supervised regression and classification problems in the context of the meta-learning definitions in Section",
+    "we can define the horizon",
+    "and drop the timestep subscript on",
+    "since the model accepts a single input and produces a single output, rather than a sequence of inputs and outputs.",
+    "and the task loss is represented by the error between the model’s output for",
+    "and the corresponding target values",
+    "for that observation and task."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS1.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Species of MAML",
+    "Supervised Regression and Classification"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Two common loss functions used for supervised classification and regression are cross-entropy and mean-squared error (MSE), which we will describe below; though, other supervised loss functions may be used as well. For regression tasks using mean-squared error, the loss takes the form:",
+   "fragments": [
+    "Two common loss functions used for supervised classification and regression are cross-entropy and mean-squared error (MSE), which we will describe below; though, other supervised loss functions may be used as well.",
+    "For regression tasks using mean-squared error, the loss takes the form:"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS1.p3.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Species of MAML",
+    "Supervised Regression and Classification"
+   ],
+   "level": null,
+   "number": null,
+   "text": "where ￼ are an input/output pair sampled from task ￼. In ￼-shot regression tasks, ￼ input/output pairs are provided for learning for each task.",
+   "fragments": [
+    "are an input/output pair sampled from task",
+    "input/output pairs are provided for learning for each task."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS1.p4.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Species of MAML",
+    "Supervised Regression and Classification"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Similarly, for discrete classification tasks with a cross-entropy loss, the loss takes the form:",
+   "fragments": [
+    "Similarly, for discrete classification tasks with a cross-entropy loss, the loss takes the form:"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS1.p4.3",
+   "kind": "paragraph",
+   "section_path": [
+    "Species of MAML",
+    "Supervised Regression and Classification"
+   ],
+   "level": null,
+   "number": null,
+   "text": "According to the conventional terminology, ￼-shot classification tasks use ￼ input/output pairs from each class, for a total of ￼ data points for ￼-way classification. Given a distribution over tasks ￼, these loss functions can be directly inserted into the equations in Section ￺2.2￺ to perform meta-learning, as detailed in Algorithm ￺2￺.",
+   "fragments": [
+    "According to the conventional terminology,",
+    "input/output pairs from each class, for a total of",
+    "Given a distribution over tasks",
+    "these loss functions can be directly inserted into the equations in Section",
+    "to perform meta-learning, as detailed in Algorithm"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS2",
+   "kind": "heading",
+   "section_path": [
+    "Species of MAML",
+    "Reinforcement Learning"
+   ],
+   "level": 2,
+   "number": "3.2",
+   "text": "Reinforcement Learning",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS2.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Species of MAML",
+    "Reinforcement Learning"
+   ],
+   "level": null,
+   "number": null,
+   "text": "In reinforcement learning (RL), the goal of few-shot meta-learning is to enable an agent to quickly acquire a policy for a new test task using only a small amount of experience in the test setting. A new task might involve achieving a new goal or succeeding on a previously trained goal in a new environment. For example, an agent might learn to quickly figure out how to navigate mazes so that, when faced with a new maze, it can determine how to reliably reach the exit with only a few samples. In this section, we will discuss how MAML can be applied to meta-learning for RL.",
+   "fragments": [
+    "In reinforcement learning (RL), the goal of few-shot meta-learning is to enable an agent to quickly acquire a policy for a new test task using only a small amount of experience in the test setting.",
+    "A new task might involve achieving a new goal or succeeding on a previously trained goal in a new environment.",
+    "For example, an agent might learn to quickly figure out how to navigate mazes so that, when faced with a new maze, it can determine how to reliably reach the exit with only a few samples.",
+    "In this section, we will discuss how MAML can be applied to meta-learning for RL."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS2.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Species of MAML",
+    "Reinforcement Learning"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Each RL task ￼ contains an initial state distribution ￼ and a transition distribution ￼, and the loss ￼ corresponds to the (negative) reward function ￼. The entire task is therefore a Markov decision process (MDP) with horizon ￼, where the learner is allowed to query a limited number of sample trajectories for few-shot learning. Any aspect of the MDP may change across tasks in ￼. The model being learned, ￼, is a policy that maps from states ￼ to a distribution over actions ￼ at each timestep ￼. The loss for task ￼ and model ￼ takes the form",
+   "fragments": [
+    "contains an initial state distribution",
+    "corresponds to the (negative) reward function",
+    "The entire task is therefore a Markov decision process (MDP) with horizon",
+    "where the learner is allowed to query a limited number of sample trajectories for few-shot learning.",
+    "Any aspect of the MDP may change across tasks in",
+    "is a policy that maps from states",
+    "to a distribution over actions"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS2.p2.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Species of MAML",
+    "Reinforcement Learning"
+   ],
+   "level": null,
+   "number": null,
+   "text": "In ￼-shot reinforcement learning, ￼ rollouts from ￼ and task ￼, ￼, and the corresponding rewards ￼, may be used for adaptation on a new task ￼. Since the expected reward is generally not differentiable due to unknown dynamics, we use policy gradient methods to estimate the gradient both for the model gradient update(s) and the meta-optimization. Since policy gradients are an on-policy algorithm, each additional gradient step during the adaptation of ￼ requires new samples from the current policy ￼. We detail the algorithm in Algorithm ￺3￺. This algorithm has the same structure as Algorithm ￺2￺, with the principal difference being that steps 5 and 8 require sampling trajectories from the environment corresponding to task ￼. Practical implementations of this method may also use a variety of improvements recently proposed for policy gradient algorithms, including state or action-dependent baselines and trust regions ￻(Schulman et al., 2015)￻.",
+   "fragments": [
+    "may be used for adaptation on a new task",
+    "Since the expected reward is generally not differentiable due to unknown dynamics, we use policy gradient methods to estimate the gradient both for the model gradient update(s) and the meta-optimization.",
+    "Since policy gradients are an on-policy algorithm, each additional gradient step during the adaptation of",
+    "requires new samples from the current policy",
+    "We detail the algorithm in Algorithm",
+    "This algorithm has the same structure as Algorithm",
+    "with the principal difference being that steps 5 and 8 require sampling trajectories from the environment corresponding to task",
+    "Practical implementations of this method may also use a variety of improvements recently proposed for policy gradient algorithms, including state or action-dependent baselines and trust regions"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4",
+   "kind": "heading",
+   "section_path": [
+    "Related Work"
+   ],
+   "level": 1,
+   "number": "4",
+   "text": "Related Work",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Related Work"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The method that we propose in this paper addresses the general problem of meta-learning ￻(Thrun & Pratt, 1998; Schmidhuber, 1987; Naik & Mammone, 1992)￻, which includes few-shot learning. A popular approach for meta-learning is to train a meta-learner that learns how to update the parameters of the learner’s model ￻(Bengio et al., 1992; Schmidhuber, 1992; Bengio et al., 1990)￻. This approach has been applied to learning to optimize deep networks ￻(Hochreiter et al., 2001; Andrychowicz et al., 2016; Li & Malik, 2017)￻, as well as for learning dynamically changing recurrent networks ￻(Ha et al., 2017)￻. One recent approach learns both the weight initialization and the optimizer, for few-shot image recognition ￻(Ravi & Larochelle, 2017)￻. Unlike these methods, the MAML learner’s weights are updated using the gradient, rather than a learned update; our method does not introduce additional parameters for meta-learning nor require a particular learner architecture.",
+   "fragments": [
+    "The method that we propose in this paper addresses the general problem of meta-learning",
+    "A popular approach for meta-learning is to train a meta-learner that learns how to update the parameters of the learner’s model",
+    "This approach has been applied to learning to optimize deep networks",
+    "as well as for learning dynamically changing recurrent networks",
+    "One recent approach learns both the weight initialization and the optimizer, for few-shot image recognition",
+    "Unlike these methods, the MAML learner’s weights are updated using the gradient, rather than a learned update; our method does not introduce additional parameters for meta-learning nor require a particular learner architecture."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Related Work"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Few-shot learning methods have also been developed for specific tasks such as generative modeling ￻(Edwards & Storkey, 2017; Rezende et al., 2016)￻ and image recognition ￻(Vinyals et al., 2016)￻. One successful approach for few-shot classification is to learn to compare new examples in a learned metric space using e.g. Siamese networks ￻(Koch, 2015)￻ or recurrence with attention mechanisms ￻(Vinyals et al., 2016; Shyam et al., 2017; Snell et al., 2017)￻. These approaches have generated some of the most successful results, but are difficult to directly extend to other problems, such as reinforcement learning. Our method, in contrast, is agnostic to the form of the model and to the particular learning task.",
+   "fragments": [
+    "Few-shot learning methods have also been developed for specific tasks such as generative modeling",
+    "One successful approach for few-shot classification is to learn to compare new examples in a learned metric space using e.g.",
+    "or recurrence with attention mechanisms",
+    "These approaches have generated some of the most successful results, but are difficult to directly extend to other problems, such as reinforcement learning.",
+    "Our method, in contrast, is agnostic to the form of the model and to the particular learning task."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Related Work"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Another approach to meta-learning is to train memory-augmented models on many tasks, where the recurrent learner is trained to adapt to new tasks as it is rolled out. Such networks have been applied to few-shot image recognition ￻(Santoro et al., 2016; Munkhdalai & Yu, 2017)￻ and learning “fast” reinforcement learning agents ￻(Duan et al., 2016b; Wang et al., 2016)￻. Our experiments show that our method outperforms the recurrent approach on few-shot classification. Furthermore, unlike these methods, our approach simply provides a good weight initialization and uses the same gradient descent update for both the learner and meta-update. As a result, it is straightforward to finetune the learner for additional gradient steps.",
+   "fragments": [
+    "Another approach to meta-learning is to train memory-augmented models on many tasks, where the recurrent learner is trained to adapt to new tasks as it is rolled out.",
+    "Such networks have been applied to few-shot image recognition",
+    "and learning “fast” reinforcement learning agents",
+    "Our experiments show that our method outperforms the recurrent approach on few-shot classification.",
+    "Furthermore, unlike these methods, our approach simply provides a good weight initialization and uses the same gradient descent update for both the learner and meta-update.",
+    "As a result, it is straightforward to finetune the learner for additional gradient steps."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.p4.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Related Work"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Our approach is also related to methods for initialization of deep networks. In computer vision, models pretrained on large-scale image classification have been shown to learn effective features for a range of problems ￻(Donahue et al., 2014)￻. In contrast, our method explicitly optimizes the model for fast adaptability, allowing it to adapt to new tasks with only a few examples. Our method can also be viewed as explicitly maximizing sensitivity of new task losses to the model parameters. A number of prior works have explored sensitivity in deep networks, often in the context of initialization ￻(Saxe et al., 2014; Kirkpatrick et al., 2016)￻. Most of these works have considered good random initializations, though a number of papers have addressed data-dependent initializers ￻(Krähenbühl et al., 2016; Salimans & Kingma, 2016)￻, including learned initializations ￻(Husken & Goerick, 2000; Maclaurin et al., 2015)￻. In contrast, our method explicitly trains the parameters for sensitivity on a given task distribution, allowing for extremely efficient adaptation for problems such as ￼-shot learning and rapid reinforcement learning in only one or a few gradient steps.",
+   "fragments": [
+    "Our approach is also related to methods for initialization of deep networks.",
+    "In computer vision, models pretrained on large-scale image classification have been shown to learn effective features for a range of problems",
+    "In contrast, our method explicitly optimizes the model for fast adaptability, allowing it to adapt to new tasks with only a few examples.",
+    "Our method can also be viewed as explicitly maximizing sensitivity of new task losses to the model parameters.",
+    "A number of prior works have explored sensitivity in deep networks, often in the context of initialization",
+    "Most of these works have considered good random initializations, though a number of papers have addressed data-dependent initializers",
+    "In contrast, our method explicitly trains the parameters for sensitivity on a given task distribution, allowing for extremely efficient adaptation for problems such as",
+    "-shot learning and rapid reinforcement learning in only one or a few gradient steps."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5",
+   "kind": "heading",
+   "section_path": [
+    "Experimental Evaluation"
+   ],
+   "level": 1,
+   "number": "5",
+   "text": "Experimental Evaluation",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Experimental Evaluation"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The goal of our experimental evaluation is to answer the following questions: (1) Can MAML enable fast learning of new tasks? (2) Can MAML be used for meta-learning in multiple different domains, including supervised regression, classification, and reinforcement learning? (3) Can a model learned with MAML continue to improve with additional gradient updates and/or examples?",
+   "fragments": [
+    "The goal of our experimental evaluation is to answer the following questions: (1) Can MAML enable fast learning of new tasks? (2) Can MAML be used for meta-learning in multiple different domains, including supervised regression, classification, and reinforcement learning? (3) Can a model learned with MAML continue to improve with additional gradient updates and/or examples?"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Experimental Evaluation"
+   ],
+   "level": null,
+   "number": null,
+   "text": "All of the meta-learning problems that we consider require some amount of adaptation to new tasks at test-time. When possible, we compare our results to an oracle that receives the identity of the task (which is a problem-dependent representation) as an additional input, as an upper bound on the performance of the model. All of the experiments were performed using TensorFlow ￻(Abadi et al., 2016)￻, which allows for automatic differentiation through the gradient update(s) during meta-learning. The code is available online.",
+   "fragments": [
+    "All of the meta-learning problems that we consider require some amount of adaptation to new tasks at test-time.",
+    "When possible, we compare our results to an oracle that receives the identity of the task (which is a problem-dependent representation) as an additional input, as an upper bound on the performance of the model.",
+    "All of the experiments were performed using TensorFlow",
+    "which allows for automatic differentiation through the gradient update(s) during meta-learning.",
+    "The code is available online."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.SS1",
+   "kind": "heading",
+   "section_path": [
+    "Experimental Evaluation",
+    "Regression"
+   ],
+   "level": 2,
+   "number": "5.1",
+   "text": "Regression",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.SS1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Experimental Evaluation",
+    "Regression"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We start with a simple regression problem that illustrates the basic principles of MAML. Each task involves regressing from the input to the output of a sine wave, where the amplitude and phase of the sinusoid are varied between tasks. Thus, ￼ is continuous, where the amplitude varies within ￼ and the phase varies within ￼, and the input and output both have a dimensionality of ￼. During training and testing, datapoints ￼ are sampled uniformly from ￼. The loss is the mean-squared error between the prediction ￼ and true value. The regressor is a neural network model with ￼ hidden layers of size ￼ with ReLU nonlinearities. When training with MAML, we use one gradient update with ￼ examples with a fixed step size ￼, and use Adam as the meta-optimizer ￻(Kingma & Ba, 2015)￻. The baselines are likewise trained with Adam. To evaluate performance, we fine-tune a single meta-learned model on varying numbers of ￼ examples, and compare performance to two baselines: (a) pretraining on all of the tasks, which entails training a network to regress to random sinusoid functions and then, at test-time, fine-tuning with gradient descent on the ￼ provided points, using an automatically tuned step size, and (b) an oracle which receives the true amplitude and phase as input. In Appendix ￺C￺, we show comparisons to additional multi-task and adaptation methods.",
+   "fragments": [
+    "We start with a simple regression problem that illustrates the basic principles of MAML.",
+    "Each task involves regressing from the input to the output of a sine wave, where the amplitude and phase of the sinusoid are varied between tasks.",
+    "is continuous, where the amplitude varies within",
+    "and the phase varies within",
+    "and the input and output both have a dimensionality of",
+    "During training and testing, datapoints",
+    "The loss is the mean-squared error between the prediction",
+    "The regressor is a neural network model with",
+    "When training with MAML, we use one gradient update with",
+    "examples with a fixed step size",
+    "and use Adam as the meta-optimizer",
+    "The baselines are likewise trained with Adam.",
+    "To evaluate performance, we fine-tune a single meta-learned model on varying numbers of",
+    "examples, and compare performance to two baselines: (a) pretraining on all of the tasks, which entails training a network to regress to random sinusoid functions and then, at test-time, fine-tuning with gradient descent on the",
+    "provided points, using an automatically tuned step size, and (b) an oracle which receives the true amplitude and phase as input.",
+    "we show comparisons to additional multi-task and adaptation methods."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.SS1.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Experimental Evaluation",
+    "Regression"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We evaluate performance by fine-tuning the model learned by MAML and the pretrained model on ￼ datapoints. During fine-tuning, each gradient step is computed using the same ￼ datapoints. The qualitative results, shown in Figure ￺2￺ and further expanded on in Appendix ￺B￺ show that the learned model is able to quickly adapt with only ￼ datapoints, shown as purple triangles, whereas the model that is pretrained using standard supervised learning on all tasks is unable to adequately adapt with so few datapoints without catastrophic overfitting. Crucially, when the ￼ datapoints are all in one half of the input range, the model trained with MAML can still infer the amplitude and phase in the other half of the range, demonstrating that the MAML trained model ￼ has learned to model the periodic nature of the sine wave. Furthermore, we observe both in the qualitative and quantitative results (Figure ￺3￺ and Appendix ￺B￺) that the model learned with MAML continues to improve with additional gradient steps, despite being trained for maximal performance after one gradient step. This improvement suggests that MAML optimizes the parameters such that they lie in a region that is amenable to fast adaptation and is sensitive to loss functions from ￼, as discussed in Section ￺2.2￺, rather than overfitting to parameters ￼ that only improve after one step.",
+   "fragments": [
+    "We evaluate performance by fine-tuning the model learned by MAML and the pretrained model on",
+    "During fine-tuning, each gradient step is computed using the same",
+    "The qualitative results, shown in Figure",
+    "and further expanded on in Appendix",
+    "show that the learned model is able to quickly adapt with only",
+    "datapoints, shown as purple triangles, whereas the model that is pretrained using standard supervised learning on all tasks is unable to adequately adapt with so few datapoints without catastrophic overfitting.",
+    "datapoints are all in one half of the input range, the model trained with MAML can still infer the amplitude and phase in the other half of the range, demonstrating that the MAML trained model",
+    "has learned to model the periodic nature of the sine wave.",
+    "Furthermore, we observe both in the qualitative and quantitative results (Figure",
+    "that the model learned with MAML continues to improve with additional gradient steps, despite being trained for maximal performance after one gradient step.",
+    "This improvement suggests that MAML optimizes the parameters such that they lie in a region that is amenable to fast adaptation and is sensitive to loss functions from",
+    "rather than overfitting to parameters",
+    "that only improve after one step."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.SS2",
+   "kind": "heading",
+   "section_path": [
+    "Experimental Evaluation",
+    "Classification"
+   ],
+   "level": 2,
+   "number": "5.2",
+   "text": "Classification",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.SS2.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Experimental Evaluation",
+    "Classification"
+   ],
+   "level": null,
+   "number": null,
+   "text": "To evaluate MAML in comparison to prior meta-learning and few-shot learning algorithms, we applied our method to few-shot image recognition on the Omniglot ￻(Lake et al., 2011)￻ and MiniImagenet datasets. The Omniglot dataset consists of 20 instances of 1623 characters from 50 different alphabets. Each instance was drawn by a different person. The MiniImagenet dataset was proposed by ￻Ravi & Larochelle (2017)￻, and involves 64 training classes, 12 validation classes, and 24 test classes. The Omniglot and MiniImagenet image recognition tasks are the most common recently used few-shot learning benchmarks ￻(Vinyals et al., 2016; Santoro et al., 2016; Ravi & Larochelle, 2017)￻. We follow the experimental protocol proposed by ￻Vinyals et al. (2016)￻, which involves fast learning of ￼-way classification with 1 or 5 shots. The problem of ￼-way classification is set up as follows: select ￼ unseen classes, provide the model with ￼ different instances of each of the ￼ classes, and evaluate the model’s ability to classify new instances within the ￼ classes. For Omniglot, we randomly select ￼ characters for training, irrespective of alphabet, and use the remaining for testing. The Omniglot dataset is augmented with rotations by multiples of ￼ degrees, as proposed by ￻Santoro et al. (2016)￻.",
+   "fragments": [
+    "To evaluate MAML in comparison to prior meta-learning and few-shot learning algorithms, we applied our method to few-shot image recognition on the Omniglot",
+    "The Omniglot dataset consists of 20 instances of 1623 characters from 50 different alphabets.",
+    "Each instance was drawn by a different person.",
+    "The MiniImagenet dataset was proposed by",
+    "and involves 64 training classes, 12 validation classes, and 24 test classes.",
+    "The Omniglot and MiniImagenet image recognition tasks are the most common recently used few-shot learning benchmarks",
+    "We follow the experimental protocol proposed by",
+    "which involves fast learning of",
+    "-way classification with 1 or 5 shots.",
+    "-way classification is set up as follows: select",
+    "unseen classes, provide the model with",
+    "different instances of each of the",
+    "classes, and evaluate the model’s ability to classify new instances within the",
+    "For Omniglot, we randomly select",
+    "characters for training, irrespective of alphabet, and use the remaining for testing.",
+    "The Omniglot dataset is augmented with rotations by multiples of"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.SS2.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Experimental Evaluation",
+    "Classification"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Our model follows the same architecture as the embedding function used by ￻Vinyals et al. (2016)￻, which has 4 modules with a ￼ convolutions and ￼ filters, followed by batch normalization ￻(Ioffe & Szegedy, 2015)￻, a ReLU nonlinearity, and ￼ max-pooling. The Omniglot images are downsampled to ￼, so the dimensionality of the last hidden layer is ￼. As in the baseline classifier used by ￻Vinyals et al. (2016)￻, the last layer is fed into a softmax. For Omniglot, we used strided convolutions instead of max-pooling. For MiniImagenet, we used ￼ filters per layer to reduce overfitting, as done by ￻(Ravi & Larochelle, 2017)￻. In order to also provide a fair comparison against memory-augmented neural networks ￻(Santoro et al., 2016)￻ and to test the flexibility of MAML, we also provide results for a non-convolutional network. For this, we use a network with ￼ hidden layers with sizes ￼, ￼, ￼, ￼, each including batch normalization and ReLU nonlinearities, followed by a linear layer and softmax. For all models, the loss function is the cross-entropy error between the predicted and true class. Additional hyperparameter details are included in Appendix ￺A.1￺.",
+   "fragments": [
+    "Our model follows the same architecture as the embedding function used by",
+    "which has 4 modules with a",
+    "filters, followed by batch normalization",
+    "The Omniglot images are downsampled to",
+    "so the dimensionality of the last hidden layer is",
+    "As in the baseline classifier used by",
+    "the last layer is fed into a softmax.",
+    "For Omniglot, we used strided convolutions instead of max-pooling.",
+    "filters per layer to reduce overfitting, as done by",
+    "In order to also provide a fair comparison against memory-augmented neural networks",
+    "and to test the flexibility of MAML, we also provide results for a non-convolutional network.",
+    "For this, we use a network with",
+    "each including batch normalization and ReLU nonlinearities, followed by a linear layer and softmax.",
+    "For all models, the loss function is the cross-entropy error between the predicted and true class.",
+    "Additional hyperparameter details are included in Appendix"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.SS2.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Experimental Evaluation",
+    "Classification"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We present the results in Table ￺1￺. The convolutional model learned by MAML compares well to the state-of-the-art results on this task, narrowly outperforming the prior methods. Some of these existing methods, such as matching networks, Siamese networks, and memory models are designed with few-shot classification in mind, and are not readily applicable to domains such as reinforcement learning. Additionally, the model learned with MAML uses fewer overall parameters compared to matching networks and the meta-learner LSTM, since the algorithm does not introduce any additional parameters beyond the weights of the classifier itself. Compared to these prior methods, memory-augmented neural networks ￻(Santoro et al., 2016)￻ specifically, and recurrent meta-learning models in general, represent a more broadly applicable class of methods that, like MAML, can be used for other tasks such as reinforcement learning ￻(Duan et al., 2016b; Wang et al., 2016)￻. However, as shown in the comparison, MAML significantly outperforms memory-augmented networks and the meta-learner LSTM on 5-way Omniglot and MiniImagenet classification, both in the ￼-shot and ￼-shot case.",
+   "fragments": [
+    "We present the results in Table",
+    "The convolutional model learned by MAML compares well to the state-of-the-art results on this task, narrowly outperforming the prior methods.",
+    "Some of these existing methods, such as matching networks, Siamese networks, and memory models are designed with few-shot classification in mind, and are not readily applicable to domains such as reinforcement learning.",
+    "Additionally, the model learned with MAML uses fewer overall parameters compared to matching networks and the meta-learner LSTM, since the algorithm does not introduce any additional parameters beyond the weights of the classifier itself.",
+    "Compared to these prior methods, memory-augmented neural networks",
+    "specifically, and recurrent meta-learning models in general, represent a more broadly applicable class of methods that, like MAML, can be used for other tasks such as reinforcement learning",
+    "However, as shown in the comparison, MAML significantly outperforms memory-augmented networks and the meta-learner LSTM on 5-way Omniglot and MiniImagenet classification, both in the"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.SS2.p4.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Experimental Evaluation",
+    "Classification"
+   ],
+   "level": null,
+   "number": null,
+   "text": "A significant computational expense in MAML comes from the use of second derivatives when backpropagating the meta-gradient through the gradient operator in the meta-objective (see Equation (￺1￺)). On MiniImagenet, we show a comparison to a first-order approximation of MAML, where these second derivatives are omitted. Note that the resulting method still computes the meta-gradient at the post-update parameter values ￼, which provides for effective meta-learning. Surprisingly however, the performance of this method is nearly the same as that obtained with full second derivatives, suggesting that most of the improvement in MAML comes from the gradients of the objective at the post-update parameter values, rather than the second order updates from differentiating through the gradient update. Past work has observed that ReLU neural networks are locally almost linear ￻(Goodfellow et al., 2015)￻, which suggests that second derivatives may be close to zero in most cases, partially explaining the good performance of the first-order approximation. This approximation removes the need for computing Hessian-vector products in an additional backward pass, which we found led to roughly ￼ speed-up in network computation.",
+   "fragments": [
+    "A significant computational expense in MAML comes from the use of second derivatives when backpropagating the meta-gradient through the gradient operator in the meta-objective (see Equation",
+    "On MiniImagenet, we show a comparison to a first-order approximation of MAML, where these second derivatives are omitted.",
+    "Note that the resulting method still computes the meta-gradient at the post-update parameter values",
+    "which provides for effective meta-learning.",
+    "Surprisingly however, the performance of this method is nearly the same as that obtained with full second derivatives, suggesting that most of the improvement in MAML comes from the gradients of the objective at the post-update parameter values, rather than the second order updates from differentiating through the gradient update.",
+    "Past work has observed that ReLU neural networks are locally almost linear",
+    "which suggests that second derivatives may be close to zero in most cases, partially explaining the good performance of the first-order approximation.",
+    "This approximation removes the need for computing Hessian-vector products in an additional backward pass, which we found led to roughly"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.SS3",
+   "kind": "heading",
+   "section_path": [
+    "Experimental Evaluation",
+    "Reinforcement Learning"
+   ],
+   "level": 2,
+   "number": "5.3",
+   "text": "Reinforcement Learning",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.SS3.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Experimental Evaluation",
+    "Reinforcement Learning"
+   ],
+   "level": null,
+   "number": null,
+   "text": "To evaluate MAML on reinforcement learning problems, we constructed several sets of tasks based off of the simulated continuous control environments in the rllab benchmark suite ￻(Duan et al., 2016a)￻. We discuss the individual domains below. In all of the domains, the model trained by MAML is a neural network policy with two hidden layers of size ￼, with ReLU nonlinearities. The gradient updates are computed using vanilla policy gradient (REINFORCE) ￻(Williams, 1992)￻, and we use trust-region policy optimization (TRPO) as the meta-optimizer ￻(Schulman et al., 2015)￻. In order to avoid computing third derivatives, we use finite differences to compute the Hessian-vector products for TRPO. For both learning and meta-learning updates, we use the standard linear feature baseline proposed by ￻Duan et al. (2016a)￻, which is fitted separately at each iteration for each sampled task in the batch. We compare to three baseline models: (a) pretraining one policy on all of the tasks and then fine-tuning, (b) training a policy from randomly initialized weights, and (c) an oracle policy which receives the parameters of the task as input, which for the tasks below corresponds to a goal position, goal direction, or goal velocity for the agent. The baseline models of (a) and (b) are fine-tuned with gradient descent with a manually tuned step size. Videos of the learned policies can be viewed at ￺sites.google.com/view/maml￺",
+   "fragments": [
+    "To evaluate MAML on reinforcement learning problems, we constructed several sets of tasks based off of the simulated continuous control environments in the rllab benchmark suite",
+    "We discuss the individual domains below.",
+    "In all of the domains, the model trained by MAML is a neural network policy with two hidden layers of size",
+    "The gradient updates are computed using vanilla policy gradient (REINFORCE)",
+    "and we use trust-region policy optimization (TRPO) as the meta-optimizer",
+    "In order to avoid computing third derivatives, we use finite differences to compute the Hessian-vector products for TRPO.",
+    "For both learning and meta-learning updates, we use the standard linear feature baseline proposed by",
+    "which is fitted separately at each iteration for each sampled task in the batch.",
+    "We compare to three baseline models: (a) pretraining one policy on all of the tasks and then fine-tuning, (b) training a policy from randomly initialized weights, and (c) an oracle policy which receives the parameters of the task as input, which for the tasks below corresponds to a goal position, goal direction, or goal velocity for the agent.",
+    "The baseline models of (a) and (b) are fine-tuned with gradient descent with a manually tuned step size.",
+    "Videos of the learned policies can be viewed at"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.SS3.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Experimental Evaluation",
+    "Reinforcement Learning"
+   ],
+   "level": null,
+   "number": null,
+   "text": "2D Navigation. In our first meta-RL experiment, we study a set of tasks where a point agent must move to different goal positions in 2D, randomly chosen for each task within a unit square. The observation is the current 2D position, and actions correspond to velocity commands clipped to be in the range ￼. The reward is the negative squared distance to the goal, and episodes terminate when the agent is within ￼ of the goal or at the horizon of ￼. The policy was trained with MAML to maximize performance after ￼ policy gradient update using ￼ trajectories. Additional hyperparameter settings for this problem and the following RL problems are in Appendix ￺A.2￺. In our evaluation, we compare adaptation to a new task with up to 4 gradient updates, each with ￼ samples. The results in Figure ￺4￺ show the adaptation performance of models that are initialized with MAML, conventional pretraining on the same set of tasks, random initialization, and an oracle policy that receives the goal position as input. The results show that MAML can learn a model that adapts much more quickly in a single gradient update, and furthermore continues to improve with additional updates.",
+   "fragments": [
+    "In our first meta-RL experiment, we study a set of tasks where a point agent must move to different goal positions in 2D, randomly chosen for each task within a unit square.",
+    "The observation is the current 2D position, and actions correspond to velocity commands clipped to be in the range",
+    "The reward is the negative squared distance to the goal, and episodes terminate when the agent is within",
+    "of the goal or at the horizon of",
+    "The policy was trained with MAML to maximize performance after",
+    "Additional hyperparameter settings for this problem and the following RL problems are in Appendix",
+    "In our evaluation, we compare adaptation to a new task with up to 4 gradient updates, each with",
+    "show the adaptation performance of models that are initialized with MAML, conventional pretraining on the same set of tasks, random initialization, and an oracle policy that receives the goal position as input.",
+    "The results show that MAML can learn a model that adapts much more quickly in a single gradient update, and furthermore continues to improve with additional updates."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.SS3.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Experimental Evaluation",
+    "Reinforcement Learning"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Locomotion. To study how well MAML can scale to more complex deep RL problems, we also study adaptation on high-dimensional locomotion tasks with the MuJoCo simulator ￻(Todorov et al., 2012)￻. The tasks require two simulated robots – a planar cheetah and a 3D quadruped (the “ant”) – to run in a particular direction or at a particular velocity. In the goal velocity experiments, the reward is the negative absolute value between the current velocity of the agent and a goal, which is chosen uniformly at random between ￼ and ￼ for the cheetah and between ￼ and ￼ for the ant. In the goal direction experiments, the reward is the magnitude of the velocity in either the forward or backward direction, chosen at random for each task in ￼. The horizon is ￼, with ￼ rollouts per gradient step for all problems except the ant forward/backward task, which used ￼ rollouts per step. The results in Figure ￺5￺ show that MAML learns a model that can quickly adapt its velocity and direction with even just a single gradient update, and continues to improve with more gradient steps. The results also show that, on these challenging tasks, the MAML initialization substantially outperforms random initialization and pretraining. In fact, pretraining is in some cases worse than random initialization, a fact observed in prior RL work ￻(Parisotto et al., 2016)￻.",
+   "fragments": [
+    "To study how well MAML can scale to more complex deep RL problems, we also study adaptation on high-dimensional locomotion tasks with the MuJoCo simulator",
+    "The tasks require two simulated robots – a planar cheetah and a 3D quadruped (the “ant”) – to run in a particular direction or at a particular velocity.",
+    "In the goal velocity experiments, the reward is the negative absolute value between the current velocity of the agent and a goal, which is chosen uniformly at random between",
+    "for the cheetah and between",
+    "In the goal direction experiments, the reward is the magnitude of the velocity in either the forward or backward direction, chosen at random for each task in",
+    "rollouts per gradient step for all problems except the ant forward/backward task, which used",
+    "show that MAML learns a model that can quickly adapt its velocity and direction with even just a single gradient update, and continues to improve with more gradient steps.",
+    "The results also show that, on these challenging tasks, the MAML initialization substantially outperforms random initialization and pretraining.",
+    "In fact, pretraining is in some cases worse than random initialization, a fact observed in prior RL work"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6",
+   "kind": "heading",
+   "section_path": [
+    "Discussion and Future Work"
+   ],
+   "level": 1,
+   "number": "6",
+   "text": "Discussion and Future Work",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Discussion and Future Work"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We introduced a meta-learning method based on learning easily adaptable model parameters through gradient descent. Our approach has a number of benefits. It is simple and does not introduce any learned parameters for meta-learning. It can be combined with any model representation that is amenable to gradient-based training, and any differentiable objective, including classification, regression, and reinforcement learning. Lastly, since our method merely produces a weight initialization, adaptation can be performed with any amount of data and any number of gradient steps, though we demonstrate state-of-the-art results on classification with only one or five examples per class. We also show that our method can adapt an RL agent using policy gradients and a very modest amount of experience.",
+   "fragments": [
+    "We introduced a meta-learning method based on learning easily adaptable model parameters through gradient descent.",
+    "Our approach has a number of benefits.",
+    "It is simple and does not introduce any learned parameters for meta-learning.",
+    "It can be combined with any model representation that is amenable to gradient-based training, and any differentiable objective, including classification, regression, and reinforcement learning.",
+    "Lastly, since our method merely produces a weight initialization, adaptation can be performed with any amount of data and any number of gradient steps, though we demonstrate state-of-the-art results on classification with only one or five examples per class.",
+    "We also show that our method can adapt an RL agent using policy gradients and a very modest amount of experience."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Discussion and Future Work"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Reusing knowledge from past tasks may be a crucial ingredient in making high-capacity scalable models, such as deep neural networks, amenable to fast training with small datasets. We believe that this work is one step toward a simple and general-purpose meta-learning technique that can be applied to any problem and any model. Further research in this area can make multitask initialization a standard ingredient in deep learning and reinforcement learning.",
+   "fragments": [
+    "Reusing knowledge from past tasks may be a crucial ingredient in making high-capacity scalable models, such as deep neural networks, amenable to fast training with small datasets.",
+    "We believe that this work is one step toward a simple and general-purpose meta-learning technique that can be applied to any problem and any model.",
+    "Further research in this area can make multitask initialization a standard ingredient in deep learning and reinforcement learning."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "Sx1",
+   "kind": "heading",
+   "section_path": [
+    "Acknowledgements"
+   ],
+   "level": 1,
+   "number": null,
+   "text": "Acknowledgements",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "Sx1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Acknowledgements"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The authors would like to thank Xi Chen and Trevor Darrell for helpful discussions, Yan Duan and Alex Lee for technical advice, Nikhil Mishra, Haoran Tang, and Greg Kahn for feedback on an early draft of the paper, and the anonymous reviewers for their comments. This work was supported in part by an ONR PECASE award and an NSF GRFP award.",
+   "fragments": [
+    "The authors would like to thank Xi Chen and Trevor Darrell for helpful discussions, Yan Duan and Alex Lee for technical advice, Nikhil Mishra, Haoran Tang, and Greg Kahn for feedback on an early draft of the paper, and the anonymous reviewers for their comments.",
+    "This work was supported in part by an ONR PECASE award and an NSF GRFP award."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "A1",
+   "kind": "heading",
+   "section_path": [
+    "Additional Experiment Details"
+   ],
+   "level": 1,
+   "number": "Appendix A",
+   "text": "Additional Experiment Details",
+   "fragments": [],
+   "in_appendix": true
+  },
+  {
+   "id": "A1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Additional Experiment Details"
+   ],
+   "level": null,
+   "number": null,
+   "text": "In this section, we provide additional details of the experimental set-up and hyperparameters.",
+   "fragments": [
+    "In this section, we provide additional details of the experimental set-up and hyperparameters."
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A1.SS1",
+   "kind": "heading",
+   "section_path": [
+    "Additional Experiment Details",
+    "Classification"
+   ],
+   "level": 2,
+   "number": "A.1",
+   "text": "Classification",
+   "fragments": [],
+   "in_appendix": true
+  },
+  {
+   "id": "A1.SS1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Additional Experiment Details",
+    "Classification"
+   ],
+   "level": null,
+   "number": null,
+   "text": "For N-way, K-shot classification, each gradient is computed using a batch size of ￼ examples. For Omniglot, the 5-way convolutional and non-convolutional MAML models were each trained with ￼ gradient step with step size ￼ and a meta batch-size of ￼ tasks. The network was evaluated using ￼ gradient steps with the same step size ￼. The 20-way convolutional MAML model was trained and evaluated with ￼ gradient steps with step size ￼. During training, the meta batch-size was set to ￼ tasks. For MiniImagenet, both models were trained using ￼ gradient steps of size ￼, and evaluated using ￼ gradient steps at test time. Following ￻Ravi & Larochelle (2017)￻, ￼ examples per class were used for evaluating the post-update meta-gradient. We used a meta batch-size of ￼ and ￼ tasks for ￼-shot and ￼-shot training respectively. All models were trained for ￼ iterations on a single NVIDIA Pascal Titan X GPU.",
+   "fragments": [
+    "For N-way, K-shot classification, each gradient is computed using a batch size of",
+    "For Omniglot, the 5-way convolutional and non-convolutional MAML models were each trained with",
+    "gradient step with step size",
+    "and a meta batch-size of",
+    "The network was evaluated using",
+    "gradient steps with the same step size",
+    "The 20-way convolutional MAML model was trained and evaluated with",
+    "gradient steps with step size",
+    "During training, the meta batch-size was set to",
+    "For MiniImagenet, both models were trained using",
+    "gradient steps at test time.",
+    "examples per class were used for evaluating the post-update meta-gradient.",
+    "We used a meta batch-size of",
+    "All models were trained for",
+    "iterations on a single NVIDIA Pascal Titan X GPU."
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A1.SS2",
+   "kind": "heading",
+   "section_path": [
+    "Additional Experiment Details",
+    "Reinforcement Learning"
+   ],
+   "level": 2,
+   "number": "A.2",
+   "text": "Reinforcement Learning",
+   "fragments": [],
+   "in_appendix": true
+  },
+  {
+   "id": "A1.SS2.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Additional Experiment Details",
+    "Reinforcement Learning"
+   ],
+   "level": null,
+   "number": null,
+   "text": "In all reinforcement learning experiments, the MAML policy was trained using a single gradient step with ￼. During evaluation, we found that halving the learning rate after the first gradient step produced superior performance. Thus, the step size during adaptation was set to ￼ for the first step, and ￼ for all future steps. The step sizes for the baseline methods were manually tuned for each domain. In the 2D navigation, we used a meta batch size of ￼; in the locomotion problems, we used a meta batch size of ￼ tasks. The MAML models were trained for up to ￼ meta-iterations, and the model with the best average return during training was used for evaluation. For the ant goal velocity task, we added a positive reward bonus at each timestep to prevent the ant from ending the episode.",
+   "fragments": [
+    "In all reinforcement learning experiments, the MAML policy was trained using a single gradient step with",
+    "During evaluation, we found that halving the learning rate after the first gradient step produced superior performance.",
+    "Thus, the step size during adaptation was set to",
+    "for the first step, and",
+    "The step sizes for the baseline methods were manually tuned for each domain.",
+    "In the 2D navigation, we used a meta batch size of",
+    "in the locomotion problems, we used a meta batch size of",
+    "The MAML models were trained for up to",
+    "meta-iterations, and the model with the best average return during training was used for evaluation.",
+    "For the ant goal velocity task, we added a positive reward bonus at each timestep to prevent the ant from ending the episode."
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A2",
+   "kind": "heading",
+   "section_path": [
+    "Additional Sinusoid Results"
+   ],
+   "level": 1,
+   "number": "Appendix B",
+   "text": "Additional Sinusoid Results",
+   "fragments": [],
+   "in_appendix": true
+  },
+  {
+   "id": "A2.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Additional Sinusoid Results"
+   ],
+   "level": null,
+   "number": null,
+   "text": "In Figure ￺6￺, we show the full quantitative results of the MAML model trained on ￼-shot learning and evaluated on ￼-shot, ￼-shot, and ￼-shot. In Figure ￺7￺, we show the qualitative performance of MAML and the pretrained baseline on randomly sampled sinusoids.",
+   "fragments": [
+    "we show the full quantitative results of the MAML model trained on",
+    "-shot learning and evaluated on",
+    "we show the qualitative performance of MAML and the pretrained baseline on randomly sampled sinusoids."
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A3",
+   "kind": "heading",
+   "section_path": [
+    "Additional Comparisons"
+   ],
+   "level": 1,
+   "number": "Appendix C",
+   "text": "Additional Comparisons",
+   "fragments": [],
+   "in_appendix": true
+  },
+  {
+   "id": "A3.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Additional Comparisons"
+   ],
+   "level": null,
+   "number": null,
+   "text": "In this section, we include more thorough evaluations of our approach, including additional multi-task baselines and a comparison representative of the approach of ￻Rei (2015)￻.",
+   "fragments": [
+    "In this section, we include more thorough evaluations of our approach, including additional multi-task baselines and a comparison representative of the approach of"
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A3.SS1",
+   "kind": "heading",
+   "section_path": [
+    "Additional Comparisons",
+    "Multi-task baselines"
+   ],
+   "level": 2,
+   "number": "C.1",
+   "text": "Multi-task baselines",
+   "fragments": [],
+   "in_appendix": true
+  },
+  {
+   "id": "A3.SS1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Additional Comparisons",
+    "Multi-task baselines"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The pretraining baseline in the main text trained a single network on all tasks, which we referred to as “pretraining on all tasks”. To evaluate the model, as with MAML, we fine-tuned this model on each test task using ￼ examples. In the domains that we study, different tasks involve different output values for the same input. As a result, by pre-training on all tasks, the model would learn to output the average output for a particular input value. In some instances, this model may learn very little about the actual domain, and instead learn about the range of the output space.",
+   "fragments": [
+    "The pretraining baseline in the main text trained a single network on all tasks, which we referred to as “pretraining on all tasks”.",
+    "To evaluate the model, as with MAML, we fine-tuned this model on each test task using",
+    "In the domains that we study, different tasks involve different output values for the same input.",
+    "As a result, by pre-training on all tasks, the model would learn to output the average output for a particular input value.",
+    "In some instances, this model may learn very little about the actual domain, and instead learn about the range of the output space."
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A3.SS1.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Additional Comparisons",
+    "Multi-task baselines"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We experimented with a multi-task method to provide a point of comparison, where instead of averaging in the output space, we averaged in the parameter space. To achieve averaging in parameter space, we sequentially trained ￼ separate models on ￼ tasks drawn from ￼. Each model was initialized randomly and trained on a large amount of data from its assigned task. We then took the average parameter vector across models and fine-tuned on 5 datapoints with a tuned step size. All of our experiments for this method were on the sinusoid task because of computational requirements. The error of the individual regressors was low: less than 0.02 on their respective sine waves.",
+   "fragments": [
+    "We experimented with a multi-task method to provide a point of comparison, where instead of averaging in the output space, we averaged in the parameter space.",
+    "To achieve averaging in parameter space, we sequentially trained",
+    "Each model was initialized randomly and trained on a large amount of data from its assigned task.",
+    "We then took the average parameter vector across models and fine-tuned on 5 datapoints with a tuned step size.",
+    "All of our experiments for this method were on the sinusoid task because of computational requirements.",
+    "The error of the individual regressors was low: less than 0.02 on their respective sine waves."
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A3.SS1.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Additional Comparisons",
+    "Multi-task baselines"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We tried three variants of this set-up. During training of the individual regressors, we tried using one of the following: no regularization, standard ￼ weight decay, and ￼ weight regularization to the mean parameter vector thus far of the trained regressors. The latter two variants encourage the individual models to find parsimonious solutions. When using regularization, we set the magnitude of the regularization to be as high as possible without significantly deterring performance. In our results, we refer to this approach as “multi-task”. As seen in the results in Table ￺2￺, we find averaging in the parameter space (multi-task) performed worse than averaging in the output space (pretraining on all tasks). This suggests that it is difficult to find parsimonious solutions to multiple tasks when training on tasks separately, and that MAML is learning a solution that is more sophisticated than the mean optimal parameter vector.",
+   "fragments": [
+    "We tried three variants of this set-up.",
+    "During training of the individual regressors, we tried using one of the following: no regularization, standard",
+    "weight regularization to the mean parameter vector thus far of the trained regressors.",
+    "The latter two variants encourage the individual models to find parsimonious solutions.",
+    "When using regularization, we set the magnitude of the regularization to be as high as possible without significantly deterring performance.",
+    "In our results, we refer to this approach as “multi-task”.",
+    "As seen in the results in Table",
+    "we find averaging in the parameter space (multi-task) performed worse than averaging in the output space (pretraining on all tasks).",
+    "This suggests that it is difficult to find parsimonious solutions to multiple tasks when training on tasks separately, and that MAML is learning a solution that is more sophisticated than the mean optimal parameter vector."
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A3.SS2",
+   "kind": "heading",
+   "section_path": [
+    "Additional Comparisons",
+    "Context vector adaptation"
+   ],
+   "level": 2,
+   "number": "C.2",
+   "text": "Context vector adaptation",
+   "fragments": [],
+   "in_appendix": true
+  },
+  {
+   "id": "A3.SS2.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Additional Comparisons",
+    "Context vector adaptation"
+   ],
+   "level": null,
+   "number": null,
+   "text": "￻Rei (2015)￻ developed a method which learns a context vector that can be adapted online, with an application to recurrent language models. The parameters in this context vector are learned and adapted in the same way as the parameters in the MAML model. To provide a comparison to using such a context vector for meta-learning problems, we concatenated a set of free parameters ￼ to the input ￼, and only allowed the gradient steps to modify ￼, rather than modifying the model parameters ￼, as in MAML. For image inputs, ￼ was concatenated channel-wise with the input image. We ran this method on Omniglot and two RL domains following the same experimental protocol. We report the results in Tables ￺3￺, ￺4￺, and ￺5￺. Learning an adaptable context vector performed well on the toy pointmass problem, but sub-par on more difficult problems, likely due to a less flexible meta-optimization.",
+   "fragments": [
+    "developed a method which learns a context vector that can be adapted online, with an application to recurrent language models.",
+    "The parameters in this context vector are learned and adapted in the same way as the parameters in the MAML model.",
+    "To provide a comparison to using such a context vector for meta-learning problems, we concatenated a set of free parameters",
+    "and only allowed the gradient steps to modify",
+    "rather than modifying the model parameters",
+    "was concatenated channel-wise with the input image.",
+    "We ran this method on Omniglot and two RL domains following the same experimental protocol.",
+    "We report the results in Tables",
+    "Learning an adaptable context vector performed well on the toy pointmass problem, but sub-par on more difficult problems, likely due to a less flexible meta-optimization."
+   ],
+   "in_appendix": true
+  }
+ ],
+ "tables": [
+  {
+   "id": "S5.T1a",
+   "label": "Table 1",
+   "caption": "Few-shot classification on held-out Omniglot characters (top) and the MiniImagenet test set (bottom). MAML achieves results that are comparable to or outperform state-of-the-art convolutional and recurrent models. Siamese nets, matching nets, and the memory module approaches are all specific to classification, and are not directly applicable to regression or RL scenarios. The ￼ shows ￼ confidence intervals over tasks. Note that the Omniglot results may not be strictly comparable since the train/test splits used in the prior work were not available. The MiniImagenet evaluation of baseline methods and matching networks is from ￻Ravi & Larochelle (2017)￻.",
+   "n_rows": 9,
+   "n_cols": 5,
+   "header_rows": 4,
+   "cells": [
+    {
+     "r": 0,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 1,
+     "rs": 1,
+     "cs": 2,
+     "text": "5-way Accuracy",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 3,
+     "rs": 1,
+     "cs": 2,
+     "text": "20-way Accuracy",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 1,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Omniglot ￻(Lake et al., 2011)￻",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 1,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "1-shot",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 1,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "5-shot",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 1,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "1-shot",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 1,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "5-shot",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 2,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "MANN, no conv ￻(Santoro et al., 2016)￻",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 2,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": true
+    },
+    {
+     "r": 2,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": true
+    },
+    {
+     "r": 2,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "–",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 2,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "–",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 3,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "MAML, no conv (ours)",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 3,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": true
+    },
+    {
+     "r": 3,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": true
+    },
+    {
+     "r": 3,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "–",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 3,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "–",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 4,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Siamese nets ￻(Koch, 2015)￻",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 4,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "matching nets ￻(Vinyals et al., 2016)￻",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 5,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "neural statistician ￻(Edwards & Storkey, 2017)￻",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 6,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "memory mod. ￻(Kaiser et al., 2017)￻",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 7,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "MAML (ours)",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 8,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    }
+   ],
+   "in_appendix": false,
+   "nested": false
+  },
+  {
+   "id": "S5.T1b",
+   "label": "Table 1",
+   "caption": "Few-shot classification on held-out Omniglot characters (top) and the MiniImagenet test set (bottom). MAML achieves results that are comparable to or outperform state-of-the-art convolutional and recurrent models. Siamese nets, matching nets, and the memory module approaches are all specific to classification, and are not directly applicable to regression or RL scenarios. The ￼ shows ￼ confidence intervals over tasks. Note that the Omniglot results may not be strictly comparable since the train/test splits used in the prior work were not available. The MiniImagenet evaluation of baseline methods and matching networks is from ￻Ravi & Larochelle (2017)￻.",
+   "n_rows": 8,
+   "n_cols": 3,
+   "header_rows": 2,
+   "cells": [
+    {
+     "r": 0,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 1,
+     "rs": 1,
+     "cs": 2,
+     "text": "5-way Accuracy",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 1,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "MiniImagenet ￻(Ravi & Larochelle, 2017)￻",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 1,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "1-shot",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 1,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "5-shot",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 2,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "fine-tuning baseline",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 2,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "nearest neighbor baseline",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 3,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "matching nets ￻(Vinyals et al., 2016)￻",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 4,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "meta-learner LSTM ￻(Ravi & Larochelle, 2017)￻",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 5,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "MAML, first order approx. (ours)",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 6,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "MAML (ours)",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 7,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    }
+   ],
+   "in_appendix": false,
+   "nested": false
+  },
+  {
+   "id": "A3.T2",
+   "label": "Table 2",
+   "caption": "Additional multi-task baselines on the sinusoid regression domain, showing 5-shot mean squared error. The results suggest that MAML is learning a solution more sophisticated than the mean optimal parameter vector.",
+   "n_rows": 6,
+   "n_cols": 4,
+   "header_rows": 1,
+   "cells": [
+    {
+     "r": 0,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "num. grad steps",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "1",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "5",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "10",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 1,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "multi-task, no reg",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "multi-task, l2 reg",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "multi-task, reg to mean ￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "pretrain on all tasks",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "MAML (ours)",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    }
+   ],
+   "in_appendix": true,
+   "nested": false
+  },
+  {
+   "id": "A3.T3",
+   "label": "Table 3",
+   "caption": "5-way Omniglot Classification",
+   "n_rows": 3,
+   "n_cols": 3,
+   "header_rows": 1,
+   "cells": [
+    {
+     "r": 0,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "1-shot",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "5-shot",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 1,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "context vector",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 1,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "MAML",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 2,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    }
+   ],
+   "in_appendix": true,
+   "nested": false
+  },
+  {
+   "id": "A3.T4",
+   "label": "Table 4",
+   "caption": "2D Pointmass, average return",
+   "n_rows": 3,
+   "n_cols": 5,
+   "header_rows": 1,
+   "cells": [
+    {
+     "r": 0,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "num. grad steps",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "0",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "1",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "2",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "3",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 1,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "context vector",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 1,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "MAML (ours)",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 2,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    }
+   ],
+   "in_appendix": true,
+   "nested": false
+  },
+  {
+   "id": "A3.T5",
+   "label": "Table 5",
+   "caption": "Half-cheetah forward/backward, average return",
+   "n_rows": 3,
+   "n_cols": 5,
+   "header_rows": 1,
+   "cells": [
+    {
+     "r": 0,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "num. grad steps",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "0",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "1",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "2",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "3",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 1,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "context vector",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 1,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "MAML (ours)",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 2,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    }
+   ],
+   "in_appendix": true,
+   "nested": false
+  }
+ ],
+ "figures": [
+  {
+   "id": "S2.F1",
+   "label": "Figure 1",
+   "caption": "Diagram of our model-agnostic meta-learning algorithm (MAML), which optimizes for a representation ￼ that can quickly adapt to new tasks.",
+   "in_appendix": false
+  },
+  {
+   "id": "S5.F2",
+   "label": "Figure 2",
+   "caption": "Few-shot adaptation for the simple regression task. Left: Note that MAML is able to estimate parts of the curve where there are no datapoints, indicating that the model has learned about the periodic structure of sine waves. Right: Fine-tuning of a model pretrained on the same distribution of tasks without MAML, with a tuned step size. Due to the often contradictory outputs on the pre-training tasks, this model is unable to recover a suitable representation and fails to extrapolate from the small number of test-time samples.",
+   "in_appendix": false
+  },
+  {
+   "id": "S5.F3",
+   "label": "Figure 3",
+   "caption": "Quantitative sinusoid regression results showing the learning curve at meta test-time. Note that MAML continues to improve with additional gradient steps without overfitting to the extremely small dataset during meta-testing, achieving a loss that is substantially lower than the baseline fine-tuning approach.",
+   "in_appendix": false
+  },
+  {
+   "id": "S5.F4",
+   "label": "Figure 4",
+   "caption": "Top: quantitative results from 2D navigation task, Bottom: qualitative comparison between model learned with MAML and with fine-tuning from a pretrained network.",
+   "in_appendix": false
+  },
+  {
+   "id": "S5.F5",
+   "label": "Figure 5",
+   "caption": "Reinforcement learning results for the half-cheetah and ant locomotion tasks, with the tasks shown on the far right. Each gradient step requires additional samples from the environment, unlike the supervised learning tasks. The results show that MAML can adapt to new goal velocities and directions substantially faster than conventional pretraining or random initialization, achieving good performs in just two or three gradient steps. We exclude the goal velocity, random baseline curves, since the returns are much worse (￼ for cheetah and ￼ for ant).",
+   "in_appendix": false
+  },
+  {
+   "id": "A2.F6",
+   "label": "Figure 6",
+   "caption": "Quantitative sinusoid regression results showing test-time learning curves with varying numbers of ￼ test-time samples. Each gradient step is computed using the same ￼ examples. Note that MAML continues to improve with additional gradient steps without overfitting to the extremely small dataset during meta-testing, and achieves a loss that is substantially lower than the baseline fine-tuning approach.",
+   "in_appendix": true
+  },
+  {
+   "id": "A2.F7",
+   "label": "Figure 7",
+   "caption": "A random sample of qualitative results from the sinusoid regression task.",
+   "in_appendix": true
+  }
+ ],
+ "footnotes": [
+  {
+   "id": "footnote1",
+   "mark": "1",
+   "text": "Code for the regression and supervised experiments is at ￺github.com/cbfinn/maml￺ and code for the RL experiments is at ￺github.com/cbfinn/maml_rl￺",
+   "context_before": "update(s) during meta-learning. The code is available online",
+   "in": "body"
+  }
+ ],
+ "equations": [
+  {
+   "id": "S2.Ex1",
+   "number": null,
+   "latex": "\\vskip-4.26773pt\\theta_{i}^{\\prime}=\\theta-\\alpha\\nabla_{\\theta}\\mathcal{L}_{\\mathcal{T}_{i}}(f_{\\theta})."
+  },
+  {
+   "id": "S2.Ex2",
+   "number": null,
+   "latex": "\\displaystyle\\vskip-5.69046pt\\min_{\\theta}\\sum_{\\mathcal{T}_{i}\\sim p(\\mathcal{T})}\\mathcal{L}_{\\mathcal{T}_{i}}(f_{\\theta_{i}^{\\prime}})=\\sum_{\\mathcal{T}_{i}\\sim p(\\mathcal{T})}\\mathcal{L}_{\\mathcal{T}_{i}}(f_{\\theta-\\alpha\\nabla_{\\theta}\\mathcal{L}_{\\mathcal{T}_{i}}(f_{\\theta})})"
+  },
+  {
+   "id": "S2.E1",
+   "number": "1",
+   "latex": "\\vskip-5.69046pt\\theta\\leftarrow\\theta-\\beta\\nabla_{\\theta}\\sum_{\\mathcal{T}_{i}\\sim p(\\mathcal{T})}\\mathcal{L}_{\\mathcal{T}_{i}}(f_{\\theta_{i}^{\\prime}})"
+  },
+  {
+   "id": "S3.E2",
+   "number": "2",
+   "latex": "\\displaystyle\\vskip-5.69046pt\\mathcal{L}_{\\mathcal{T}_{i}}(f_{\\phi})=\\!\\!\\!\\!\\!\\!\\sum_{\\mathbf{x}^{(j)},\\mathbf{y}^{(j)}\\sim\\mathcal{T}_{i}}\\lVert f_{\\phi}(\\mathbf{x}^{(j)})-\\mathbf{y}^{(j)}\\rVert_{2}^{2},"
+  },
+  {
+   "id": "S3.E3X",
+   "number": null,
+   "latex": "\\displaystyle\\mathcal{L}_{\\mathcal{T}_{i}}(f_{\\phi})=\\!\\!\\!\\!\\!\\!\\sum_{\\mathbf{x}^{(j)},\\mathbf{y}^{(j)}\\sim\\mathcal{T}_{i}} \\displaystyle\\mathbf{y}^{(j)}\\log f_{\\phi}(\\mathbf{x}^{(j)})"
+  },
+  {
+   "id": "S3.E3Xa",
+   "number": null,
+   "latex": "\\displaystyle+(1-\\mathbf{y}^{(j)})\\log(1-f_{\\phi}(\\mathbf{x}^{(j)}))"
+  },
+  {
+   "id": "S3.E4",
+   "number": "4",
+   "latex": "\\displaystyle\\mathcal{L}_{\\mathcal{T}_{i}}(f_{\\phi})=-\\mathbb{E}_{\\mathbf{x}_{t},\\mathbf{a}_{t}\\sim f_{\\phi},q_{\\mathcal{T}_{i}}}\\left[\\sum_{t=1}^{H}R_{i}(\\mathbf{x}_{t},\\mathbf{a}_{t})\\right]."
+  }
+ ],
+ "references": [
+  {
+   "id": "bib.bib1",
+   "index": 0,
+   "label": "Abadi et al. (2016)",
+   "raw": "Abadi, Martín, Agarwal, Ashish, Barham, Paul, Brevdo, Eugene, Chen, Zhifeng, Citro, Craig, Corrado, Greg S, Davis, Andy, Dean, Jeffrey, Devin, Matthieu, et al. Tensorflow: Large-scale machine learning on heterogeneous distributed systems. arXiv preprint arXiv:1603.04467, 2016.",
+   "title": "Tensorflow: Large-scale machine learning on heterogeneous distributed systems",
+   "year": "2016",
+   "first_author_surname": "Abadi",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib2",
+   "index": 1,
+   "label": "Andrychowicz et al. (2016)",
+   "raw": "Andrychowicz, Marcin, Denil, Misha, Gomez, Sergio, Hoffman, Matthew W, Pfau, David, Schaul, Tom, and de Freitas, Nando. Learning to learn by gradient descent by gradient descent. In Neural Information Processing Systems (NIPS), 2016.",
+   "title": "Learning to learn by gradient descent by gradient descent",
+   "year": "2016",
+   "first_author_surname": "Andrychowicz",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib3",
+   "index": 2,
+   "label": "Bengio et al. (1992)",
+   "raw": "Bengio, Samy, Bengio, Yoshua, Cloutier, Jocelyn, and Gecsei, Jan. On the optimization of a synaptic learning rule. In Optimality in Artificial and Biological Neural Networks, pp. 6–8, 1992.",
+   "title": "On the optimization of a synaptic learning rule",
+   "year": "1992",
+   "first_author_surname": "Bengio",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib4",
+   "index": 3,
+   "label": "Bengio et al. (1990)",
+   "raw": "Bengio, Yoshua, Bengio, Samy, and Cloutier, Jocelyn. Learning a synaptic learning rule. Université de Montréal, Département d’informatique et de recherche opérationnelle, 1990.",
+   "title": "Learning a synaptic learning rule",
+   "year": "1990",
+   "first_author_surname": "Bengio",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib5",
+   "index": 4,
+   "label": "Donahue et al. (2014)",
+   "raw": "Donahue, Jeff, Jia, Yangqing, Vinyals, Oriol, Hoffman, Judy, Zhang, Ning, Tzeng, Eric, and Darrell, Trevor. Decaf: A deep convolutional activation feature for generic visual recognition. In International Conference on Machine Learning (ICML), 2014.",
+   "title": "Decaf: A deep convolutional activation feature for generic visual recognition",
+   "year": "2014",
+   "first_author_surname": "Donahue",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib6",
+   "index": 5,
+   "label": "Duan et al. (2016a)",
+   "raw": "Duan, Yan, Chen, Xi, Houthooft, Rein, Schulman, John, and Abbeel, Pieter. Benchmarking deep reinforcement learning for continuous control. In International Conference on Machine Learning (ICML), 2016a.",
+   "title": "Benchmarking deep reinforcement learning for continuous control",
+   "year": "2016",
+   "first_author_surname": "Duan",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib7",
+   "index": 6,
+   "label": "Duan et al. (2016b)",
+   "raw": "Duan, Yan, Schulman, John, Chen, Xi, Bartlett, Peter L, Sutskever, Ilya, and Abbeel, Pieter. Rl2: Fast reinforcement learning via slow reinforcement learning. arXiv preprint arXiv:1611.02779, 2016b.",
+   "title": "Rl2: Fast reinforcement learning via slow reinforcement learning",
+   "year": "2016",
+   "first_author_surname": "Duan",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib8",
+   "index": 7,
+   "label": "Edwards & Storkey (2017)",
+   "raw": "Edwards, Harrison and Storkey, Amos. Towards a neural statistician. International Conference on Learning Representations (ICLR), 2017.",
+   "title": "Towards a neural statistician",
+   "year": "2017",
+   "first_author_surname": "Edwards",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib9",
+   "index": 8,
+   "label": "Goodfellow et al. (2015)",
+   "raw": "Goodfellow, Ian J, Shlens, Jonathon, and Szegedy, Christian. Explaining and harnessing adversarial examples. International Conference on Learning Representations (ICLR), 2015.",
+   "title": "Explaining and harnessing adversarial examples",
+   "year": "2015",
+   "first_author_surname": "Goodfellow",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib10",
+   "index": 9,
+   "label": "Ha et al. (2017)",
+   "raw": "Ha, David, Dai, Andrew, and Le, Quoc V. Hypernetworks. International Conference on Learning Representations (ICLR), 2017.",
+   "title": "Hypernetworks",
+   "year": "2017",
+   "first_author_surname": "Ha",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib11",
+   "index": 10,
+   "label": "Hochreiter et al. (2001)",
+   "raw": "Hochreiter, Sepp, Younger, A Steven, and Conwell, Peter R. Learning to learn using gradient descent. In International Conference on Artificial Neural Networks. Springer, 2001.",
+   "title": "Learning to learn using gradient descent",
+   "year": "2001",
+   "first_author_surname": "Hochreiter",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib12",
+   "index": 11,
+   "label": "Husken & Goerick (2000)",
+   "raw": "Husken, Michael and Goerick, Christian. Fast learning for problem classes using knowledge based network initialization. In Neural Networks, 2000. IJCNN 2000, Proceedings of the IEEE-INNS-ENNS International Joint Conference on, volume 6, pp. 619–624. IEEE, 2000.",
+   "title": "Fast learning for problem classes using knowledge based network initialization",
+   "year": "2000",
+   "first_author_surname": "Husken",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib13",
+   "index": 12,
+   "label": "Ioffe & Szegedy (2015)",
+   "raw": "Ioffe, Sergey and Szegedy, Christian. Batch normalization: Accelerating deep network training by reducing internal covariate shift. International Conference on Machine Learning (ICML), 2015.",
+   "title": "Batch normalization: Accelerating deep network training by reducing internal covariate shift",
+   "year": "2015",
+   "first_author_surname": "Ioffe",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib14",
+   "index": 13,
+   "label": "Kaiser et al. (2017)",
+   "raw": "Kaiser, Lukasz, Nachum, Ofir, Roy, Aurko, and Bengio, Samy. Learning to remember rare events. International Conference on Learning Representations (ICLR), 2017.",
+   "title": "Learning to remember rare events",
+   "year": "2017",
+   "first_author_surname": "Kaiser",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib15",
+   "index": 14,
+   "label": "Kingma & Ba (2015)",
+   "raw": "Kingma, Diederik and Ba, Jimmy. Adam: A method for stochastic optimization. International Conference on Learning Representations (ICLR), 2015.",
+   "title": "Adam: A method for stochastic optimization",
+   "year": "2015",
+   "first_author_surname": "Kingma",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib16",
+   "index": 15,
+   "label": "Kirkpatrick et al. (2016)",
+   "raw": "Kirkpatrick, James, Pascanu, Razvan, Rabinowitz, Neil, Veness, Joel, Desjardins, Guillaume, Rusu, Andrei A, Milan, Kieran, Quan, John, Ramalho, Tiago, Grabska-Barwinska, Agnieszka, et al. Overcoming catastrophic forgetting in neural networks. arXiv preprint arXiv:1612.00796, 2016.",
+   "title": "Overcoming catastrophic forgetting in neural networks",
+   "year": "2016",
+   "first_author_surname": "Kirkpatrick",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib17",
+   "index": 16,
+   "label": "Koch (2015)",
+   "raw": "Koch, Gregory. Siamese neural networks for one-shot image recognition. ICML Deep Learning Workshop, 2015.",
+   "title": "Siamese neural networks for one-shot image recognition",
+   "year": "2015",
+   "first_author_surname": "Koch",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib18",
+   "index": 17,
+   "label": "Krähenbühl et al. (2016)",
+   "raw": "Krähenbühl, Philipp, Doersch, Carl, Donahue, Jeff, and Darrell, Trevor. Data-dependent initializations of convolutional neural networks. International Conference on Learning Representations (ICLR), 2016.",
+   "title": "Data-dependent initializations of convolutional neural networks",
+   "year": "2016",
+   "first_author_surname": "Krähenbühl",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib19",
+   "index": 18,
+   "label": "Lake et al. (2011)",
+   "raw": "Lake, Brenden M, Salakhutdinov, Ruslan, Gross, Jason, and Tenenbaum, Joshua B. One shot learning of simple visual concepts. In Conference of the Cognitive Science Society (CogSci), 2011.",
+   "title": "One shot learning of simple visual concepts",
+   "year": "2011",
+   "first_author_surname": "Lake",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib20",
+   "index": 19,
+   "label": "Li & Malik (2017)",
+   "raw": "Li, Ke and Malik, Jitendra. Learning to optimize. International Conference on Learning Representations (ICLR), 2017.",
+   "title": "Learning to optimize",
+   "year": "2017",
+   "first_author_surname": "Li",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib21",
+   "index": 20,
+   "label": "Maclaurin et al. (2015)",
+   "raw": "Maclaurin, Dougal, Duvenaud, David, and Adams, Ryan. Gradient-based hyperparameter optimization through reversible learning. In International Conference on Machine Learning (ICML), 2015.",
+   "title": "Gradient-based hyperparameter optimization through reversible learning",
+   "year": "2015",
+   "first_author_surname": "Maclaurin",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib22",
+   "index": 21,
+   "label": "Munkhdalai & Yu (2017)",
+   "raw": "Munkhdalai, Tsendsuren and Yu, Hong. Meta networks. International Conferecence on Machine Learning (ICML), 2017.",
+   "title": "Meta networks",
+   "year": "2017",
+   "first_author_surname": "Munkhdalai",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib23",
+   "index": 22,
+   "label": "Naik & Mammone (1992)",
+   "raw": "Naik, Devang K and Mammone, RJ. Meta-neural networks that learn by learning. In International Joint Conference on Neural Netowrks (IJCNN), 1992.",
+   "title": "Meta-neural networks that learn by learning",
+   "year": "1992",
+   "first_author_surname": "Naik",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib24",
+   "index": 23,
+   "label": "Parisotto et al. (2016)",
+   "raw": "Parisotto, Emilio, Ba, Jimmy Lei, and Salakhutdinov, Ruslan. Actor-mimic: Deep multitask and transfer reinforcement learning. International Conference on Learning Representations (ICLR), 2016.",
+   "title": "Actor-mimic: Deep multitask and transfer reinforcement learning",
+   "year": "2016",
+   "first_author_surname": "Parisotto",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib25",
+   "index": 24,
+   "label": "Ravi & Larochelle (2017)",
+   "raw": "Ravi, Sachin and Larochelle, Hugo. Optimization as a model for few-shot learning. In International Conference on Learning Representations (ICLR), 2017.",
+   "title": "Optimization as a model for few-shot learning",
+   "year": "2017",
+   "first_author_surname": "Ravi",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib26",
+   "index": 25,
+   "label": "Rei (2015)",
+   "raw": "Rei, Marek. Online representation learning in recurrent neural language models. arXiv preprint arXiv:1508.03854, 2015.",
+   "title": "Online representation learning in recurrent neural language models",
+   "year": "2015",
+   "first_author_surname": "Rei",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib27",
+   "index": 26,
+   "label": "Rezende et al. (2016)",
+   "raw": "Rezende, Danilo Jimenez, Mohamed, Shakir, Danihelka, Ivo, Gregor, Karol, and Wierstra, Daan. One-shot generalization in deep generative models. International Conference on Machine Learning (ICML), 2016.",
+   "title": "One-shot generalization in deep generative models",
+   "year": "2016",
+   "first_author_surname": "Rezende",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib28",
+   "index": 27,
+   "label": "Salimans & Kingma (2016)",
+   "raw": "Salimans, Tim and Kingma, Diederik P. Weight normalization: A simple reparameterization to accelerate training of deep neural networks. In Neural Information Processing Systems (NIPS), 2016.",
+   "title": "Weight normalization: A simple reparameterization to accelerate training of deep neural networks",
+   "year": "2016",
+   "first_author_surname": "Salimans",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib29",
+   "index": 28,
+   "label": "Santoro et al. (2016)",
+   "raw": "Santoro, Adam, Bartunov, Sergey, Botvinick, Matthew, Wierstra, Daan, and Lillicrap, Timothy. Meta-learning with memory-augmented neural networks. In International Conference on Machine Learning (ICML), 2016.",
+   "title": "Meta-learning with memory-augmented neural networks",
+   "year": "2016",
+   "first_author_surname": "Santoro",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib30",
+   "index": 29,
+   "label": "Saxe et al. (2014)",
+   "raw": "Saxe, Andrew, McClelland, James, and Ganguli, Surya. Exact solutions to the nonlinear dynamics of learning in deep linear neural networks. International Conference on Learning Representations (ICLR), 2014.",
+   "title": "Exact solutions to the nonlinear dynamics of learning in deep linear neural networks",
+   "year": "2014",
+   "first_author_surname": "Saxe",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib31",
+   "index": 30,
+   "label": "Schmidhuber (1987)",
+   "raw": "Schmidhuber, Jurgen. Evolutionary principles in self-referential learning. On learning how to learn: The meta-meta-… hook.) Diploma thesis, Institut f. Informatik, Tech. Univ. Munich, 1987.",
+   "title": "Evolutionary principles in self-referential learning",
+   "year": "1987",
+   "first_author_surname": "Schmidhuber",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib32",
+   "index": 31,
+   "label": "Schmidhuber (1992)",
+   "raw": "Schmidhuber, Jürgen. Learning to control fast-weight memories: An alternative to dynamic recurrent networks. Neural Computation, 1992.",
+   "title": "Learning to control fast-weight memories: An alternative to dynamic recurrent networks",
+   "year": "1992",
+   "first_author_surname": "Schmidhuber",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib33",
+   "index": 32,
+   "label": "Schulman et al. (2015)",
+   "raw": "Schulman, John, Levine, Sergey, Abbeel, Pieter, Jordan, Michael I, and Moritz, Philipp. Trust region policy optimization. In International Conference on Machine Learning (ICML), 2015.",
+   "title": "Trust region policy optimization",
+   "year": "2015",
+   "first_author_surname": "Schulman",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib34",
+   "index": 33,
+   "label": "Shyam et al. (2017)",
+   "raw": "Shyam, Pranav, Gupta, Shubham, and Dukkipati, Ambedkar. Attentive recurrent comparators. International Conferecence on Machine Learning (ICML), 2017.",
+   "title": "Attentive recurrent comparators",
+   "year": "2017",
+   "first_author_surname": "Shyam",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib35",
+   "index": 34,
+   "label": "Snell et al. (2017)",
+   "raw": "Snell, Jake, Swersky, Kevin, and Zemel, Richard S. Prototypical networks for few-shot learning. arXiv preprint arXiv:1703.05175, 2017.",
+   "title": "Prototypical networks for few-shot learning",
+   "year": "2017",
+   "first_author_surname": "Snell",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib36",
+   "index": 35,
+   "label": "Thrun & Pratt (1998)",
+   "raw": "Thrun, Sebastian and Pratt, Lorien. Learning to learn. Springer Science & Business Media, 1998.",
+   "title": "Learning to learn",
+   "year": "1998",
+   "first_author_surname": "Thrun",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib37",
+   "index": 36,
+   "label": "Todorov et al. (2012)",
+   "raw": "Todorov, Emanuel, Erez, Tom, and Tassa, Yuval. Mujoco: A physics engine for model-based control. In International Conference on Intelligent Robots and Systems (IROS), 2012.",
+   "title": "Mujoco: A physics engine for model-based control",
+   "year": "2012",
+   "first_author_surname": "Todorov",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib38",
+   "index": 37,
+   "label": "Vinyals et al. (2016)",
+   "raw": "Vinyals, Oriol, Blundell, Charles, Lillicrap, Tim, Wierstra, Daan, et al. Matching networks for one shot learning. In Neural Information Processing Systems (NIPS), 2016.",
+   "title": "Matching networks for one shot learning",
+   "year": "2016",
+   "first_author_surname": "Vinyals",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib39",
+   "index": 38,
+   "label": "Wang et al. (2016)",
+   "raw": "Wang, Jane X, Kurth-Nelson, Zeb, Tirumala, Dhruva, Soyer, Hubert, Leibo, Joel Z, Munos, Remi, Blundell, Charles, Kumaran, Dharshan, and Botvinick, Matt. Learning to reinforcement learn. arXiv preprint arXiv:1611.05763, 2016.",
+   "title": "Learning to reinforcement learn",
+   "year": "2016",
+   "first_author_surname": "Wang",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib40",
+   "index": 39,
+   "label": "Williams (1992)",
+   "raw": "Williams, Ronald J. Simple statistical gradient-following algorithms for connectionist reinforcement learning. Machine learning, 8(3-4):229–256, 1992.",
+   "title": "Simple statistical gradient-following algorithms for connectionist reinforcement learning",
+   "year": "1992",
+   "first_author_surname": "Williams",
+   "fields_source": "bbl"
+  }
+ ],
+ "citations": [
+  {
+   "id": "cit1",
+   "context_before": "that learn an update function or learning rule",
+   "ref_ids": [
+    "bib.bib31",
+    "bib.bib3",
+    "bib.bib2",
+    "bib.bib25"
+   ],
+   "element_id": "S1.p2.1"
+  },
+  {
+   "id": "cit2",
+   "context_before": "model architecture (e.g. by requiring a recurrent model",
+   "ref_ids": [
+    "bib.bib29"
+   ],
+   "element_id": "S1.p2.1"
+  },
+  {
+   "id": "cit3",
+   "context_before": "or a Siamese network",
+   "ref_ids": [
+    "bib.bib17"
+   ],
+   "element_id": "S1.p2.1"
+  },
+  {
+   "id": "cit4",
+   "context_before": "train recurrent neural networks that ingest entire datasets",
+   "ref_ids": [
+    "bib.bib29",
+    "bib.bib7"
+   ],
+   "element_id": "S2.SS2.p1.1"
+  },
+  {
+   "id": "cit5",
+   "context_before": "be combined with nonparametric methods at test time",
+   "ref_ids": [
+    "bib.bib38",
+    "bib.bib17"
+   ],
+   "element_id": "S2.SS2.p1.1"
+  },
+  {
+   "id": "cit6",
+   "context_before": "by standard deep learning libraries such as TensorFlow",
+   "ref_ids": [
+    "bib.bib1"
+   ],
+   "element_id": "S2.SS2.p5.1"
+  },
+  {
+   "id": "cit7",
+   "context_before": "including state or action-dependent baselines and trust regions",
+   "ref_ids": [
+    "bib.bib33"
+   ],
+   "element_id": "S3.SS2.p2.2"
+  },
+  {
+   "id": "cit8",
+   "context_before": "this paper addresses the general problem of meta-learning",
+   "ref_ids": [
+    "bib.bib36",
+    "bib.bib31",
+    "bib.bib23"
+   ],
+   "element_id": "S4.p1.1"
+  },
+  {
+   "id": "cit9",
+   "context_before": "to update the parameters of the learner’s model",
+   "ref_ids": [
+    "bib.bib3",
+    "bib.bib32",
+    "bib.bib4"
+   ],
+   "element_id": "S4.p1.1"
+  },
+  {
+   "id": "cit10",
+   "context_before": "been applied to learning to optimize deep networks",
+   "ref_ids": [
+    "bib.bib11",
+    "bib.bib2",
+    "bib.bib20"
+   ],
+   "element_id": "S4.p1.1"
+  },
+  {
+   "id": "cit11",
+   "context_before": "well as for learning dynamically changing recurrent networks",
+   "ref_ids": [
+    "bib.bib10"
+   ],
+   "element_id": "S4.p1.1"
+  },
+  {
+   "id": "cit12",
+   "context_before": "initialization and the optimizer, for few-shot image recognition",
+   "ref_ids": [
+    "bib.bib25"
+   ],
+   "element_id": "S4.p1.1"
+  },
+  {
+   "id": "cit13",
+   "context_before": "developed for specific tasks such as generative modeling",
+   "ref_ids": [
+    "bib.bib8",
+    "bib.bib27"
+   ],
+   "element_id": "S4.p2.1"
+  },
+  {
+   "id": "cit14",
+   "context_before": "and image recognition",
+   "ref_ids": [
+    "bib.bib38"
+   ],
+   "element_id": "S4.p2.1"
+  },
+  {
+   "id": "cit15",
+   "context_before": "a learned metric space using e.g. Siamese networks",
+   "ref_ids": [
+    "bib.bib17"
+   ],
+   "element_id": "S4.p2.1"
+  },
+  {
+   "id": "cit16",
+   "context_before": "or recurrence with attention mechanisms",
+   "ref_ids": [
+    "bib.bib38",
+    "bib.bib34",
+    "bib.bib35"
+   ],
+   "element_id": "S4.p2.1"
+  },
+  {
+   "id": "cit17",
+   "context_before": "networks have been applied to few-shot image recognition",
+   "ref_ids": [
+    "bib.bib29",
+    "bib.bib22"
+   ],
+   "element_id": "S4.p3.1"
+  },
+  {
+   "id": "cit18",
+   "context_before": "and learning “fast” reinforcement learning agents",
+   "ref_ids": [
+    "bib.bib7",
+    "bib.bib39"
+   ],
+   "element_id": "S4.p3.1"
+  },
+  {
+   "id": "cit19",
+   "context_before": "learn effective features for a range of problems",
+   "ref_ids": [
+    "bib.bib5"
+   ],
+   "element_id": "S4.p4.1"
+  },
+  {
+   "id": "cit20",
+   "context_before": "deep networks, often in the context of initialization",
+   "ref_ids": [
+    "bib.bib30",
+    "bib.bib16"
+   ],
+   "element_id": "S4.p4.1"
+  },
+  {
+   "id": "cit21",
+   "context_before": "a number of papers have addressed data-dependent initializers",
+   "ref_ids": [
+    "bib.bib18",
+    "bib.bib28"
+   ],
+   "element_id": "S4.p4.1"
+  },
+  {
+   "id": "cit22",
+   "context_before": ", including learned initializations",
+   "ref_ids": [
+    "bib.bib12",
+    "bib.bib21"
+   ],
+   "element_id": "S4.p4.1"
+  },
+  {
+   "id": "cit23",
+   "context_before": "All of the experiments were performed using TensorFlow",
+   "ref_ids": [
+    "bib.bib1"
+   ],
+   "element_id": "S5.p2.1"
+  },
+  {
+   "id": "cit24",
+   "context_before": ", and use Adam as the meta-optimizer",
+   "ref_ids": [
+    "bib.bib15"
+   ],
+   "element_id": "S5.SS1.p1.1"
+  },
+  {
+   "id": "cit25",
+   "context_before": "method to few-shot image recognition on the Omniglot",
+   "ref_ids": [
+    "bib.bib19"
+   ],
+   "element_id": "S5.SS2.p1.1"
+  },
+  {
+   "id": "cit26",
+   "context_before": "different person. The MiniImagenet dataset was proposed by",
+   "ref_ids": [
+    "bib.bib25"
+   ],
+   "element_id": "S5.SS2.p1.1"
+  },
+  {
+   "id": "cit27",
+   "context_before": "the most common recently used few-shot learning benchmarks",
+   "ref_ids": [
+    "bib.bib38",
+    "bib.bib29",
+    "bib.bib25"
+   ],
+   "element_id": "S5.SS2.p1.1"
+  },
+  {
+   "id": "cit28",
+   "context_before": ". We follow the experimental protocol proposed by",
+   "ref_ids": [
+    "bib.bib38"
+   ],
+   "element_id": "S5.SS2.p1.1"
+  },
+  {
+   "id": "cit29",
+   "context_before": "degrees, as proposed by",
+   "ref_ids": [
+    "bib.bib29"
+   ],
+   "element_id": "S5.SS2.p1.1"
+  },
+  {
+   "id": "cit30",
+   "context_before": "same architecture as the embedding function used by",
+   "ref_ids": [
+    "bib.bib38"
+   ],
+   "element_id": "S5.SS2.p2.1"
+  },
+  {
+   "id": "cit31",
+   "context_before": "filters, followed by batch normalization",
+   "ref_ids": [
+    "bib.bib13"
+   ],
+   "element_id": "S5.SS2.p2.1"
+  },
+  {
+   "id": "cit32",
+   "context_before": ". As in the baseline classifier used by",
+   "ref_ids": [
+    "bib.bib38"
+   ],
+   "element_id": "S5.SS2.p2.1"
+  },
+  {
+   "id": "cit33",
+   "context_before": "per layer to reduce overfitting, as done by",
+   "ref_ids": [
+    "bib.bib25"
+   ],
+   "element_id": "S5.SS2.p2.1"
+  },
+  {
+   "id": "cit34",
+   "context_before": "provide a fair comparison against memory-augmented neural networks",
+   "ref_ids": [
+    "bib.bib29"
+   ],
+   "element_id": "S5.SS2.p2.1"
+  },
+  {
+   "id": "cit35",
+   "context_before": "Compared to these prior methods, memory-augmented neural networks",
+   "ref_ids": [
+    "bib.bib29"
+   ],
+   "element_id": "S5.SS2.p3.1"
+  },
+  {
+   "id": "cit36",
+   "context_before": "used for other tasks such as reinforcement learning",
+   "ref_ids": [
+    "bib.bib7",
+    "bib.bib39"
+   ],
+   "element_id": "S5.SS2.p3.1"
+  },
+  {
+   "id": "cit37",
+   "context_before": "that ReLU neural networks are locally almost linear",
+   "ref_ids": [
+    "bib.bib9"
+   ],
+   "element_id": "S5.SS2.p4.1"
+  },
+  {
+   "id": "cit38",
+   "context_before": "continuous control environments in the rllab benchmark suite",
+   "ref_ids": [
+    "bib.bib6"
+   ],
+   "element_id": "S5.SS3.p1.1"
+  },
+  {
+   "id": "cit39",
+   "context_before": "updates are computed using vanilla policy gradient (REINFORCE)",
+   "ref_ids": [
+    "bib.bib40"
+   ],
+   "element_id": "S5.SS3.p1.1"
+  },
+  {
+   "id": "cit40",
+   "context_before": "use trust-region policy optimization (TRPO) as the meta-optimizer",
+   "ref_ids": [
+    "bib.bib33"
+   ],
+   "element_id": "S5.SS3.p1.1"
+  },
+  {
+   "id": "cit41",
+   "context_before": "use the standard linear feature baseline proposed by",
+   "ref_ids": [
+    "bib.bib6"
+   ],
+   "element_id": "S5.SS3.p1.1"
+  },
+  {
+   "id": "cit42",
+   "context_before": "on high-dimensional locomotion tasks with the MuJoCo simulator",
+   "ref_ids": [
+    "bib.bib37"
+   ],
+   "element_id": "S5.SS3.p3.1"
+  },
+  {
+   "id": "cit43",
+   "context_before": "initialization, a fact observed in prior RL work",
+   "ref_ids": [
+    "bib.bib24"
+   ],
+   "element_id": "S5.SS3.p3.1"
+  },
+  {
+   "id": "cit44",
+   "context_before": "gradient steps at test time. Following",
+   "ref_ids": [
+    "bib.bib25"
+   ],
+   "element_id": "A1.SS1.p1.1"
+  },
+  {
+   "id": "cit45",
+   "context_before": "and a comparison representative of the approach of",
+   "ref_ids": [
+    "bib.bib26"
+   ],
+   "element_id": "A3.p1.1"
+  },
+  {
+   "id": "cit46",
+   "context_before": "",
+   "ref_ids": [
+    "bib.bib26"
+   ],
+   "element_id": "A3.SS2.p1.1"
+  }
+ ],
+ "urls": [
+  "https://github.com/cbfinn/maml",
+  "https://github.com/cbfinn/maml_rl",
+  "https://sites.google.com/view/maml"
+ ],
+ "conversion_errors": 0
+}

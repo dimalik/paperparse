@@ -1,0 +1,2921 @@
+{
+ "paper_id": "tian2026-gpu-nvmeof",
+ "arxiv_id": "2611.21288",
+ "html_source_url": "https://arxiv.org/html/2611.21288v1",
+ "title": "GNoF: A Low-SM-Overhead GPU-Native NVMe-over-Fabrics Completion Path for Data-Intensive GPU Workloads",
+ "authors": [
+  {
+   "name": "Lei Tian",
+   "emails": [
+    "tianlei01@nudt.edu.cn"
+   ]
+  },
+  {
+   "name": "Wenhao Gu",
+   "emails": [
+    "guwenhao16@nudt.edu.cn"
+   ]
+  }
+ ],
+ "elements": [
+  {
+   "id": "abstract1.1",
+   "kind": "abstract",
+   "section_path": [],
+   "level": null,
+   "number": null,
+   "text": "GPUs have become the primary compute engine for data-intensive workloads whose datasets far exceed device memory and therefore reside on remote all-flash storage. The conventional path lets the host CPU orchestrate every NVMe-over-Fabrics (NVMe-oF) transaction and stage data through host memory, incurring high CPU cost, repeated CPU–GPU synchronization, and redundant data movement. GPU-initiated storage removes the CPU from the I/O path, but existing designs leave two problems open on a fabrics target. Synchronous, lock-step completion pins streaming multiprocessors (SMs) in spin-polling— wasteful over a 10–100 ￼s RDMA round trip—and current GPU-native remote-storage systems concentrate their novelty in target-side firmware and rely on per-command doorbells and periodic CQ polling on the client.",
+   "fragments": [
+    "GPUs have become the primary compute engine for data-intensive workloads whose datasets far exceed device memory and therefore reside on remote all-flash storage.",
+    "The conventional path lets the host CPU orchestrate every NVMe-over-Fabrics (NVMe-oF) transaction and stage data through host memory, incurring high CPU cost, repeated CPU–GPU synchronization, and redundant data movement.",
+    "GPU-initiated storage removes the CPU from the I/O path, but existing designs leave two problems open on a fabrics target.",
+    "Synchronous, lock-step completion pins streaming multiprocessors (SMs) in spin-polling— wasteful over a 10–100",
+    "s RDMA round trip—and current GPU-native remote-storage systems concentrate their novelty in target-side firmware and rely on per-command doorbells and periodic CQ polling on the client."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "abstract1.2",
+   "kind": "abstract",
+   "section_path": [],
+   "level": null,
+   "number": null,
+   "text": "This paper attacks the client completion path itself. We present GNoF, a GPU-native NVMe-oF/RDMA data path in which GPU threads build command capsules, post send work-queue elements, ring doorbells, and reap completions entirely on the device while the CPU is retained only for one-time connection setup, the admin queue, and a keep-alive thread. The data path rests on three client mechanisms tuned for long fabric round trips: a doorbell mover that coalesces a burst’s per-thread doorbells into a single MMIO ring over its contiguous written prefix; a batched CQ poller built on a lock-free fast peek, one poll lock that drains the whole ready batch, and monotonic per-slot completion counters that never clear a flag and so cannot lose a wakeup; and a set-associative, reference-pinned GPU page cache with split fetch/wait pipelining and orphan-fill takeover for on-demand remote paging. The design needs no target or SSD firmware change and runs against an unmodified SPDK target on physical SSDs.",
+   "fragments": [
+    "This paper attacks the client completion path itself.",
+    "We present GNoF, a GPU-native NVMe-oF/RDMA data path in which GPU threads build command capsules, post send work-queue elements, ring doorbells, and reap completions entirely on the device while the CPU is retained only for one-time connection setup, the admin queue, and a keep-alive thread.",
+    "The data path rests on three client mechanisms tuned for long fabric round trips: a doorbell mover that coalesces a burst’s per-thread doorbells into a single MMIO ring over its contiguous written prefix; a batched CQ poller built on a lock-free fast peek, one poll lock that drains the whole ready batch, and monotonic per-slot completion counters that never clear a flag and so cannot lose a wakeup; and a set-associative, reference-pinned GPU page cache with split fetch/wait pipelining and orphan-fill takeover for on-demand remote paging.",
+    "The design needs no target or SSD firmware change and runs against an unmodified SPDK target on physical SSDs."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "abstract1.3",
+   "kind": "abstract",
+   "section_path": [],
+   "level": null,
+   "number": null,
+   "text": "On a 200 Gb/s InfiniBand fabric, GNoF sustains up to 1.77 M 4 KB IOPS per client at 0.37% host CPU and ￼1% SM throughput occupancy, against 40% host CPU for the kernel nvme-rdma baseline and ￼100% SM occupancy for lock-step polling. To put these costs in context, we evaluate GNoF under identical workloads against three existing baselines—kernel nvme-rdma, BaM over a BlueField-3 DPU offload, and BaM on a local SSD—across SM occupancy, host/DPU resource cost, interference immunity, three levels of I/O-induced GPU stall, and graph/columnar applications. We report both the wins (selective column I/O at 10–22￼, CPU-burn immunity) and the honest regime in which bulk staging remains faster on a high-bandwidth fabric.",
+   "fragments": [
+    "On a 200 Gb/s InfiniBand fabric, GNoF sustains up to 1.77 M 4 KB IOPS per client at 0.37% host CPU and",
+    "1% SM throughput occupancy, against 40% host CPU for the kernel nvme-rdma baseline and",
+    "100% SM occupancy for lock-step polling.",
+    "To put these costs in context, we evaluate GNoF under identical workloads against three existing baselines—kernel nvme-rdma, BaM over a BlueField-3 DPU offload, and BaM on a local SSD—across SM occupancy, host/DPU resource cost, interference immunity, three levels of I/O-induced GPU stall, and graph/columnar applications.",
+    "We report both the wins (selective column I/O at 10–22",
+    "CPU-burn immunity) and the honest regime in which bulk staging remains faster on a high-bandwidth fabric."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1",
+   "kind": "heading",
+   "section_path": [
+    "1. Introduction"
+   ],
+   "level": 1,
+   "number": null,
+   "text": "1. Introduction",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "1. Introduction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "GPU workloads such as graph analytics, recommender systems, and columnar data processing share two traits: datasets of tens of GB to TB that cannot reside in VRAM, and fine-grained, data-dependent accesses whose targets are only known after prior data is read. Serving these from remote flash is standard in datacenters: a GPU node reaches an all-flash array (AFA) over NVMe-oF/RDMA for capacity, sharing, and durability.",
+   "fragments": [
+    "GPU workloads such as graph analytics, recommender systems, and columnar data processing share two traits: datasets of tens of GB to TB that cannot reside in VRAM, and fine-grained, data-dependent accesses whose targets are only known after prior data is read.",
+    "Serving these from remote flash is standard in datacenters: a GPU node reaches an all-flash array (AFA) over NVMe-oF/RDMA for capacity, sharing, and durability."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "1. Introduction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The established software path is CPU-centric. A kernel nvme-rdma initiator (or an SPDK poller) owns the NVMe queues; the GPU must request data through the CPU, which posts I/O, waits, and then copies the result into VRAM with cudaMemcpy. Three costs follow. (1) Host CPU spend: saturating the fabric with 4 KB requests keeps cores busy in the I/O stack. (2) CPU–GPU interaction overhead: each transfer crosses a kernel boundary and a synchronization point, and data detours through host memory even when GPUDirect RDMA ￻[5]￻ is enabled for the DMA itself; GPUDirect Storage ￻[6]￻ keeps direct DMA but likewise leaves orchestration on the CPU. (3) I/O amplification: analytic frameworks load coarse granules (columns, tiles) to amortize per-request overhead, reading far more than the application consumes.",
+   "fragments": [
+    "The established software path is CPU-centric.",
+    "A kernel nvme-rdma initiator (or an SPDK poller) owns the NVMe queues; the GPU must request data through the CPU, which posts I/O, waits, and then copies the result into VRAM with cudaMemcpy.",
+    "Three costs follow. (1) Host CPU spend: saturating the fabric with 4 KB requests keeps cores busy in the I/O stack. (2) CPU–GPU interaction overhead: each transfer crosses a kernel boundary and a synchronization point, and data detours through host memory even when GPUDirect RDMA",
+    "is enabled for the DMA itself; GPUDirect Storage",
+    "keeps direct DMA but likewise leaves orchestration on the CPU. (3) I/O amplification: analytic frameworks load coarse granules (columns, tiles) to amortize per-request overhead, reading far more than the application consumes."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "1. Introduction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "GPU-initiated storage answers (BaM, libnvm, and filesystems built on them) map NVMe doorbells into the GPU and let threads drive local PCIe SSDs directly. They demonstrate that on-demand, cache-line-grained access can eliminate amplification. But they target local NVMe and adopt a synchronous lock-step model: a thread submits a request and spins on the completion queue until it returns. On a fabrics path the round-trip is an order of magnitude longer than a local PCIe read, so naïve spin-polling would occupy SMs for tens of microseconds per I/O with no useful work. CoPilotIO ￻[1]￻ observes exactly this waste and proposes moving CQ polling back to the CPU with hardware-barrier wakeups—reintroducing a host-side co-pilot and a dependency on platform barrier/GDRCopy support; AGILE ￻[13]￻ instead dedicates SMs to I/O polling.",
+   "fragments": [
+    "GPU-initiated storage answers (BaM, libnvm, and filesystems built on them) map NVMe doorbells into the GPU and let threads drive local PCIe SSDs directly.",
+    "They demonstrate that on-demand, cache-line-grained access can eliminate amplification.",
+    "But they target local NVMe and adopt a synchronous lock-step model: a thread submits a request and spins on the completion queue until it returns.",
+    "On a fabrics path the round-trip is an order of magnitude longer than a local PCIe read, so naïve spin-polling would occupy SMs for tens of microseconds per I/O with no useful work.",
+    "observes exactly this waste and proposes moving CQ polling back to the CPU with hardware-barrier wakeups—reintroducing a host-side co-pilot and a dependency on platform barrier/GDRCopy support; AGILE",
+    "instead dedicates SMs to I/O polling."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.SS0.SSS0.Px1",
+   "kind": "heading",
+   "section_path": [
+    "1. Introduction",
+    "Question."
+   ],
+   "level": 4,
+   "number": null,
+   "text": "Question.",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.SS0.SSS0.Px1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "1. Introduction",
+    "Question."
+   ],
+   "level": null,
+   "number": null,
+   "text": "Can a GPU drive a remote NVMe-oF target directly, at high throughput, while keeping both the host CPU and the GPU SM occupancy close to zero on the I/O path—without delegating polling back to the CPU?",
+   "fragments": [
+    "Can a GPU drive a remote NVMe-oF target directly, at high throughput, while keeping both the host CPU and the GPU SM occupancy close to zero on the I/O path—without delegating polling back to the CPU?"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.SS0.SSS0.Px1.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "1. Introduction",
+    "Question."
+   ],
+   "level": null,
+   "number": null,
+   "text": "GNoF answers yes by reconstructing the verbs/libmlx5 data path in device code over RDMA and replacing lock-step polling with event-friendly, batched, lock-free queue management. The CPU is deliberately kept for the slow/control plane (RDMA connection management, fabrics CONNECT, admin queue, keep-alive), where its involvement is infrequent and off the critical path; every steady-state I/O command is produced and consumed on the GPU.",
+   "fragments": [
+    "GNoF answers yes by reconstructing the verbs/libmlx5 data path in device code over RDMA and replacing lock-step polling with event-friendly, batched, lock-free queue management.",
+    "The CPU is deliberately kept for the slow/control plane (RDMA connection management, fabrics CONNECT, admin queue, keep-alive), where its involvement is infrequent and off the critical path; every steady-state I/O command is produced and consumed on the GPU."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.SS0.SSS0.Px2",
+   "kind": "heading",
+   "section_path": [
+    "1. Introduction",
+    "Contributions."
+   ],
+   "level": 4,
+   "number": null,
+   "text": "Contributions.",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.I1.i1",
+   "kind": "list_item",
+   "section_path": [
+    "1. Introduction",
+    "Contributions."
+   ],
+   "level": null,
+   "number": null,
+   "text": "A complete GPU-resident NVMe-oF/RDMA engine: device-side construction of 64 B NVMe command capsules with keyed SGLs targeting GPU memory, mlx5 SEND WQE posting, BlueFlame doorbells, and CQ parsing, byte-compatible with the CPU libmlx5/provider contract so an unmodified, production SPDK target accepts the traffic with no target or SSD-firmware change (§￺3￺–§￺4￺).",
+   "fragments": [
+    "A complete GPU-resident NVMe-oF/RDMA engine: device-side construction of 64 B NVMe command capsules with keyed SGLs targeting GPU memory, mlx5 SEND WQE posting, BlueFlame doorbells, and CQ parsing, byte-compatible with the CPU libmlx5/provider contract so an unmodified, production SPDK target accepts the traffic with no target or SSD-firmware change"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.I1.i2",
+   "kind": "list_item",
+   "section_path": [
+    "1. Introduction",
+    "Contributions."
+   ],
+   "level": null,
+   "number": null,
+   "text": "Two queue mechanisms that let thousands of GPU threads share 64 queues without serializing on the NIC: a doorbell mover that coalesces a burst’s per-thread doorbells into one MMIO ring, and a batched CQ poller with a lock-free fast peek and per-slot monotonic completion counters, eliminating lost-wakeup races without flag clearing (§￺4.2￺, §￺4.3￺).",
+   "fragments": [
+    "Two queue mechanisms that let thousands of GPU threads share 64 queues without serializing on the NIC: a doorbell mover that coalesces a burst’s per-thread doorbells into one MMIO ring, and a batched CQ poller with a lock-free fast peek and per-slot monotonic completion counters, eliminating lost-wakeup races without flag clearing"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.I1.i3",
+   "kind": "list_item",
+   "section_path": [
+    "1. Introduction",
+    "Contributions."
+   ],
+   "level": null,
+   "number": null,
+   "text": "A GPU page cache offering on-demand remote paging with non-blocking fetch pipelines, reference-pinned eviction, and orphaned-fill takeover for progress under thread oversubscription—an on-demand caching layer above the pre-registered buffer pool (§￺4.4￺).",
+   "fragments": [
+    "A GPU page cache offering on-demand remote paging with non-blocking fetch pipelines, reference-pinned eviction, and orphaned-fill takeover for progress under thread oversubscription—an on-demand caching layer above the pre-registered buffer pool"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.I1.i4",
+   "kind": "list_item",
+   "section_path": [
+    "1. Introduction",
+    "Contributions."
+   ],
+   "level": null,
+   "number": null,
+   "text": "A thorough evaluation of GNoF that, to place its costs and benefits in context, benchmarks it under identical workloads against three existing reference architectures used as baselines—kernel nvme-rdma, BaM over a BlueField-3 SNAP NVMe-oF offload, and BaM on a local SSD—measuring SM occupancy, host/DPU resource cost, interference immunity, three levels of I/O-induced GPU stall, and graph/columnar applications (§￺6￺). The reference systems are prior work; our contribution here is the controlled comparison and the resulting characterization, including the regimes where GNoF wins and where bulk staging is preferable.",
+   "fragments": [
+    "A thorough evaluation of GNoF that, to place its costs and benefits in context, benchmarks it under identical workloads against three existing reference architectures used as baselines—kernel nvme-rdma, BaM over a BlueField-3 SNAP NVMe-oF offload, and BaM on a local SSD—measuring SM occupancy, host/DPU resource cost, interference immunity, three levels of I/O-induced GPU stall, and graph/columnar applications",
+    "The reference systems are prior work; our contribution here is the controlled comparison and the resulting characterization, including the regimes where GNoF wins and where bulk staging is preferable."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2",
+   "kind": "heading",
+   "section_path": [
+    "2. Background and Motivation"
+   ],
+   "level": 1,
+   "number": null,
+   "text": "2. Background and Motivation",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS1",
+   "kind": "heading",
+   "section_path": [
+    "2. Background and Motivation",
+    "2.1 NVMe-oF/RDMA mechanics"
+   ],
+   "level": 2,
+   "number": null,
+   "text": "2.1 NVMe-oF/RDMA mechanics",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "2. Background and Motivation",
+    "2.1 NVMe-oF/RDMA mechanics"
+   ],
+   "level": null,
+   "number": null,
+   "text": "An RDMA-connected NVMe-oF initiator opens one RC queue pair (QP) per NVMe I/O queue. A read or write is a SEND of a 64-byte NVMe command capsule whose data pointer is a keyed SGL naming a buffer and the MR remote key (rkey); the target performs a one-sided RDMA WRITE (read) or READ (write) against the initiator’s registered memory, then SENDs a 16-byte completion capsule. A submission queue (SQ) is a ring of WQEs in memory shared with the HCA; progress requires writing the WQE, updating the doorbell record (DBrec), and ringing the doorbell (a BlueFlame MMIO register on mlx5). Completions land in a CQ ring whose entries carry an owner bit for lock-free consumer synchronization; the consumer updates the CQ consumer-index DBrec. The command ID (CID) names the slot the target’s response refers to.",
+   "fragments": [
+    "An RDMA-connected NVMe-oF initiator opens one RC queue pair (QP) per NVMe I/O queue.",
+    "A read or write is a SEND of a 64-byte NVMe command capsule whose data pointer is a keyed SGL naming a buffer and the MR remote key (rkey); the target performs a one-sided RDMA WRITE (read) or READ (write) against the initiator’s registered memory, then SENDs a 16-byte completion capsule.",
+    "A submission queue (SQ) is a ring of WQEs in memory shared with the HCA; progress requires writing the WQE, updating the doorbell record (DBrec), and ringing the doorbell (a BlueFlame MMIO register on mlx5).",
+    "Completions land in a CQ ring whose entries carry an owner bit for lock-free consumer synchronization; the consumer updates the CQ consumer-index DBrec.",
+    "The command ID (CID) names the slot the target’s response refers to."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2",
+   "kind": "heading",
+   "section_path": [
+    "2. Background and Motivation",
+    "2.2 Why the CPU stack is expensive"
+   ],
+   "level": 2,
+   "number": null,
+   "text": "2.2 Why the CPU stack is expensive",
+   "fragments": [
+    "2.2 Why the CPU stack is expensive"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "2. Background and Motivation",
+    "2.2 Why the CPU stack is expensive"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We measure (§￺6￺) that the kernel nvme-rdma path at peak 4 KB throughput consumes ￼40% of a host core and, because data lands in host memory, requires an explicit transfer before the GPU can compute. GPUDirect RDMA removes the host-memory detour for the DMA but the CPU still orchestrates every command.",
+   "fragments": [
+    "that the kernel nvme-rdma path at peak 4 KB throughput consumes",
+    "40% of a host core and, because data lands in host memory, requires an explicit transfer before the GPU can compute.",
+    "GPUDirect RDMA removes the host-memory detour for the DMA but the CPU still orchestrates every command."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS3",
+   "kind": "heading",
+   "section_path": [
+    "2. Background and Motivation",
+    "2.3 Why local-GPU-storage designs do not transfer"
+   ],
+   "level": 2,
+   "number": null,
+   "text": "2.3 Why local-GPU-storage designs do not transfer",
+   "fragments": [
+    "2.3 Why local-GPU-storage designs do not transfer"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS3.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "2. Background and Motivation",
+    "2.3 Why local-GPU-storage designs do not transfer"
+   ],
+   "level": null,
+   "number": null,
+   "text": "BaM maps the local NVMe controller’s BAR0/doorbell to the GPU and exposes read_data(), which enqueues a command and spins on the CQ in place. Local PCIe latency is low; a fabrics RTT (￼10–100 ￼s) makes in-place spinning far more wasteful. Moreover, the lock-step contract (the queue assumes submit￼poll within a grid that advances in lock-step) is what enables the simple poll loop; our M4 experiments show BaM’s device-side async primitives are fragile under heterogeneous grids. GNoF keeps the GPU-initiated model but redesigns the wait for an event/batched style suited to long RTTs and many threads.",
+   "fragments": [
+    "BaM maps the local NVMe controller’s BAR0/doorbell to the GPU and exposes read_data(), which enqueues a command and spins on the CQ in place.",
+    "Local PCIe latency is low; a fabrics RTT",
+    "s) makes in-place spinning far more wasteful.",
+    "Moreover, the lock-step contract (the queue assumes submit",
+    "poll within a grid that advances in lock-step) is what enables the simple poll loop; our M4 experiments show BaM’s device-side async primitives are fragile under heterogeneous grids.",
+    "GNoF keeps the GPU-initiated model but redesigns the wait for an event/batched style suited to long RTTs and many threads."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS3.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "2. Background and Motivation",
+    "2.3 Why local-GPU-storage designs do not transfer"
+   ],
+   "level": null,
+   "number": null,
+   "text": "A naïve GPU-native fabrics initiator would carry over the per-command pattern from local storage: each thread posts a WQE, rings the NIC doorbell, and periodically polls its completion. Over a fabrics round trip this leaves two scalability problems unaddressed—thousands of unsynchronized doorbells serialize on the NIC MMIO region, and fine-grained completion locking turns reaping into a convoy—while saying nothing about the SM cost of the wait. GNoF therefore redesigns the client-side completion path itself, around doorbell coalescing, batched lock-serialized CQ drainage, and an on-demand GPU page cache (detailed in §￺4￺), rather than reusing a local-storage poll loop unchanged.",
+   "fragments": [
+    "A naïve GPU-native fabrics initiator would carry over the per-command pattern from local storage: each thread posts a WQE, rings the NIC doorbell, and periodically polls its completion.",
+    "Over a fabrics round trip this leaves two scalability problems unaddressed—thousands of unsynchronized doorbells serialize on the NIC MMIO region, and fine-grained completion locking turns reaping into a convoy—while saying nothing about the SM cost of the wait.",
+    "GNoF therefore redesigns the client-side completion path itself, around doorbell coalescing, batched lock-serialized CQ drainage, and an on-demand GPU page cache (detailed in",
+    "rather than reusing a local-storage poll loop unchanged."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS4",
+   "kind": "heading",
+   "section_path": [
+    "2. Background and Motivation",
+    "2.4 Hardware/coherence constraints that shaped the design"
+   ],
+   "level": 2,
+   "number": null,
+   "text": "2.4 Hardware/coherence constraints that shaped the design",
+   "fragments": [
+    "2.4 Hardware/coherence constraints that shaped the design"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS4.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "2. Background and Motivation",
+    "2.4 Hardware/coherence constraints that shaped the design"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Three facts about discrete GPUs drive concrete mechanisms:",
+   "fragments": [
+    "Three facts about discrete GPUs drive concrete mechanisms:"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.I1.i1",
+   "kind": "list_item",
+   "section_path": [
+    "2. Background and Motivation",
+    "2.4 Hardware/coherence constraints that shaped the design"
+   ],
+   "level": null,
+   "number": null,
+   "text": "GPU L1 caches are not mutually coherent across SMs and device code cannot invalidate a line; metadata shared across threads must use volatile/atomic accesses, and memory produced by the NIC (RDMA writes, CQEs) must be read with L1-bypass (__ldcg) loads.",
+   "fragments": [
+    "GPU L1 caches are not mutually coherent across SMs and device code cannot invalidate a line; metadata shared across threads must use volatile/atomic accesses, and memory produced by the NIC (RDMA writes, CQEs) must be read with L1-bypass (__ldcg) loads."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.I1.i2",
+   "kind": "list_item",
+   "section_path": [
+    "2. Background and Motivation",
+    "2.4 Hardware/coherence constraints that shaped the design"
+   ],
+   "level": null,
+   "number": null,
+   "text": "MMIO doorbell writes require a special store (st.mmio.relaxed.sys); ordinary stores may not reach the device.",
+   "fragments": [
+    "MMIO doorbell writes require a special store (st.mmio.relaxed.sys); ordinary stores may not reach the device."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.I1.i3",
+   "kind": "list_item",
+   "section_path": [
+    "2. Background and Motivation",
+    "2.4 Hardware/coherence constraints that shaped the design"
+   ],
+   "level": null,
+   "number": null,
+   "text": "System-scope fences (__threadfence_system()) are required before publishing WQEs/completions observed by another agent (HCA, peer thread).",
+   "fragments": [
+    "System-scope fences (__threadfence_system()) are required before publishing WQEs/completions observed by another agent (HCA, peer thread)."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3",
+   "kind": "heading",
+   "section_path": [
+    "3. Design Overview"
+   ],
+   "level": 1,
+   "number": null,
+   "text": "3. Design Overview",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "3. Design Overview"
+   ],
+   "level": null,
+   "number": null,
+   "text": "GNoF partitions the NVMe-oF stack by critical-path relevance, not by historical CPU/GPU boundaries.",
+   "fragments": [
+    "GNoF partitions the NVMe-oF stack by critical-path relevance, not by historical CPU/GPU boundaries."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS0.SSS0.Px1",
+   "kind": "heading",
+   "section_path": [
+    "3. Design Overview",
+    "CPU (control plane, off the I/O critical path)."
+   ],
+   "level": 4,
+   "number": null,
+   "text": "CPU (control plane, off the I/O critical path).",
+   "fragments": [
+    "CPU (control plane, off the I/O critical path)."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS0.SSS0.Px1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "3. Design Overview",
+    "CPU (control plane, off the I/O critical path)."
+   ],
+   "level": null,
+   "number": null,
+   "text": "At session open the host library (i) opens the HCA and protection domain; (ii) RDMA-CM connects an admin QP and performs fabrics CONNECT, Identify, and Set-Features (number of queues); (iii) creates one RC QP per I/O channel with the correct private data, probing real mlx5 ring geometry via mlx5dv_init_obj; (iv) allocates and registers a single GPU memory pool (command/response buffers + data) with ibv_reg_mr over nvidia-peermem; (v) posts the receive queue (RQ) of Recvs targeting GPU response slots; (vi) cudaHostRegisters the mlx5 SQ/CQ/DBrec buffers and, as I/O memory, the BlueFlame UAR page so the GPU can MMIO them; and (vii) starts one keep-alive thread for the admin queue. After setup the host blocks (not spins) and consumes effectively no steady-state CPU.",
+   "fragments": [
+    "At session open the host library (i) opens the HCA and protection domain; (ii) RDMA-CM connects an admin QP and performs fabrics CONNECT, Identify, and Set-Features (number of queues); (iii) creates one RC QP per I/O channel with the correct private data, probing real mlx5 ring geometry via mlx5dv_init_obj; (iv) allocates and registers a single GPU memory pool (command/response buffers + data) with ibv_reg_mr over nvidia-peermem; (v) posts the receive queue (RQ) of Recvs targeting GPU response slots; (vi) cudaHostRegisters the mlx5 SQ/CQ/DBrec buffers and, as I/O memory, the BlueFlame UAR page so the GPU can MMIO them; and (vii) starts one keep-alive thread for the admin queue.",
+    "After setup the host blocks (not spins) and consumes effectively no steady-state CPU."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS0.SSS0.Px2",
+   "kind": "heading",
+   "section_path": [
+    "3. Design Overview",
+    "GPU (data plane)."
+   ],
+   "level": 4,
+   "number": null,
+   "text": "GPU (data plane).",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS0.SSS0.Px2.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "3. Design Overview",
+    "GPU (data plane)."
+   ],
+   "level": null,
+   "number": null,
+   "text": "A channel is one RC QP = one NVMe-oF I/O queue pair, with all descriptors and a device state block resident in registered memory. Up to 64 channels spread concurrency; threads pick chans[tid % n]. The device API offers synchronous gnof_read/gnof_write, asynchronous gnof_submit_read/write + gnof_wait, and a page-cache API (gnof_pc_fetch/acquire/release).",
+   "fragments": [
+    "A channel is one RC QP = one NVMe-oF I/O queue pair, with all descriptors and a device state block resident in registered memory.",
+    "Up to 64 channels spread concurrency; threads pick chans[tid % n].",
+    "The device API offers synchronous gnof_read/gnof_write, asynchronous gnof_submit_read/write + gnof_wait, and a page-cache API (gnof_pc_fetch/acquire/release)."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS0.SSS0.Px3",
+   "kind": "heading",
+   "section_path": [
+    "3. Design Overview",
+    "Target."
+   ],
+   "level": 4,
+   "number": null,
+   "text": "Target.",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS0.SSS0.Px3.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "3. Design Overview",
+    "Target."
+   ],
+   "level": null,
+   "number": null,
+   "text": "An unmodified SPDK nvmf_tgt exports a physical NVMe namespace over RDMA. Because every GNoF descriptor mirrors what libmlx5 would produce, no target-side change is required—a key deployability distinction from designs that push functionality into SSD firmware or DPU agents.",
+   "fragments": [
+    "An unmodified SPDK nvmf_tgt exports a physical NVMe namespace over RDMA.",
+    "Because every GNoF descriptor mirrors what libmlx5 would produce, no target-side change is required—a key deployability distinction from designs that push functionality into SSD firmware or DPU agents."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4",
+   "kind": "heading",
+   "section_path": [
+    "4. The GNoF Device Data Path"
+   ],
+   "level": 1,
+   "number": null,
+   "text": "4. The GNoF Device Data Path",
+   "fragments": [
+    "The GNoF Device Data Path"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS1",
+   "kind": "heading",
+   "section_path": [
+    "4. The GNoF Device Data Path",
+    "4.1 Channel state and CID-as-slot identity"
+   ],
+   "level": 2,
+   "number": null,
+   "text": "4.1 Channel state and CID-as-slot identity",
+   "fragments": [
+    "4.1 Channel state and CID-as-slot identity"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "4. The GNoF Device Data Path",
+    "4.1 Channel state and CID-as-slot identity"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Each channel holds the SQ/RQ/CQ rings, DBrecs, the BlueFlame register, capsule/response arrays, geometry (sq_slots, the HCA-padded sq_ring_cnt, rq_stride, cq_cnt), MR keys, and a device state[] block. Words 0–9 are monotonic counters (sq_head, doorbelled sq_db_v, send-CQE consumed, RQ posted/done, CQ consumer index, BF toggle, and two locks); words 10 onward hold per-slot wrote[], monotonic comp[], and status arrays.",
+   "fragments": [
+    "Each channel holds the SQ/RQ/CQ rings, DBrecs, the BlueFlame register, capsule/response arrays, geometry (sq_slots, the HCA-padded sq_ring_cnt, rq_stride, cq_cnt), MR keys, and a device state[] block.",
+    "Words 0–9 are monotonic counters (sq_head, doorbelled sq_db_v, send-CQE consumed, RQ posted/done, CQ consumer index, BF toggle, and two locks); words 10 onward hold per-slot wrote[], monotonic comp[], and status arrays."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS1.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "4. The GNoF Device Data Path",
+    "4.1 Channel state and CID-as-slot identity"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The SQ slot index doubles as the NVMe CID, and a handle packs (target+1)<<32 ￼ slot. Reusing the slot as CID lets the poller map an incoming response’s CID directly to its slot, and the biased encoding guarantees a handle is never zero. A slot is claimable only while head￼resp_done < sq_slots, so a slot (and its capsule) is never reused while its response is in flight, removing the send-CQE-lag race that naïve ring wraparound causes.",
+   "fragments": [
+    "The SQ slot index doubles as the NVMe CID, and a handle packs (target+1)<<32",
+    "Reusing the slot as CID lets the poller map an incoming response’s CID directly to its slot, and the biased encoding guarantees a handle is never zero.",
+    "A slot is claimable only while head",
+    "resp_done < sq_slots, so a slot (and its capsule) is never reused while its response is in flight, removing the send-CQE-lag race that naïve ring wraparound causes."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS2",
+   "kind": "heading",
+   "section_path": [
+    "4. The GNoF Device Data Path",
+    "4.2 Submission and the doorbell mover"
+   ],
+   "level": 2,
+   "number": null,
+   "text": "4.2 Submission and the doorbell mover",
+   "fragments": [
+    "4.2 Submission and the doorbell mover"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS2.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "4. The GNoF Device Data Path",
+    "4.2 Submission and the doorbell mover"
+   ],
+   "level": null,
+   "number": null,
+   "text": "the submit routine claims a slot with a single compare-and-swap on sq_head, fills the 64 B capsule via gnof_build_rw (keyed SGL with the pool rkey, zero-based NLB), writes the 32 B mlx5 SEND WQE at the true HCA ring position (cnt & (sq_ring_cnt-1), because mlx5 pads the ring beyond the requested depth), then calls gnof_sq_commit.",
+   "fragments": [
+    "the submit routine claims a slot with a single compare-and-swap on sq_head, fills the 64 B capsule via gnof_build_rw (keyed SGL with the pool rkey, zero-based NLB), writes the 32 B mlx5 SEND WQE at the true HCA ring position (cnt & (sq_ring_cnt-1), because mlx5 pads the ring beyond the requested depth), then calls gnof_sq_commit."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS2.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "4. The GNoF Device Data Path",
+    "4.2 Submission and the doorbell mover"
+   ],
+   "level": null,
+   "number": null,
+   "text": "If every thread rang its own doorbell, thousands of MMIO writes and DBrec updates would serialize on the BF register. The doorbell mover instead has each thread set wrote[cnt]=1 after a system fence, then acquire a single db_lock. The lock holder scans the contiguous prefix of set wrote[] flags, clears them, advances sq_db_v, and rings BlueFlame once for the whole batch (DBrec update then a 64-bit BE BF MMIO of the control quadword with a half-page toggle). This converts ￼ doorbells into roughly one per burst while preserving WQE order. Algorithm ￺1￺ summarizes the path.",
+   "fragments": [
+    "If every thread rang its own doorbell, thousands of MMIO writes and DBrec updates would serialize on the BF register.",
+    "The doorbell mover instead has each thread set wrote[cnt]=1 after a system fence, then acquire a single db_lock.",
+    "The lock holder scans the contiguous prefix of set wrote[] flags, clears them, advances sq_db_v, and rings BlueFlame once for the whole batch (DBrec update then a 64-bit BE BF MMIO of the control quadword with a half-page toggle).",
+    "doorbells into roughly one per burst while preserving WQE order."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS3",
+   "kind": "heading",
+   "section_path": [
+    "4. The GNoF Device Data Path",
+    "4.3 Completion polling: lock-free peek, batched drain"
+   ],
+   "level": 2,
+   "number": null,
+   "text": "4.3 Completion polling: lock-free peek, batched drain",
+   "fragments": [
+    "4.3 Completion polling: lock-free peek, batched drain"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS3.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "4. The GNoF Device Data Path",
+    "4.3 Completion polling: lock-free peek, batched drain"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Waiters must reap both send CQEs (bookkeeping) and recv CQEs carrying the 16-byte NVMe response. A single poll lock protects CQ consumer state, but two refinements keep it from becoming the bottleneck under dozens of waiting threads: (1) Lock-free fast peek. gnof_poll_once first checks the head CQE’s owner bit without the lock; if nothing is valid it returns immediately, so idle waiters never touch the lock word and cannot convoy behind a thread with real work. A torn read is re-checked under the lock. (2) Batch drain under one acquisition. Once the lock is held, the poller processes every currently-valid CQE in a loop, amortizing the lock and system fences across all delivered responses rather than handing off once per CQE.",
+   "fragments": [
+    "Waiters must reap both send CQEs (bookkeeping) and recv CQEs carrying the 16-byte NVMe response.",
+    "A single poll lock protects CQ consumer state, but two refinements keep it from becoming the bottleneck under dozens of waiting threads: (1) Lock-free fast peek. gnof_poll_once first checks the head CQE’s owner bit without the lock; if nothing is valid it returns immediately, so idle waiters never touch the lock word and cannot convoy behind a thread with real work.",
+    "A torn read is re-checked under the lock. (2) Batch drain under one acquisition.",
+    "Once the lock is held, the poller processes every currently-valid CQE in a loop, amortizing the lock and system fences across all delivered responses rather than handing off once per CQE."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS3.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "4. The GNoF Device Data Path",
+    "4.3 Completion polling: lock-free peek, batched drain"
+   ],
+   "level": null,
+   "number": null,
+   "text": "For each recv CQE the poller reads the response (inline-data segment or the RQ buffer indexed by the software recv tail, since non-SRQ RQ CQEs do not carry the WQE index), extracts the CID, writes NVMe status into cplstat[slot], then atomicAdd(comp[slot],1), re-posts the consumed Recv, and finally updates the CQ consumer-index DBrec before publishing the new consumer counter (ordering that prevents a peer from ringing a backwards CI at the wrap boundary).",
+   "fragments": [
+    "For each recv CQE the poller reads the response (inline-data segment or the RQ buffer indexed by the software recv tail, since non-SRQ RQ CQEs do not carry the WQE index), extracts the CID, writes NVMe status into cplstat[slot], then atomicAdd(comp[slot],1), re-posts the consumed Recv, and finally updates the CQ consumer-index DBrec before publishing the new consumer counter (ordering that prevents a peer from ringing a backwards CI at the wrap boundary)."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS3.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "4. The GNoF Device Data Path",
+    "4.3 Completion polling: lock-free peek, batched drain"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Waiters spin on ￼. Because comp[] is monotonic and a waiter captures its target at claim time, no completion flag ever needs clearing, which structurally eliminates lost-wakeup races. The spin has a time-based (￼10 s) budget rather than a fixed iteration count; expiry returns 0xffffffff so the caller surfaces an error instead of hanging. The same poll routine is invoked by in-flight-full and page-cache waiters as helping, so any thread makes queue progress even while blocked on its own request.",
+   "fragments": [
+    "Because comp[] is monotonic and a waiter captures its target at claim time, no completion flag ever needs clearing, which structurally eliminates lost-wakeup races.",
+    "The spin has a time-based",
+    "10 s) budget rather than a fixed iteration count; expiry returns 0xffffffff so the caller surfaces an error instead of hanging.",
+    "The same poll routine is invoked by in-flight-full and page-cache waiters as helping, so any thread makes queue progress even while blocked on its own request."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS4",
+   "kind": "heading",
+   "section_path": [
+    "4. The GNoF Device Data Path",
+    "4.4 GPU page cache for on-demand remote paging"
+   ],
+   "level": 2,
+   "number": null,
+   "text": "4.4 GPU page cache for on-demand remote paging",
+   "fragments": [
+    "4.4 GPU page cache for on-demand remote paging"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS4.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "4. The GNoF Device Data Path",
+    "4.4 GPU page cache for on-demand remote paging"
+   ],
+   "level": null,
+   "number": null,
+   "text": "gnof_pc carves fixed page slots from the registered pool and implements a ways-way set-associative cache (Fibonacci-hashed set selection from the LPN), with per-set spinlocks, global LRU stamp ticks, and per-slot reference counts that pin referenced pages against eviction. Slot state is EMPTY/FILLING/VALID.",
+   "fragments": [
+    "gnof_pc carves fixed page slots from the registered pool and implements a ways-way set-associative cache (Fibonacci-hashed set selection from the LPN), with per-set spinlocks, global LRU stamp ticks, and per-slot reference counts that pin referenced pages against eviction."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS4.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "4. The GNoF Device Data Path",
+    "4.4 GPU page cache for on-demand remote paging"
+   ],
+   "level": null,
+   "number": null,
+   "text": "gnof_pc_fetch is split from completion so a thread can pipeline many misses: on a hit it pins and returns READY immediately; on a miss it claims a victim (empty, else oldest unreferenced), marks FILLING, and submits the fetch on a round-robin channel without waiting, returning PENDING. Other threads requesting the same LPN see FILLING and wait on the slot rather than issuing duplicate I/O. gnof_pc_wait reaps the owner’s handle, or—if the owner appears wedged for a takeover grace (￼100 ms)—reaps the recorded in-flight handle itself (safe because gnof_wait is valid from any thread and an already-completed handle returns immediately), publishing VALID only while the slot still carries the same fill. With no free way, fetch returns RETRY instead of blocking while holding pins, preventing the congestion collapse of deep batch pipelines; callers drain outstanding requests to release pins and retry. Every metadata word is accessed volatile/atomically, and NIC-filled pages are consumed through __ldcg to bypass stale L1 lines. This cache supplies the BaM-style on-demand abstraction over a remote target, with the asynchronous semantics a long RTT demands.",
+   "fragments": [
+    "gnof_pc_fetch is split from completion so a thread can pipeline many misses: on a hit it pins and returns READY immediately; on a miss it claims a victim (empty, else oldest unreferenced), marks FILLING, and submits the fetch on a round-robin channel without waiting, returning PENDING.",
+    "Other threads requesting the same LPN see FILLING and wait on the slot rather than issuing duplicate I/O. gnof_pc_wait reaps the owner’s handle, or—if the owner appears wedged for a takeover grace",
+    "100 ms)—reaps the recorded in-flight handle itself (safe because gnof_wait is valid from any thread and an already-completed handle returns immediately), publishing VALID only while the slot still carries the same fill.",
+    "With no free way, fetch returns RETRY instead of blocking while holding pins, preventing the congestion collapse of deep batch pipelines; callers drain outstanding requests to release pins and retry.",
+    "Every metadata word is accessed volatile/atomically, and NIC-filled pages are consumed through __ldcg to bypass stale L1 lines.",
+    "This cache supplies the BaM-style on-demand abstraction over a remote target, with the asynchronous semantics a long RTT demands."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS5",
+   "kind": "heading",
+   "section_path": [
+    "4. The GNoF Device Data Path",
+    "4.5 Why SM occupancy stays low"
+   ],
+   "level": 2,
+   "number": null,
+   "text": "4.5 Why SM occupancy stays low",
+   "fragments": [
+    "4.5 Why SM occupancy stays low"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS5.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "4. The GNoF Device Data Path",
+    "4.5 Why SM occupancy stays low"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Unlike lock-step read_data, a GNoF waiter does not occupy an SM in a tight compute loop: submissions are amortized by the mover, completions are batch-reaped, and waiting is on memory flags with helping. Our measurements (§￺6￺) show SM throughput occupancy of 0.03–1.07% and warps-active capped at 16.67%, against ￼100% SM issue for BaM-style polling—the direct consequence of replacing spin-polling with event/batched completion.",
+   "fragments": [
+    "Unlike lock-step read_data, a GNoF waiter does not occupy an SM in a tight compute loop: submissions are amortized by the mover, completions are batch-reaped, and waiting is on memory flags with helping.",
+    "show SM throughput occupancy of 0.03–1.07% and warps-active capped at 16.67%, against",
+    "100% SM issue for BaM-style polling—the direct consequence of replacing spin-polling with event/batched completion."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5",
+   "kind": "heading",
+   "section_path": [
+    "5. Implementation"
+   ],
+   "level": 1,
+   "number": null,
+   "text": "5. Implementation",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "5. Implementation"
+   ],
+   "level": null,
+   "number": null,
+   "text": "GNoF is implemented in CUDA C++ for an Ada-generation GPU (compute capability 8.9) plus a user-space host library over rdma-core/verbs and mlx5 Direct Verbs. The device data path is a header-only library linked into application kernels; the host library manages RDMA CM/DevX connections, memory-region registration, host registration of HCA queue objects, and the single keep-alive thread. NVMe-oF capsule and WQE layouts follow the NVMe-oF RDMA transport binding and the verbs provider contract, and are cross-checked against the kernel nvme-rdma initiator. A single memory region covers command capsules, response buffers, and data; a peer-memory kernel module ￻[4]￻ enables one-sided NIC DMA directly into VRAM. The prototype is on the order of a few thousand lines of CUDA/C++. The block microbenchmark, the BFS/CC graph engine, the column-scan analytic, and the vector-add kernel, together with the BaM baseline, all reuse the same registered-pool and 4 KB page geometry. Table ￺1￺ summarizes the main tunables; their values are the defaults used throughout the evaluation.",
+   "fragments": [
+    "GNoF is implemented in CUDA C++ for an Ada-generation GPU (compute capability 8.9) plus a user-space host library over rdma-core/verbs and mlx5 Direct Verbs.",
+    "The device data path is a header-only library linked into application kernels; the host library manages RDMA CM/DevX connections, memory-region registration, host registration of HCA queue objects, and the single keep-alive thread.",
+    "NVMe-oF capsule and WQE layouts follow the NVMe-oF RDMA transport binding and the verbs provider contract, and are cross-checked against the kernel nvme-rdma initiator.",
+    "A single memory region covers command capsules, response buffers, and data; a peer-memory kernel module",
+    "enables one-sided NIC DMA directly into VRAM.",
+    "The prototype is on the order of a few thousand lines of CUDA/C++.",
+    "The block microbenchmark, the BFS/CC graph engine, the column-scan analytic, and the vector-add kernel, together with the BaM baseline, all reuse the same registered-pool and 4 KB page geometry.",
+    "summarizes the main tunables; their values are the defaults used throughout the evaluation."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6",
+   "kind": "heading",
+   "section_path": [
+    "6. Evaluation"
+   ],
+   "level": 1,
+   "number": null,
+   "text": "6. Evaluation",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "6. Evaluation"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Key results at a glance.",
+   "fragments": [
+    "Key results at a glance."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.I1.i1",
+   "kind": "list_item",
+   "section_path": [
+    "6. Evaluation"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Near-zero host and SM cost: 0.37% host CPU and ￼1% SM throughput occupancy at peak, vs. 40% host CPU for the kernel path and ￼100% SM issue for lock-step polling.",
+   "fragments": [
+    "Near-zero host and SM cost: 0.37% host CPU and",
+    "1% SM throughput occupancy at peak, vs. 40% host CPU for the kernel path and",
+    "100% SM issue for lock-step polling."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.I1.i2",
+   "kind": "list_item",
+   "section_path": [
+    "6. Evaluation"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Full fabric throughput: up to 1.77 M 4 KB IOPS per client with no target modification.",
+   "fragments": [
+    "Full fabric throughput: up to 1.77 M 4 KB IOPS per client with no target modification."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.I1.i3",
+   "kind": "list_item",
+   "section_path": [
+    "6. Evaluation"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Interference immunity: normalized throughput stays ￼1.0 while 36 host cores are saturated; a DPU-only bottleneck is exposed at 8 burned DPU Arm cores.",
+   "fragments": [
+    "Interference immunity: normalized throughput stays",
+    "1.0 while 36 host cores are saturated; a DPU-only bottleneck is exposed at 8 burned DPU Arm cores."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.I1.i4",
+   "kind": "list_item",
+   "section_path": [
+    "6. Evaluation"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Async overlap: 2.60￼ speedup from compute/I/O overlap with zero failed runs, where lock-step device primitives cannot run at all.",
+   "fragments": [
+    "speedup from compute/I/O overlap with zero failed runs, where lock-step device primitives cannot run at all."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.I1.i5",
+   "kind": "list_item",
+   "section_path": [
+    "6. Evaluation"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Selective analytic I/O: 10–22￼ on cold column scans with bit-identical results, alongside an honest boundary where bulk staging wins on the large graph.",
+   "fragments": [
+    "on cold column scans with bit-identical results, alongside an honest boundary where bulk staging wins on the large graph."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.SS1",
+   "kind": "heading",
+   "section_path": [
+    "6. Evaluation",
+    "6.1 Setup and schemes"
+   ],
+   "level": 2,
+   "number": null,
+   "text": "6.1 Setup and schemes",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.SS1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "6. Evaluation",
+    "6.1 Setup and schemes"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Our testbed consists of a GPU client node and a remote storage target connected by a 200 Gb/s InfiniBand fabric. The client hosts an Ada-generation datacenter GPU (46 GB VRAM, compute capability 8.9) and a BlueField-3 data-processing unit; the target attaches high-endurance enterprise NVMe SSDs exported by an unmodified SPDK NVMe-oF target. The GPU and NIC sit across a NUMA boundary (the SYS topology class in NVIDIA’s topology matrix); we report this rather than assume near-switch peer-to-peer placement. A peer-memory module enables NIC-to-VRAM DMA. Where applicable the schemes share one target namespace and are aligned by total in-flight requests ￼ (not thread or core count); all measurements use direct I/O, strictly one scheme at a time, and three repetitions. We compare four schemes:",
+   "fragments": [
+    "Our testbed consists of a GPU client node and a remote storage target connected by a 200 Gb/s InfiniBand fabric.",
+    "The client hosts an Ada-generation datacenter GPU (46 GB VRAM, compute capability 8.9) and a BlueField-3 data-processing unit; the target attaches high-endurance enterprise NVMe SSDs exported by an unmodified SPDK NVMe-oF target.",
+    "The GPU and NIC sit across a NUMA boundary (the SYS topology class in NVIDIA’s topology matrix); we report this rather than assume near-switch peer-to-peer placement.",
+    "A peer-memory module enables NIC-to-VRAM DMA.",
+    "Where applicable the schemes share one target namespace and are aligned by total in-flight requests",
+    "(not thread or core count); all measurements use direct I/O, strictly one scheme at a time, and three repetitions."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.I2.i1",
+   "kind": "list_item",
+   "section_path": [
+    "6. Evaluation",
+    "6.1 Setup and schemes"
+   ],
+   "level": null,
+   "number": null,
+   "text": "P1 — kernel nvme-rdma + fio/io_uring, data to host memory (CPU-centric baseline);",
+   "fragments": [
+    "P1 — kernel nvme-rdma + fio/io_uring, data to host memory (CPU-centric baseline);"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.I2.i2",
+   "kind": "list_item",
+   "section_path": [
+    "6. Evaluation",
+    "6.1 Setup and schemes"
+   ],
+   "level": null,
+   "number": null,
+   "text": "P2 — GNoF, GPU-driven RDMA into VRAM (this paper);",
+   "fragments": [
+    "P2 — GNoF, GPU-driven RDMA into VRAM (this paper);"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.I2.i3",
+   "kind": "list_item",
+   "section_path": [
+    "6. Evaluation",
+    "6.1 Setup and schemes"
+   ],
+   "level": null,
+   "number": null,
+   "text": "P3 — BaM over BF3 SNAP: GPU drives a SNAP-emulated NVMe controller whose DPU Arm initiator connects to the target (queue depth capped by SNAP MQES=64);",
+   "fragments": [
+    "P3 — BaM over BF3 SNAP: GPU drives a SNAP-emulated NVMe controller whose DPU Arm initiator connects to the target (queue depth capped by SNAP MQES=64);"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.I2.i4",
+   "kind": "list_item",
+   "section_path": [
+    "6. Evaluation",
+    "6.1 Setup and schemes"
+   ],
+   "level": null,
+   "number": null,
+   "text": "P4 — BaM on a local SSD: GPU P2P to a local NVMe controller (no network).",
+   "fragments": [
+    "P4 — BaM on a local SSD: GPU P2P to a local NVMe controller (no network)."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.SS2",
+   "kind": "heading",
+   "section_path": [
+    "6. Evaluation",
+    "6.2 SM occupancy (the polling question)"
+   ],
+   "level": 2,
+   "number": null,
+   "text": "6.2 SM occupancy (the polling question)",
+   "fragments": [
+    "6.2 SM occupancy (the polling question)"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.SS2.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "6. Evaluation",
+    "6.2 SM occupancy (the polling question)"
+   ],
+   "level": null,
+   "number": null,
+   "text": "With Nsight (ncu for GNoF; nsys GPU metrics for BaM, since ncu cannot replay its BAR-side-effect kernels) across thread counts 64–4096: BaM (P3/P4) holds SM-issue/GR-active ￼100% at every count—pure spin-polling. GNoF measures sm_throughput 0.03￼1.07% and warps-active ￼16.67%. P1 has no GPU I/O kernel (0%). This is the central resource-efficiency result: GPU-native I/O need not cost the SM (Table ￺2￺, Figure ￺2￺).",
+   "fragments": [
+    "With Nsight (ncu for GNoF; nsys GPU metrics for BaM, since ncu cannot replay its BAR-side-effect kernels) across thread counts 64–4096: BaM (P3/P4) holds SM-issue/GR-active",
+    "100% at every count—pure spin-polling.",
+    "P1 has no GPU I/O kernel (0%).",
+    "This is the central resource-efficiency result: GPU-native I/O need not cost the SM (Table"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.SS3",
+   "kind": "heading",
+   "section_path": [
+    "6. Evaluation",
+    "6.3 Throughput and resource cost"
+   ],
+   "level": 2,
+   "number": null,
+   "text": "6.3 Throughput and resource cost",
+   "fragments": [
+    "6.3 Throughput and resource cost"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.SS3.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "6. Evaluation",
+    "6.3 Throughput and resource cost"
+   ],
+   "level": null,
+   "number": null,
+   "text": "4 KB throughput. P1/P2/P3 all reach 1.2–1.8 M IOPS as ￼ scales 64￼4096; P1 saturates as early as ￼ while GNoF and P3 ramp with concurrency. P4 reads plateau at only ￼55 K (random) / ￼126 K (sequential) IOPS independent of ￼—a same-drive fio test (1.76 M IOPS) verifies this is BaM’s lock-step read path, not the device (7% of capability); its writes scale normally to 1.17 M. P3 cannot exceed ￼ because the SNAP controller’s MQES=64 rejects larger data-plane fan-out (FAIL, not a missing sample). GNoF peaks at ￼1.77 M reads / ￼1.0 M writes at essentially zero reported CPU (Figure ￺3￺).",
+   "fragments": [
+    "P1/P2/P3 all reach 1.2–1.8 M IOPS as",
+    "4096; P1 saturates as early as",
+    "while GNoF and P3 ramp with concurrency.",
+    "P4 reads plateau at only",
+    "126 K (sequential) IOPS independent of",
+    "—a same-drive fio test (1.76 M IOPS) verifies this is BaM’s lock-step read path, not the device (7% of capability); its writes scale normally to 1.17 M.",
+    "because the SNAP controller’s MQES=64 rejects larger data-plane fan-out (FAIL, not a missing sample).",
+    "1.0 M writes at essentially zero reported CPU (Figure"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.SS3.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "6. Evaluation",
+    "6.3 Throughput and resource cost"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Resource cost at ￼ (Table ￺3￺, Figure ￺4￺). The cost does not disappear under offload—it moves: P1 spends host cores, P4 spends GPU spins, P3 additionally spends a quarter of the DPU Arm.",
+   "fragments": [
+    "The cost does not disappear under offload—it moves: P1 spends host cores, P4 spends GPU spins, P3 additionally spends a quarter of the DPU Arm."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.SS4",
+   "kind": "heading",
+   "section_path": [
+    "6. Evaluation",
+    "6.4 Single-I/O latency"
+   ],
+   "level": 2,
+   "number": null,
+   "text": "6.4 Single-I/O latency",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.SS4.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "6. Evaluation",
+    "6.4 Single-I/O latency"
+   ],
+   "level": null,
+   "number": null,
+   "text": "At strict in-flight=1 with ￼500 requests per point and full percentiles, P1 and GNoF show comparable end-to-end RTT (￼98 ￼s 4 KB read) but GNoF uses 0.2% host CPU vs 17.6% and has a lower p99 (135 vs 197 ￼s). BaM numbers from the stock benchmark are batch-amortized (elapsed/ops over 64 threads), not strict ￼ RTT, and are reported in separate columns with an explicit caveat; a same-caliber BaM single-flight latency test is future work (the stock tool emits no percentile distribution).",
+   "fragments": [
+    "500 requests per point and full percentiles, P1 and GNoF show comparable end-to-end RTT",
+    "s 4 KB read) but GNoF uses 0.2% host CPU vs 17.6% and has a lower p99 (135 vs 197",
+    "BaM numbers from the stock benchmark are batch-amortized (elapsed/ops over 64 threads), not strict",
+    "RTT, and are reported in separate columns with an explicit caveat; a same-caliber BaM single-flight latency test is future work (the stock tool emits no percentile distribution)."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.SS5",
+   "kind": "heading",
+   "section_path": [
+    "6. Evaluation",
+    "6.5 Interference immunity"
+   ],
+   "level": 2,
+   "number": null,
+   "text": "6.5 Interference immunity",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.SS5.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "6. Evaluation",
+    "6.5 Interference immunity"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Burning host cores with pinned while(1) loops (0￼72 cores): GNoF/P3/P4 retain normalized throughput ￼1.00 through 36 burned cores because their I/O bypasses the host CPU; P1 degrades to 0.84–0.94 only past 56 cores. Burning the DPU Arm (P3 only) leaves throughput flat through 4 cores but drops it to 0.59 at 8—exposing the SNAP initiator as P3’s structural bottleneck, a dimension invisible in all-host studies (Figure ￺5￺).",
+   "fragments": [
+    "Burning host cores with pinned while(1) loops (0",
+    "72 cores): GNoF/P3/P4 retain normalized throughput",
+    "1.00 through 36 burned cores because their I/O bypasses the host CPU; P1 degrades to 0.84–0.94 only past 56 cores.",
+    "Burning the DPU Arm (P3 only) leaves throughput flat through 4 cores but drops it to 0.59 at 8—exposing the SNAP initiator as P3’s structural bottleneck, a dimension invisible in all-host studies (Figure"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.SS6",
+   "kind": "heading",
+   "section_path": [
+    "6. Evaluation",
+    "6.6 I/O-induced GPU stalls (after CoPilotIO’s taxonomy)"
+   ],
+   "level": 2,
+   "number": null,
+   "text": "6.6 I/O-induced GPU stalls (after CoPilotIO’s taxonomy)",
+   "fragments": [
+    "6.6 I/O-induced GPU stalls (after CoPilotIO’s taxonomy)"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.SS6.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "6. Evaluation",
+    "6.6 I/O-induced GPU stalls (after CoPilotIO’s taxonomy)"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Intra-warp overlap: with an async submit/wait pipeline, GNoF reaches 2.60￼ speedup over a synchronous baseline across compute/IO ratios (36/36 zero-failure runs); P1 reaches 2.25￼ but pays a ￼139 ￼s per-round kernel-launch cost. BaM’s device async primitives race (Xid43) and cannot run this test—a structural limitation, reported as such. Inter-warp contention (FP32 issue-bound): P1 stalls compute warps 0% even at 1.79 M IOPS; GNoF 6.8￼12.3%; BaM 7￼15.1% (same regime as CoPilotIO’s reported ￼20%). Inter-SM contention: P1 retains 1.0 bandwidth under up to 48 copy SMs (host-memory/NIC path is physically separate from VRAM); GNoF stays within 5–8% loss through 32 SMs but drops to 0.227 retention at 48 when the DRAM subsystem saturates and CQ polling is starved. BaM cannot form the heterogeneous grid (lock-step assumption), documented with an exclusion chain rather than silently omitted.",
+   "fragments": [
+    "Intra-warp overlap: with an async submit/wait pipeline, GNoF reaches 2.60",
+    "speedup over a synchronous baseline across compute/IO ratios (36/36 zero-failure runs); P1 reaches 2.25",
+    "BaM’s device async primitives race (Xid43) and cannot run this test—a structural limitation, reported as such.",
+    "Inter-warp contention (FP32 issue-bound): P1 stalls compute warps 0% even at 1.79 M IOPS; GNoF 6.8",
+    "15.1% (same regime as CoPilotIO’s reported",
+    "Inter-SM contention: P1 retains 1.0 bandwidth under up to 48 copy SMs (host-memory/NIC path is physically separate from VRAM); GNoF stays within 5–8% loss through 32 SMs but drops to 0.227 retention at 48 when the DRAM subsystem saturates and CQ polling is starved.",
+    "BaM cannot form the heterogeneous grid (lock-step assumption), documented with an exclusion chain rather than silently omitted."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.SS7",
+   "kind": "heading",
+   "section_path": [
+    "6. Evaluation",
+    "6.7 Applications"
+   ],
+   "level": 2,
+   "number": null,
+   "text": "6.7 Applications",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.SS7.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "6. Evaluation",
+    "6.7 Applications"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Graph BFS/CC (R-MAT). Reachable-vertex counts match across schemes. On the small graph (2.13 GB) GNoF fully-resident is fastest (1975 ms vs staged 2567 vs host 3998). On the large graph (8.5 GB) bulk staging wins (9873 ms) over GNoF (11870 ms) and host (16798 ms): on a 965 MB/s fabric the bulk-load tax has fallen enough that coarse staging beats many fine on-demand reads—an honest regime boundary. A cache-size sweep shows BFS time falling monotonically 61.3 s￼9.65 s as the page cache grows 1￼16 GiB. NYC taxi column scan (38.3 M rows, 2.85 GB image, 6 queries): results are bit-identical to an independent NumPy reference; cold GNoF runs take 224–804 ms against a fixed ￼5 s full-image bulk load for T—10–22￼ from selective column I/O. Vector add (write-heavy, regular): GNoF peaks at 863 MiB/s at ￼ but does not beat the best staged pipeline (1.56 s vs 3.56 s); here the value is zero CPU / no tiling / whole-array GPU naming, not raw throughput. Table ￺4￺ summarizes the application-level picture.",
+   "fragments": [
+    "Reachable-vertex counts match across schemes.",
+    "On the small graph (2.13 GB) GNoF fully-resident is fastest (1975 ms vs staged 2567 vs host 3998).",
+    "On the large graph (8.5 GB) bulk staging wins (9873 ms) over GNoF (11870 ms) and host (16798 ms): on a 965 MB/s fabric the bulk-load tax has fallen enough that coarse staging beats many fine on-demand reads—an honest regime boundary.",
+    "A cache-size sweep shows BFS time falling monotonically 61.3 s",
+    "9.65 s as the page cache grows 1",
+    "NYC taxi column scan (38.3 M rows, 2.85 GB image, 6 queries): results are bit-identical to an independent NumPy reference; cold GNoF runs take 224–804 ms against a fixed",
+    "5 s full-image bulk load for T—10–22",
+    "Vector add (write-heavy, regular): GNoF peaks at 863 MiB/s at",
+    "but does not beat the best staged pipeline (1.56 s vs 3.56 s); here the value is zero CPU / no tiling / whole-array GPU naming, not raw throughput."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.SS7.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "6. Evaluation",
+    "6.7 Applications"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Application-level BaM numbers are the principal remaining gap (BaM ships BFS/CC/vector benchmarks but they were not integrated into this campaign).",
+   "fragments": [
+    "Application-level BaM numbers are the principal remaining gap (BaM ships BFS/CC/vector benchmarks but they were not integrated into this campaign)."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.SS8",
+   "kind": "heading",
+   "section_path": [
+    "6. Evaluation",
+    "6.8 Limitations and honest scope"
+   ],
+   "level": 2,
+   "number": null,
+   "text": "6.8 Limitations and honest scope",
+   "fragments": [
+    "6.8 Limitations and honest scope"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.SS8.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "6. Evaluation",
+    "6.8 Limitations and honest scope"
+   ],
+   "level": null,
+   "number": null,
+   "text": "(1) GNoF is a client-side library: it does not implement multi-client coordination, access control, or replication. (2) GPU￼NIC is SYS topology; near-switch P2P numbers may differ. (3) M4a/M4c quantify BaM library limits rather than a fundamental GPU property. (4) Same-caliber single-flight BaM latency and application-level BaM/CoPilotIO comparisons are future work. (5) On regular bulk writes GNoF is throughput-neutral vs staging; its advantage is selectivity and resource cost, not peak bulk bandwidth.",
+   "fragments": [
+    "(1) GNoF is a client-side library: it does not implement multi-client coordination, access control, or replication. (2) GPU",
+    "NIC is SYS topology; near-switch P2P numbers may differ. (3) M4a/M4c quantify BaM library limits rather than a fundamental GPU property. (4) Same-caliber single-flight BaM latency and application-level BaM/CoPilotIO comparisons are future work. (5) On regular bulk writes GNoF is throughput-neutral vs staging; its advantage is selectivity and resource cost, not peak bulk bandwidth."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S7",
+   "kind": "heading",
+   "section_path": [
+    "7. Related Work"
+   ],
+   "level": 1,
+   "number": null,
+   "text": "7. Related Work",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S7.SS0.SSS0.Px1",
+   "kind": "heading",
+   "section_path": [
+    "7. Related Work",
+    "GPU-initiated local storage."
+   ],
+   "level": 4,
+   "number": null,
+   "text": "GPU-initiated local storage.",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S7.SS0.SSS0.Px1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "7. Related Work",
+    "GPU-initiated local storage."
+   ],
+   "level": null,
+   "number": null,
+   "text": "BaM ￻[11]￻ and libnvm ￻[3]￻ map NVMe doorbells to GPUs for local SSDs with synchronous polling and on-demand caches. GNoF adopts GPU initiation and on-demand paging but rebuilds the verbs path for fabrics with batched/event completion to avoid SM spinning.",
+   "fragments": [
+    "map NVMe doorbells to GPUs for local SSDs with synchronous polling and on-demand caches.",
+    "GNoF adopts GPU initiation and on-demand paging but rebuilds the verbs path for fabrics with batched/event completion to avoid SM spinning."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S7.SS0.SSS0.Px2",
+   "kind": "heading",
+   "section_path": [
+    "7. Related Work",
+    "CPU-assisted GPU I/O."
+   ],
+   "level": 4,
+   "number": null,
+   "text": "CPU-assisted GPU I/O.",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S7.SS0.SSS0.Px2.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "7. Related Work",
+    "CPU-assisted GPU I/O."
+   ],
+   "level": null,
+   "number": null,
+   "text": "CoPilotIO ￻[1]￻ splits SQ/CQ across GPU/host memory and uses CPU co-polling plus cuda::barrier wakeups; AGILE ￻[13]￻ reserves SMs for polling. GNoF keeps polling on the GPU but removes its cost through batching and monotonic completion, avoiding host co-pilots, GDRCopy, and hardware-barrier platform dependencies.",
+   "fragments": [
+    "splits SQ/CQ across GPU/host memory and uses CPU co-polling plus cuda::barrier wakeups; AGILE",
+    "GNoF keeps polling on the GPU but removes its cost through batching and monotonic completion, avoiding host co-pilots, GDRCopy, and hardware-barrier platform dependencies."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S7.SS0.SSS0.Px3",
+   "kind": "heading",
+   "section_path": [
+    "7. Related Work",
+    "GPUDirect storage/networking."
+   ],
+   "level": 4,
+   "number": null,
+   "text": "GPUDirect storage/networking.",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S7.SS0.SSS0.Px3.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "7. Related Work",
+    "GPUDirect storage/networking."
+   ],
+   "level": null,
+   "number": null,
+   "text": "GDS ￻[6]￻ and GPUDirect RDMA ￻[5]￻ enable direct DMA but retain CPU orchestration; GNoF moves orchestration onto the device.",
+   "fragments": [
+    "enable direct DMA but retain CPU orchestration; GNoF moves orchestration onto the device."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S7.SS0.SSS0.Px4",
+   "kind": "heading",
+   "section_path": [
+    "7. Related Work",
+    "GPU-native remote all-flash arrays."
+   ],
+   "level": 4,
+   "number": null,
+   "text": "GPU-native remote all-flash arrays.",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S7.SS0.SSS0.Px4.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "7. Related Work",
+    "GPU-native remote all-flash arrays."
+   ],
+   "level": null,
+   "number": null,
+   "text": "A concurrent GPU-native all-flash-array system ￻[14]￻ targets the storage-target boundary: alongside a GPU-oriented NVMe-oF initiator it contributes a decentralized engine that moves access control and the logical-to-physical map into SSD firmware for multi-client, fault-tolerant sharing, and is evaluated largely with an emulated SSD. Its initiator and GNoF share the high-level GPU-initiation pattern—channels, compare-and-swap synchronization, pre-registered GPU memory pools, and a CPU reserved for connection setup and keep-alive—but the two efforts place their emphasis differently. That work centers on target-side coordination and a multi-level GPU memory allocator, whereas GNoF is a single-client, target-agnostic data path whose contribution is the client completion mechanics for long fabric RTTs: doorbell coalescing across a burst, batched CQ drainage with monotonic per-slot completion counters, and an on-demand GPU page cache with orphan-fill takeover, together with an explicit treatment of discrete-GPU non-coherence. Correspondingly, GNoF needs no target or firmware change and runs against an unmodified SPDK target ￻[12]￻ over the NVMe-oF RDMA transport ￻[9]￻ with standard mlx5 verbs ￻[8]￻, and our evaluation quantifies the SM cost of the wait strategy (￼1% vs. ￼100% spin-polling) through a four-scheme comparison rather than a two-baseline AFA study. GPU filesystems (GoFS ￻[2]￻, GeminiFS ￻[10]￻) layer on GPU block engines and are complementary; RAPIDS ￻[7]￻ motivates GPU-resident analytic engines that consume such storage.",
+   "fragments": [
+    "A concurrent GPU-native all-flash-array system",
+    "targets the storage-target boundary: alongside a GPU-oriented NVMe-oF initiator it contributes a decentralized engine that moves access control and the logical-to-physical map into SSD firmware for multi-client, fault-tolerant sharing, and is evaluated largely with an emulated SSD.",
+    "Its initiator and GNoF share the high-level GPU-initiation pattern—channels, compare-and-swap synchronization, pre-registered GPU memory pools, and a CPU reserved for connection setup and keep-alive—but the two efforts place their emphasis differently.",
+    "That work centers on target-side coordination and a multi-level GPU memory allocator, whereas GNoF is a single-client, target-agnostic data path whose contribution is the client completion mechanics for long fabric RTTs: doorbell coalescing across a burst, batched CQ drainage with monotonic per-slot completion counters, and an on-demand GPU page cache with orphan-fill takeover, together with an explicit treatment of discrete-GPU non-coherence.",
+    "Correspondingly, GNoF needs no target or firmware change and runs against an unmodified SPDK target",
+    "over the NVMe-oF RDMA transport",
+    "and our evaluation quantifies the SM cost of the wait strategy",
+    "100% spin-polling) through a four-scheme comparison rather than a two-baseline AFA study.",
+    "layer on GPU block engines and are complementary; RAPIDS",
+    "motivates GPU-resident analytic engines that consume such storage."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S8",
+   "kind": "heading",
+   "section_path": [
+    "8. Conclusion"
+   ],
+   "level": 1,
+   "number": null,
+   "text": "8. Conclusion",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S8.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "8. Conclusion"
+   ],
+   "level": null,
+   "number": null,
+   "text": "GNoF shows that a GPU can drive a remote NVMe-oF target end-to-end— capsules, WQEs, doorbells, completions, and an on-demand page cache—while keeping the host CPU at 0.37% and SM throughput occupancy around one percent, matching the throughput of CPU-centric paths without their resource cost and avoiding the SM spin of synchronous GPU-storage designs. Its batched, monotonic, coherence-aware queue mechanics are the enabling ingredients. The accompanying four-scheme study delineates where GPU-native fabrics access is decisive (selective analytic I/O, interference immunity) and where simple bulk staging remains pragmatic.",
+   "fragments": [
+    "GNoF shows that a GPU can drive a remote NVMe-oF target end-to-end— capsules, WQEs, doorbells, completions, and an on-demand page cache—while keeping the host CPU at 0.37% and SM throughput occupancy around one percent, matching the throughput of CPU-centric paths without their resource cost and avoiding the SM spin of synchronous GPU-storage designs.",
+    "Its batched, monotonic, coherence-aware queue mechanics are the enabling ingredients.",
+    "The accompanying four-scheme study delineates where GPU-native fabrics access is decisive (selective analytic I/O, interference immunity) and where simple bulk staging remains pragmatic."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "A1",
+   "kind": "heading",
+   "section_path": [
+    "Reproducibility Considerations"
+   ],
+   "level": 1,
+   "number": "Appendix A",
+   "text": "Reproducibility Considerations",
+   "fragments": [],
+   "in_appendix": true
+  },
+  {
+   "id": "A1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Reproducibility Considerations"
+   ],
+   "level": null,
+   "number": null,
+   "text": "All reported numbers are aggregate statistics (means over repetitions, peak throughput, occupancy, and normalized ratios) rather than raw traces. The four schemes are evaluated on one testbed under one common workload definition, aligned by total in-flight requests ￼, with direct I/O and three repetitions per point; each scheme runs in isolation. The device-side mechanisms are fully specified by Algorithm ￺1￺ and §￺4￺ (state-block layout, owner-bit validity, monotonic completion counters, and the page-cache state machine), and require only standard CUDA atomics, system-scope fences, MMIO stores, and the documented NVMe-oF RDMA verbs contract to re-implement. Experiments exercise only dedicated data drives; no operating-system disk is ever re-bound. A reference implementation and the per-point measurement dataset may be released by the authors separately.",
+   "fragments": [
+    "All reported numbers are aggregate statistics (means over repetitions, peak throughput, occupancy, and normalized ratios) rather than raw traces.",
+    "The four schemes are evaluated on one testbed under one common workload definition, aligned by total in-flight requests",
+    "with direct I/O and three repetitions per point; each scheme runs in isolation.",
+    "The device-side mechanisms are fully specified by Algorithm",
+    "(state-block layout, owner-bit validity, monotonic completion counters, and the page-cache state machine), and require only standard CUDA atomics, system-scope fences, MMIO stores, and the documented NVMe-oF RDMA verbs contract to re-implement.",
+    "Experiments exercise only dedicated data drives; no operating-system disk is ever re-bound.",
+    "A reference implementation and the per-point measurement dataset may be released by the authors separately."
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A2",
+   "kind": "heading",
+   "section_path": [
+    "Mechanism Summary"
+   ],
+   "level": 1,
+   "number": "Appendix B",
+   "text": "Mechanism Summary",
+   "fragments": [],
+   "in_appendix": true
+  },
+  {
+   "id": "A2.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Mechanism Summary"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Table ￺5￺ maps each design element of §￺4￺ to the coherence or concurrency problem it resolves; this is the conceptual index that an independent re-implementation would follow, without reference to any proprietary source layout.",
+   "fragments": [
+    "maps each design element of",
+    "to the coherence or concurrency problem it resolves; this is the conceptual index that an independent re-implementation would follow, without reference to any proprietary source layout."
+   ],
+   "in_appendix": true
+  }
+ ],
+ "tables": [
+  {
+   "id": "S5.T1",
+   "label": "Table 1",
+   "caption": "Principal prototype parameters and their default values.",
+   "n_rows": 7,
+   "n_cols": 2,
+   "header_rows": 1,
+   "cells": [
+    {
+     "r": 0,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Parameter",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "Default",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 1,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "I/O channels (RC QPs = NVMe-oF queues)",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 1,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "64",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "SQ slots per channel (outstanding cap)",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 2,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "256",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "CQ entries per channel",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 3,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "1024",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Page-cache page size",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 4,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "4 KB",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Page-cache associativity",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 5,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "set-associative, 8 ways",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Doorbell coalescing",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 6,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "per contiguous WQE prefix",
+     "has_math": false,
+     "is_header": false
+    }
+   ],
+   "in_appendix": false,
+   "nested": false
+  },
+  {
+   "id": "S6.T2",
+   "label": "Table 2",
+   "caption": "SM occupancy vs. thread count ￼ (representative rows).",
+   "n_rows": 5,
+   "n_cols": 5,
+   "header_rows": 1,
+   "cells": [
+    {
+     "r": 0,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "P2 SM-throughput%",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "P2 warps-active%",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "P3/P4 SM-issue%",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "P1",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 1,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "128",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 1,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.03",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "8.33",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼100",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "0",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "512",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 2,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.13",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "16.67",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼100",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "0",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "2048",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 3,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.53",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "16.67",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼100",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "0",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "4096",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 4,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "1.07",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "16.67",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼100",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "0",
+     "has_math": false,
+     "is_header": false
+    }
+   ],
+   "in_appendix": false,
+   "nested": false
+  },
+  {
+   "id": "S6.T3",
+   "label": "Table 3",
+   "caption": "Resource cost at peak concurrency ￼.",
+   "n_rows": 5,
+   "n_cols": 5,
+   "header_rows": 0,
+   "cells": [
+    {
+     "r": 0,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Resource",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "P1",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 0,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "P2 GNoF",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 0,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "P3 BaM+DPU",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 0,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "P4 BaM local",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Host CPU %",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 1,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "40.3",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.37",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.9",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "1.2",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "GPU util avg/peak %",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 2,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "0/0",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "19/100",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "75/100",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "94/100",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Peak VRAM (MiB)",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 3,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "0",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "8702",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "552",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "552",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "DPU Arm %",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 4,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "—",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "—",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "24.8",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "—",
+     "has_math": false,
+     "is_header": false
+    }
+   ],
+   "in_appendix": false,
+   "nested": false
+  },
+  {
+   "id": "S6.T4",
+   "label": "Table 4",
+   "caption": "Application-level results (lower time is better; speedup is GNoF vs. the bulk-loading T baseline).",
+   "n_rows": 7,
+   "n_cols": 4,
+   "header_rows": 1,
+   "cells": [
+    {
+     "r": 0,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Workload",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "Metric",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "GNoF",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "Staged / T",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 1,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "BFS, 2.13 GB",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "time (ms)",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "1975",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "2567 / 3998",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "BFS, 8.5 GB",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "time (ms)",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "11870",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "9873 / 16798",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Taxi scan",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "cold (ms)",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "224–804",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼5000",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Taxi selective",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "speedup",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "10–22￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "1￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Vector add",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "time (s)",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "3.56",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "1.56",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Correctness",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 1,
+     "rs": 1,
+     "cs": 3,
+     "text": "bit-identical to NumPy; BFS reach-set matches",
+     "has_math": false,
+     "is_header": false
+    }
+   ],
+   "in_appendix": false,
+   "nested": false
+  },
+  {
+   "id": "A2.T5",
+   "label": "Table 5",
+   "caption": "Mechanism-to-problem map (design-level, no source disclosure).",
+   "n_rows": 10,
+   "n_cols": 2,
+   "header_rows": 1,
+   "cells": [
+    {
+     "r": 0,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Mechanism",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "Problem addressed",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 1,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Doorbell mover with prefix coalescing",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "One MMIO per burst instead of one per thread; preserves WQE order",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Lock-free peek + single poll lock + batched drain",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "Avoids poll-lock convoys; amortizes fences over a CQE batch",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Monotonic per-slot completion counters",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "No flag clearing; structurally free of lost-wakeup races",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Slot-as-CID + in-flight guard",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "Direct response-to-slot mapping; no capsule reuse while in flight",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Time-bounded spin with queue helping",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "Liveness under contention; bounded failure instead of hangs",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Set-associative, reference-pinned cache",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "Prevents eviction of in-use pages; LRU within a set",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Fetch/wait split + orphan-fill takeover",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "Miss pipelining and progress if a filling thread deschedules",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "L1-bypass loads for NIC-written memory",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "Correctness under non-coherent GPU L1",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 9,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "System-scope fences before publish",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 9,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "Orders WQE/cache state observed by HCA and peer threads",
+     "has_math": false,
+     "is_header": false
+    }
+   ],
+   "in_appendix": true,
+   "nested": false
+  }
+ ],
+ "figures": [
+  {
+   "id": "S3.F1",
+   "label": "Figure 1",
+   "caption": "GNoF splits the NVMe-oF stack by critical-path relevance. The GPU owns every steady-state I/O operation (capsule build, WQE post, doorbell, CQ poll, on-demand cache) while the CPU handles only one-time connection setup and the admin/keep-alive path. The target is an unmodified SPDK exporter; data is placed directly in VRAM by one-sided RDMA.",
+   "in_appendix": false
+  },
+  {
+   "id": "S6.F2",
+   "label": "Figure 2",
+   "caption": "SM occupancy vs. thread count. BaM paths sit at ￼100% SM issue (spin-polling) at every concurrency, while GNoF’s event/batched completion keeps SM throughput near zero.",
+   "in_appendix": false
+  },
+  {
+   "id": "S6.F3",
+   "label": "Figure 3",
+   "caption": "4 KB random-read IOPS vs. total in-flight requests ￼. The three fabric-attached schemes reach 1.2–1.8 M IOPS; the local BaM read path plateaus low regardless of concurrency.",
+   "in_appendix": false
+  },
+  {
+   "id": "S6.F4",
+   "label": "Figure 4",
+   "caption": "Host CPU consumption at peak concurrency. GNoF removes the CPU from the I/O path; the remaining cost of GPU/DPU-initiated schemes is on the device rather than the host.",
+   "in_appendix": false
+  },
+  {
+   "id": "S6.F5",
+   "label": "Figure 5",
+   "caption": "Normalized throughput under host-core contention. GPU/DPU-initiated paths stay near 1.0 while host cores are saturated; the CPU-centric path degrades once contention is high enough.",
+   "in_appendix": false
+  }
+ ],
+ "footnotes": [],
+ "equations": [],
+ "references": [
+  {
+   "id": "bib.bib2",
+   "index": 0,
+   "label": "[1]",
+   "raw": "G. Chen, Q. Chen, S. Yin, and J. Zhang (2026) CoPilotIO: CPU as a co-pilot for GPU I/O to free GPU compute. In Proc. 20th USENIX Symp. on Operating Systems Design and Implementation (OSDI), Note: Seattle, WA, USA; ISBN 978-1-939133-55-7 Cited by: ￺§1￺, ￺§7￺.",
+   "title": "CoPilotIO: CPU as a co-pilot for GPU I/O to free GPU compute",
+   "year": "2026",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib11",
+   "index": 1,
+   "label": "[2]",
+   "raw": "S. Li, Y. E. Zhou, Y. Xue, Y. Xu, and J. Huang (2025) Managing scalable direct storage accesses for GPUs with GoFS. In Proc. 31st ACM Symp. on Operating Systems Principles (SOSP), pp. 979–995. Note: Seoul, Republic of Korea Cited by: ￺§7￺.",
+   "title": "Managing scalable direct storage accesses for GPUs with GoFS",
+   "year": "2025",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib4",
+   "index": 2,
+   "label": "[3]",
+   "raw": "libnvm contributors libnvm: a userspace library for GPU access to NVMe devices. Note: Open-source software project Cited by: ￺§7￺.",
+   "title": "libnvm: a userspace library for GPU access to NVMe devices",
+   "year": null,
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib14",
+   "index": 3,
+   "label": "[4]",
+   "raw": "NVIDIA Corporation nvidia-peermem: GPUDirect RDMA peer-memory kernel module. Note: Kernel driver documentation Cited by: ￺§5￺.",
+   "title": "nvidia-peermem: GPUDirect RDMA peer-memory kernel module",
+   "year": null,
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib7",
+   "index": 4,
+   "label": "[5]",
+   "raw": "NVIDIA Corporation (2023) NVIDIA GPUDirect RDMA. Note: Technology documentation Cited by: ￺§1￺, ￺§7￺.",
+   "title": "NVIDIA GPUDirect RDMA",
+   "year": "2023",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib6",
+   "index": 5,
+   "label": "[6]",
+   "raw": "NVIDIA Corporation (2023) NVIDIA GPUDirect Storage: a direct path between storage and GPU memory. Note: Technology documentation Cited by: ￺§1￺, ￺§7￺.",
+   "title": "NVIDIA GPUDirect Storage: a direct path between storage and GPU memory",
+   "year": "2023",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib13",
+   "index": 6,
+   "label": "[7]",
+   "raw": "NVIDIA Corporation (2023) RAPIDS: GPU-accelerated data analytics libraries. Note: Open-source software Cited by: ￺§7￺.",
+   "title": "RAPIDS: GPU-accelerated data analytics libraries",
+   "year": "2023",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib10",
+   "index": 7,
+   "label": "[8]",
+   "raw": "NVIDIA Networking RDMA Verbs and Direct Verbs (mlx5dv) programming guide. Note: Programming manual Cited by: ￺§7￺.",
+   "title": "RDMA Verbs and Direct Verbs (mlx5dv) programming guide",
+   "year": null,
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib8",
+   "index": 8,
+   "label": "[9]",
+   "raw": "NVM Express, Inc. NVM Express base specification and NVMe-oF RDMA transport. Note: Specification Cited by: ￺§7￺.",
+   "title": "NVM Express base specification and NVMe-oF RDMA transport",
+   "year": null,
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib12",
+   "index": 9,
+   "label": "[10]",
+   "raw": "S. Qiu, W. Liu, Y. Hu, J. Yan, Z. Shen, X. Yao, R. Chen, G. Zhang, and Y. Zhang (2025) GeminiFS: a companion file system for GPUs. In Proc. 23rd USENIX Conf. on File and Storage Technologies (FAST), pp. 221–236. Note: Santa Clara, CA, USA Cited by: ￺§7￺.",
+   "title": "GeminiFS: a companion file system for GPUs",
+   "year": "2025",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib1",
+   "index": 10,
+   "label": "[11]",
+   "raw": "Z. Qureshi, V. S. Mailthody, I. Gelado, S. Min, A. Masood, J. Park, J. Xiong, C. J. Newburn, D. Vainbrand, I. Chung, M. Garland, W. Dally, and W. Hwu (2023) GPU-Initiated on-demand high-throughput storage access in the BaM system architecture. In Proc. 28th Int’l Conf. on Architectural Support for Programming Languages and Operating Systems (ASPLOS), Volume 2, pp. 325–338. Note: Vancouver, BC, Canada; ACM ISBN 978-1-4503-9916-6 External Links: ￺Document￺ Cited by: ￺§7￺.",
+   "title": "GPU-Initiated on-demand high-throughput storage access in the BaM system architecture",
+   "year": "2023",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib9",
+   "index": 11,
+   "label": "[12]",
+   "raw": "Storage Performance Development Kit community SPDK: storage performance development kit. Note: Open-source storage framework Cited by: ￺§7￺.",
+   "title": "SPDK: storage performance development kit",
+   "year": null,
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib5",
+   "index": 12,
+   "label": "[13]",
+   "raw": "Z. Yang, J. Zhuang, X. Chen, A. K. Jones, and P. Zhou (2025) AGILE: lightweight and efficient asynchronous GPU-SSD integration. In Proc. Int’l Conf. for High Performance Computing, Networking, Storage and Analysis (SC), pp. 1028–1042. Note: St. Louis, MO, USA Cited by: ￺§1￺, ￺§7￺.",
+   "title": "AGILE: lightweight and efficient asynchronous GPU-SSD integration",
+   "year": "2025",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib3",
+   "index": 13,
+   "label": "[14]",
+   "raw": "S. Yi, W. Wu, G. Chen, J. Zhu, S. Liang, M. Bo, C. Huan, C. Tian, and J. Zhang (2026) GNStor: design of GPU-Native high-performance remote all-flash array. Note: arXiv preprint arXiv:2606.04908 Cited by: ￺§7￺.",
+   "title": "GNStor: design of GPU-Native high-performance remote all-flash array",
+   "year": "2026",
+   "first_author_surname": null,
+   "fields_source": "html"
+  }
+ ],
+ "citations": [
+  {
+   "id": "cit1",
+   "context_before": "detours through host memory even when GPUDirect RDMA",
+   "ref_ids": [
+    "bib.bib7"
+   ],
+   "element_id": "S1.p2.1"
+  },
+  {
+   "id": "cit2",
+   "context_before": "is enabled for the DMA itself; GPUDirect Storage",
+   "ref_ids": [
+    "bib.bib6"
+   ],
+   "element_id": "S1.p2.1"
+  },
+  {
+   "id": "cit3",
+   "context_before": "microseconds per I/O with no useful work. CoPilotIO",
+   "ref_ids": [
+    "bib.bib2"
+   ],
+   "element_id": "S1.p3.1"
+  },
+  {
+   "id": "cit4",
+   "context_before": "and a dependency on platform barrier/GDRCopy support; AGILE",
+   "ref_ids": [
+    "bib.bib5"
+   ],
+   "element_id": "S1.p3.1"
+  },
+  {
+   "id": "cit5",
+   "context_before": "response buffers, and data; a peer-memory kernel module",
+   "ref_ids": [
+    "bib.bib14"
+   ],
+   "element_id": "S5.p1.1"
+  },
+  {
+   "id": "cit6",
+   "context_before": "BaM",
+   "ref_ids": [
+    "bib.bib1"
+   ],
+   "element_id": "S7.SS0.SSS0.Px1.p1.1"
+  },
+  {
+   "id": "cit7",
+   "context_before": "and libnvm",
+   "ref_ids": [
+    "bib.bib4"
+   ],
+   "element_id": "S7.SS0.SSS0.Px1.p1.1"
+  },
+  {
+   "id": "cit8",
+   "context_before": "CoPilotIO",
+   "ref_ids": [
+    "bib.bib2"
+   ],
+   "element_id": "S7.SS0.SSS0.Px2.p1.1"
+  },
+  {
+   "id": "cit9",
+   "context_before": "and uses CPU co-polling plus cuda::barrier wakeups; AGILE",
+   "ref_ids": [
+    "bib.bib5"
+   ],
+   "element_id": "S7.SS0.SSS0.Px2.p1.1"
+  },
+  {
+   "id": "cit10",
+   "context_before": "GDS",
+   "ref_ids": [
+    "bib.bib6"
+   ],
+   "element_id": "S7.SS0.SSS0.Px3.p1.1"
+  },
+  {
+   "id": "cit11",
+   "context_before": "and GPUDirect RDMA",
+   "ref_ids": [
+    "bib.bib7"
+   ],
+   "element_id": "S7.SS0.SSS0.Px3.p1.1"
+  },
+  {
+   "id": "cit12",
+   "context_before": "A concurrent GPU-native all-flash-array system",
+   "ref_ids": [
+    "bib.bib3"
+   ],
+   "element_id": "S7.SS0.SSS0.Px4.p1.1"
+  },
+  {
+   "id": "cit13",
+   "context_before": "change and runs against an unmodified SPDK target",
+   "ref_ids": [
+    "bib.bib9"
+   ],
+   "element_id": "S7.SS0.SSS0.Px4.p1.1"
+  },
+  {
+   "id": "cit14",
+   "context_before": "over the NVMe-oF RDMA transport",
+   "ref_ids": [
+    "bib.bib8"
+   ],
+   "element_id": "S7.SS0.SSS0.Px4.p1.1"
+  },
+  {
+   "id": "cit15",
+   "context_before": "with standard mlx5 verbs",
+   "ref_ids": [
+    "bib.bib10"
+   ],
+   "element_id": "S7.SS0.SSS0.Px4.p1.1"
+  },
+  {
+   "id": "cit16",
+   "context_before": "than a two-baseline AFA study. GPU filesystems (GoFS",
+   "ref_ids": [
+    "bib.bib11"
+   ],
+   "element_id": "S7.SS0.SSS0.Px4.p1.1"
+  },
+  {
+   "id": "cit17",
+   "context_before": ", GeminiFS",
+   "ref_ids": [
+    "bib.bib12"
+   ],
+   "element_id": "S7.SS0.SSS0.Px4.p1.1"
+  },
+  {
+   "id": "cit18",
+   "context_before": "on GPU block engines and are complementary; RAPIDS",
+   "ref_ids": [
+    "bib.bib13"
+   ],
+   "element_id": "S7.SS0.SSS0.Px4.p1.1"
+  }
+ ],
+ "urls": [
+  "https://dx.doi.org/10.1145/3575693.3575748"
+ ],
+ "conversion_errors": 0
+}

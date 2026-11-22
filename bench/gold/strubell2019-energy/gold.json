@@ -1,0 +1,2433 @@
+{
+ "paper_id": "strubell2019-energy",
+ "arxiv_id": "1906.02243",
+ "html_source_url": "https://arxiv.org/html/1906.02243v1",
+ "title": "Energy and Policy Considerations for Deep Learning in NLP",
+ "authors": [
+  {
+   "name": "Emma Strubell",
+   "emails": [
+    "strubell@cs.umass.edu"
+   ]
+  },
+  {
+   "name": "Ananya Ganesh",
+   "emails": [
+    "aganesh@cs.umass.edu"
+   ]
+  },
+  {
+   "name": "Andrew McCallum",
+   "emails": [
+    "mccallum@cs.umass.edu"
+   ]
+  }
+ ],
+ "elements": [
+  {
+   "id": "abstract1.1",
+   "kind": "abstract",
+   "section_path": [],
+   "level": null,
+   "number": null,
+   "text": "Recent progress in hardware and methodology for training neural networks has ushered in a new generation of large networks trained on abundant data. These models have obtained notable gains in accuracy across many NLP tasks. However, these accuracy improvements depend on the availability of exceptionally large computational resources that necessitate similarly substantial energy consumption. As a result these models are costly to train and develop, both financially, due to the cost of hardware and electricity or cloud compute time, and environmentally, due to the carbon footprint required to fuel modern tensor processing hardware. In this paper we bring this issue to the attention of NLP researchers by quantifying the approximate financial and environmental costs of training a variety of recently successful neural network models for NLP. Based on these findings, we propose actionable recommendations to reduce costs and improve equity in NLP research and practice.",
+   "fragments": [
+    "Recent progress in hardware and methodology for training neural networks has ushered in a new generation of large networks trained on abundant data.",
+    "These models have obtained notable gains in accuracy across many NLP tasks.",
+    "However, these accuracy improvements depend on the availability of exceptionally large computational resources that necessitate similarly substantial energy consumption.",
+    "As a result these models are costly to train and develop, both financially, due to the cost of hardware and electricity or cloud compute time, and environmentally, due to the carbon footprint required to fuel modern tensor processing hardware.",
+    "In this paper we bring this issue to the attention of NLP researchers by quantifying the approximate financial and environmental costs of training a variety of recently successful neural network models for NLP.",
+    "Based on these findings, we propose actionable recommendations to reduce costs and improve equity in NLP research and practice."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1",
+   "kind": "heading",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": 1,
+   "number": "1",
+   "text": "Introduction",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Advances in techniques and hardware for training deep neural networks have recently enabled impressive accuracy improvements across many fundamental NLP tasks ￻(Bahdanau et al., 2015; Luong et al., 2015; Dozat and Manning, 2017; Vaswani et al., 2017)￻, with the most computationally-hungry models obtaining the highest scores ￻(Peters et al., 2018; Devlin et al., 2019; Radford et al., 2019; So et al., 2019)￻. As a result, training a state-of-the-art model now requires substantial computational resources which demand considerable energy, along with the associated financial and environmental costs. Research and development of new models multiplies these costs by thousands of times by requiring re-training to experiment with model architectures and hyperparameters. Whereas a decade ago most NLP models could be trained and developed on a commodity laptop or server, many now require multiple instances of specialized hardware such as GPUs or TPUs, therefore limiting access to these highly accurate models on the basis of finances.",
+   "fragments": [
+    "Advances in techniques and hardware for training deep neural networks have recently enabled impressive accuracy improvements across many fundamental NLP tasks",
+    "with the most computationally-hungry models obtaining the highest scores",
+    "As a result, training a state-of-the-art model now requires substantial computational resources which demand considerable energy, along with the associated financial and environmental costs.",
+    "Research and development of new models multiplies these costs by thousands of times by requiring re-training to experiment with model architectures and hyperparameters.",
+    "Whereas a decade ago most NLP models could be trained and developed on a commodity laptop or server, many now require multiple instances of specialized hardware such as GPUs or TPUs, therefore limiting access to these highly accurate models on the basis of finances."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Even when these expensive computational resources are available, model training also incurs a substantial cost to the environment due to the energy required to power this hardware for weeks or months at a time. Though some of this energy may come from renewable or carbon credit-offset resources, the high energy demands of these models are still a concern since (1) energy is not currently derived from carbon-neural sources in many locations, and (2) when renewable energy is available, it is still limited to the equipment we have to produce and store it, and energy spent training a neural network might better be allocated to heating a family’s home. It is estimated that we must cut carbon emissions by half over the next decade to deter escalating rates of natural disaster, and based on the estimated CO2 emissions listed in Table ￺2￺, model training and development likely make up a substantial portion of the greenhouse gas emissions attributed to many NLP researchers.",
+   "fragments": [
+    "Even when these expensive computational resources are available, model training also incurs a substantial cost to the environment due to the energy required to power this hardware for weeks or months at a time.",
+    "Though some of this energy may come from renewable or carbon credit-offset resources, the high energy demands of these models are still a concern since (1) energy is not currently derived from carbon-neural sources in many locations, and (2) when renewable energy is available, it is still limited to the equipment we have to produce and store it, and energy spent training a neural network might better be allocated to heating a family’s home.",
+    "It is estimated that we must cut carbon emissions by half over the next decade to deter escalating rates of natural disaster, and based on the estimated CO2 emissions listed in Table",
+    "model training and development likely make up a substantial portion of the greenhouse gas emissions attributed to many NLP researchers."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "To heighten the awareness of the NLP community to this issue and promote mindful practice and policy, we characterize the dollar cost and carbon emissions that result from training the neural networks at the core of many state-of-the-art NLP models. We do this by estimating the kilowatts of energy required to train a variety of popular off-the-shelf NLP models, which can be converted to approximate carbon emissions and electricity costs. To estimate the even greater resources required to transfer an existing model to a new task or develop new models, we perform a case study of the full computational resources required for the development and tuning of a recent state-of-the-art NLP pipeline ￻(Strubell et al., 2018)￻. We conclude with recommendations to the community based on our findings, namely: (1) Time to retrain and sensitivity to hyperparameters should be reported for NLP machine learning models; (2) academic researchers need equitable access to computational resources; and (3) researchers should prioritize developing efficient models and hardware.",
+   "fragments": [
+    "To heighten the awareness of the NLP community to this issue and promote mindful practice and policy, we characterize the dollar cost and carbon emissions that result from training the neural networks at the core of many state-of-the-art NLP models.",
+    "We do this by estimating the kilowatts of energy required to train a variety of popular off-the-shelf NLP models, which can be converted to approximate carbon emissions and electricity costs.",
+    "To estimate the even greater resources required to transfer an existing model to a new task or develop new models, we perform a case study of the full computational resources required for the development and tuning of a recent state-of-the-art NLP pipeline",
+    "We conclude with recommendations to the community based on our findings, namely: (1) Time to retrain and sensitivity to hyperparameters should be reported for NLP machine learning models; (2) academic researchers need equitable access to computational resources; and (3) researchers should prioritize developing efficient models and hardware."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2",
+   "kind": "heading",
+   "section_path": [
+    "Methods"
+   ],
+   "level": 1,
+   "number": "2",
+   "text": "Methods",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Methods"
+   ],
+   "level": null,
+   "number": null,
+   "text": "To quantify the computational and environmental cost of training deep neural network models for NLP, we perform an analysis of the energy required to train a variety of popular off-the-shelf NLP models, as well as a case study of the complete sum of resources required to develop LISA ￻(Strubell et al., 2018)￻, a state-of-the-art NLP model from EMNLP 2018, including all tuning and experimentation.",
+   "fragments": [
+    "To quantify the computational and environmental cost of training deep neural network models for NLP, we perform an analysis of the energy required to train a variety of popular off-the-shelf NLP models, as well as a case study of the complete sum of resources required to develop LISA",
+    "a state-of-the-art NLP model from EMNLP 2018, including all tuning and experimentation."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Methods"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We measure energy use as follows. We train the models described in §￺2.1￺ using the default settings provided, and sample GPU and CPU power consumption during training. Each model was trained for a maximum of 1 day. We train all models on a single NVIDIA Titan X GPU, with the exception of ELMo which was trained on 3 NVIDIA GTX 1080 Ti GPUs. While training, we repeatedly query the NVIDIA System Management Interface to sample the GPU power consumption and report the average over all samples. To sample CPU power consumption, we use Intel’s Running Average Power Limit interface.",
+   "fragments": [
+    "We measure energy use as follows.",
+    "We train the models described in",
+    "using the default settings provided, and sample GPU and CPU power consumption during training.",
+    "Each model was trained for a maximum of 1 day.",
+    "We train all models on a single NVIDIA Titan X GPU, with the exception of ELMo which was trained on 3 NVIDIA GTX 1080 Ti GPUs.",
+    "While training, we repeatedly query the NVIDIA System Management Interface to sample the GPU power consumption and report the average over all samples.",
+    "To sample CPU power consumption, we use Intel’s Running Average Power Limit interface."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Methods"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We estimate the total time expected for models to train to completion using training times and hardware reported in the original papers. We then calculate the power consumption in kilowatt-hours (kWh) as follows. Let ￼ be the average power draw (in watts) from all CPU sockets during training, let ￼ be the average power draw from all DRAM (main memory) sockets, let ￼ be the average power draw of a GPU during training, and let ￼ be the number of GPUs used to train. We estimate total power consumption as combined GPU, CPU and DRAM consumption, then multiply this by Power Usage Effectiveness (PUE), which accounts for the additional energy required to support the compute infrastructure (mainly cooling). We use a PUE coefficient of 1.58, the 2018 global average for data centers ￻(Ascierto, 2018)￻. Then the total power ￼ required at a given instance during training is given by:",
+   "fragments": [
+    "We estimate the total time expected for models to train to completion using training times and hardware reported in the original papers.",
+    "We then calculate the power consumption in kilowatt-hours (kWh) as follows.",
+    "be the average power draw (in watts) from all CPU sockets during training, let",
+    "be the average power draw from all DRAM (main memory) sockets, let",
+    "be the average power draw of a GPU during training, and let",
+    "be the number of GPUs used to train.",
+    "We estimate total power consumption as combined GPU, CPU and DRAM consumption, then multiply this by Power Usage Effectiveness (PUE), which accounts for the additional energy required to support the compute infrastructure (mainly cooling).",
+    "We use a PUE coefficient of 1.58, the 2018 global average for data centers",
+    "required at a given instance during training is given by:"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.p3.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Methods"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The U.S. Environmental Protection Agency (EPA) provides average CO2 produced (in pounds per kilowatt-hour) for power consumed in the U.S. ￻(EPA, 2018)￻, which we use to convert power to estimated CO2 emissions:",
+   "fragments": [
+    "Environmental Protection Agency (EPA) provides average CO2 produced (in pounds per kilowatt-hour) for power consumed in the U.S.",
+    "which we use to convert power to estimated CO2 emissions:"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.p3.3",
+   "kind": "paragraph",
+   "section_path": [
+    "Methods"
+   ],
+   "level": null,
+   "number": null,
+   "text": "This conversion takes into account the relative proportions of different energy sources (primarily natural gas, coal, nuclear and renewable) consumed to produce energy in the United States. Table ￺8￺ lists the relative energy sources for China, Germany and the United States compared to the top three cloud service providers. The U.S. breakdown of energy is comparable to that of the most popular cloud compute service, Amazon Web Services, so we believe this conversion to provide a reasonable estimate of CO2 emissions per kilowatt hour of compute energy used.",
+   "fragments": [
+    "This conversion takes into account the relative proportions of different energy sources (primarily natural gas, coal, nuclear and renewable) consumed to produce energy in the United States.",
+    "lists the relative energy sources for China, Germany and the United States compared to the top three cloud service providers.",
+    "The U.S. breakdown of energy is comparable to that of the most popular cloud compute service, Amazon Web Services, so we believe this conversion to provide a reasonable estimate of CO2 emissions per kilowatt hour of compute energy used."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS1",
+   "kind": "heading",
+   "section_path": [
+    "Methods",
+    "Models"
+   ],
+   "level": 2,
+   "number": "2.1",
+   "text": "Models",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Methods",
+    "Models"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We analyze four models, the computational requirements of which we describe below. All models have code freely available online, which we used out-of-the-box. For more details on the models themselves, please refer to the original papers.",
+   "fragments": [
+    "We analyze four models, the computational requirements of which we describe below.",
+    "All models have code freely available online, which we used out-of-the-box.",
+    "For more details on the models themselves, please refer to the original papers."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS1.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Methods",
+    "Models"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Transformer. The Transformer model ￻(Vaswani et al., 2017)￻ is an encoder-decoder architecture primarily recognized for efficient and accurate machine translation. The encoder and decoder each consist of 6 stacked layers of multi-head self-attention. ￻Vaswani et al. (2017)￻ report that the Transformer base model (65M parameters) was trained on 8 NVIDIA P100 GPUs for 12 hours, and the Transformer big model (213M parameters) was trained for 3.5 days (84 hours; 300k steps). This model is also the basis for recent work on neural architecture search (NAS) for machine translation and language modeling ￻(So et al., 2019)￻, and the NLP pipeline that we study in more detail in §￺4.2￺ ￻(Strubell et al., 2018)￻. ￻So et al. (2019)￻ report that their full architecture search ran for a total of 979M training steps, and that their base model requires 10 hours to train for 300k steps on one TPUv2 core. This equates to 32,623 hours of TPU or 274,120 hours on 8 P100 GPUs.",
+   "fragments": [
+    "is an encoder-decoder architecture primarily recognized for efficient and accurate machine translation.",
+    "The encoder and decoder each consist of 6 stacked layers of multi-head self-attention.",
+    "report that the Transformer base model (65M parameters) was trained on 8 NVIDIA P100 GPUs for 12 hours, and the Transformer big model (213M parameters) was trained for 3.5 days (84 hours; 300k steps).",
+    "This model is also the basis for recent work on neural architecture search (NAS) for machine translation and language modeling",
+    "and the NLP pipeline that we study in more detail in",
+    "report that their full architecture search ran for a total of 979M training steps, and that their base model requires 10 hours to train for 300k steps on one TPUv2 core.",
+    "This equates to 32,623 hours of TPU or 274,120 hours on 8 P100 GPUs."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS1.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Methods",
+    "Models"
+   ],
+   "level": null,
+   "number": null,
+   "text": "ELMo. The ELMo model ￻(Peters et al., 2018)￻ is based on stacked LSTMs and provides rich word representations in context by pre-training on a large amount of data using a language modeling objective. Replacing context-independent pre-trained word embeddings with ELMo has been shown to increase performance on downstream tasks such as named entity recognition, semantic role labeling, and coreference. ￻Peters et al. (2018)￻ report that ELMo was trained on 3 NVIDIA GTX 1080 GPUs for 2 weeks (336 hours).",
+   "fragments": [
+    "is based on stacked LSTMs and provides rich word representations in context by pre-training on a large amount of data using a language modeling objective.",
+    "Replacing context-independent pre-trained word embeddings with ELMo has been shown to increase performance on downstream tasks such as named entity recognition, semantic role labeling, and coreference.",
+    "report that ELMo was trained on 3 NVIDIA GTX 1080 GPUs for 2 weeks (336 hours)."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS1.p4.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Methods",
+    "Models"
+   ],
+   "level": null,
+   "number": null,
+   "text": "BERT. The BERT model ￻(Devlin et al., 2019)￻ provides a Transformer-based architecture for building contextual representations similar to ELMo, but trained with a different language modeling objective. BERT substantially improves accuracy on tasks requiring sentence-level representations such as question answering and natural language inference. ￻Devlin et al. (2019)￻ report that the BERT base model (110M parameters) was trained on 16 TPU chips for 4 days (96 hours). NVIDIA reports that they can train a BERT model in 3.3 days (79.2 hours) using 4 DGX-2H servers, totaling 64 Tesla V100 GPUs ￻(Forster et al., 2019)￻.",
+   "fragments": [
+    "provides a Transformer-based architecture for building contextual representations similar to ELMo, but trained with a different language modeling objective.",
+    "BERT substantially improves accuracy on tasks requiring sentence-level representations such as question answering and natural language inference.",
+    "report that the BERT base model (110M parameters) was trained on 16 TPU chips for 4 days (96 hours).",
+    "NVIDIA reports that they can train a BERT model in 3.3 days (79.2 hours) using 4 DGX-2H servers, totaling 64 Tesla V100 GPUs"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS1.p5.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Methods",
+    "Models"
+   ],
+   "level": null,
+   "number": null,
+   "text": "GPT-2. This model is the latest edition of OpenAI’s GPT general-purpose token encoder, also based on Transformer-style self-attention and trained with a language modeling objective ￻(Radford et al., 2019)￻. By training a very large model on massive data, ￻Radford et al. (2019)￻ show high zero-shot performance on question answering and language modeling benchmarks. The large model described in ￻Radford et al. (2019)￻ has 1542M parameters and is reported to require 1 week (168 hours) of training on 32 TPUv3 chips.",
+   "fragments": [
+    "This model is the latest edition of OpenAI’s GPT general-purpose token encoder, also based on Transformer-style self-attention and trained with a language modeling objective",
+    "By training a very large model on massive data,",
+    "show high zero-shot performance on question answering and language modeling benchmarks.",
+    "The large model described in",
+    "has 1542M parameters and is reported to require 1 week (168 hours) of training on 32 TPUv3 chips."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3",
+   "kind": "heading",
+   "section_path": [
+    "Related work"
+   ],
+   "level": 1,
+   "number": "3",
+   "text": "Related work",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Related work"
+   ],
+   "level": null,
+   "number": null,
+   "text": "There is some precedent for work characterizing the computational requirements of training and inference in modern neural network architectures in the computer vision community. ￻Li et al. (2016)￻ present a detailed study of the energy use required for training and inference in popular convolutional models for image classification in computer vision, including fine-grained analysis comparing different neural network layer types. ￻Canziani et al. (2016)￻ assess image classification model accuracy as a function of model size and gigaflops required during inference. They also measure average power draw required during inference on GPUs as a function of batch size. Neither work analyzes the recurrent and self-attention models that have become commonplace in NLP, nor do they extrapolate power to estimates of carbon and dollar cost of training.",
+   "fragments": [
+    "There is some precedent for work characterizing the computational requirements of training and inference in modern neural network architectures in the computer vision community.",
+    "present a detailed study of the energy use required for training and inference in popular convolutional models for image classification in computer vision, including fine-grained analysis comparing different neural network layer types.",
+    "assess image classification model accuracy as a function of model size and gigaflops required during inference.",
+    "They also measure average power draw required during inference on GPUs as a function of batch size.",
+    "Neither work analyzes the recurrent and self-attention models that have become commonplace in NLP, nor do they extrapolate power to estimates of carbon and dollar cost of training."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Related work"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Analysis of hyperparameter tuning has been performed in the context of improved algorithms for hyperparameter search ￻(Bergstra et al., 2011; Bergstra and Bengio, 2012; Snoek et al., 2012)￻. To our knowledge there exists to date no analysis of the computation required for R&D and hyperparameter tuning of neural network models in NLP.",
+   "fragments": [
+    "Analysis of hyperparameter tuning has been performed in the context of improved algorithms for hyperparameter search",
+    "To our knowledge there exists to date no analysis of the computation required for R&D and hyperparameter tuning of neural network models in NLP."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4",
+   "kind": "heading",
+   "section_path": [
+    "Experimental results"
+   ],
+   "level": 1,
+   "number": "4",
+   "text": "Experimental results",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS1",
+   "kind": "heading",
+   "section_path": [
+    "Experimental results",
+    "Cost of training"
+   ],
+   "level": 2,
+   "number": "4.1",
+   "text": "Cost of training",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Experimental results",
+    "Cost of training"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Table ￺11￺ lists CO2 emissions and estimated cost of training the models described in §￺2.1￺. Of note is that TPUs are more cost-efficient than GPUs on workloads that make sense for that hardware (e.g. BERT). We also see that models emit substantial carbon emissions; training BERT on GPU is roughly equivalent to a trans-American flight. ￻So et al. (2019)￻ report that NAS achieves a new state-of-the-art BLEU score of 29.7 for English to German machine translation, an increase of just 0.1 BLEU at the cost of at least $150k in on-demand compute time and non-trivial carbon emissions.",
+   "fragments": [
+    "lists CO2 emissions and estimated cost of training the models described in",
+    "Of note is that TPUs are more cost-efficient than GPUs on workloads that make sense for that hardware (e.g.",
+    "We also see that models emit substantial carbon emissions; training BERT on GPU is roughly equivalent to a trans-American flight.",
+    "report that NAS achieves a new state-of-the-art BLEU score of 29.7 for English to German machine translation, an increase of just 0.1 BLEU at the cost of at least $150k in on-demand compute time and non-trivial carbon emissions."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS2",
+   "kind": "heading",
+   "section_path": [
+    "Experimental results",
+    "Cost of development: Case study"
+   ],
+   "level": 2,
+   "number": "4.2",
+   "text": "Cost of development: Case study",
+   "fragments": [
+    "Cost of development: Case study"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS2.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Experimental results",
+    "Cost of development: Case study"
+   ],
+   "level": null,
+   "number": null,
+   "text": "To quantify the computational requirements of R&D for a new model we study the logs of all training required to develop Linguistically-Informed Self-Attention ￻(Strubell et al., 2018)￻, a multi-task model that performs part-of-speech tagging, labeled dependency parsing, predicate detection and semantic role labeling. This model makes for an interesting case study as a representative NLP pipeline and as a Best Long Paper at EMNLP.",
+   "fragments": [
+    "To quantify the computational requirements of R&D for a new model we study the logs of all training required to develop Linguistically-Informed Self-Attention",
+    "a multi-task model that performs part-of-speech tagging, labeled dependency parsing, predicate detection and semantic role labeling.",
+    "This model makes for an interesting case study as a representative NLP pipeline and as a Best Long Paper at EMNLP."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS2.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Experimental results",
+    "Cost of development: Case study"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Model training associated with the project spanned a period of 172 days (approx. 6 months). During that time 123 small hyperparameter grid searches were performed, resulting in 4789 jobs in total. Jobs varied in length ranging from a minimum of 3 minutes, indicating a crash, to a maximum of 9 days, with an average job length of 52 hours. All training was done on a combination of NVIDIA Titan X (72%) and M40 (28%) GPUs.",
+   "fragments": [
+    "Model training associated with the project spanned a period of 172 days (approx. 6 months).",
+    "During that time 123 small hyperparameter grid searches were performed, resulting in 4789 jobs in total.",
+    "Jobs varied in length ranging from a minimum of 3 minutes, indicating a crash, to a maximum of 9 days, with an average job length of 52 hours.",
+    "All training was done on a combination of NVIDIA Titan X (72%) and M40 (28%) GPUs."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS2.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Experimental results",
+    "Cost of development: Case study"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The sum GPU time required for the project totaled 9998 days (27 years). This averages to about 60 GPUs running constantly throughout the 6 month duration of the project. Table ￺4￺ lists upper and lower bounds of the estimated cost in terms of Google Cloud compute and raw electricity required to develop and deploy this model. We see that while training a single model is relatively inexpensive, the cost of tuning a model for a new dataset, which we estimate here to require 24 jobs, or performing the full R&D required to develop this model, quickly becomes extremely expensive.",
+   "fragments": [
+    "The sum GPU time required for the project totaled 9998 days (27 years).",
+    "This averages to about 60 GPUs running constantly throughout the 6 month duration of the project.",
+    "lists upper and lower bounds of the estimated cost in terms of Google Cloud compute and raw electricity required to develop and deploy this model.",
+    "We see that while training a single model is relatively inexpensive, the cost of tuning a model for a new dataset, which we estimate here to require 24 jobs, or performing the full R&D required to develop this model, quickly becomes extremely expensive."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5",
+   "kind": "heading",
+   "section_path": [
+    "Conclusions"
+   ],
+   "level": 1,
+   "number": "5",
+   "text": "Conclusions",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.SSx1",
+   "kind": "heading",
+   "section_path": [
+    "Conclusions",
+    "Authors should report training time and sensitivity to hyperparameters."
+   ],
+   "level": 2,
+   "number": null,
+   "text": "Authors should report training time and sensitivity to hyperparameters.",
+   "fragments": [
+    "Authors should report training time and sensitivity to hyperparameters."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.SSx1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Conclusions",
+    "Authors should report training time and sensitivity to hyperparameters."
+   ],
+   "level": null,
+   "number": null,
+   "text": "Our experiments suggest that it would be beneficial to directly compare different models to perform a cost-benefit (accuracy) analysis. To address this, when proposing a model that is meant to be re-trained for downstream use, such as re-training on a new domain or fine-tuning on a new task, authors should report training time and computational resources required, as well as model sensitivity to hyperparameters. This will enable direct comparison across models, allowing subsequent consumers of these models to accurately assess whether the required computational resources are compatible with their setting. More explicit characterization of tuning time could also reveal inconsistencies in time spent tuning baseline models compared to proposed contributions. Realizing this will require: (1) a standard, hardware-independent measurement of training time, such as gigaflops required to convergence, and (2) a standard measurement of model sensitivity to data and hyperparameters, such as variance with respect to hyperparameters searched.",
+   "fragments": [
+    "Our experiments suggest that it would be beneficial to directly compare different models to perform a cost-benefit (accuracy) analysis.",
+    "To address this, when proposing a model that is meant to be re-trained for downstream use, such as re-training on a new domain or fine-tuning on a new task, authors should report training time and computational resources required, as well as model sensitivity to hyperparameters.",
+    "This will enable direct comparison across models, allowing subsequent consumers of these models to accurately assess whether the required computational resources are compatible with their setting.",
+    "More explicit characterization of tuning time could also reveal inconsistencies in time spent tuning baseline models compared to proposed contributions.",
+    "Realizing this will require: (1) a standard, hardware-independent measurement of training time, such as gigaflops required to convergence, and (2) a standard measurement of model sensitivity to data and hyperparameters, such as variance with respect to hyperparameters searched."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.SSx2",
+   "kind": "heading",
+   "section_path": [
+    "Conclusions",
+    "Academic researchers need equitable access to computation resources."
+   ],
+   "level": 2,
+   "number": null,
+   "text": "Academic researchers need equitable access to computation resources.",
+   "fragments": [
+    "Academic researchers need equitable access to computation resources."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.SSx2.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Conclusions",
+    "Academic researchers need equitable access to computation resources."
+   ],
+   "level": null,
+   "number": null,
+   "text": "Recent advances in available compute come at a high price not attainable to all who desire access. Most of the models studied in this paper were developed outside academia; recent improvements in state-of-the-art accuracy are possible thanks to industry access to large-scale compute.",
+   "fragments": [
+    "Recent advances in available compute come at a high price not attainable to all who desire access.",
+    "Most of the models studied in this paper were developed outside academia; recent improvements in state-of-the-art accuracy are possible thanks to industry access to large-scale compute."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.SSx2.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Conclusions",
+    "Academic researchers need equitable access to computation resources."
+   ],
+   "level": null,
+   "number": null,
+   "text": "Limiting this style of research to industry labs hurts the NLP research community in many ways. First, it stifles creativity. Researchers with good ideas but without access to large-scale compute will simply not be able to execute their ideas, instead constrained to focus on different problems. Second, it prohibits certain types of research on the basis of access to financial resources. This even more deeply promotes the already problematic “rich get richer” cycle of research funding, where groups that are already successful and thus well-funded tend to receive more funding due to their existing accomplishments. Third, the prohibitive start-up cost of building in-house resources forces resource-poor groups to rely on cloud compute services such as AWS, Google Cloud and Microsoft Azure.",
+   "fragments": [
+    "Limiting this style of research to industry labs hurts the NLP research community in many ways.",
+    "Researchers with good ideas but without access to large-scale compute will simply not be able to execute their ideas, instead constrained to focus on different problems.",
+    "Second, it prohibits certain types of research on the basis of access to financial resources.",
+    "This even more deeply promotes the already problematic “rich get richer” cycle of research funding, where groups that are already successful and thus well-funded tend to receive more funding due to their existing accomplishments.",
+    "Third, the prohibitive start-up cost of building in-house resources forces resource-poor groups to rely on cloud compute services such as AWS, Google Cloud and Microsoft Azure."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.SSx2.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Conclusions",
+    "Academic researchers need equitable access to computation resources."
+   ],
+   "level": null,
+   "number": null,
+   "text": "While these services provide valuable, flexible, and often relatively environmentally friendly compute resources, it is more cost effective for academic researchers, who often work for non-profit educational institutions and whose research is funded by government entities, to pool resources to build shared compute centers at the level of funding agencies, such as the U.S. National Science Foundation. For example, an off-the-shelf GPU server containing 8 NVIDIA 1080 Ti GPUs and supporting hardware can be purchased for approximately $20,000 USD. At that cost, the hardware required to develop the model in our case study (approximately 58 GPUs for 172 days) would cost $145,000 USD plus electricity, about half the estimated cost to use on-demand cloud GPUs. Unlike money spent on cloud compute, however, that invested in centralized resources would continue to pay off as resources are shared across many projects. A government-funded academic compute cloud would provide equitable access to all researchers.",
+   "fragments": [
+    "While these services provide valuable, flexible, and often relatively environmentally friendly compute resources, it is more cost effective for academic researchers, who often work for non-profit educational institutions and whose research is funded by government entities, to pool resources to build shared compute centers at the level of funding agencies, such as the U.S.",
+    "For example, an off-the-shelf GPU server containing 8 NVIDIA 1080 Ti GPUs and supporting hardware can be purchased for approximately $20,000 USD.",
+    "At that cost, the hardware required to develop the model in our case study (approximately 58 GPUs for 172 days) would cost $145,000 USD plus electricity, about half the estimated cost to use on-demand cloud GPUs.",
+    "Unlike money spent on cloud compute, however, that invested in centralized resources would continue to pay off as resources are shared across many projects.",
+    "A government-funded academic compute cloud would provide equitable access to all researchers."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.SSx3",
+   "kind": "heading",
+   "section_path": [
+    "Conclusions",
+    "Researchers should prioritize computationally efficient hardware and algorithms."
+   ],
+   "level": 2,
+   "number": null,
+   "text": "Researchers should prioritize computationally efficient hardware and algorithms.",
+   "fragments": [
+    "Researchers should prioritize computationally efficient hardware and algorithms."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.SSx3.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Conclusions",
+    "Researchers should prioritize computationally efficient hardware and algorithms."
+   ],
+   "level": null,
+   "number": null,
+   "text": "We recommend a concerted effort by industry and academia to promote research of more computationally efficient algorithms, as well as hardware that requires less energy. An effort can also be made in terms of software. There is already a precedent for NLP software packages prioritizing efficient models. An additional avenue through which NLP and machine learning software developers could aid in reducing the energy associated with model tuning is by providing easy-to-use APIs implementing more efficient alternatives to brute-force grid search for hyperparameter tuning, e.g. random or Bayesian hyperparameter search techniques ￻Bergstra et al. (2011); Bergstra and Bengio (2012); Snoek et al. (2012)￻. While software packages implementing these techniques do exist, they are rarely employed in practice for tuning NLP models. This is likely because their interoperability with popular deep learning frameworks such as PyTorch and TensorFlow is not optimized, i.e. there are not simple examples of how to tune TensorFlow Estimators using Bayesian search. Integrating these tools into the workflows with which NLP researchers and practitioners are already familiar could have notable impact on the cost of developing and tuning in NLP.",
+   "fragments": [
+    "We recommend a concerted effort by industry and academia to promote research of more computationally efficient algorithms, as well as hardware that requires less energy.",
+    "An effort can also be made in terms of software.",
+    "There is already a precedent for NLP software packages prioritizing efficient models.",
+    "An additional avenue through which NLP and machine learning software developers could aid in reducing the energy associated with model tuning is by providing easy-to-use APIs implementing more efficient alternatives to brute-force grid search for hyperparameter tuning, e.g. random or Bayesian hyperparameter search techniques",
+    "While software packages implementing these techniques do exist, they are rarely employed in practice for tuning NLP models.",
+    "This is likely because their interoperability with popular deep learning frameworks such as PyTorch and TensorFlow is not optimized, i.e. there are not simple examples of how to tune TensorFlow Estimators using Bayesian search.",
+    "Integrating these tools into the workflows with which NLP researchers and practitioners are already familiar could have notable impact on the cost of developing and tuning in NLP."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "Sx1",
+   "kind": "heading",
+   "section_path": [
+    "Acknowledgements"
+   ],
+   "level": 1,
+   "number": null,
+   "text": "Acknowledgements",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "Sx1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Acknowledgements"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We are grateful to Sherief Farouk and the anonymous reviewers for helpful feedback on earlier drafts. This work was supported in part by the Centers for Data Science and Intelligent Information Retrieval, the Chan Zuckerberg Initiative under the Scientific Knowledge Base Construction project, the IBM Cognitive Horizons Network agreement no. W1668553, and National Science Foundation grant no. IIS-1514053. Any opinions, findings and conclusions or recommendations expressed in this material are those of the authors and do not necessarily reflect those of the sponsor.",
+   "fragments": [
+    "We are grateful to Sherief Farouk and the anonymous reviewers for helpful feedback on earlier drafts.",
+    "This work was supported in part by the Centers for Data Science and Intelligent Information Retrieval, the Chan Zuckerberg Initiative under the Scientific Knowledge Base Construction project, the IBM Cognitive Horizons Network agreement no.",
+    "W1668553, and National Science Foundation grant no.",
+    "Any opinions, findings and conclusions or recommendations expressed in this material are those of the authors and do not necessarily reflect those of the sponsor."
+   ],
+   "in_appendix": false
+  }
+ ],
+ "tables": [
+  {
+   "id": "S1.T1",
+   "label": "Table 1",
+   "caption": "Estimated CO2 emissions from training common NLP models, compared to familiar consumption.",
+   "n_rows": 10,
+   "n_cols": 2,
+   "header_rows": 2,
+   "cells": [
+    {
+     "r": 0,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Consumption",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "CO2e (lbs)",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 1,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Air travel, 1 passenger, NY￼SF",
+     "has_math": true,
+     "is_header": true
+    },
+    {
+     "r": 1,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "1984",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 2,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Human life, avg, 1 year",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "11,023",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "American life, avg, 1 year",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "36,156",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Car, avg incl. fuel, 1 lifetime",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "126,000",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Training one model (GPU)",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "NLP pipeline (parsing, SRL)",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "39",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "w/ tuning & experimentation",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "78,468",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Transformer (big)",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "192",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 9,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "w/ neural architecture search",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 9,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "626,155",
+     "has_math": false,
+     "is_header": false
+    }
+   ],
+   "in_appendix": false,
+   "nested": false
+  },
+  {
+   "id": "S2.T2",
+   "label": "Table 2",
+   "caption": "Percent energy sourced from: Renewable (e.g. hydro, solar, wind), natural gas, coal and nuclear for the top 3 cloud compute providers ￻(Cook et al., 2017)￻, compared to the United States, China and Germany ￻Burger (2019)￻.",
+   "n_rows": 7,
+   "n_cols": 5,
+   "header_rows": 1,
+   "cells": [
+    {
+     "r": 0,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Consumer",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "Renew.",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "Gas",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "Coal",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "Nuc.",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 1,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "China",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 1,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "22%",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "3%",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "65%",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "4%",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Germany",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 2,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "40%",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "7%",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "38%",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "13%",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "United States",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 3,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "17%",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "35%",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "27%",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "19%",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Amazon-AWS",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 4,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "17%",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "24%",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "30%",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "26%",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Google",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 5,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "56%",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "14%",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "15%",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "10%",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Microsoft",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 6,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "32%",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "23%",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "31%",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "10%",
+     "has_math": false,
+     "is_header": false
+    }
+   ],
+   "in_appendix": false,
+   "nested": false
+  },
+  {
+   "id": "S2.T3",
+   "label": "Table 3",
+   "caption": "Estimated cost of training a model in terms of CO2 emissions (lbs) and cloud compute cost (USD). Power and carbon footprint are omitted for TPUs due to lack of public information on power draw for this hardware.",
+   "n_rows": 9,
+   "n_cols": 7,
+   "header_rows": 1,
+   "cells": [
+    {
+     "r": 0,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Model",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "Hardware",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "Power (W)",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "Hours",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "kWh￼PUE",
+     "has_math": true,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "CO2e",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 6,
+     "rs": 1,
+     "cs": 1,
+     "text": "Cloud compute cost",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 1,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Transformerbase",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "P100x8",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "1415.78",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "12",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "27",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "26",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 6,
+     "rs": 1,
+     "cs": 1,
+     "text": "$41–$140",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Transformerbig",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "P100x8",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "1515.43",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "84",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "201",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "192",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 6,
+     "rs": 1,
+     "cs": 1,
+     "text": "$289–$981",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "ELMo",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "P100x3",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "517.66",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "336",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "275",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "262",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 6,
+     "rs": 1,
+     "cs": 1,
+     "text": "$433–$1472",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "BERTbase",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "V100x64",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "12,041.51",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "79",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "1507",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "1438",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 6,
+     "rs": 1,
+     "cs": 1,
+     "text": "$3751–$12,571",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "BERTbase",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "TPUv2x16",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "—",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "96",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "—",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "—",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 6,
+     "rs": 1,
+     "cs": 1,
+     "text": "$2074–$6912",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "NAS",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "P100x8",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "1515.43",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "274,120",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "656,347",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "626,155",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 6,
+     "rs": 1,
+     "cs": 1,
+     "text": "$942,973–$3,201,722",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "NAS",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "TPUv2x1",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "—",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "32,623",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "—",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "—",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 6,
+     "rs": 1,
+     "cs": 1,
+     "text": "$44,055–$146,848",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "GPT-2",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "TPUv3x32",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "—",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "168",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "—",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "—",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 6,
+     "rs": 1,
+     "cs": 1,
+     "text": "$12,902–$43,008",
+     "has_math": false,
+     "is_header": false
+    }
+   ],
+   "in_appendix": false,
+   "nested": false
+  },
+  {
+   "id": "S4.T4",
+   "label": "Table 4",
+   "caption": "Estimated cost in terms of cloud compute and electricity for training: (1) a single model (2) a single tune and (3) all models trained during R&D.",
+   "n_rows": 5,
+   "n_cols": 4,
+   "header_rows": 2,
+   "cells": [
+    {
+     "r": 0,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 2,
+     "rs": 1,
+     "cs": 2,
+     "text": "Estimated cost (USD)",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 1,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Models",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 1,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "Hours",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 1,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "Cloud compute",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 1,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "Electricity",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 2,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "1",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 2,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "120",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 2,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "$52–$175",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "$5",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "24",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 3,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "2880",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 3,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "$1238–$4205",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "$118",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "4789",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 4,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "239,942",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 4,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "$103k–$350k",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "$9870",
+     "has_math": false,
+     "is_header": false
+    }
+   ],
+   "in_appendix": false,
+   "nested": false
+  }
+ ],
+ "figures": [],
+ "footnotes": [
+  {
+   "id": "footnote2",
+   "mark": "2",
+   "text": "Sources: (1) Air travel and per-capita consumption: ￺https://bit.ly/2Hw0xWc￺; (2) car lifetime: ￺https://bit.ly/2Qbr0w1￺.",
+   "context_before": "training common NLP models, compared to familiar consumption.",
+   "in": "table"
+  },
+  {
+   "id": "footnote3",
+   "mark": "3",
+   "text": "nvidia-smi: ￺https://bit.ly/30sGEbi￺",
+   "context_before": "we repeatedly query the NVIDIA System Management Interface",
+   "in": "body"
+  },
+  {
+   "id": "footnote4",
+   "mark": "4",
+   "text": "RAPL power meter: ￺https://bit.ly/2LObQhV￺",
+   "context_before": "we use Intel’s Running Average Power Limit interface.",
+   "in": "body"
+  },
+  {
+   "id": "footnote8",
+   "mark": "8",
+   "text": "U.S. Dept. of Energy: ￺https://bit.ly/2JTbGnI￺",
+   "context_before": ", compared to the United States, China",
+   "in": "table"
+  },
+  {
+   "id": "footnote9",
+   "mark": "9",
+   "text": "Via the authors ￺on Reddit￺.",
+   "context_before": "(168 hours) of training on 32 TPUv3 chips.",
+   "in": "body"
+  },
+  {
+   "id": "footnote11",
+   "mark": "11",
+   "text": "GPU lower bound computed using pre-emptible P100/V100 U.S. resources priced at $0.43–$0.74/hr, upper bound uses on-demand U.S. resources priced at $1.46–$2.48/hr. We similarly use pre-emptible ($1.46/hr–$2.40/hr) and on-demand ($4.50/hr–$8/hr) pricing as lower and upper bounds for TPU v2/3; cheaper bulk contracts are available.",
+   "context_before": "CO2 emissions (lbs) and cloud compute cost (USD).",
+   "in": "table"
+  },
+  {
+   "id": "footnote12",
+   "mark": "12",
+   "text": "We approximate cloud compute cost using P100 pricing.",
+   "context_before": "NVIDIA Titan X (72%) and M40 (28%) GPUs.",
+   "in": "body"
+  },
+  {
+   "id": "footnote13",
+   "mark": "13",
+   "text": "Based on average U.S cost of electricity of $0.12/kWh.",
+   "context_before": "electricity required to develop and deploy this model.",
+   "in": "body"
+  },
+  {
+   "id": "footnote14",
+   "mark": "14",
+   "text": "For example, the ￺Hyperopt Python library￺.",
+   "context_before": "While software packages implementing these techniques do exist,",
+   "in": "body"
+  }
+ ],
+ "equations": [
+  {
+   "id": "S2.E1",
+   "number": "1",
+   "latex": "\\displaystyle p_{t}=\\frac{1.58t(p_{c}+p_{r}+gp_{g})}{1000}"
+  },
+  {
+   "id": "S2.E2",
+   "number": "2",
+   "latex": "\\displaystyle\\mathrm{CO_{2}e}=0.954p_{t}"
+  }
+ ],
+ "references": [
+  {
+   "id": "bib.bib1",
+   "index": 0,
+   "label": "Ascierto (2018)",
+   "raw": "Rhonda Ascierto. 2018. ￺Uptime Institute Global Data Center Survey￺. Technical report, Uptime Institute.",
+   "title": "Uptime Institute Global Data Center Survey",
+   "year": "2018",
+   "first_author_surname": "2018",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib2",
+   "index": 1,
+   "label": "Bahdanau et al. (2015)",
+   "raw": "Dzmitry Bahdanau, Kyunghyun Cho, and Yoshua Bengio. 2015. Neural Machine Translation by Jointly Learning to Align and Translate. In 3rd International Conference for Learning Representations (ICLR), San Diego, California, USA.",
+   "title": "Neural Machine Translation by Jointly Learning to Align and Translate",
+   "year": "2015",
+   "first_author_surname": "Bahdanau",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib3",
+   "index": 2,
+   "label": "Bergstra and Bengio (2012)",
+   "raw": "James Bergstra and Yoshua Bengio. 2012. Random search for hyper-parameter optimization. Journal of Machine Learning Research, 13(Feb):281–305.",
+   "title": "Random search for hyper-parameter optimization",
+   "year": "2012",
+   "first_author_surname": "Bergstra",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib4",
+   "index": 3,
+   "label": "Bergstra et al. (2011)",
+   "raw": "James S Bergstra, Rémi Bardenet, Yoshua Bengio, and Balázs Kégl. 2011. Algorithms for hyper-parameter optimization. In Advances in neural information processing systems, pages 2546–2554.",
+   "title": "Algorithms for hyper-parameter optimization",
+   "year": "2011",
+   "first_author_surname": "Bergstra",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib5",
+   "index": 4,
+   "label": "Burger (2019)",
+   "raw": "Bruno Burger. 2019. ￺Net Public Electricity Generation in Germany in 2018￺. Technical report, Fraunhofer Institute for Solar Energy Systems ISE.",
+   "title": "Net Public Electricity Generation in Germany in 2018",
+   "year": "2018",
+   "first_author_surname": "2019",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib6",
+   "index": 5,
+   "label": "Canziani et al. (2016)",
+   "raw": "Alfredo Canziani, Adam Paszke, and Eugenio Culurciello. 2016. ￺An analysis of deep neural network models for practical applications￺.",
+   "title": "An analysis of deep neural network models for practical applications",
+   "year": "2016",
+   "first_author_surname": "Canziani",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib7",
+   "index": 6,
+   "label": "Cook et al. (2017)",
+   "raw": "Gary Cook, Jude Lee, Tamina Tsai, Ada Kongn, John Deans, Brian Johnson, Elizabeth Jardim, and Brian Johnson. 2017. ￺Clicking Clean: Who is winning the race to build a green internet?￺ Technical report, Greenpeace.",
+   "title": "Clicking Clean: Who is winning the race to build a green internet?",
+   "year": "2017",
+   "first_author_surname": "Cook",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib8",
+   "index": 7,
+   "label": "Devlin et al. (2019)",
+   "raw": "Jacob Devlin, Ming-Wei Chang, Kenton Lee, and Kristina Toutanova. 2019. BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding. In NAACL.",
+   "title": "BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding",
+   "year": "2019",
+   "first_author_surname": "Devlin",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib9",
+   "index": 8,
+   "label": "Dozat and Manning (2017)",
+   "raw": "Timothy Dozat and Christopher D. Manning. 2017. Deep biaffine attention for neural dependency parsing. In ICLR.",
+   "title": "Deep biaffine attention for neural dependency parsing",
+   "year": "2017",
+   "first_author_surname": "Dozat",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib10",
+   "index": 9,
+   "label": "EPA (2018)",
+   "raw": "EPA. 2018. ￺Emissions & Generation Resource Integrated Database (eGRID)￺. Technical report, U.S. Environmental Protection Agency.",
+   "title": "Emissions & Generation Resource Integrated Database (eGRID)",
+   "year": "2018",
+   "first_author_surname": "2018",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib11",
+   "index": 10,
+   "label": "Forster et al. (2019)",
+   "raw": "Christopher Forster, Thor Johnsen, Swetha Mandava, Sharath Turuvekere Sreenivas, Deyu Fu, Julie Bernauer, Allison Gray, Sharan Chetlur, and Raul Puri. 2019. ￺BERT Meets GPUs￺. Technical report, NVIDIA AI.",
+   "title": "BERT Meets GPUs",
+   "year": "2019",
+   "first_author_surname": "Forster",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib12",
+   "index": 11,
+   "label": "Li et al. (2016)",
+   "raw": "Da Li, Xinbo Chen, Michela Becchi, and Ziliang Zong. 2016. Evaluating the energy efficiency of deep convolutional neural networks on cpus and gpus. 2016 IEEE International Conferences on Big Data and Cloud Computing (BDCloud), Social Computing and Networking (SocialCom), Sustainable Computing and Communications (SustainCom) (BDCloud-SocialCom-SustainCom), pages 477–484.",
+   "title": "Evaluating the energy efficiency of deep convolutional neural networks on cpus and gpus",
+   "year": "2016",
+   "first_author_surname": "Li",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib13",
+   "index": 12,
+   "label": "Luong et al. (2015)",
+   "raw": "Thang Luong, Hieu Pham, and Christopher D. Manning. 2015. ￺Effective approaches to attention-based neural machine translation￺. In Proceedings of the 2015 Conference on Empirical Methods in Natural Language Processing, pages 1412–1421. Association for Computational Linguistics.",
+   "title": "Effective approaches to attention-based neural machine translation",
+   "year": "2015",
+   "first_author_surname": "Luong",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib14",
+   "index": 13,
+   "label": "Peters et al. (2018)",
+   "raw": "Matthew E. Peters, Mark Neumann, Mohit Iyyer, Matt Gardner, Christopher Clark, Kenton Lee, and Luke Zettlemoyer. 2018. Deep contextualized word representations. In NAACL.",
+   "title": "Deep contextualized word representations",
+   "year": "2018",
+   "first_author_surname": "Peters",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib15",
+   "index": 14,
+   "label": "Radford et al. (2019)",
+   "raw": "Alec Radford, Jeffrey Wu, Rewon Child, David Luan, Dario Amodei, and Ilya Sutskever. 2019. ￺Language models are unsupervised multitask learners￺.",
+   "title": "Language models are unsupervised multitask learners",
+   "year": "2019",
+   "first_author_surname": "Radford",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib16",
+   "index": 15,
+   "label": "Snoek et al. (2012)",
+   "raw": "Jasper Snoek, Hugo Larochelle, and Ryan P Adams. 2012. Practical bayesian optimization of machine learning algorithms. In Advances in neural information processing systems, pages 2951–2959.",
+   "title": "Practical bayesian optimization of machine learning algorithms",
+   "year": "2012",
+   "first_author_surname": "Snoek",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib17",
+   "index": 16,
+   "label": "So et al. (2019)",
+   "raw": "David R. So, Chen Liang, and Quoc V. Le. 2019. ￺The evolved transformer￺. In Proceedings of the 36th International Conference on Machine Learning (ICML).",
+   "title": "The evolved transformer",
+   "year": "2019",
+   "first_author_surname": "So",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib18",
+   "index": 17,
+   "label": "Strubell et al. (2018)",
+   "raw": "Emma Strubell, Patrick Verga, Daniel Andor, David Weiss, and Andrew McCallum. 2018. Linguistically-Informed Self-Attention for Semantic Role Labeling. In Conference on Empirical Methods in Natural Language Processing (EMNLP), Brussels, Belgium.",
+   "title": "Linguistically-Informed Self-Attention for Semantic Role Labeling",
+   "year": "2018",
+   "first_author_surname": "Strubell",
+   "fields_source": "bbl"
+  },
+  {
+   "id": "bib.bib19",
+   "index": 18,
+   "label": "Vaswani et al. (2017)",
+   "raw": "Ashish Vaswani, Noam Shazeer, Niki Parmar, Jakob Uszkoreit, Llion Jones, Aidan N Gomez, Lukasz Kaiser, and Illia Polosukhin. 2017. Attention is all you need. In 31st Conference on Neural Information Processing Systems (NIPS).",
+   "title": "Attention is all you need",
+   "year": "2017",
+   "first_author_surname": "Vaswani",
+   "fields_source": "bbl"
+  }
+ ],
+ "citations": [
+  {
+   "id": "cit1",
+   "context_before": "impressive accuracy improvements across many fundamental NLP tasks",
+   "ref_ids": [
+    "bib.bib2",
+    "bib.bib13",
+    "bib.bib9",
+    "bib.bib19"
+   ],
+   "element_id": "S1.p1.1"
+  },
+  {
+   "id": "cit2",
+   "context_before": "the most computationally-hungry models obtaining the highest scores",
+   "ref_ids": [
+    "bib.bib14",
+    "bib.bib8",
+    "bib.bib15",
+    "bib.bib17"
+   ],
+   "element_id": "S1.p1.1"
+  },
+  {
+   "id": "cit3",
+   "context_before": "and tuning of a recent state-of-the-art NLP pipeline",
+   "ref_ids": [
+    "bib.bib18"
+   ],
+   "element_id": "S1.p3.1"
+  },
+  {
+   "id": "cit4",
+   "context_before": "complete sum of resources required to develop LISA",
+   "ref_ids": [
+    "bib.bib18"
+   ],
+   "element_id": "S2.p1.1"
+  },
+  {
+   "id": "cit5",
+   "context_before": "1.58, the 2018 global average for data centers",
+   "ref_ids": [
+    "bib.bib1"
+   ],
+   "element_id": "S2.p3.1"
+  },
+  {
+   "id": "cit6",
+   "context_before": "per kilowatt-hour) for power consumed in the U.S.",
+   "ref_ids": [
+    "bib.bib10"
+   ],
+   "element_id": "S2.p3.2"
+  },
+  {
+   "id": "cit7",
+   "context_before": "Transformer. The Transformer model",
+   "ref_ids": [
+    "bib.bib19"
+   ],
+   "element_id": "S2.SS1.p2.1"
+  },
+  {
+   "id": "cit8",
+   "context_before": "consist of 6 stacked layers of multi-head self-attention.",
+   "ref_ids": [
+    "bib.bib19"
+   ],
+   "element_id": "S2.SS1.p2.1"
+  },
+  {
+   "id": "cit9",
+   "context_before": "search (NAS) for machine translation and language modeling",
+   "ref_ids": [
+    "bib.bib17"
+   ],
+   "element_id": "S2.SS1.p2.1"
+  },
+  {
+   "id": "cit10",
+   "context_before": "",
+   "ref_ids": [
+    "bib.bib18"
+   ],
+   "element_id": "S2.SS1.p2.1"
+  },
+  {
+   "id": "cit11",
+   "context_before": ".",
+   "ref_ids": [
+    "bib.bib17"
+   ],
+   "element_id": "S2.SS1.p2.1"
+  },
+  {
+   "id": "cit12",
+   "context_before": "ELMo. The ELMo model",
+   "ref_ids": [
+    "bib.bib14"
+   ],
+   "element_id": "S2.SS1.p3.1"
+  },
+  {
+   "id": "cit13",
+   "context_before": "named entity recognition, semantic role labeling, and coreference.",
+   "ref_ids": [
+    "bib.bib14"
+   ],
+   "element_id": "S2.SS1.p3.1"
+  },
+  {
+   "id": "cit14",
+   "context_before": "BERT. The BERT model",
+   "ref_ids": [
+    "bib.bib8"
+   ],
+   "element_id": "S2.SS1.p4.1"
+  },
+  {
+   "id": "cit15",
+   "context_before": "such as question answering and natural language inference.",
+   "ref_ids": [
+    "bib.bib8"
+   ],
+   "element_id": "S2.SS1.p4.1"
+  },
+  {
+   "id": "cit16",
+   "context_before": "4 DGX-2H servers, totaling 64 Tesla V100 GPUs",
+   "ref_ids": [
+    "bib.bib11"
+   ],
+   "element_id": "S2.SS1.p4.1"
+  },
+  {
+   "id": "cit17",
+   "context_before": "self-attention and trained with a language modeling objective",
+   "ref_ids": [
+    "bib.bib15"
+   ],
+   "element_id": "S2.SS1.p5.1"
+  },
+  {
+   "id": "cit18",
+   "context_before": "training a very large model on massive data,",
+   "ref_ids": [
+    "bib.bib15"
+   ],
+   "element_id": "S2.SS1.p5.1"
+  },
+  {
+   "id": "cit19",
+   "context_before": "language modeling benchmarks. The large model described in",
+   "ref_ids": [
+    "bib.bib15"
+   ],
+   "element_id": "S2.SS1.p5.1"
+  },
+  {
+   "id": "cit20",
+   "context_before": "neural network architectures in the computer vision community.",
+   "ref_ids": [
+    "bib.bib12"
+   ],
+   "element_id": "S3.p1.1"
+  },
+  {
+   "id": "cit21",
+   "context_before": "fine-grained analysis comparing different neural network layer types.",
+   "ref_ids": [
+    "bib.bib6"
+   ],
+   "element_id": "S3.p1.1"
+  },
+  {
+   "id": "cit22",
+   "context_before": "the context of improved algorithms for hyperparameter search",
+   "ref_ids": [
+    "bib.bib4",
+    "bib.bib3",
+    "bib.bib16"
+   ],
+   "element_id": "S3.p2.1"
+  },
+  {
+   "id": "cit23",
+   "context_before": "GPU is roughly equivalent to a trans-American flight.",
+   "ref_ids": [
+    "bib.bib17"
+   ],
+   "element_id": "S4.SS1.p1.1"
+  },
+  {
+   "id": "cit24",
+   "context_before": "of all training required to develop Linguistically-Informed Self-Attention",
+   "ref_ids": [
+    "bib.bib18"
+   ],
+   "element_id": "S4.SS2.p1.1"
+  },
+  {
+   "id": "cit25",
+   "context_before": "tuning, e.g. random or Bayesian hyperparameter search techniques",
+   "ref_ids": [
+    "bib.bib4",
+    "bib.bib3",
+    "bib.bib16"
+   ],
+   "element_id": "S5.SSx3.p1.1"
+  }
+ ],
+ "urls": [
+  "https://bit.ly/2Hw0xWc",
+  "https://bit.ly/2Qbr0w1",
+  "https://bit.ly/30sGEbi",
+  "https://bit.ly/2LObQhV",
+  "https://bit.ly/2JTbGnI",
+  "https://bit.ly/2QHE5O3",
+  "https://bit.ly/2Tw1x4L",
+  "https://github.com/hyperopt/hyperopt",
+  "https://uptimeinstitute.com/2018-data-center-industry-survey-results",
+  "https://bit.ly/2EMRGyI",
+  "https://storage.googleapis.com/planet4-international-stateless/2017/01/35f0ac1a-clickclean2016-hires.pdf",
+  "https://www.epa.gov/energy/emissions-generation-resource-integrated-database-egrid",
+  "https://web.archive.org/web/20190521104957/https://medium.com/future-vision/bert-meets-gpus-403d3fbed848",
+  "https://doi.org/10.18653/v1/D15-1166",
+  "https://d4mucfpksywv.cloudfront.net/better-language-models/language-models.pdf"
+ ],
+ "conversion_errors": 0
+}

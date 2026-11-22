@@ -1,0 +1,2161 @@
+{
+ "paper_id": "khan2026-isac-privacy",
+ "arxiv_id": "2611.21494",
+ "html_source_url": "https://arxiv.org/html/2611.21494v1",
+ "title": "Location Privacy for ISAC Systems: Rate, Sensing, and Privacy Tradeoff",
+ "authors": [
+  {
+   "name": "Umair Ali Khan",
+   "emails": [
+    "umairali.khan@tyndall.ie"
+   ]
+  },
+  {
+   "name": "Lester Ho",
+   "emails": [
+    "lester.ho@tyndall.ie"
+   ]
+  },
+  {
+   "name": "Holger Claussen",
+   "emails": [
+    "holger.claussen@tyndall.ie"
+   ]
+  },
+  {
+   "name": "Mark F. Flanagan",
+   "emails": [
+    "chinmoy.kundu@tyndall.ie"
+   ]
+  },
+  {
+   "name": "Chinmoy Kundu",
+   "emails": [
+    "mark.flanagan@ieee.org"
+   ]
+  }
+ ],
+ "elements": [
+  {
+   "id": "abstract1.1",
+   "kind": "abstract",
+   "section_path": [],
+   "level": null,
+   "number": null,
+   "text": "In this paper, we design a beamformer for transmitter location privacy in an integrated sensing and communication (ISAC) system, where the transmitter communicates with a receiver while sensing a point target. We adopt the direction-of-arrival obfuscation power ratio (DoA-OPR), the ratio of the received power in a prescribed fake direction to that in the actual direction, as the location privacy metric. To design the beamformer, we formulate an achievable rate maximization problem subject to constraints on total transmit power, target sensing, location privacy, and the number of data streams. The resulting problem is nonconvex and is addressed through an eigenmode-selection and power-allocation framework. To reduce the computational complexity of the solution, we develop strategies that eliminate infeasible candidate solutions. Furthermore, we propose a fake angle selection technique in which the transmit power for target sensing aids location privacy. Numerical results illustrate the achievable rate–sensing–privacy tradeoff and show that the proposed fake angle selection technique performs better than the random fake angle selection technique.",
+   "fragments": [
+    "In this paper, we design a beamformer for transmitter location privacy in an integrated sensing and communication (ISAC) system, where the transmitter communicates with a receiver while sensing a point target.",
+    "We adopt the direction-of-arrival obfuscation power ratio (DoA-OPR), the ratio of the received power in a prescribed fake direction to that in the actual direction, as the location privacy metric.",
+    "To design the beamformer, we formulate an achievable rate maximization problem subject to constraints on total transmit power, target sensing, location privacy, and the number of data streams.",
+    "The resulting problem is nonconvex and is addressed through an eigenmode-selection and power-allocation framework.",
+    "To reduce the computational complexity of the solution, we develop strategies that eliminate infeasible candidate solutions.",
+    "Furthermore, we propose a fake angle selection technique in which the transmit power for target sensing aids location privacy.",
+    "Numerical results illustrate the achievable rate–sensing–privacy tradeoff and show that the proposed fake angle selection technique performs better than the random fake angle selection technique."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1",
+   "kind": "heading",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": 1,
+   "number": "I",
+   "text": "Introduction",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Integrated sensing and communication (ISAC) has emerged as a promising technology for sixth-generation wireless networks ￻[1]￻. By sharing spectrum, hardware, and signal processing resources, ISAC jointly supports data transmission and environmental sensing, improving resource utilization and reducing deployment costs. However, sensing capabilities also introduce location-privacy risks, multi-antenna receivers can exploit received signals to localize transmitters ￻[2]￻. This motivates ISAC designs that protect against unauthorized localization while maintaining communication and sensing performance.",
+   "fragments": [
+    "Integrated sensing and communication (ISAC) has emerged as a promising technology for sixth-generation wireless networks",
+    "By sharing spectrum, hardware, and signal processing resources, ISAC jointly supports data transmission and environmental sensing, improving resource utilization and reducing deployment costs.",
+    "However, sensing capabilities also introduce location-privacy risks, multi-antenna receivers can exploit received signals to localize transmitters",
+    "This motivates ISAC designs that protect against unauthorized localization while maintaining communication and sensing performance."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Physical-layer location privacy has been investigated in multiple-input multiple-output (MIMO) communication systems to protect transmitters against unauthorized localization ￻[2, 3, 4, 5]￻. In ￻[2]￻, transmit beamforming conceals the angle-of-departure of each path while suppressing the line-of-sight (LoS) path to achieve transmitter location privacy. In ￻[3]￻, a new privacy metric called the direction-of-arrival obfuscation power ratio (DoA-OPR), the ratio of the received angular power in a prescribed fake direction to that in the actual direction, is introduced to design a transmit beamformer that does not suppress the LoS path for location privacy. In ￻[4]￻, a transmit beamformer is designed for a MIMO orthogonal frequency division multiplexing system to minimize the Cramér–Rao bound (CRB) of legitimate localization while the CRB of illegitimate localization is kept above a specific threshold. In ￻[5]￻, fake paths are injected to impair DoA-based localization by an unauthorized receiver.",
+   "fragments": [
+    "Physical-layer location privacy has been investigated in multiple-input multiple-output (MIMO) communication systems to protect transmitters against unauthorized localization",
+    "transmit beamforming conceals the angle-of-departure of each path while suppressing the line-of-sight (LoS) path to achieve transmitter location privacy.",
+    "a new privacy metric called the direction-of-arrival obfuscation power ratio (DoA-OPR), the ratio of the received angular power in a prescribed fake direction to that in the actual direction, is introduced to design a transmit beamformer that does not suppress the LoS path for location privacy.",
+    "a transmit beamformer is designed for a MIMO orthogonal frequency division multiplexing system to minimize the Cramér–Rao bound (CRB) of legitimate localization while the CRB of illegitimate localization is kept above a specific threshold.",
+    "fake paths are injected to impair DoA-based localization by an unauthorized receiver."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Although it is important, location privacy has received limited attention in ISAC scenarios ￻[6, 7, 8]￻. In ￻[6]￻, a beamformer is designed for a MIMO transmitter to conceal its DoA from an ISAC receiver. However, the system does not include simultaneous target sensing by the location privacy enabled transmitter. Furthermore, the reflected echo signal from any node in an ISAC system can lead to unauthorized location sensing of that node ￻[7, 8]￻. To protect the target’s location privacy, the ISAC transmitter in ￻[7]￻ intentionally illuminates known scatterers to deceive eavesdroppers into misidentifying scatterers as targets. In ￻[8]￻, an ISAC transmitter serves communication users and senses an adversary. To protect the user’s location privacy, beamforming and artificial noise are jointly designed to impair the adversary’s ability to estimate the user’s direction using reflected signals.",
+   "fragments": [
+    "Although it is important, location privacy has received limited attention in ISAC scenarios",
+    "a beamformer is designed for a MIMO transmitter to conceal its DoA from an ISAC receiver.",
+    "However, the system does not include simultaneous target sensing by the location privacy enabled transmitter.",
+    "Furthermore, the reflected echo signal from any node in an ISAC system can lead to unauthorized location sensing of that node",
+    "To protect the target’s location privacy, the ISAC transmitter in",
+    "intentionally illuminates known scatterers to deceive eavesdroppers into misidentifying scatterers as targets.",
+    "an ISAC transmitter serves communication users and senses an adversary.",
+    "To protect the user’s location privacy, beamforming and artificial noise are jointly designed to impair the adversary’s ability to estimate the user’s direction using reflected signals."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.p4.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The above articles ￻[7]￻ and ￻[8]￻ consider the location privacy of the target or receiver in ISAC scenarios; however, they do not consider the location privacy of the ISAC transmitter itself. To the best of our knowledge, transmit beamformer design that achieves location privacy of an ISAC transmitter while simultaneously sensing a target has not been investigated. Motivated by this, we consider a MIMO ISAC transmitter that communicates with a semi-trusted receiver while sensing a point target. The semi-trusted receiver is authorized to decode the transmitted data, but may also attempt to infer the transmitter’s location without authorization. The main contributions of this work are listed as follows.",
+   "fragments": [
+    "consider the location privacy of the target or receiver in ISAC scenarios; however, they do not consider the location privacy of the ISAC transmitter itself.",
+    "To the best of our knowledge, transmit beamformer design that achieves location privacy of an ISAC transmitter while simultaneously sensing a target has not been investigated.",
+    "Motivated by this, we consider a MIMO ISAC transmitter that communicates with a semi-trusted receiver while sensing a point target.",
+    "The semi-trusted receiver is authorized to decode the transmitted data, but may also attempt to infer the transmitter’s location without authorization.",
+    "The main contributions of this work are listed as follows."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.I1.i1",
+   "kind": "list_item",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We design a transmit beamformer for an ISAC transmitter in a single-user, single-target scenario to maximize the achievable rate subject to target sensing and transmitter location privacy constraints.",
+   "fragments": [
+    "We design a transmit beamformer for an ISAC transmitter in a single-user, single-target scenario to maximize the achievable rate subject to target sensing and transmitter location privacy constraints."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.I1.i2",
+   "kind": "list_item",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "To characterize the CRB–rate region for each privacy threshold, we determine two corner points on each boundary by minimizing the sensing CRB and maximizing the communication rate, respectively. By varying the privacy threshold, we show a three-way tradeoff between rate, sensing, and location privacy.",
+   "fragments": [
+    "To characterize the CRB–rate region for each privacy threshold, we determine two corner points on each boundary by minimizing the sensing CRB and maximizing the communication rate, respectively.",
+    "By varying the privacy threshold, we show a three-way tradeoff between rate, sensing, and location privacy."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.I1.i3",
+   "kind": "list_item",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We develop strategies that eliminate infeasible candidate solutions before optimization to reduce computational complexity.",
+   "fragments": [
+    "We develop strategies that eliminate infeasible candidate solutions before optimization to reduce computational complexity."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.I1.i4",
+   "kind": "list_item",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We propose a fake-angle selection technique in which transmit power for target sensing aids location privacy, thereby improving the achievable rate.",
+   "fragments": [
+    "We propose a fake-angle selection technique in which transmit power for target sensing aids location privacy, thereby improving the achievable rate."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.p5.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Notation: ￼ and ￼ denote transpose and conjugate transpose, respectively. ￼ denotes the conjugate of ￼. ￼, ￼, and ￼ denote expectation, trace, and determinant. ￼ is the ￼ identity matrix, and ￼ indicates that ￼ is Hermitian positive semidefinite. ￼ denotes a complex Gaussian distribution with mean ￼ and covariance ￼.",
+   "fragments": [
+    "denote transpose and conjugate transpose, respectively.",
+    "denote expectation, trace, and determinant.",
+    "denotes a complex Gaussian distribution with mean"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2",
+   "kind": "heading",
+   "section_path": [
+    "System Model"
+   ],
+   "level": 1,
+   "number": "II",
+   "text": "System Model",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "System Model"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We consider a narrowband MIMO ISAC system where Alice with ￼ transmit antennas communicates with Bob equipped with ￼ receive antennas, as shown in Fig. ￺1￺. Alice also employs ￼ receive antennas for simultaneously sensing a far-field point target. The communication channel between Alice and Bob and the sensing channel between Alice and the target are denoted as ￼ and ￼, respectively. Next, we discuss the communication, sensing, and privacy models considered in the paper.",
+   "fragments": [
+    "We consider a narrowband MIMO ISAC system where Alice with",
+    "transmit antennas communicates with Bob equipped with",
+    "receive antennas, as shown in Fig.",
+    "receive antennas for simultaneously sensing a far-field point target.",
+    "The communication channel between Alice and Bob and the sensing channel between Alice and the target are denoted as",
+    "Next, we discuss the communication, sensing, and privacy models considered in the paper."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS1",
+   "kind": "heading",
+   "section_path": [
+    "System Model",
+    "Communication Model"
+   ],
+   "level": 2,
+   "number": "II-A",
+   "text": "Communication Model",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "System Model",
+    "Communication Model"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We assume that both Alice and Bob employ antennas in the form of a uniform linear array (ULA). The normalized array steering vector for the transmit ULA can be written as ￻[9]￻,",
+   "fragments": [
+    "We assume that both Alice and Bob employ antennas in the form of a uniform linear array (ULA).",
+    "The normalized array steering vector for the transmit ULA can be written as"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS1.p1.2",
+   "kind": "paragraph",
+   "section_path": [
+    "System Model",
+    "Communication Model"
+   ],
+   "level": null,
+   "number": null,
+   "text": "where ￼ is the direction of departure (DoD), ￼ is the spacing between antennas, and ￼ denotes the wavelength of operation. The array steering vector of the receiver, ￼, is defined analogously.",
+   "fragments": [
+    "is the direction of departure (DoD),",
+    "is the spacing between antennas, and",
+    "denotes the wavelength of operation.",
+    "The array steering vector of the receiver,"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS1.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "System Model",
+    "Communication Model"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Alice transforms the power-normalized complex baseband signal ￼ with ￼ independent data streams using a precoder ￼ into the complex transmit signal ￼ at each symbol index ￼. The precoding matrix ￼ satisfies the transmit power constraint ￼. The signal ￼ employs independent symbols in each symbol index ￼. The transmit covariance of ￼ is",
+   "fragments": [
+    "Alice transforms the power-normalized complex baseband signal",
+    "independent data streams using a precoder",
+    "into the complex transmit signal",
+    "satisfies the transmit power constraint",
+    "employs independent symbols in each symbol index"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS1.p2.2",
+   "kind": "paragraph",
+   "section_path": [
+    "System Model",
+    "Communication Model"
+   ],
+   "level": null,
+   "number": null,
+   "text": "where ￼. The received signal at Bob can be written as",
+   "fragments": [
+    "The received signal at Bob can be written as"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS1.p2.3",
+   "kind": "paragraph",
+   "section_path": [
+    "System Model",
+    "Communication Model"
+   ],
+   "level": null,
+   "number": null,
+   "text": "where ￼ denotes the independent additive white Gaussian noise vector at Bob, with distribution ￼.",
+   "fragments": [
+    "denotes the independent additive white Gaussian noise vector at Bob, with distribution"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS1.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "System Model",
+    "Communication Model"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We adopt the Rician channel model for the communication channel between Alice and Bob, i.e.,",
+   "fragments": [
+    "We adopt the Rician channel model for the communication channel between Alice and Bob, i.e.,"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS1.p3.2",
+   "kind": "paragraph",
+   "section_path": [
+    "System Model",
+    "Communication Model"
+   ],
+   "level": null,
+   "number": null,
+   "text": "where ￼ is the Rician K-factor, ￼ is the line-of-sight (LoS) component, and ￼ is the non line-of-sight (NLoS) component of the channel .",
+   "fragments": [
+    "is the line-of-sight (LoS) component, and",
+    "is the non line-of-sight (NLoS) component of the channel"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS1.p4.1",
+   "kind": "paragraph",
+   "section_path": [
+    "System Model",
+    "Communication Model"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The LoS component is written as ￻[9]￻",
+   "fragments": [
+    "The LoS component is written as"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS1.p4.2",
+   "kind": "paragraph",
+   "section_path": [
+    "System Model",
+    "Communication Model"
+   ],
+   "level": null,
+   "number": null,
+   "text": "where ￼ is the DoD and DoA at Alice and Bob, respectively, for the LoS component. The NLoS component is written as",
+   "fragments": [
+    "is the DoD and DoA at Alice and Bob, respectively, for the LoS component.",
+    "The NLoS component is written as"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS1.p4.3",
+   "kind": "paragraph",
+   "section_path": [
+    "System Model",
+    "Communication Model"
+   ],
+   "level": null,
+   "number": null,
+   "text": "where ￼ denotes the number of NLoS paths, ￼ is the path gain for each NLoS path ￼, and ￼ and ￼ are the DoD and DoA at Alice and Bob, respectively, for each NLoS path ￼.",
+   "fragments": [
+    "denotes the number of NLoS paths,",
+    "is the path gain for each NLoS path",
+    "are the DoD and DoA at Alice and Bob, respectively, for each NLoS path"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS1.p5.1",
+   "kind": "paragraph",
+   "section_path": [
+    "System Model",
+    "Communication Model"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The achievable rate for the communication channel is written as",
+   "fragments": [
+    "The achievable rate for the communication channel is written as"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2",
+   "kind": "heading",
+   "section_path": [
+    "System Model",
+    "Sensing Model"
+   ],
+   "level": 2,
+   "number": "II-B",
+   "text": "Sensing Model",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "System Model",
+    "Sensing Model"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We consider MIMO radar sensing over a particular coherent processing interval (CPI) containing ￼ symbols. The transmitted signal matrix in this interval is written as",
+   "fragments": [
+    "We consider MIMO radar sensing over a particular coherent processing interval (CPI) containing",
+    "The transmitted signal matrix in this interval is written as"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.p1.2",
+   "kind": "paragraph",
+   "section_path": [
+    "System Model",
+    "Sensing Model"
+   ],
+   "level": null,
+   "number": null,
+   "text": "For sufficiently large ￼, ￼ ￻[10]￻. The sensing echo matrix at Alice for a single far-field point target can be written as",
+   "fragments": [
+    "The sensing echo matrix at Alice for a single far-field point target can be written as"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.p1.3",
+   "kind": "paragraph",
+   "section_path": [
+    "System Model",
+    "Sensing Model"
+   ],
+   "level": null,
+   "number": null,
+   "text": "where ￼ denotes the sensing channel and ￼ denotes the sensing-receiver noise matrix, whose entries are independent circularly symmetric complex Gaussian random variables with mean zero and variance ￼. Using the same antenna steering vector model as in the communication model in section ￺II-A￺, the sensing channel is written as ￻[10]￻",
+   "fragments": [
+    "denotes the sensing channel and",
+    "denotes the sensing-receiver noise matrix, whose entries are independent circularly symmetric complex Gaussian random variables with mean zero and variance",
+    "Using the same antenna steering vector model as in the communication model in section",
+    "the sensing channel is written as"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.p1.4",
+   "kind": "paragraph",
+   "section_path": [
+    "System Model",
+    "Sensing Model"
+   ],
+   "level": null,
+   "number": null,
+   "text": "where ￼ is the target angle relative to Alice’s antenna array, ￼ is the reflection coefficient, which depends on the round-trip path loss between Alice and the target and the radar cross section (RCS) of the target ￻[11]￻, ￼ is the sensing array steering vector defined as in (￺1￺) with ￼ elements, and ￼ is the target response matrix.",
+   "fragments": [
+    "is the target angle relative to Alice’s antenna array,",
+    "is the reflection coefficient, which depends on the round-trip path loss between Alice and the target and the radar cross section (RCS) of the target",
+    "is the sensing array steering vector defined as in",
+    "is the target response matrix."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.p2.2",
+   "kind": "paragraph",
+   "section_path": [
+    "System Model",
+    "Sensing Model"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The angle-estimation Cramér--Rao bound (CRB) is ￻[10]￻",
+   "fragments": [
+    "The angle-estimation Cramér--Rao bound (CRB) is"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.p2.3",
+   "kind": "paragraph",
+   "section_path": [
+    "System Model",
+    "Sensing Model"
+   ],
+   "level": null,
+   "number": null,
+   "text": "where ￼ denotes the derivative of ￼ with respect to ￼ in radians, given by ￼. Here, ￼ and ￼ denote the derivatives of ￼ and ￼, respectively.",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "System Model",
+    "Sensing Model"
+   ],
+   "level": null,
+   "number": null,
+   "text": "To evaluate the CRB, we use coarse estimates of ￼ and ￼ obtained in a preceding sensing stage. This corresponds to target tracking, where a static or slowly moving target permits these estimates to remain sufficiently accurate for the current waveform design ￻[10]￻.",
+   "fragments": [
+    "To evaluate the CRB, we use coarse estimates of",
+    "obtained in a preceding sensing stage.",
+    "This corresponds to target tracking, where a static or slowly moving target permits these estimates to remain sufficiently accurate for the current waveform design"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS3",
+   "kind": "heading",
+   "section_path": [
+    "System Model",
+    "Transmitter location privacy model"
+   ],
+   "level": 2,
+   "number": "II-C",
+   "text": "Transmitter location privacy model",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS3.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "System Model",
+    "Transmitter location privacy model"
+   ],
+   "level": null,
+   "number": null,
+   "text": "To preserve Alice’s location privacy from Bob, we use the direction-of-arrival obfuscation power ratio (DoA-OPR) introduced in ￻[3]￻. This metric is defined as the ratio of the received angular power in a prescribed fake direction ￼ to that in the actual direction ￼, expressed as",
+   "fragments": [
+    "To preserve Alice’s location privacy from Bob, we use the direction-of-arrival obfuscation power ratio (DoA-OPR) introduced in",
+    "This metric is defined as the ratio of the received angular power in a prescribed fake direction",
+    "to that in the actual direction"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS3.p1.2",
+   "kind": "paragraph",
+   "section_path": [
+    "System Model",
+    "Transmitter location privacy model"
+   ],
+   "level": null,
+   "number": null,
+   "text": "where the covariance matrix of the received signal at Bob is",
+   "fragments": [
+    "where the covariance matrix of the received signal at Bob is"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS3.p1.3",
+   "kind": "paragraph",
+   "section_path": [
+    "System Model",
+    "Transmitter location privacy model"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Thus, ￼ means that the fake direction has a greater received angular power than the actual direction. The DoA-OPR enables Alice to shape the received power at Bob to achieve location privacy. The DoA-OPR can be alternatively expressed as ￻[3]￻",
+   "fragments": [
+    "means that the fake direction has a greater received angular power than the actual direction.",
+    "The DoA-OPR enables Alice to shape the received power at Bob to achieve location privacy.",
+    "The DoA-OPR can be alternatively expressed as"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS3.p1.4",
+   "kind": "paragraph",
+   "section_path": [
+    "System Model",
+    "Transmitter location privacy model"
+   ],
+   "level": null,
+   "number": null,
+   "text": "where",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S3",
+   "kind": "heading",
+   "section_path": [
+    "Problem Formulation"
+   ],
+   "level": 1,
+   "number": "III",
+   "text": "Problem Formulation",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Problem Formulation"
+   ],
+   "level": null,
+   "number": null,
+   "text": "To design the precoder ￼ at Alice, or equivalently the transmit covariance ￼, we formulate an achievable rate maximization problem subject to the transmit power, privacy, and sensing requirements. Specifically, the optimization problem is written as",
+   "fragments": [
+    "at Alice, or equivalently the transmit covariance",
+    "we formulate an achievable rate maximization problem subject to the transmit power, privacy, and sensing requirements.",
+    "Specifically, the optimization problem is written as"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.p1.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Problem Formulation"
+   ],
+   "level": null,
+   "number": null,
+   "text": "where (￺17b￺) enforces the total transmit power ￼, (￺17c￺) ensures the desired privacy threshold ￼ (￺17d￺) imposes the CRB threshold ￼, and (￺17e￺) specifies the number of active data streams ￼. The privacy constraint (￺17c￺) can be equivalently expressed as ￻[3]￻",
+   "fragments": [
+    "enforces the total transmit power",
+    "ensures the desired privacy threshold",
+    "specifies the number of active data streams",
+    "can be equivalently expressed as"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.p1.3",
+   "kind": "paragraph",
+   "section_path": [
+    "Problem Formulation"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Although ￼ is concave in ￼, P1 is nonconvex due to the rank constraint in (￺17e￺).",
+   "fragments": [
+    "P1 is nonconvex due to the rank constraint in"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4",
+   "kind": "heading",
+   "section_path": [
+    "Rate–Sensing–Privacy Tradeoff"
+   ],
+   "level": 1,
+   "number": "IV",
+   "text": "Rate–Sensing–Privacy Tradeoff",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Rate–Sensing–Privacy Tradeoff"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Our objective in this section is to analyze the three-way tradeoff among communication rate, target-sensing performance, and transmitter location privacy towards the solution of P1. This is accomplished by first finding the feasible values of the privacy threshold, and then, for each privacy threshold, finding the tradeoff between the CRB and the communication rate performance.",
+   "fragments": [
+    "Our objective in this section is to analyze the three-way tradeoff among communication rate, target-sensing performance, and transmitter location privacy towards the solution of P1.",
+    "This is accomplished by first finding the feasible values of the privacy threshold, and then, for each privacy threshold, finding the tradeoff between the CRB and the communication rate performance."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS1",
+   "kind": "heading",
+   "section_path": [
+    "Rate–Sensing–Privacy Tradeoff",
+    "Feasibility of privacy threshold ￼"
+   ],
+   "level": 2,
+   "number": "IV-A",
+   "text": "Feasibility of privacy threshold ￼",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Rate–Sensing–Privacy Tradeoff",
+    "Feasibility of privacy threshold ￼"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The feasibility of the optimization problem depends on ￼ in P1. Thus, we find the maximum and minimum possible values of ￼, respectively. As ￼ and ￼ are positive definite and Hermitian, ￼ in (￺14￺) is in the form of a generalized Rayleigh quotient. Thus, the feasible range of ￼ is defined as",
+   "fragments": [
+    "The feasibility of the optimization problem depends on",
+    "Thus, we find the maximum and minimum possible values of",
+    "are positive definite and Hermitian,",
+    "is in the form of a generalized Rayleigh quotient.",
+    "Thus, the feasible range of"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS1.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Rate–Sensing–Privacy Tradeoff",
+    "Feasibility of privacy threshold ￼"
+   ],
+   "level": null,
+   "number": null,
+   "text": "where ￼ and ￼ denote the smallest and largest generalized eigenvalue of the matrix pair {￼, ￼}, respectively ￻[12]￻. The privacy constraint is infeasible when ￼ and inactive when ￼.",
+   "fragments": [
+    "denote the smallest and largest generalized eigenvalue of the matrix pair",
+    "The privacy constraint is infeasible when"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS2",
+   "kind": "heading",
+   "section_path": [
+    "Rate–Sensing–Privacy Tradeoff",
+    "CRB-Rate region characterization"
+   ],
+   "level": 2,
+   "number": "IV-B",
+   "text": "CRB-Rate region characterization",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS2.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Rate–Sensing–Privacy Tradeoff",
+    "CRB-Rate region characterization"
+   ],
+   "level": null,
+   "number": null,
+   "text": "For a given feasible privacy threshold, we characterize the tradeoff between sensing CRB and communication rate under the transmit-power and data-stream requirements. To characterize the CRB-rate region for a given privacy threshold, we first obtain two corner points on each boundary by minimizing CRB for sensing only and maximizing rate for communication only, respectively.",
+   "fragments": [
+    "For a given feasible privacy threshold, we characterize the tradeoff between sensing CRB and communication rate under the transmit-power and data-stream requirements.",
+    "To characterize the CRB-rate region for a given privacy threshold, we first obtain two corner points on each boundary by minimizing CRB for sensing only and maximizing rate for communication only, respectively."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS2.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Rate–Sensing–Privacy Tradeoff",
+    "CRB-Rate region characterization"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The CRB minimization corner point is obtained by minimizing the sensing CRB under the power, privacy, and rank constraints of P1, i.e.,",
+   "fragments": [
+    "The CRB minimization corner point is obtained by minimizing the sensing CRB under the power, privacy, and rank constraints of P1, i.e.,"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS2.p2.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Rate–Sensing–Privacy Tradeoff",
+    "CRB-Rate region characterization"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The resulting transmit covariance ￼ gives the sensing only corner ￼, where",
+   "fragments": [
+    "gives the sensing only corner"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS2.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Rate–Sensing–Privacy Tradeoff",
+    "CRB-Rate region characterization"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Under the same constraints, the rate maximization corner point is obtained by maximizing the achievable rate,",
+   "fragments": [
+    "Under the same constraints, the rate maximization corner point is obtained by maximizing the achievable rate,"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS2.p3.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Rate–Sensing–Privacy Tradeoff",
+    "CRB-Rate region characterization"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The resulting transmit covariance ￼ gives the communication only corner ￼, where",
+   "fragments": [
+    "gives the communication only corner"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS2.p3.3",
+   "kind": "paragraph",
+   "section_path": [
+    "Rate–Sensing–Privacy Tradeoff",
+    "CRB-Rate region characterization"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Both problems are nonconvex due to the rank constraint and the solutions are obtained via the proposed methodology in Section ￺V￺. Finally, to find the boundary points between the two corners on the CRB-rate region, we vary the CRB threshold from ￼ to ￼ and solve P1 for each threshold using the proposed method.",
+   "fragments": [
+    "Both problems are nonconvex due to the rank constraint and the solutions are obtained via the proposed methodology in Section",
+    "Finally, to find the boundary points between the two corners on the CRB-rate region, we vary the CRB threshold from",
+    "and solve P1 for each threshold using the proposed method."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5",
+   "kind": "heading",
+   "section_path": [
+    "Solution Strategy"
+   ],
+   "level": 1,
+   "number": "V",
+   "text": "Solution Strategy",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Solution Strategy"
+   ],
+   "level": null,
+   "number": null,
+   "text": "In this section, we first reformulate the fractional CRB constraint in (￺17d￺) as an equivalent linear matrix inequality (LMI) to transform it into standard semidefinite form. Then, to address the nonconvex rank constraint (￺17e￺) in P1, we select exactly ￼ eigenmodes and optimize their power allocations.",
+   "fragments": [
+    "In this section, we first reformulate the fractional CRB constraint in",
+    "as an equivalent linear matrix inequality (LMI) to transform it into standard semidefinite form.",
+    "Then, to address the nonconvex rank constraint",
+    "in P1, we select exactly",
+    "eigenmodes and optimize their power allocations."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Solution Strategy"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The CRB constraint in (￺17d￺) is a fractional function of the transmit covariance. To obtain an equivalent LMI form with entries affine in ￼, we substitute (￺11￺) into (￺17d￺) and apply the Schur complement ￻[13]￻, yielding",
+   "fragments": [
+    "is a fractional function of the transmit covariance.",
+    "To obtain an equivalent LMI form with entries affine in",
+    "and apply the Schur complement"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.p2.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Solution Strategy"
+   ],
+   "level": null,
+   "number": null,
+   "text": "where, for notational convenience, we define ￼. The resulting LMI is equivalent to the sensing constraint in (￺17d￺).",
+   "fragments": [
+    "where, for notational convenience, we define",
+    "The resulting LMI is equivalent to the sensing constraint in"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Solution Strategy"
+   ],
+   "level": null,
+   "number": null,
+   "text": "To handle the nonconvex rank constraint, we begin with the eigendecomposition of the Hermitian matrix ￼ in (￺18￺):",
+   "fragments": [
+    "To handle the nonconvex rank constraint, we begin with the eigendecomposition of the Hermitian matrix"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.p4.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Solution Strategy"
+   ],
+   "level": null,
+   "number": null,
+   "text": "where ￼ denotes the unitary eigenvector matrix and ￼ is the diagonal matrix of real eigenvalues. Thus, to simplify the solution, we choose the Hermitian covariance ￼ to commute with ￼ ￻[3]￻. This design choice makes the two matrices simultaneously diagonalizable and share the same unitary matrix ￼. For a chosen common unitary eigenbasis ￼, we assume ￼ as a diagonal power-allocation matrix such that",
+   "fragments": [
+    "denotes the unitary eigenvector matrix and",
+    "is the diagonal matrix of real eigenvalues.",
+    "Thus, to simplify the solution, we choose the Hermitian covariance",
+    "This design choice makes the two matrices simultaneously diagonalizable and share the same unitary matrix",
+    "For a chosen common unitary eigenbasis",
+    "as a diagonal power-allocation matrix such that"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.p4.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Solution Strategy"
+   ],
+   "level": null,
+   "number": null,
+   "text": "where ￼ is a diagonal matrix with real non-negative entries, ￼, and ￼. Due to the rank constraint on ￼, out of ￼ diagonal entries of ￼, only ￼ will be non-zero.",
+   "fragments": [
+    "is a diagonal matrix with real non-negative entries,",
+    "Due to the rank constraint on"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.p5.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Solution Strategy"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We modify P1 under the chosen covariance in (￺26￺) and use (￺24￺) and (￺25￺) to obtain",
+   "fragments": [
+    "We modify P1 under the chosen covariance in"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.p5.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Solution Strategy"
+   ],
+   "level": null,
+   "number": null,
+   "text": "where ￼ denotes the set (of size ￼) indices of the positive diagonal entries of ￼, and ￼ and ￼ are the submatrices taking columns with indices in ￼ from ￼ and ￼, respectively. The elements of ￼ are the allocated powers to the ￼ eigenvectors in (￺25￺). The constraint in (￺27c￺) is obtained from (￺18￺) with the help of (￺25￺) and (￺26￺), and (￺27d￺) is obtained from (￺24￺) using the coefficients defined as",
+   "fragments": [
+    "denotes the set (of size",
+    "indices of the positive diagonal entries of",
+    "are the submatrices taking columns with indices in",
+    "are the allocated powers to the",
+    "using the coefficients defined as"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.p5.3",
+   "kind": "paragraph",
+   "section_path": [
+    "Solution Strategy"
+   ],
+   "level": null,
+   "number": null,
+   "text": "where ￼ denotes the ￼th column of ￼.",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.p6.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Solution Strategy"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The solution of P4 boils down to finding jointly the best set of indices ￼ of ￼ eigenvectors in (￺25￺) and the optimal allocation of power ￼ to the combination of eigenvectors so that the achievable rate in (￺27￺) is maximized. As the achievable rate is concave in ￼ and the power, privacy, and sensing constraints are convex for the subset ￼, a convex optimization procedure would provide the optimal power allocation for that subset. Then an exhaustive search on ￼ eigenmode subsets would be required to find the best subset ￼ with the highest rate. The resulting transmit covariance and precoder are given by",
+   "fragments": [
+    "The solution of P4 boils down to finding jointly the best set of indices",
+    "and the optimal allocation of power",
+    "to the combination of eigenvectors so that the achievable rate in",
+    "As the achievable rate is concave in",
+    "and the power, privacy, and sensing constraints are convex for the subset",
+    "a convex optimization procedure would provide the optimal power allocation for that subset.",
+    "Then an exhaustive search on",
+    "eigenmode subsets would be required to find the best subset",
+    "The resulting transmit covariance and precoder are given by"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6",
+   "kind": "heading",
+   "section_path": [
+    "Eigenmode Subset Pruning"
+   ],
+   "level": 1,
+   "number": "VI",
+   "text": "Eigenmode Subset Pruning",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Eigenmode Subset Pruning"
+   ],
+   "level": null,
+   "number": null,
+   "text": "This section discusses the way to reduce the computational cost towards achieving the solution of P4. The problem P4 requires invoking a convex optimization procedure for each of ￼ eigenmode subsets. To reduce this computational cost, we apply two eigenmode subset pruning strategies to discard infeasible subsets before invoking a convex optimization procedure.",
+   "fragments": [
+    "This section discusses the way to reduce the computational cost towards achieving the solution of P4.",
+    "The problem P4 requires invoking a convex optimization procedure for each of",
+    "To reduce this computational cost, we apply two eigenmode subset pruning strategies to discard infeasible subsets before invoking a convex optimization procedure."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Eigenmode Subset Pruning"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Privacy-based pruning: A subset ￼ is discarded if ￼ for every ￼, since the allocated powers are positive, such a subset violates the constraint ￼ in (￺27c￺).",
+   "fragments": [
+    "since the allocated powers are positive, such a subset violates the constraint"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Eigenmode Subset Pruning"
+   ],
+   "level": null,
+   "number": null,
+   "text": "CRB-based pruning: Since the matrix in (￺27d￺) must be positive semidefinite, it should have nonnegative diagonal entries. Therefore, the first diagonal entry of (￺27d￺) gives the necessary condition for feasibility",
+   "fragments": [
+    "CRB-based pruning: Since the matrix in",
+    "must be positive semidefinite, it should have nonnegative diagonal entries.",
+    "Therefore, the first diagonal entry of",
+    "gives the necessary condition for feasibility"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.p3.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Eigenmode Subset Pruning"
+   ],
+   "level": null,
+   "number": null,
+   "text": "From the power constraints in (￺27b￺), we must have",
+   "fragments": [
+    "From the power constraints in"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.p4.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Eigenmode Subset Pruning"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Combining (￺30￺) and (￺31￺), a subset is discarded if",
+   "fragments": [
+    "a subset is discarded if"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.p4.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Eigenmode Subset Pruning"
+   ],
+   "level": null,
+   "number": null,
+   "text": "After pruning, P4 is solved for each remaining eigenmode subset.",
+   "fragments": [
+    "After pruning, P4 is solved for each remaining eigenmode subset."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S7",
+   "kind": "heading",
+   "section_path": [
+    "Sensing-Aligned Fake Angle Selection"
+   ],
+   "level": 1,
+   "number": "VII",
+   "text": "Sensing-Aligned Fake Angle Selection",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S7.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Sensing-Aligned Fake Angle Selection"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Jointly satisfying sensing and privacy requirements leaves less power for communication, which incurs a rate penalty. To mitigate this rate penalty, we propose a fake angle selection technique that exploits power directed toward the target to also contribute to the power in the fake direction. For a fixed sensing-target angle ￼, we identify the NLoS path whose angle of departure is closest to ￼ and assign its corresponding angle of arrival at Bob as the fake direction. Precisely, the NLoS path and fake angle selected, respectively, are",
+   "fragments": [
+    "Jointly satisfying sensing and privacy requirements leaves less power for communication, which incurs a rate penalty.",
+    "To mitigate this rate penalty, we propose a fake angle selection technique that exploits power directed toward the target to also contribute to the power in the fake direction.",
+    "For a fixed sensing-target angle",
+    "we identify the NLoS path whose angle of departure is closest to",
+    "and assign its corresponding angle of arrival at Bob as the fake direction.",
+    "Precisely, the NLoS path and fake angle selected, respectively, are"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S7.p1.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Sensing-Aligned Fake Angle Selection"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Transmit power for target sensing aids location privacy through the NLoS path selected in (￺33￺), leaving more power for communication. This reduces the communication rate penalty of jointly satisfying the sensing and privacy constraints. We refer to this as the sensing-aligned fake angle selection technique.",
+   "fragments": [
+    "Transmit power for target sensing aids location privacy through the NLoS path selected in",
+    "leaving more power for communication.",
+    "This reduces the communication rate penalty of jointly satisfying the sensing and privacy constraints.",
+    "We refer to this as the sensing-aligned fake angle selection technique."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S8",
+   "kind": "heading",
+   "section_path": [
+    "Results and Discussion"
+   ],
+   "level": 1,
+   "number": "VIII",
+   "text": "Results and Discussion",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S8.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Results and Discussion"
+   ],
+   "level": null,
+   "number": null,
+   "text": "In this section, we present numerical results. Unless otherwise specified, the parameter values considered for the numerical results are ￼, ￼, ￼, ￼, ￼, ￼, ￼, ￼, ￼, and ￼. Figs. 2 and 5 show averaged results, whereas Figs. 3 and 4 use distinct single channel realization.",
+   "fragments": [
+    "In this section, we present numerical results.",
+    "Unless otherwise specified, the parameter values considered for the numerical results are",
+    "Figs. 2 and 5 show averaged results, whereas Figs. 3 and 4 use distinct single channel realization."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S8.SS1",
+   "kind": "heading",
+   "section_path": [
+    "Results and Discussion",
+    "Rate–Sensing–Privacy Tradeoff"
+   ],
+   "level": 2,
+   "number": "VIII-A",
+   "text": "Rate–Sensing–Privacy Tradeoff",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S8.SS1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Results and Discussion",
+    "Rate–Sensing–Privacy Tradeoff"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Fig. ￺2(a)￺ presents a three-dimensional view of the joint dependence of achievable rate on sensing and privacy requirements, averaged over 100 channel realizations. The achievable rate decreases as either requirement becomes more stringent, since satisfying these requirements restricts the transmit covariance under the shared power budget. This behavior illustrates the three-way tradeoff among communication rate, target-sensing accuracy, and transmitter location privacy.",
+   "fragments": [
+    "presents a three-dimensional view of the joint dependence of achievable rate on sensing and privacy requirements, averaged over 100 channel realizations.",
+    "The achievable rate decreases as either requirement becomes more stringent, since satisfying these requirements restricts the transmit covariance under the shared power budget.",
+    "This behavior illustrates the three-way tradeoff among communication rate, target-sensing accuracy, and transmitter location privacy."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S8.SS1.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Results and Discussion",
+    "Rate–Sensing–Privacy Tradeoff"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Fig. ￺2(b)￺ presents the corresponding two-dimensional view for ￼. For each privacy threshold, relaxing the sensing requirement increases the rate from the sensing corner ￼ toward the communication corner ￼, beyond which further relaxation provides no additional rate gain. At ￼, the average rates are ￼, ￼, and ￼ bits/s/Hz (bps/Hz) for ￼, respectively, quantifying the communication penalty of enforcing stronger privacy at the same sensing accuracy.",
+   "fragments": [
+    "presents the corresponding two-dimensional view for",
+    "For each privacy threshold, relaxing the sensing requirement increases the rate from the sensing corner",
+    "beyond which further relaxation provides no additional rate gain.",
+    "respectively, quantifying the communication penalty of enforcing stronger privacy at the same sensing accuracy."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S8.SS2",
+   "kind": "heading",
+   "section_path": [
+    "Results and Discussion",
+    "Impact of the Privacy Threshold"
+   ],
+   "level": 2,
+   "number": "VIII-B",
+   "text": "Impact of the Privacy Threshold",
+   "fragments": [
+    "Impact of the Privacy Threshold"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S8.SS2.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Results and Discussion",
+    "Impact of the Privacy Threshold"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Figs. ￺3(a)￺ and ￺3(b)￺ illustrate the achievable rate versus signal-to-noise ratio (SNR) ￼ and the received beampattern at Bob, respectively, for a single channel realization with different privacy thresholds under a fixed CRB requirement. Fig. ￺3(a)￺ shows that the achievable rate increases with SNR in all cases. A minimum SNR is required to jointly satisfy the sensing and privacy constraints in problem P4, ensuring feasible operation. As the privacy threshold increases from ￼ to ￼, the minimum SNR required for feasible operation increases from approximately 9.5 to 11.5 dB. This increase reflects the additional power required to enforce privacy while satisfying the same sensing requirement.",
+   "fragments": [
+    "illustrate the achievable rate versus signal-to-noise ratio (SNR)",
+    "and the received beampattern at Bob, respectively, for a single channel realization with different privacy thresholds under a fixed CRB requirement.",
+    "shows that the achievable rate increases with SNR in all cases.",
+    "A minimum SNR is required to jointly satisfy the sensing and privacy constraints in problem P4, ensuring feasible operation.",
+    "As the privacy threshold increases from",
+    "the minimum SNR required for feasible operation increases from approximately 9.5 to 11.5 dB.",
+    "This increase reflects the additional power required to enforce privacy while satisfying the same sensing requirement."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S8.SS2.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Results and Discussion",
+    "Impact of the Privacy Threshold"
+   ],
+   "level": null,
+   "number": null,
+   "text": "In Fig. ￺3(b)￺, ￼ (no privacy constraint) yields a dominant peak in the actual direction. For ￼, the powers in the actual and fake directions become comparable, whereas ￼ makes the fake direction dominant. This angular power distribution strengthens location privacy but at the expense of achievable rate, as reflected in Fig. ￺3(a)￺.",
+   "fragments": [
+    "(no privacy constraint) yields a dominant peak in the actual direction.",
+    "the powers in the actual and fake directions become comparable, whereas",
+    "makes the fake direction dominant.",
+    "This angular power distribution strengthens location privacy but at the expense of achievable rate, as reflected in Fig."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S8.SS3",
+   "kind": "heading",
+   "section_path": [
+    "Results and Discussion",
+    "Impact of the Sensing Requirement"
+   ],
+   "level": 2,
+   "number": "VIII-C",
+   "text": "Impact of the Sensing Requirement",
+   "fragments": [
+    "Impact of the Sensing Requirement"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S8.SS3.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Results and Discussion",
+    "Impact of the Sensing Requirement"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Fig. ￺4(a)￺ plots the achievable rate versus SNR for different CRB requirements when ￼",
+   "fragments": [
+    "plots the achievable rate versus SNR for different CRB requirements when"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S8.SS3.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Results and Discussion",
+    "Impact of the Sensing Requirement"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The sensing only and communication only designs provide the lower and upper rate bounds, respectively. For ￼, feasible operation begins at approximately 16 dB. At lower SNRs, the prescribed CRB threshold is below the minimum achievable CRB under the imposed privacy requirement, making the problem infeasible. As SNR increases, the CRB requirement can be easily met, and the achievable rate approaches the rate upper bound.",
+   "fragments": [
+    "The sensing only and communication only designs provide the lower and upper rate bounds, respectively.",
+    "feasible operation begins at approximately 16 dB.",
+    "At lower SNRs, the prescribed CRB threshold is below the minimum achievable CRB under the imposed privacy requirement, making the problem infeasible.",
+    "As SNR increases, the CRB requirement can be easily met, and the achievable rate approaches the rate upper bound."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S8.SS3.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Results and Discussion",
+    "Impact of the Sensing Requirement"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Fig. ￺4(b)￺ shows the received beampattern at Bob corresponding to Fig. ￺4(a)￺. All three designs provide greater power in the fake direction relative to the actual direction as ￼. Moving from the communication corner to the sensing corner, the power in the actual direction decreases as the sensing requirement becomes progressively more stringent. Excessive power suppression in the actual direction may reveal the transmitter’s location to Bob. Hence, higher sensing requirements may compromise the transmitter’s location privacy.",
+   "fragments": [
+    "shows the received beampattern at Bob corresponding to Fig.",
+    "All three designs provide greater power in the fake direction relative to the actual direction as",
+    "Moving from the communication corner to the sensing corner, the power in the actual direction decreases as the sensing requirement becomes progressively more stringent.",
+    "Excessive power suppression in the actual direction may reveal the transmitter’s location to Bob.",
+    "Hence, higher sensing requirements may compromise the transmitter’s location privacy."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S8.SS4",
+   "kind": "heading",
+   "section_path": [
+    "Results and Discussion",
+    "Sensing-Aligned Fake-Angle Selection"
+   ],
+   "level": 2,
+   "number": "VIII-D",
+   "text": "Sensing-Aligned Fake-Angle Selection",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S8.SS4.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Results and Discussion",
+    "Sensing-Aligned Fake-Angle Selection"
+   ],
+   "level": null,
+   "number": null,
+   "text": "In Fig. ￺5￺, we compare the average achievable rate of the proposed sensing-aligned fake-angle selection technique with random fake-angle selection by varying privacy thresholds for different CRB thresholds ￼ and ￼. The proposed technique achieves a higher rate than the random fake angle selection technique except at ￼. Both techniques achieve the same rate at ￼ as the privacy constraint is inactive. The achievable rate decreases with increasing privacy threshold. However, as the privacy threshold increases, the rate gain of the proposed technique over the random fake angle selection technique increases. As the sensing requirement becomes more stringent, i.e., ￼ decreases from ￼ to ￼, the rate difference between the two techniques increases as well. These observations indicate that the proposed technique is particularly beneficial when sensing and privacy requirements are stringent.",
+   "fragments": [
+    "we compare the average achievable rate of the proposed sensing-aligned fake-angle selection technique with random fake-angle selection by varying privacy thresholds for different CRB thresholds",
+    "The proposed technique achieves a higher rate than the random fake angle selection technique except at",
+    "Both techniques achieve the same rate at",
+    "as the privacy constraint is inactive.",
+    "The achievable rate decreases with increasing privacy threshold.",
+    "However, as the privacy threshold increases, the rate gain of the proposed technique over the random fake angle selection technique increases.",
+    "As the sensing requirement becomes more stringent, i.e.,",
+    "the rate difference between the two techniques increases as well.",
+    "These observations indicate that the proposed technique is particularly beneficial when sensing and privacy requirements are stringent."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S9",
+   "kind": "heading",
+   "section_path": [
+    "Conclusion"
+   ],
+   "level": 1,
+   "number": "IX",
+   "text": "Conclusion",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S9.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Conclusion"
+   ],
+   "level": null,
+   "number": null,
+   "text": "In this paper, a transmit beamformer is designed to preserve the location privacy of a MIMO ISAC transmitter communicating with a receiver while sensing a point target. An achievable rate maximization problem is formulated which is nonconvex and the solution is provided through an eigenmode-selection and power-allocation method. The computational complexity of the solution is reduced by discarding infeasible candidate solutions. Furthermore, a sensing-aligned fake angle selection technique is proposed that exploits the same spatial power for both target sensing and location privacy. Numerical results show that more stringent sensing or privacy requirements reduce the achievable rate. The proposed fake angle selection technique improves the achievable rate and is more beneficial when sensing and privacy requirements are stringent.",
+   "fragments": [
+    "In this paper, a transmit beamformer is designed to preserve the location privacy of a MIMO ISAC transmitter communicating with a receiver while sensing a point target.",
+    "An achievable rate maximization problem is formulated which is nonconvex and the solution is provided through an eigenmode-selection and power-allocation method.",
+    "The computational complexity of the solution is reduced by discarding infeasible candidate solutions.",
+    "Furthermore, a sensing-aligned fake angle selection technique is proposed that exploits the same spatial power for both target sensing and location privacy.",
+    "Numerical results show that more stringent sensing or privacy requirements reduce the achievable rate.",
+    "The proposed fake angle selection technique improves the achievable rate and is more beneficial when sensing and privacy requirements are stringent."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "Sx1",
+   "kind": "heading",
+   "section_path": [
+    "Acknowledgment"
+   ],
+   "level": 1,
+   "number": null,
+   "text": "Acknowledgment",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "Sx1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Acknowledgment"
+   ],
+   "level": null,
+   "number": null,
+   "text": "This work was supported in part by Taighde Éireann – Research Ireland under Grant numbers 22/PATH-S/10788 and 24/FFP-P/12895.",
+   "fragments": [
+    "This work was supported in part by Taighde Éireann – Research Ireland under Grant numbers 22/PATH-S/10788 and 24/FFP-P/12895."
+   ],
+   "in_appendix": false
+  }
+ ],
+ "tables": [],
+ "figures": [
+  {
+   "id": "S2.F1",
+   "label": "Fig. 1",
+   "caption": "System Model",
+   "in_appendix": false
+  },
+  {
+   "id": "S8.F2",
+   "label": "Fig. 2",
+   "caption": "Rate–sensing–privacy tradeoff.",
+   "in_appendix": false
+  },
+  {
+   "id": "S8.F3",
+   "label": "Fig. 3",
+   "caption": "Impact of the privacy threshold with ￼.",
+   "in_appendix": false
+  },
+  {
+   "id": "S8.F4",
+   "label": "Fig. 4",
+   "caption": "Impact of the CRB requirement with ￼.",
+   "in_appendix": false
+  },
+  {
+   "id": "S8.F5",
+   "label": "Fig. 5",
+   "caption": "Average rate versus privacy threshold for the proposed and random fake angle selection techniques.",
+   "in_appendix": false
+  }
+ ],
+ "footnotes": [
+  {
+   "id": "footnote1",
+   "mark": "1",
+   "text": "The proposed beamforming framework can be applied to any MIMO communication channel model.",
+   "context_before": "the non line-of-sight (NLoS) component of the channel",
+   "in": "body"
+  },
+  {
+   "id": "footnote2",
+   "mark": "2",
+   "text": "Here we omit the angle argument ￼ for brevity.",
+   "context_before": "The angle-estimation Cramér--Rao bound (CRB)",
+   "in": "body"
+  },
+  {
+   "id": "footnote3",
+   "mark": "3",
+   "text": "Here, Alice is assumed to know the angular structure of the channel. This assumption is not necessary for the solution strategy in section ￺V￺.",
+   "context_before": "of arrival at Bob as the fake direction",
+   "in": "body"
+  }
+ ],
+ "equations": [
+  {
+   "id": "S2.E1",
+   "number": "1",
+   "latex": "\\displaystyle\\mathbf{a}_{\\textrm{T}}(\\phi)=\\frac{1}{\\sqrt{N_{\\textrm{T}}}}\\left[1,e^{-j\\frac{2\\pi d}{\\lambda}\\sin(\\phi)},\\ldots,e^{-j\\frac{2\\pi d}{\\lambda}(N_{\\textrm{T}}-1)\\sin(\\phi)}\\right]^{T},"
+  },
+  {
+   "id": "S2.E2",
+   "number": "2",
+   "latex": "\\mathbf{Q}=\\mathbb{E}[\\mathbf{x}(n)\\mathbf{x}^{H}(n)]=\\mathbf{W}\\mathbf{W}^{H},\\quad\\mathbf{Q}\\succeq\\mathbf{0},"
+  },
+  {
+   "id": "S2.E3",
+   "number": "3",
+   "latex": "\\displaystyle\\mathbf{y}_{\\textrm{c}}(n)=\\mathbf{H}_{\\textrm{c}}\\mathbf{x}(n)+\\mathbf{z}_{\\textrm{c}}(n),"
+  },
+  {
+   "id": "S2.E4",
+   "number": "4",
+   "latex": "\\mathbf{H}_{\\textrm{c}}=\\sqrt{\\frac{\\kappa}{1+\\kappa}}\\mathbf{H}_{\\mathrm{LoS}}+\\sqrt{\\frac{1}{1+\\kappa}}\\mathbf{H}_{\\mathrm{NLoS}},"
+  },
+  {
+   "id": "S2.E5",
+   "number": "5",
+   "latex": "\\mathbf{H}_{\\mathrm{LoS}}=\\sqrt{N_{\\mathrm{T}}N_{\\mathrm{R}}}\\,\\mathbf{a}_{\\mathrm{R}}(\\phi)\\mathbf{a}_{\\mathrm{T}}^{H}(\\phi),"
+  },
+  {
+   "id": "S2.E6",
+   "number": "6",
+   "latex": "\\mathbf{H}_{\\mathrm{NLoS}}=\\sqrt{\\frac{N_{\\mathrm{T}}N_{\\mathrm{R}}}{L_{p}}}\\sum_{\\ell=1}^{L_{p}}\\alpha_{\\ell}\\mathbf{a}_{\\mathrm{R}}(\\omega_{r,\\ell})\\mathbf{a}_{\\mathrm{T}}^{H}(\\omega_{t,\\ell}),"
+  },
+  {
+   "id": "S2.E7",
+   "number": "7",
+   "latex": "C(\\mathbf{Q})=\\log_{2}\\det\\!\\left(\\mathbf{I}_{N_{\\mathrm{R}}}+\\sigma_{\\mathrm{c}}^{-2}\\mathbf{H}_{\\mathrm{c}}\\mathbf{Q}\\mathbf{H}_{\\mathrm{c}}^{H}\\right)\\quad\\text{bps/Hz}."
+  },
+  {
+   "id": "S2.E8",
+   "number": "8",
+   "latex": "\\mathbf{X}=[\\mathbf{x}(1),\\ldots,\\mathbf{x}(L)]\\in\\mathbb{C}^{N_{\\mathrm{T}}\\times L}."
+  },
+  {
+   "id": "S2.E9",
+   "number": "9",
+   "latex": "\\mathbf{Y}_{\\textrm{s}}=\\mathbf{H}_{\\textrm{s}}\\mathbf{X}+\\mathbf{Z}_{\\textrm{s}},"
+  },
+  {
+   "id": "S2.E10",
+   "number": "10",
+   "latex": "\\mathbf{H}_{\\textrm{s}}=\\alpha\\mathbf{A}(\\theta)=\\alpha\\mathbf{b}(\\theta)\\mathbf{a}_{\\mathrm{T}}^{H}(\\theta),"
+  },
+  {
+   "id": "S2.E11X",
+   "number": null,
+   "latex": "\\displaystyle\\mathrm{CRB(\\mathbf{Q})}"
+  },
+  {
+   "id": "S2.E11Xa",
+   "number": null,
+   "latex": "\\displaystyle=\\frac{\\sigma_{\\textrm{s}}^{2}}{2|\\alpha|^{2}L}\\frac{\\operatorname{tr}(\\mathbf{A}^{H}\\mathbf{A}\\mathbf{Q})}{\\operatorname{tr}(\\dot{\\mathbf{A}}^{H}\\dot{\\mathbf{A}}\\mathbf{Q})\\operatorname{tr}(\\mathbf{A}^{H}\\mathbf{A}\\mathbf{Q})-|\\operatorname{tr}(\\dot{\\mathbf{A}}^{H}\\mathbf{A}\\mathbf{Q})|^{2}},"
+  },
+  {
+   "id": "S2.E12",
+   "number": "12",
+   "latex": "\\displaystyle\\gamma(\\mathbf{Q}) \\displaystyle=\\frac{\\mathbf{a}_{\\mathrm{R}}^{H}(\\hat{\\phi})\\mathbf{R}\\mathbf{a}_{\\mathrm{R}}(\\hat{\\phi})}{\\mathbf{a}_{\\mathrm{R}}^{H}(\\phi)\\mathbf{R}\\mathbf{a}_{\\mathrm{R}}(\\phi)},"
+  },
+  {
+   "id": "S2.E13",
+   "number": "13",
+   "latex": "\\displaystyle\\mathbf{R} \\displaystyle=\\mathbf{H}_{\\textrm{c}}\\mathbf{Q}\\mathbf{H}_{\\textrm{c}}^{H}+\\sigma_{\\textrm{c}}^{2}\\mathbf{I}_{N_{\\mathrm{R}}}."
+  },
+  {
+   "id": "S2.E14",
+   "number": "14",
+   "latex": "\\displaystyle\\gamma(\\mathbf{Q})=\\frac{\\text{tr}(\\mathbf{W}^{H}\\mathbf{A}_{\\text{fake}}\\mathbf{W})}{\\text{tr}(\\mathbf{W}^{H}\\mathbf{A}_{\\text{actual}}\\mathbf{W})},"
+  },
+  {
+   "id": "S2.E15",
+   "number": "15",
+   "latex": "\\displaystyle\\mathbf{A}_{\\mathrm{fake}} \\displaystyle=\\mathbf{H}_{\\textrm{c}}^{H}\\mathbf{a}_{\\mathrm{R}}(\\hat{\\phi})\\mathbf{a}_{\\mathrm{R}}^{H}(\\hat{\\phi})\\mathbf{H}_{\\textrm{c}}+\\frac{\\sigma_{\\textrm{c}}^{2}}{P}\\mathbf{I}_{N_{\\mathrm{T}}},"
+  },
+  {
+   "id": "S2.E16",
+   "number": "16",
+   "latex": "\\displaystyle\\mathbf{A}_{\\mathrm{actual}} \\displaystyle=\\mathbf{H}_{\\textrm{c}}^{H}\\mathbf{a}_{\\mathrm{R}}(\\phi)\\mathbf{a}_{\\mathrm{R}}^{H}(\\phi)\\mathbf{H}_{\\textrm{c}}+\\frac{\\sigma_{\\textrm{c}}^{2}}{P}\\mathbf{I}_{N_{\\mathrm{T}}}."
+  },
+  {
+   "id": "S3.EGx7",
+   "number": null,
+   "latex": ""
+  },
+  {
+   "id": "S3.E17.1",
+   "number": "17a",
+   "latex": "\\displaystyle C(\\mathbf{Q})"
+  },
+  {
+   "id": "S3.E17.2",
+   "number": "17b",
+   "latex": "\\displaystyle\\operatorname{tr}(\\mathbf{Q})=P,"
+  },
+  {
+   "id": "S3.E17.3",
+   "number": "17c",
+   "latex": "\\displaystyle\\gamma(\\mathbf{Q})\\geq\\gamma_{\\mathrm{pri}},"
+  },
+  {
+   "id": "S3.E17.4",
+   "number": "17d",
+   "latex": "\\displaystyle\\mathrm{CRB}(\\mathbf{Q})\\leq\\gamma_{\\mathrm{CRB}},"
+  },
+  {
+   "id": "S3.E17.5",
+   "number": "17e",
+   "latex": "\\displaystyle\\operatorname{rank}(\\mathbf{Q})=N_{\\mathrm{d}},"
+  },
+  {
+   "id": "S3.E18",
+   "number": "18",
+   "latex": "\\operatorname{tr}\\!\\left[(\\mathbf{A}_{\\mathrm{fake}}-\\gamma_{\\mathrm{pri}}\\mathbf{A}_{\\mathrm{actual}})\\mathbf{Q}\\right]\\geq 0."
+  },
+  {
+   "id": "S4.E19",
+   "number": "19",
+   "latex": "\\displaystyle\\gamma_{\\min}\\leq\\gamma\\leq\\gamma_{\\max},"
+  },
+  {
+   "id": "S4.E20",
+   "number": "20",
+   "latex": "\\displaystyle\\mathrm{CRB}(\\mathbf{Q})"
+  },
+  {
+   "id": "S4.Ex1",
+   "number": null,
+   "latex": "\\displaystyle\\operatorname{tr}(\\mathbf{Q})=P,\\;\\gamma(\\mathbf{Q})\\geq\\gamma_{\\mathrm{pri}},\\;\\operatorname{rank}(\\mathbf{Q})=N_{\\mathrm{d}}."
+  },
+  {
+   "id": "S4.E21",
+   "number": "21",
+   "latex": "\\zeta_{\\mathrm{s}}=\\mathrm{CRB}(\\mathbf{Q}_{\\mathrm{s}}^{*}),\\qquad C_{\\mathrm{s}}=C(\\mathbf{Q}_{\\mathrm{s}}^{*})."
+  },
+  {
+   "id": "S4.E22",
+   "number": "22",
+   "latex": "\\displaystyle C(\\mathbf{Q})"
+  },
+  {
+   "id": "S4.Ex2",
+   "number": null,
+   "latex": "\\displaystyle\\operatorname{tr}(\\mathbf{Q})=P,\\;\\gamma(\\mathbf{Q})\\geq\\gamma_{\\mathrm{pri}},\\;\\operatorname{rank}(\\mathbf{Q})=N_{\\mathrm{d}}."
+  },
+  {
+   "id": "S4.E23",
+   "number": "23",
+   "latex": "\\zeta_{\\mathrm{c}}=\\mathrm{CRB}(\\mathbf{Q}_{\\mathrm{c}}^{*}),\\qquad C_{\\mathrm{c}}=C(\\mathbf{Q}_{\\mathrm{c}}^{*})."
+  },
+  {
+   "id": "S5.E24",
+   "number": "24",
+   "latex": "\\begin{bmatrix}\\operatorname{tr}(\\dot{\\mathbf{A}}^{H}\\dot{\\mathbf{A}}\\mathbf{Q})-\\widetilde{\\gamma}_{\\mathrm{CRB}}^{-1}&\\operatorname{tr}(\\dot{\\mathbf{A}}^{H}\\mathbf{A}\\mathbf{Q})\\\\\n\\operatorname{tr}(\\mathbf{A}^{H}\\dot{\\mathbf{A}}\\mathbf{Q})&\\operatorname{tr}(\\mathbf{A}^{H}\\mathbf{A}\\mathbf{Q})\\end{bmatrix}\\succeq\\mathbf{0},"
+  },
+  {
+   "id": "S5.E25",
+   "number": "25",
+   "latex": "\\mathbf{A}_{\\mathrm{fake}}-\\gamma_{\\mathrm{pri}}\\mathbf{A}_{\\mathrm{actual}}=\\mathbf{U}\\bm{\\Lambda}\\mathbf{U}^{H},"
+  },
+  {
+   "id": "S5.E26",
+   "number": "26",
+   "latex": "\\mathbf{Q}=\\mathbf{U}\\mathbf{P}\\mathbf{U}^{H}"
+  },
+  {
+   "id": "S5.EGx11",
+   "number": null,
+   "latex": ""
+  },
+  {
+   "id": "S5.EGx11.1",
+   "number": null,
+   "latex": "\\displaystyle\\max_{\\small{\\begin{array}[]{l}\\mathcal{I},\\{p_{i}\\}_{i\\in\\mathcal{I}}\\end{array}}}\\log_{2}\\det\\!\\left(\\mathbf{I}_{N_{\\mathrm{R}}}+\\frac{\\mathbf{H}_{\\mathrm{c}}\\mathbf{U}_{\\mathcal{I}}\\mathbf{P}_{\\mathcal{I}}\\mathbf{U}_{\\mathcal{I}}^{H}\\mathbf{H}_{\\mathrm{c}}^{H}}{\\sigma_{\\mathrm{c}}^{2}}\\right)"
+  },
+  {
+   "id": "S5.E27.2",
+   "number": "27b",
+   "latex": "\\displaystyle\\quad\\sum p_{i}=P,\\quad p_{i}>0,"
+  },
+  {
+   "id": "S5.E27.3",
+   "number": "27c",
+   "latex": "\\displaystyle\\quad\\sum\\lambda_{i}p_{i}\\geq 0,"
+  },
+  {
+   "id": "S5.E27.4",
+   "number": "27d",
+   "latex": "\\displaystyle\\quad\\begin{bmatrix}\\displaystyle\\sum p_{i}b_{DD,i}-\\widetilde{\\gamma}_{\\mathrm{CRB}}^{-1}&\\quad\\displaystyle\\sum p_{i}b_{DA,i}\\\\\n\\displaystyle\\overline{\\left(\\sum p_{i}b_{DA,i}\\right)}&\\quad\\displaystyle\\sum p_{i}b_{AA,i}\\end{bmatrix}\\succeq\\mathbf{0},"
+  },
+  {
+   "id": "S5.E27.5",
+   "number": "27e",
+   "latex": "\\displaystyle\\quad\\mathcal{I}\\subseteq\\{1,\\ldots,N_{\\mathrm{T}}\\},\\quad|\\mathcal{I}|=N_{\\mathrm{d}},"
+  },
+  {
+   "id": "S5.E27.6",
+   "number": "27f",
+   "latex": "\\displaystyle\\quad\\forall i\\in\\mathcal{I}."
+  },
+  {
+   "id": "S5.Ex1",
+   "number": null,
+   "latex": "\\displaystyle b_{DD,i} \\displaystyle=\\mathbf{u}_{i}^{H}\\dot{\\mathbf{A}}^{H}\\dot{\\mathbf{A}}\\mathbf{u}_{i},b_{DA,i}=\\mathbf{u}_{i}^{H}\\dot{\\mathbf{A}}^{H}\\mathbf{A}\\mathbf{u}_{i},"
+  },
+  {
+   "id": "S5.E28",
+   "number": "28",
+   "latex": "\\displaystyle b_{AA,i} \\displaystyle=\\mathbf{u}_{i}^{H}\\mathbf{A}^{H}\\mathbf{A}\\mathbf{u}_{i}."
+  },
+  {
+   "id": "S5.E29",
+   "number": "29",
+   "latex": "\\mathbf{Q}^{*}=\\mathbf{U}_{\\mathcal{I}^{*}}\\mathbf{P}_{\\mathcal{I}^{*}}\\mathbf{U}_{\\mathcal{I}^{*}}^{H},\\qquad\\mathbf{W}^{*}=\\mathbf{U}_{\\mathcal{I}^{*}}\\mathbf{P}_{\\mathcal{I}^{*}}^{1/2}."
+  },
+  {
+   "id": "S6.E30",
+   "number": "30",
+   "latex": "\\sum_{i\\in\\mathcal{I}}p_{i}b_{DD,i}\\geq\\widetilde{\\gamma}_{\\mathrm{CRB}}^{-1}."
+  },
+  {
+   "id": "S6.E31",
+   "number": "31",
+   "latex": "\\sum_{i\\in\\mathcal{I}}p_{i}b_{DD,i}\\leq\\left(\\max_{i\\in\\mathcal{I}}b_{DD,i}\\right)\\sum_{i\\in\\mathcal{I}}p_{i}=P\\max_{i\\in\\mathcal{I}}b_{DD,i}."
+  },
+  {
+   "id": "S6.E32",
+   "number": "32",
+   "latex": "P\\max_{i\\in\\mathcal{I}}b_{DD,i}<\\widetilde{\\gamma}_{\\mathrm{CRB}}^{-1}."
+  },
+  {
+   "id": "S7.E33",
+   "number": "33",
+   "latex": "\\displaystyle\\ell^{*}=\\arg\\min_{\\ell\\in\\{1,\\ldots,L_{p}\\}}\\left|\\omega_{t,\\ell}-\\theta\\right|,~~\\textrm{and}~~\\hat{\\phi}=\\omega_{r,\\ell^{*}}."
+  }
+ ],
+ "references": [
+  {
+   "id": "bib.bib1",
+   "index": 0,
+   "label": "[1]",
+   "raw": "F. Liu, Y. Cui, C. Masouros, J. Xu, T. X. Han, Y. C. Eldar, and S. Buzzi (2022) Integrated sensing and communications: toward dual-functional wireless networks for 6G and beyond. IEEE Journal on Selected Areas in Communications 40 (6), pp. 1728–1767. External Links: ￺Document￺ Cited by: ￺§I￺.",
+   "title": "Integrated sensing and communications: toward dual-functional wireless networks for 6G and beyond",
+   "year": "2022",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib4",
+   "index": 1,
+   "label": "[2]",
+   "raw": "J. J. Checa and S. Tomasin (2020) Location-privacy-preserving technique for 5G mmWave devices. IEEE Communications Letters 24 (12), pp. 2692–2695. External Links: ￺Document￺ Cited by: ￺§I￺, ￺§I￺.",
+   "title": "Location-privacy-preserving technique for 5G mmWave devices",
+   "year": "2020",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib6",
+   "index": 2,
+   "label": "[3]",
+   "raw": "U. A. Khan, L. Ho, H. Claussen, M. F. Flanagan, and C. Kundu (2026) On beamforming for transmitter location privacy in MIMO systems. In Proc. IEEE International Conference on Communications, Glasgow, United Kingdom, pp. 1–6. External Links: ￺Document￺ Cited by: ￺§I￺, ￺§II-C￺, ￺§II-C￺, ￺§III￺, ￺§V￺.",
+   "title": "On beamforming for transmitter location privacy in MIMO systems",
+   "year": "2026",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib7",
+   "index": 3,
+   "label": "[4]",
+   "raw": "Y. Zhang, H. Chen, M. F. Keskin, A. Pourafzal, P. Zheng, H. Wymeersch, and T. Y. Al-Naffouri (2025) Privacy preservation in MIMO-OFDM localization systems: a beamforming approach. IEEE Wireless Communications Letters 14 (7), pp. 1979–1983. External Links: ￺Document￺ Cited by: ￺§I￺.",
+   "title": "Privacy preservation in MIMO-OFDM localization systems: a beamforming approach",
+   "year": "1983",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib8",
+   "index": 4,
+   "label": "[5]",
+   "raw": "J. Li and U. Mitra (2024) Channel state information-free location-privacy enhancement: fake path injection. IEEE Transactions on Signal Processing 72, pp. 3745–3760. External Links: ￺Document￺ Cited by: ￺§I￺.",
+   "title": "Channel state information-free location-privacy enhancement: fake path injection",
+   "year": "2024",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib3",
+   "index": 5,
+   "label": "[6]",
+   "raw": "T. Ma, Y. Xiao, X. Lei, and M. Xiao (2024) Sensing-resistance-oriented beamforming for privacy protection from ISAC devices. In Proc. IEEE International Conference on Communications Workshops, Denver, USA, pp. 1207–1212. External Links: ￺Document￺ Cited by: ￺§I￺.",
+   "title": "Sensing-resistance-oriented beamforming for privacy protection from ISAC devices",
+   "year": "2024",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib9",
+   "index": 6,
+   "label": "[7]",
+   "raw": "J. Chen, X. Lei, and C. Masouros (2026) Exploiting scatterers for sensing security in ISAC systems. In Proc. IEEE International Conference on Acoustics, Speech and Signal Processing, Barcelona, Spain, pp. 22607–22611. External Links: ￺Document￺ Cited by: ￺§I￺, ￺§I￺.",
+   "title": "Exploiting scatterers for sensing security in ISAC systems",
+   "year": "2026",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib10",
+   "index": 7,
+   "label": "[8]",
+   "raw": "H. Jia, R. Zhu, A. Sciarrone, and L. Ma (2025) Illegal sensing suppression for integrated sensing and communication system. IEEE Internet of Things Journal 12 (9), pp. 11890–11903. External Links: ￺Document￺ Cited by: ￺§I￺, ￺§I￺.",
+   "title": "Illegal sensing suppression for integrated sensing and communication system",
+   "year": "2025",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib11",
+   "index": 8,
+   "label": "[9]",
+   "raw": "A. Alkhateeb, O. El Ayach, G. Leus, and R. W. Heath (2014) Channel estimation and hybrid precoding for millimeter wave cellular systems. IEEE Journal on Selected Topics in Signal Processing 8 (5), pp. 831–846. External Links: ￺Document￺ Cited by: ￺§II-A￺, ￺§II-A￺.",
+   "title": "Channel estimation and hybrid precoding for millimeter wave cellular systems",
+   "year": "2014",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib12",
+   "index": 9,
+   "label": "[10]",
+   "raw": "F. Liu, Y. Liu, A. Li, C. Masouros, and Y. C. Eldar (2022) Cramér–Rao bound optimization for joint radar-communication beamforming. IEEE Transactions on Signal Processing 70, pp. 240–253. External Links: ￺Document￺ Cited by: ￺§II-B￺, ￺§II-B￺, ￺§II-B￺, ￺§II-B￺.",
+   "title": "Cramér–Rao bound optimization for joint radar-communication beamforming",
+   "year": "2022",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib2",
+   "index": 10,
+   "label": "[11]",
+   "raw": "H. Hua, T. X. Han, and J. Xu (2024) MIMO integrated sensing and communication: CRB-rate tradeoff. IEEE Transactions on Wireless Communications 23 (4), pp. 2839–2854. External Links: ￺Document￺ Cited by: ￺§II-B￺.",
+   "title": "MIMO integrated sensing and communication: CRB-rate tradeoff",
+   "year": "2024",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib5",
+   "index": 11,
+   "label": "[12]",
+   "raw": "A. Khisti and G. W. Wornell (2010) Secure transmission with multiple antennas I: the MISOME wiretap channel. IEEE Transactions on Information Theory 56 (7), pp. 3088–3104. External Links: ￺Document￺ Cited by: ￺§IV-A￺.",
+   "title": "Secure transmission with multiple antennas I: the MISOME wiretap channel",
+   "year": "2010",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib13",
+   "index": 12,
+   "label": "[13]",
+   "raw": "S. Boyd and L. Vandenberghe (2004) Convex optimization. Cambridge University Press, Cambridge, U.K.. Cited by: ￺§V￺.",
+   "title": "Convex optimization",
+   "year": "2004",
+   "first_author_surname": null,
+   "fields_source": "html"
+  }
+ ],
+ "citations": [
+  {
+   "id": "cit1",
+   "context_before": "as a promising technology for sixth-generation wireless networks",
+   "ref_ids": [
+    "bib.bib1"
+   ],
+   "element_id": "S1.p1.1"
+  },
+  {
+   "id": "cit2",
+   "context_before": "receivers can exploit received signals to localize transmitters",
+   "ref_ids": [
+    "bib.bib4"
+   ],
+   "element_id": "S1.p1.1"
+  },
+  {
+   "id": "cit3",
+   "context_before": "communication systems to protect transmitters against unauthorized localization",
+   "ref_ids": [
+    "bib.bib4",
+    "bib.bib6",
+    "bib.bib7",
+    "bib.bib8"
+   ],
+   "element_id": "S1.p2.1"
+  },
+  {
+   "id": "cit4",
+   "context_before": ". In",
+   "ref_ids": [
+    "bib.bib4"
+   ],
+   "element_id": "S1.p2.1"
+  },
+  {
+   "id": "cit5",
+   "context_before": "(LoS) path to achieve transmitter location privacy. In",
+   "ref_ids": [
+    "bib.bib6"
+   ],
+   "element_id": "S1.p2.1"
+  },
+  {
+   "id": "cit6",
+   "context_before": "suppress the LoS path for location privacy. In",
+   "ref_ids": [
+    "bib.bib7"
+   ],
+   "element_id": "S1.p2.1"
+  },
+  {
+   "id": "cit7",
+   "context_before": "localization is kept above a specific threshold. In",
+   "ref_ids": [
+    "bib.bib8"
+   ],
+   "element_id": "S1.p2.1"
+  },
+  {
+   "id": "cit8",
+   "context_before": "privacy has received limited attention in ISAC scenarios",
+   "ref_ids": [
+    "bib.bib3",
+    "bib.bib9",
+    "bib.bib10"
+   ],
+   "element_id": "S1.p3.1"
+  },
+  {
+   "id": "cit9",
+   "context_before": ". In",
+   "ref_ids": [
+    "bib.bib3"
+   ],
+   "element_id": "S1.p3.1"
+  },
+  {
+   "id": "cit10",
+   "context_before": "lead to unauthorized location sensing of that node",
+   "ref_ids": [
+    "bib.bib9",
+    "bib.bib10"
+   ],
+   "element_id": "S1.p3.1"
+  },
+  {
+   "id": "cit11",
+   "context_before": "the target’s location privacy, the ISAC transmitter in",
+   "ref_ids": [
+    "bib.bib9"
+   ],
+   "element_id": "S1.p3.1"
+  },
+  {
+   "id": "cit12",
+   "context_before": "deceive eavesdroppers into misidentifying scatterers as targets. In",
+   "ref_ids": [
+    "bib.bib10"
+   ],
+   "element_id": "S1.p3.1"
+  },
+  {
+   "id": "cit13",
+   "context_before": "The above articles",
+   "ref_ids": [
+    "bib.bib9"
+   ],
+   "element_id": "S1.p4.1"
+  },
+  {
+   "id": "cit14",
+   "context_before": "and",
+   "ref_ids": [
+    "bib.bib10"
+   ],
+   "element_id": "S1.p4.1"
+  },
+  {
+   "id": "cit15",
+   "context_before": "for the transmit ULA can be written as",
+   "ref_ids": [
+    "bib.bib11"
+   ],
+   "element_id": "S2.SS1.p1.1"
+  },
+  {
+   "id": "cit16",
+   "context_before": "The LoS component is written as",
+   "ref_ids": [
+    "bib.bib11"
+   ],
+   "element_id": "S2.SS1.p4.1"
+  },
+  {
+   "id": "cit17",
+   "context_before": "",
+   "ref_ids": [
+    "bib.bib12"
+   ],
+   "element_id": "S2.SS2.p1.2"
+  },
+  {
+   "id": "cit18",
+   "context_before": ", the sensing channel is written as",
+   "ref_ids": [
+    "bib.bib12"
+   ],
+   "element_id": "S2.SS2.p1.3"
+  },
+  {
+   "id": "cit19",
+   "context_before": "the radar cross section (RCS) of the target",
+   "ref_ids": [
+    "bib.bib2"
+   ],
+   "element_id": "S2.SS2.p1.4"
+  },
+  {
+   "id": "cit20",
+   "context_before": "The angle-estimation Cramér--Rao bound (CRB) is",
+   "ref_ids": [
+    "bib.bib12"
+   ],
+   "element_id": "S2.SS2.p2.2"
+  },
+  {
+   "id": "cit21",
+   "context_before": "remain sufficiently accurate for the current waveform design",
+   "ref_ids": [
+    "bib.bib12"
+   ],
+   "element_id": "S2.SS2.p3.1"
+  },
+  {
+   "id": "cit22",
+   "context_before": "the direction-of-arrival obfuscation power ratio (DoA-OPR) introduced in",
+   "ref_ids": [
+    "bib.bib6"
+   ],
+   "element_id": "S2.SS3.p1.1"
+  },
+  {
+   "id": "cit23",
+   "context_before": "privacy. The DoA-OPR can be alternatively expressed as",
+   "ref_ids": [
+    "bib.bib6"
+   ],
+   "element_id": "S2.SS3.p1.3"
+  },
+  {
+   "id": "cit24",
+   "context_before": ") can be equivalently expressed as",
+   "ref_ids": [
+    "bib.bib6"
+   ],
+   "element_id": "S3.p1.2"
+  },
+  {
+   "id": "cit25",
+   "context_before": "}, respectively",
+   "ref_ids": [
+    "bib.bib5"
+   ],
+   "element_id": "S4.SS1.p2.1"
+  },
+  {
+   "id": "cit26",
+   "context_before": ") and apply the Schur complement",
+   "ref_ids": [
+    "bib.bib13"
+   ],
+   "element_id": "S5.p2.1"
+  },
+  {
+   "id": "cit27",
+   "context_before": "",
+   "ref_ids": [
+    "bib.bib6"
+   ],
+   "element_id": "S5.p4.1"
+  }
+ ],
+ "urls": [
+  "https://dx.doi.org/10.1109/JSAC.2022.3156632",
+  "https://dx.doi.org/10.1109/LCOMM.2020.3018165",
+  "https://dx.doi.org/10.1109/ICC59461.2026.11587669",
+  "https://dx.doi.org/10.1109/LWC.2025.3560219",
+  "https://dx.doi.org/10.1109/TSP.2024.3439315",
+  "https://dx.doi.org/10.1109/ICCWorkshops59551.2024.10615848",
+  "https://dx.doi.org/10.1109/ICASSP55912.2026.11462470",
+  "https://dx.doi.org/10.1109/JIOT.2024.3519313",
+  "https://dx.doi.org/10.1109/JSTSP.2014.2334278",
+  "https://dx.doi.org/10.1109/TSP.2021.3135692",
+  "https://dx.doi.org/10.1109/TWC.2023.3303326",
+  "https://dx.doi.org/10.1109/TIT.2010.2048445"
+ ],
+ "conversion_errors": 0
+}

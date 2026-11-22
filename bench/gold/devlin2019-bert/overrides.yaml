@@ -1,0 +1,43 @@
+# Spot-fixes for devlin2019-bert (PKG-20261116-15 spot verification, arxiv PDF).
+verify:
+  # order (cross_column / cross_page), 10 sampled: all correct
+  - 375129a8bda5
+  - 75eda7c2d657
+  - 4f6df1a1dc84
+  - 50350c6cef0c
+  - 7fb7d6190c26
+  - 72a2d2aa8cb7
+  - d6c79e47b503
+  - 66281f68830e
+  - a04b5bcfca6b
+  - fe968b8b4c3d
+  # table_shape, all 8 tables checked against the rendered pages
+  - 60242a0afa60
+  - 7ee7084ddb7e
+  - 832a691f0f6f
+  - 0b57ee49c4cc
+  - b1287a385685
+  - afd5a5205e65
+  - 12233daade3c
+  - 2cd9a17e6069
+  # citation, 5 sampled: all correct
+  - 43ed4bbec998
+  - 02ee2848e6e9
+  - b86cfd7baff6
+  - 1f203be1717e
+  - 64b4f732c7c4
+  # footnote, all 14 (markers are the PDF's; LaTeXML numbers footnotes 10-16 differently)
+  - 8e74ad3de587
+  - 12848b6728f5
+  - 7d58a9cc40d8
+  - 81de59d41089
+  - be0a2722c17a
+  - a3e6712f49c4
+  - 9867ad24a7a6
+  - 9a8229c76b17
+  - d2047f522f20
+  - 2eb17d1da76a
+  - a2336159426d
+  - 47d9377ce59c
+  - 94dcd2d6919d
+  - 6a1d40184b12

@@ -1,0 +1,5702 @@
+{
+ "paper_id": "dospolova2026-gaussian-regularity",
+ "arxiv_id": "2611.21460",
+ "html_source_url": "https://arxiv.org/html/2611.21460v1",
+ "title": "Regularity of Gaussian processes, metric entropy and the Wills functionalThanks: This work was supported by the Ministry of Science and Higher Education of the Russian Federation (agreement 075-15-2025-344 dated 29/04/2025 for Saint Petersburg Leonhard Euler International Mathematical Institute).",
+ "authors": [
+  {
+   "name": "Mariia Dospolova",
+   "emails": [
+    "dospolova.maria@yandex.ru"
+   ]
+  },
+  {
+   "name": "Mikhail Germanskov",
+   "emails": [
+    "mgermanskov@gmail.com"
+   ]
+  },
+  {
+   "name": "Dmitry Zaporozhets",
+   "emails": [
+    "zap1979@gmail.com"
+   ]
+  }
+ ],
+ "elements": [
+  {
+   "id": "abstract1.1",
+   "kind": "abstract",
+   "section_path": [],
+   "level": null,
+   "number": null,
+   "text": "We establish exact relations between three quantities: the growth of the Gaussian Wills functional under dilations, the small-scale metric entropy of the index set, and the critical Hölder exponent of the associated isonormal Gaussian process. For every compact Gaussian-bounded set ￼, the Wills growth exponent ￼, the entropy exponent ￼, and the critical Hölder exponent ￼ satisfy",
+   "fragments": [
+    "We establish exact relations between three quantities: the growth of the Gaussian Wills functional under dilations, the small-scale metric entropy of the index set, and the critical Hölder exponent of the associated isonormal Gaussian process.",
+    "For every compact Gaussian-bounded set",
+    "and the critical Hölder exponent"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "abstract1.2",
+   "kind": "abstract",
+   "section_path": [],
+   "level": null,
+   "number": null,
+   "text": "Thus any one of these parameters determines the other two. Our main tools are a Wills-functional analogue of Sudakov’s minoration and a complementary upper bound for ￼ in terms of local Gaussian widths.",
+   "fragments": [
+    "Thus any one of these parameters determines the other two.",
+    "Our main tools are a Wills-functional analogue of Sudakov’s minoration and a complementary upper bound for",
+    "in terms of local Gaussian widths."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1",
+   "kind": "heading",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": 1,
+   "number": "1",
+   "text": "Introduction",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.SS1",
+   "kind": "heading",
+   "section_path": [
+    "Introduction",
+    "Regularity of the isonormal process"
+   ],
+   "level": 2,
+   "number": "1.1",
+   "text": "Regularity of the isonormal process",
+   "fragments": [
+    "Regularity of the isonormal process"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.SS1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction",
+    "Regularity of the isonormal process"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Let ￼ be a separable real Hilbert space. The isonormal process on a subset ￼ is the centered Gaussian process ￼ whose covariance structure agrees with the inner product of ￼:",
+   "fragments": [
+    "be a separable real Hilbert space.",
+    "The isonormal process on a subset",
+    "is the centered Gaussian process",
+    "whose covariance structure agrees with the inner product of"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.SS1.p1.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction",
+    "Regularity of the isonormal process"
+   ],
+   "level": null,
+   "number": null,
+   "text": "for all ￼. Its canonical metric is the Hilbert distance:",
+   "fragments": [
+    "Its canonical metric is the Hilbert distance:"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.SS1.p1.3",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction",
+    "Regularity of the isonormal process"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Many classical Gaussian processes arise as restrictions of the isonormal process to a suitable subset of a Hilbert space. For instance, Brownian motion on ￼ is the restriction of the isonormal process on ￼ to the curve ￼. This curve is known as the Wiener spiral; we return to it in Example ￺C.2￺.",
+   "fragments": [
+    "Many classical Gaussian processes arise as restrictions of the isonormal process to a suitable subset of a Hilbert space.",
+    "For instance, Brownian motion on",
+    "is the restriction of the isonormal process on",
+    "This curve is known as the Wiener spiral; we return to it in Example"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.SS1.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction",
+    "Regularity of the isonormal process"
+   ],
+   "level": null,
+   "number": null,
+   "text": "In ￻[8]￻, Dudley proposed to study subsets of a Hilbert space through the regularity of the sample paths of the isonormal process indexed by them. Two regularity classes are central to this program. A set ￼ is called Gaussian bounded (a GB-set) if the isonormal process admits a modification whose sample paths are almost surely uniformly bounded on ￼. It is called Gaussian continuous (a GC-set) if the process admits a modification with almost surely continuous sample paths. Necessary and sufficient conditions for these properties were investigated by Dudley, Sudakov, Fernique, and Talagrand, among others ￻[8, 29, 30, 10, 31]￻. Sudakov announced in ￻[29]￻, with detailed proofs in ￻[30]￻, the following criterion: ￼ is a GB-set if and only if the quantity",
+   "fragments": [
+    "Dudley proposed to study subsets of a Hilbert space through the regularity of the sample paths of the isonormal process indexed by them.",
+    "Two regularity classes are central to this program.",
+    "is called Gaussian bounded (a GB-set) if the isonormal process admits a modification whose sample paths are almost surely uniformly bounded on",
+    "It is called Gaussian continuous (a GC-set) if the process admits a modification with almost surely continuous sample paths.",
+    "Necessary and sufficient conditions for these properties were investigated by Dudley, Sudakov, Fernique, and Talagrand, among others",
+    "is a GB-set if and only if the quantity"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.SS1.p2.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction",
+    "Regularity of the isonormal process"
+   ],
+   "level": null,
+   "number": null,
+   "text": "called the expected supremum of the process, is finite.",
+   "fragments": [
+    "called the expected supremum of the process, is finite."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.SS1.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction",
+    "Regularity of the isonormal process"
+   ],
+   "level": null,
+   "number": null,
+   "text": "A fundamental problem, going back to ￻[8]￻, is to bound expected suprema from above and below in terms of the intrinsic geometry of the index set; we refer to Talagrand’s monograph ￻[32]￻ for a comprehensive account. For a compact metric space ￼, let ￼ denote the covering number at scale ￼, i.e., the smallest number of ￼-balls with centers in ￼ covering ￼, and let ￼ denote the packing number, i.e., the largest cardinality of an ￼-separated subset. The quantity ￼ is called the metric entropy of ￼ at scale ￼. The two classical estimates are Dudley’s entropy upper bound ￻[8]￻ and Sudakov’s minoration ￻[29]￻. By Dudley’s theorem, finiteness of ￼ guarantees a uniformly continuous modification together with an explicit upper modulus of continuity. A complementary lower bound is provided by Sudakov’s minoration, which bounds the expected supremum from below by ￼ with a universal constant ￼.",
+   "fragments": [
+    "A fundamental problem, going back to",
+    "is to bound expected suprema from above and below in terms of the intrinsic geometry of the index set; we refer to Talagrand’s monograph",
+    "For a compact metric space",
+    "denote the covering number at scale",
+    "i.e., the smallest number of",
+    "denote the packing number, i.e., the largest cardinality of an",
+    "is called the metric entropy of",
+    "The two classical estimates are Dudley’s entropy upper bound",
+    "By Dudley’s theorem, finiteness of",
+    "guarantees a uniformly continuous modification together with an explicit upper modulus of continuity.",
+    "A complementary lower bound is provided by Sudakov’s minoration, which bounds the expected supremum from below by"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.SS1.p4.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction",
+    "Regularity of the isonormal process"
+   ],
+   "level": null,
+   "number": null,
+   "text": "However, entropy estimates alone characterize neither Gaussian boundedness nor Gaussian continuity; a complete description is given by Talagrand’s majorizing measure theorem ￻[31, 32]￻. For convex index sets, a complementary approach rooted in the theory of mixed volumes ￻[28]￻ connects expected suprema with convex geometry ￻[6, 33, 35, 36]￻.",
+   "fragments": [
+    "However, entropy estimates alone characterize neither Gaussian boundedness nor Gaussian continuity; a complete description is given by Talagrand’s majorizing measure theorem",
+    "For convex index sets, a complementary approach rooted in the theory of mixed volumes",
+    "connects expected suprema with convex geometry"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.SS2",
+   "kind": "heading",
+   "section_path": [
+    "Introduction",
+    "Intrinsic volumes and the Wills functional"
+   ],
+   "level": 2,
+   "number": "1.2",
+   "text": "Intrinsic volumes and the Wills functional",
+   "fragments": [
+    "Intrinsic volumes and the Wills functional"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.SS2.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction",
+    "Intrinsic volumes and the Wills functional"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The intrinsic volumes ￼ of a convex body generalize volume, surface area, and mean width. Their precise definitions and all properties needed in this paper are recalled in Subsection ￺2.5￺. In finite dimensions they are the coefficients of the Steiner polynomial, and their independence of the ambient dimension permits an extension to compact convex subsets of a Hilbert space. In particular, the intrinsic volumes are defined for compact convex GB-sets in infinite dimensions as well. For a compact convex set ￼, the first intrinsic volume satisfies Sudakov’s formula",
+   "fragments": [
+    "of a convex body generalize volume, surface area, and mean width.",
+    "Their precise definitions and all properties needed in this paper are recalled in Subsection",
+    "In finite dimensions they are the coefficients of the Steiner polynomial, and their independence of the ambient dimension permits an extension to compact convex subsets of a Hilbert space.",
+    "In particular, the intrinsic volumes are defined for compact convex GB-sets in infinite dimensions as well.",
+    "For a compact convex set",
+    "the first intrinsic volume satisfies Sudakov’s formula"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.SS2.p1.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction",
+    "Intrinsic volumes and the Wills functional"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Thus ￼ is GB if and only if ￼, in which case all its intrinsic volumes are finite.",
+   "fragments": [
+    "is GB if and only if",
+    "in which case all its intrinsic volumes are finite."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.SS2.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction",
+    "Intrinsic volumes and the Wills functional"
+   ],
+   "level": null,
+   "number": null,
+   "text": "If ￼ is a compact convex GB-set, one can define its Wills functional as the sum of all intrinsic volumes:",
+   "fragments": [
+    "is a compact convex GB-set, one can define its Wills functional as the sum of all intrinsic volumes:"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.SS2.p2.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction",
+    "Intrinsic volumes and the Wills functional"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The Wills functional was introduced by Wills ￻[38]￻ in connection with lattice-point enumeration and was subsequently studied by Hadwiger ￻[12]￻. Vitale ￻[35]￻ adapted it to Gaussian processes, while further geometric inequalities and a generalized version of the functional were developed in ￻[1]￻.",
+   "fragments": [
+    "The Wills functional was introduced by Wills",
+    "in connection with lattice-point enumeration and was subsequently studied by Hadwiger",
+    "adapted it to Gaussian processes, while further geometric inequalities and a generalized version of the functional were developed in"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.SS2.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction",
+    "Intrinsic volumes and the Wills functional"
+   ],
+   "level": null,
+   "number": null,
+   "text": "This functional also admits the integral representation: for any compact convex set ￼,",
+   "fragments": [
+    "This functional also admits the integral representation: for any compact convex set"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.SS2.p4.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction",
+    "Intrinsic volumes and the Wills functional"
+   ],
+   "level": null,
+   "number": null,
+   "text": "where ￼; see ￻[35, 4]￻. This representation expresses ￼ as a Gaussian-weighted tube volume. Tsirelson’s infinite-dimensional Steiner formula ￻[33, Theorem 5]￻ provides a Gaussian representation of ￼ and its dilations: for every compact convex GB-set ￼ and every ￼,",
+   "fragments": [
+    "as a Gaussian-weighted tube volume.",
+    "provides a Gaussian representation of",
+    "and its dilations: for every compact convex GB-set"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.SS2.p5.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction",
+    "Intrinsic volumes and the Wills functional"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The sum defining ￼ is finite for every compact convex GB-set. Indeed, Chevet ￻[6]￻ and McMullen ￻[23]￻ proved that",
+   "fragments": [
+    "is finite for every compact convex GB-set."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.SS2.p5.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction",
+    "Intrinsic volumes and the Wills functional"
+   ],
+   "level": null,
+   "number": null,
+   "text": "for all ￼. This bound follows from the ultra-log-concavity of the intrinsic volumes (see Proposition ￺2.6￺), which in turn is a consequence of the Alexandrov–Fenchel inequality (see ￻[5, Section 4.2]￻ or ￻[28, Section 7]￻).",
+   "fragments": [
+    "This bound follows from the ultra-log-concavity of the intrinsic volumes (see Proposition",
+    "which in turn is a consequence of the Alexandrov–Fenchel inequality (see"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.SS2.p6.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction",
+    "Intrinsic volumes and the Wills functional"
+   ],
+   "level": null,
+   "number": null,
+   "text": "This yields the exponential bound ￼ for the Wills functional.",
+   "fragments": [
+    "This yields the exponential bound"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.SS3",
+   "kind": "heading",
+   "section_path": [
+    "Introduction",
+    "The Steiner entire function and the order ￼"
+   ],
+   "level": 2,
+   "number": "1.3",
+   "text": "The Steiner entire function and the order ￼",
+   "fragments": [
+    "The Steiner entire function and the order"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.SS3.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction",
+    "The Steiner entire function and the order ￼"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The right-hand side of (￺2￺) can be viewed as a power series in ￼. For a convex body ￼, Hernández Cifre and Yepes Nicolás ￻[14]￻ studied the Wills polynomial ￼ and its roots, continuing a line of research on the roots of Steiner polynomials ￻[13]￻. For a compact convex GB-set ￼, the corresponding generating series is the Steiner entire function",
+   "fragments": [
+    "can be viewed as a power series in",
+    "Hernández Cifre and Yepes Nicolás",
+    "and its roots, continuing a line of research on the roots of Steiner polynomials",
+    "For a compact convex GB-set",
+    "the corresponding generating series is the Steiner entire function"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.SS3.p1.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction",
+    "The Steiner entire function and the order ￼"
+   ],
+   "level": null,
+   "number": null,
+   "text": "introduced and studied in ￻[7]￻. The Chevet–McMullen inequality guarantees that the series converges on the whole complex plane and satisfies ￼. Its exponential order",
+   "fragments": [
+    "The Chevet–McMullen inequality guarantees that the series converges on the whole complex plane and satisfies"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.SS3.p1.3",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction",
+    "The Steiner entire function and the order ￼"
+   ],
+   "level": null,
+   "number": null,
+   "text": "always satisfies ￼, and the whole range ￼ is attained ￻[7, Theorem 3.1]￻. We adopt the usual convention that a constant entire function has order zero. (We refer to ￻[17]￻ for the basic notions of the theory of entire functions; the facts we use are collected in Appendix ￺D￺.) The order ￼ reflects regularity properties of the isonormal process on ￼. Building on Vitale’s characterization of Gaussian continuity in terms of the ratios of consecutive intrinsic volumes ￻[36, 37]￻, it was shown in ￻[7]￻ that ￼ is a GC-set if and only if either ￼, or ￼ and ￼ has type ￼. In the boundary case ￼, the type of ￼ equals the Itô–Nisio oscillation of the process on ￼ in Vitale’s normalization ￻[7, 15, 36]￻. As an application, ￻[7]￻ gave a counterexample to a conjecture of Gao and Vitale ￻[11]￻ on the possible decay rates of the intrinsic volume ratios.",
+   "fragments": [
+    "We adopt the usual convention that a constant entire function has order zero. (We refer to",
+    "for the basic notions of the theory of entire functions; the facts we use are collected in Appendix",
+    "reflects regularity properties of the isonormal process on",
+    "Building on Vitale’s characterization of Gaussian continuity in terms of the ratios of consecutive intrinsic volumes",
+    "is a GC-set if and only if either",
+    "equals the Itô–Nisio oscillation of the process on",
+    "gave a counterexample to a conjecture of Gao and Vitale",
+    "on the possible decay rates of the intrinsic volume ratios."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.SS4",
+   "kind": "heading",
+   "section_path": [
+    "Introduction",
+    "Main results"
+   ],
+   "level": 2,
+   "number": "1.4",
+   "text": "Main results",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.SS4.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction",
+    "Main results"
+   ],
+   "level": null,
+   "number": null,
+   "text": "It is natural to ask whether the order ￼ determines not only whether the sample paths are continuous, but also how regular they are. We show that it does, by relating three asymptotic characteristics of an index set: the entropy exponent, the critical Hölder exponent of the sample paths, and the Wills growth exponent.",
+   "fragments": [
+    "It is natural to ask whether the order",
+    "determines not only whether the sample paths are continuous, but also how regular they are.",
+    "We show that it does, by relating three asymptotic characteristics of an index set: the entropy exponent, the critical Hölder exponent of the sample paths, and the Wills growth exponent."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.SS4.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction",
+    "Main results"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We now work with compact index sets that need not be convex, using ￼ for general nonempty compact subsets of ￼ and reserving ￼ for convex compact sets. To avoid degenerate cases, we assume throughout that every index set contains at least two points. By analogy with the order of an entire function, we define the Wills growth exponent by",
+   "fragments": [
+    "We now work with compact index sets that need not be convex, using",
+    "for general nonempty compact subsets of",
+    "To avoid degenerate cases, we assume throughout that every index set contains at least two points.",
+    "By analogy with the order of an entire function, we define the Wills growth exponent by"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.SS4.p2.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction",
+    "Main results"
+   ],
+   "level": null,
+   "number": null,
+   "text": "where ￼ is the Gaussian Wills functional, the probabilistic extension of the left-hand side of (￺2￺) to general index sets. See (￺12￺) for the definition of ￼ and Definition ￺2.9￺ for the precise conventions in the definition of ￼. For compact convex GB-sets, ￼ coincides with the order of the Steiner entire function.",
+   "fragments": [
+    "is the Gaussian Wills functional, the probabilistic extension of the left-hand side of",
+    "for the precise conventions in the definition of",
+    "coincides with the order of the Steiner entire function."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.SS4.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction",
+    "Main results"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Following Dudley ￻[8]￻, for a compact set ￼ define its entropy exponent by",
+   "fragments": [
+    "define its entropy exponent by"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.SS4.p3.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction",
+    "Main results"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We also define its critical Hölder exponent, with respect to the Hilbert metric, by",
+   "fragments": [
+    "We also define its critical Hölder exponent, with respect to the Hilbert metric, by"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.SS4.p4.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction",
+    "Main results"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Our main result gives explicit relations connecting these three quantities.",
+   "fragments": [
+    "Our main result gives explicit relations connecting these three quantities."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "ThmtheoremAx1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction",
+    "Main results"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Let ￼ be a compact GB-set. Then",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "ThmtheoremAx1.p1.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction",
+    "Main results"
+   ],
+   "level": null,
+   "number": null,
+   "text": "and",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.SS4.p5.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction",
+    "Main results"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Thus the Wills growth exponent, the entropy exponent, and the critical Hölder exponent determine one another, even when the index set is not convex. The idea of considering the Wills functional for sets that are not necessarily convex first appeared in ￻[25]￻, and it will be essential for Theorem B below. The nonconvex case is especially interesting for processes typically parametrized by a real parameter ￼. The index sets of such processes are represented by curves in a Hilbert space. The Gaussian form of the Wills functional allows us to estimate their entropy growth and moduli of continuity.",
+   "fragments": [
+    "Thus the Wills growth exponent, the entropy exponent, and the critical Hölder exponent determine one another, even when the index set is not convex.",
+    "The idea of considering the Wills functional for sets that are not necessarily convex first appeared in",
+    "and it will be essential for Theorem B below.",
+    "The nonconvex case is especially interesting for processes typically parametrized by a real parameter",
+    "The index sets of such processes are represented by curves in a Hilbert space.",
+    "The Gaussian form of the Wills functional allows us to estimate their entropy growth and moduli of continuity."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.SS4.p6.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction",
+    "Main results"
+   ],
+   "level": null,
+   "number": null,
+   "text": "In the convex case, since the order of ￼ is determined by the asymptotic behavior of its Taylor coefficients, Theorem A relates the decay of the intrinsic volumes to metric entropy and to the sample-path regularity of the isonormal process. We will use this relation between the order and the Taylor coefficients in Example ￺C.3￺, concerning the convex hull of the Wiener spiral, and in the discussion that follows; see Remark ￺3.13￺.",
+   "fragments": [
+    "In the convex case, since the order of",
+    "is determined by the asymptotic behavior of its Taylor coefficients, Theorem A relates the decay of the intrinsic volumes to metric entropy and to the sample-path regularity of the isonormal process.",
+    "We will use this relation between the order and the Taylor coefficients in Example",
+    "concerning the convex hull of the Wiener spiral, and in the discussion that follows; see Remark"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.SS4.p7.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction",
+    "Main results"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The proof of Theorem A rests on two quantitative inequalities, stated below as Theorems B and C; both may be of independent interest. Theorem B is a Wills-functional analogue of Sudakov’s minoration: it bounds the metric entropy of ￼ in terms of the growth of ￼.",
+   "fragments": [
+    "The proof of Theorem A rests on two quantitative inequalities, stated below as Theorems B and C; both may be of independent interest.",
+    "Theorem B is a Wills-functional analogue of Sudakov’s minoration: it bounds the metric entropy of",
+    "in terms of the growth of"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "ThmtheoremBx1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction",
+    "Main results"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Let ￼ be a nonempty compact set. Then there exists a universal constant ￼ such that, for every ￼,",
+   "fragments": [
+    "be a nonempty compact set.",
+    "Then there exists a universal constant"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.SS4.p8.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction",
+    "Main results"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The complementary inequality, Theorem C, bounds ￼ from above in terms of the local Gaussian width function",
+   "fragments": [
+    "The complementary inequality, Theorem C, bounds",
+    "from above in terms of the local Gaussian width function"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.SS4.p8.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction",
+    "Main results"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Here ￼ is the closed Hilbert ball of radius ￼ centered at ￼.",
+   "fragments": [
+    "is the closed Hilbert ball of radius"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "ThmtheoremCx1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction",
+    "Main results"
+   ],
+   "level": null,
+   "number": null,
+   "text": "There exists a universal constant ￼ such that, for every nonempty compact ￼ and every ￼,",
+   "fragments": [
+    "There exists a universal constant",
+    "such that, for every nonempty compact"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.SS4.p9.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction",
+    "Main results"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Substituting power-law majorants into Theorems B and C allows the asymptotic exponents to be compared with one another; these inequalities lead to the exact identities of Theorem A.",
+   "fragments": [
+    "Substituting power-law majorants into Theorems B and C allows the asymptotic exponents to be compared with one another; these inequalities lead to the exact identities of Theorem A."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.Thmtheorem1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction",
+    "Main results"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Our main result relates the critical power-law exponents for metric entropy, the Wills functional, and the modulus of continuity. Theorems B and C also allow one to compare more general majorants, such as ￼, and thus obtain estimates that retain logarithmic factors; see Example ￺C.2￺ for an illustration. We state the corresponding equivalence in the power-logarithmic scale without proof; a detailed treatment of more general classes of majorants will be given in future work. For a nonempty compact set ￼, ￼, and ￼, one has",
+   "fragments": [
+    "Our main result relates the critical power-law exponents for metric entropy, the Wills functional, and the modulus of continuity.",
+    "Theorems B and C also allow one to compare more general majorants, such as",
+    "and thus obtain estimates that retain logarithmic factors; see Example",
+    "We state the corresponding equivalence in the power-logarithmic scale without proof; a detailed treatment of more general classes of majorants will be given in future work.",
+    "For a nonempty compact set"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.Thmtheorem1.p1.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction",
+    "Main results"
+   ],
+   "level": null,
+   "number": null,
+   "text": "if and only if",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.Thmtheorem1.p1.3",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction",
+    "Main results"
+   ],
+   "level": null,
+   "number": null,
+   "text": "where",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.Thmtheorem1.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction",
+    "Main results"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Power-logarithmic rates arise naturally in the study of small ball probabilities for Gaussian processes. For a compact Gaussian-continuous index set ￼, the entropy duality theorem of Artstein, Milman, and Szarek ￻[2]￻ compares the metric entropy of the closed absolutely convex hull ￼ in the Hilbert norm with that of the dispersion ellipsoid (the unit ball of the reproducing kernel Hilbert space) in the supremum norm, up to universal constants and rescaling of the covering radius. The entropy approach of Kuelbs and Li ￻[16]￻, further developed by Li and Linde ￻[20]￻, relates the latter entropy to small ball probabilities; see also Lifshits ￻[21, Subsection 11.5]￻ for an exposition. Combined with the equivalence above applied to ￼, these results relate small ball estimates in the power-logarithmic regime to the growth of ￼, and hence to the asymptotic behavior of the intrinsic-volume sequence of ￼.",
+   "fragments": [
+    "Power-logarithmic rates arise naturally in the study of small ball probabilities for Gaussian processes.",
+    "For a compact Gaussian-continuous index set",
+    "the entropy duality theorem of Artstein, Milman, and Szarek",
+    "compares the metric entropy of the closed absolutely convex hull",
+    "in the Hilbert norm with that of the dispersion ellipsoid (the unit ball of the reproducing kernel Hilbert space) in the supremum norm, up to universal constants and rescaling of the covering radius.",
+    "The entropy approach of Kuelbs and Li",
+    "further developed by Li and Linde",
+    "relates the latter entropy to small ball probabilities; see also Lifshits",
+    "Combined with the equivalence above applied to",
+    "these results relate small ball estimates in the power-logarithmic regime to the growth of",
+    "and hence to the asymptotic behavior of the intrinsic-volume sequence of"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.Thmtheorem1.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction",
+    "Main results"
+   ],
+   "level": null,
+   "number": null,
+   "text": "During the final preparation of this manuscript, we became aware of Mourtada’s preprint ￻[26]￻, which studies the connection between Gaussian small ball probabilities, metric entropy, and intrinsic volumes. In view of this overlap, we restrict ourselves to noting this connection here and do not pursue it in detail.",
+   "fragments": [
+    "During the final preparation of this manuscript, we became aware of Mourtada’s preprint",
+    "which studies the connection between Gaussian small ball probabilities, metric entropy, and intrinsic volumes.",
+    "In view of this overlap, we restrict ourselves to noting this connection here and do not pursue it in detail."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.SS4.p10.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction",
+    "Main results"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Dudley ￻[8]￻ introduced the volume exponent ￼ in terms of maximal volumes of finite-dimensional orthogonal projections. For centrally symmetric convex sets, Milman and Pisier proved Dudley’s conjecture ￻[8, Conjecture 5.4]￻ on Gaussian continuity under a decay assumption on these projection volumes. Their theorem also gives the identity ￻[24, Theorem 1]￻",
+   "fragments": [
+    "in terms of maximal volumes of finite-dimensional orthogonal projections.",
+    "For centrally symmetric convex sets, Milman and Pisier proved Dudley’s conjecture",
+    "on Gaussian continuity under a decay assumption on these projection volumes.",
+    "Their theorem also gives the identity"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.SS4.p10.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction",
+    "Main results"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Combined with Theorem A, this shows that for centrally symmetric compact convex GB-sets with ￼, the limsup in the definition of ￼ remains unchanged when maximal projection volumes are replaced by the intrinsic volumes: both equal ￼. The corresponding Gaussian-continuity statement formulated in terms of the intrinsic-volume exponent is precisely the result of ￻[7]￻ mentioned at the end of the preceding subsection. While the maximal projection volumes introduced by Dudley already capture substantial information about sample-path regularity, the intrinsic volumes are arguably a more natural object, as their asymptotics distinguish between the classes of GB- and GC-sets see e.g., ￻[36]￻.",
+   "fragments": [
+    "Combined with Theorem A, this shows that for centrally symmetric compact convex GB-sets with",
+    "the limsup in the definition of",
+    "remains unchanged when maximal projection volumes are replaced by the intrinsic volumes: both equal",
+    "The corresponding Gaussian-continuity statement formulated in terms of the intrinsic-volume exponent is precisely the result of",
+    "mentioned at the end of the preceding subsection.",
+    "While the maximal projection volumes introduced by Dudley already capture substantial information about sample-path regularity, the intrinsic volumes are arguably a more natural object, as their asymptotics distinguish between the classes of GB- and GC-sets see e.g.,"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.SS5",
+   "kind": "heading",
+   "section_path": [
+    "Introduction",
+    "Relation to earlier work and organization of the paper"
+   ],
+   "level": 2,
+   "number": "1.5",
+   "text": "Relation to earlier work and organization of the paper",
+   "fragments": [
+    "Relation to earlier work and organization of the paper"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.SS5.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction",
+    "Relation to earlier work and organization of the paper"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Following Dudley ￻[8]￻, one can measure the size of a compact index set and the regularity of the corresponding Gaussian process through asymptotic exponents and study the relations among them. Our contribution is to bring the dilation growth of the Gaussian Wills functional into this framework: in the convex case this is the decay of the intrinsic volumes, equivalently the order of the Steiner entire function.",
+   "fragments": [
+    "one can measure the size of a compact index set and the regularity of the corresponding Gaussian process through asymptotic exponents and study the relations among them.",
+    "Our contribution is to bring the dilation growth of the Gaussian Wills functional into this framework: in the convex case this is the decay of the intrinsic volumes, equivalently the order of the Steiner entire function."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.SS5.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction",
+    "Relation to earlier work and organization of the paper"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The paper is organized as follows. In Section ￺2￺ we collect the preliminaries on covering and packing numbers, the entropy exponent, moduli of continuity, local Gaussian widths, intrinsic volumes, and the Gaussian Wills functional. Section ￺3￺ contains the proofs of Theorems A, B, and C and the application to projection volumes via the Milman–Pisier theorem. The proofs of Corollaries ￺3.4￺, ￺3.5￺, and ￺3.9￺ are given in Appendix ￺A￺, and the proof of Theorem ￺2.5￺ is given in Appendix ￺B￺. Appendix ￺C￺ presents several examples, and Appendix ￺D￺ recalls the formulas for the order and type of an entire function in terms of its Taylor coefficients.",
+   "fragments": [
+    "The paper is organized as follows.",
+    "we collect the preliminaries on covering and packing numbers, the entropy exponent, moduli of continuity, local Gaussian widths, intrinsic volumes, and the Gaussian Wills functional.",
+    "contains the proofs of Theorems A, B, and C and the application to projection volumes via the Milman–Pisier theorem.",
+    "and the proof of Theorem",
+    "presents several examples, and Appendix",
+    "recalls the formulas for the order and type of an entire function in terms of its Taylor coefficients."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.SS6",
+   "kind": "heading",
+   "section_path": [
+    "Introduction",
+    "Acknowledgements and AI statement"
+   ],
+   "level": 2,
+   "number": "1.6",
+   "text": "Acknowledgements and AI statement",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.SS6.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction",
+    "Acknowledgements and AI statement"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The authors thank Mikhail Lifshits for his careful reading of the paper and valuable comments. The authors also thank Nikita and Egor Dobronravov, who independently proposed a conjecture about the relationship between the order of the Steiner entire function and the critical Hölder exponent.",
+   "fragments": [
+    "The authors thank Mikhail Lifshits for his careful reading of the paper and valuable comments.",
+    "The authors also thank Nikita and Egor Dobronravov, who independently proposed a conjecture about the relationship between the order of the Steiner entire function and the critical Hölder exponent."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.SS6.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction",
+    "Acknowledgements and AI statement"
+   ],
+   "level": null,
+   "number": null,
+   "text": "All the results in this manuscript were obtained during the spring of 2026. AI tools were only used for assistance in writing and editing the text, searching for references, and proofreading for typos.",
+   "fragments": [
+    "All the results in this manuscript were obtained during the spring of 2026.",
+    "AI tools were only used for assistance in writing and editing the text, searching for references, and proofreading for typos."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2",
+   "kind": "heading",
+   "section_path": [
+    "Preliminaries"
+   ],
+   "level": 1,
+   "number": "2",
+   "text": "Preliminaries",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Throughout, ￼ is a separable real Hilbert space, and all metric quantities on subsets of ￼ are computed with respect to the Hilbert norm.",
+   "fragments": [
+    "is a separable real Hilbert space, and all metric quantities on subsets of",
+    "are computed with respect to the Hilbert norm."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Further, we use separable modifications of the isonormal process on their respective index sets. For the isonormal process such modifications exist because its canonical metric is the Hilbert distance and the index sets are separable (see ￻[19, Section 4, Proposition 1]￻). In particular, the existence of a separable modification implies that all suprema considered here are measurable. When a continuous modification is obtained, we denote it again by ￼.",
+   "fragments": [
+    "Further, we use separable modifications of the isonormal process on their respective index sets.",
+    "For the isonormal process such modifications exist because its canonical metric is the Hilbert distance and the index sets are separable (see",
+    "In particular, the existence of a separable modification implies that all suprema considered here are measurable.",
+    "When a continuous modification is obtained, we denote it again by"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS1",
+   "kind": "heading",
+   "section_path": [
+    "Preliminaries",
+    "Covering and packing numbers"
+   ],
+   "level": 2,
+   "number": "2.1",
+   "text": "Covering and packing numbers",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "Covering and packing numbers"
+   ],
+   "level": null,
+   "number": null,
+   "text": "For a compact metric space ￼ and ￼, let ￼ denote the least number of closed balls of radius ￼, with centers in ￼, whose union contains ￼, and let ￼ denote the largest cardinality of an ￼-separated subset of ￼, that is, a subset ￼ such that ￼ whenever ￼ and ￼. Compactness ensures that both quantities are finite. We use repeatedly the comparison",
+   "fragments": [
+    "For a compact metric space",
+    "denote the least number of closed balls of radius",
+    "denote the largest cardinality of an",
+    "Compactness ensures that both quantities are finite.",
+    "We use repeatedly the comparison"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS1.p1.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "Covering and packing numbers"
+   ],
+   "level": null,
+   "number": null,
+   "text": "and the scaling relations",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS1.p1.3",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "Covering and packing numbers"
+   ],
+   "level": null,
+   "number": null,
+   "text": "for every nonempty compact ￼ and ￼. Throughout the paper, ￼ denotes the closed ball of radius ￼ centered at ￼.",
+   "fragments": [
+    "denotes the closed ball of radius"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS1.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "Covering and packing numbers"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Following Dudley ￻[8]￻, for a compact set ￼ we define the entropy exponent",
+   "fragments": [
+    "we define the entropy exponent"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS1.p2.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "Covering and packing numbers"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We use Sudakov’s minoration in the following standard form.",
+   "fragments": [
+    "We use Sudakov’s minoration in the following standard form."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.Thmtheorem1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "Covering and packing numbers"
+   ],
+   "level": null,
+   "number": null,
+   "text": "There is a universal constant ￼ such that, for every nonempty compact ￼ and every ￼,",
+   "fragments": [
+    "There is a universal constant",
+    "such that, for every nonempty compact"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS1.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "Covering and packing numbers"
+   ],
+   "level": null,
+   "number": null,
+   "text": "For a compact GB-set, Proposition ￺2.1￺ implies ￼.",
+   "fragments": [
+    "For a compact GB-set, Proposition"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2",
+   "kind": "heading",
+   "section_path": [
+    "Preliminaries",
+    "Uniform sample moduli and Dudley’s theorem"
+   ],
+   "level": 2,
+   "number": "2.2",
+   "text": "Uniform sample moduli and Dudley’s theorem",
+   "fragments": [
+    "Uniform sample moduli and Dudley’s theorem"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "Uniform sample moduli and Dudley’s theorem"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Following the terminology of ￻[19, §15]￻, let ￼ be a random function on a compact metric space ￼. Writing ￼ for the sample path ￼, set",
+   "fragments": [
+    "be a random function on a compact metric space"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.p1.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "Uniform sample moduli and Dudley’s theorem"
+   ],
+   "level": null,
+   "number": null,
+   "text": "For each fixed ￼, this is a random variable under the separability convention made above. Let ￼ be nondecreasing and subadditive in a neighborhood of ￼, with ￼, ￼ for ￼, and ￼ as ￼. We call the function ￼ a uniform sample modulus for ￼ if ￼ has a modification ￼ such that",
+   "fragments": [
+    "this is a random variable under the separability convention made above.",
+    "be nondecreasing and subadditive in a neighborhood of",
+    "a uniform sample modulus for"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.p1.3",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "Uniform sample moduli and Dudley’s theorem"
+   ],
+   "level": null,
+   "number": null,
+   "text": "almost surely. In other words, ￼ bounds the modulus of continuity of almost every sample path for small ￼, up to a random multiplicative constant.",
+   "fragments": [
+    "bounds the modulus of continuity of almost every sample path for small",
+    "up to a random multiplicative constant."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "Uniform sample moduli and Dudley’s theorem"
+   ],
+   "level": null,
+   "number": null,
+   "text": "For the isonormal process, the canonical metric is the Hilbert distance. If",
+   "fragments": [
+    "For the isonormal process, the canonical metric is the Hilbert distance."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.p2.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "Uniform sample moduli and Dudley’s theorem"
+   ],
+   "level": null,
+   "number": null,
+   "text": "then Marcus and Rosen ￻[22, Lemma 7.1.1]￻ show that the upper limit above is almost surely equal to a deterministic constant ￼. Hence ￼ whenever ￼ is a uniform sample modulus. This applies, in particular, when ￼ for ￼.",
+   "fragments": [
+    "show that the upper limit above is almost surely equal to a deterministic constant",
+    "is a uniform sample modulus.",
+    "This applies, in particular, when"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "Uniform sample moduli and Dudley’s theorem"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The Dudley entropy integral provides a canonical uniform sample modulus.",
+   "fragments": [
+    "The Dudley entropy integral provides a canonical uniform sample modulus."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.Thmtheorem2.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "Uniform sample moduli and Dudley’s theorem"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Let ￼ be compact and suppose that",
+   "fragments": [
+    "be compact and suppose that"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.Thmtheorem2.p1.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "Uniform sample moduli and Dudley’s theorem"
+   ],
+   "level": null,
+   "number": null,
+   "text": "is finite for some (and hence every) ￼. Then the isonormal process on ￼ has a modification ￼ with almost surely uniformly continuous sample paths, and ￼ is a uniform sample modulus for ￼. More precisely,",
+   "fragments": [
+    "is finite for some (and hence every)",
+    "Then the isonormal process on",
+    "with almost surely uniformly continuous sample paths, and",
+    "is a uniform sample modulus for"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.Thmtheorem2.p1.3",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "Uniform sample moduli and Dudley’s theorem"
+   ],
+   "level": null,
+   "number": null,
+   "text": "almost surely.",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS3",
+   "kind": "heading",
+   "section_path": [
+    "Preliminaries",
+    "The Hölder modulus of continuity"
+   ],
+   "level": 2,
+   "number": "2.3",
+   "text": "The Hölder modulus of continuity",
+   "fragments": [
+    "The Hölder modulus of continuity"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS3.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "The Hölder modulus of continuity"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The Hölder moduli ￼ are the main case in this paper. Fernique’s theorem gives the integrability of the random constant in the Hölder modulus of continuity.",
+   "fragments": [
+    "are the main case in this paper.",
+    "Fernique’s theorem gives the integrability of the random constant in the Hölder modulus of continuity."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS3.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "The Hölder modulus of continuity"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Let ￼ be a compact metric space. For ￼, define the Hölder seminorm on ￼ by",
+   "fragments": [
+    "be a compact metric space.",
+    "define the Hölder seminorm on"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS3.p2.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "The Hölder modulus of continuity"
+   ],
+   "level": null,
+   "number": null,
+   "text": "It is a measurable, possibly extended-valued seminorm on ￼. For the isonormal process on a compact set ￼, define the critical Hölder exponent by",
+   "fragments": [
+    "It is a measurable, possibly extended-valued seminorm on",
+    "For the isonormal process on a compact set",
+    "define the critical Hölder exponent by"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS3.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "The Hölder modulus of continuity"
+   ],
+   "level": null,
+   "number": null,
+   "text": "A continuous modification of a centered Gaussian process on a compact metric space ￼ may be regarded as a ￼-valued random element. For every ￼, the random variable ￼ is a limit in probability of finite linear combinations of the coordinates ￼ and is therefore Gaussian. Thus ￼ is a Gaussian random element of ￼.",
+   "fragments": [
+    "A continuous modification of a centered Gaussian process on a compact metric space",
+    "may be regarded as a",
+    "is a limit in probability of finite linear combinations of the coordinates",
+    "is a Gaussian random element of"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.Thmtheorem3.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "The Hölder modulus of continuity"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Let ￼ be a centered Gaussian random element of a Banach space ￼, and let ￼ be a measurable seminorm. If ￼ almost surely, then there exists ￼ such that",
+   "fragments": [
+    "be a centered Gaussian random element of a Banach space",
+    "almost surely, then there exists"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.Thmtheorem4.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "The Hölder modulus of continuity"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Let ￼ be a continuous modification of a centered Gaussian process on a compact metric space ￼. If its sample paths are almost surely ￼-Hölder, then there exists ￼ such that",
+   "fragments": [
+    "be a continuous modification of a centered Gaussian process on a compact metric space",
+    "If its sample paths are almost surely"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.Thmtheorem4.p1.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "The Hölder modulus of continuity"
+   ],
+   "level": null,
+   "number": null,
+   "text": "In particular, ￼.",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS3.p4.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "The Hölder modulus of continuity"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The preceding discussion shows that ￼ is a Gaussian random element of ￼, while the Hölder assumption gives ￼ almost surely. The claim follows from Fernique’s theorem applied to ￼. ∎",
+   "fragments": [
+    "The preceding discussion shows that",
+    "is a Gaussian random element of",
+    "while the Hölder assumption gives",
+    "The claim follows from Fernique’s theorem applied to"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS3.p5.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "The Hölder modulus of continuity"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Thus, if the sample paths are almost surely ￼-Hölder, then",
+   "fragments": [
+    "Thus, if the sample paths are almost surely"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS3.p5.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "The Hölder modulus of continuity"
+   ],
+   "level": null,
+   "number": null,
+   "text": "almost surely, where the random constant may be chosen as ￼ and satisfies ￼.",
+   "fragments": [
+    "almost surely, where the random constant may be chosen as"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS4",
+   "kind": "heading",
+   "section_path": [
+    "Preliminaries",
+    "Local Gaussian width function"
+   ],
+   "level": 2,
+   "number": "2.4",
+   "text": "Local Gaussian width function",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS4.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "Local Gaussian width function"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Let ￼ be a nonempty compact set. The local Gaussian width function is",
+   "fragments": [
+    "be a nonempty compact set.",
+    "The local Gaussian width function is"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS4.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "Local Gaussian width function"
+   ],
+   "level": null,
+   "number": null,
+   "text": "On the one hand, since the local Gaussian width is defined in terms of expected suprema of Gaussian increments on ￼, it can be estimated using Dudley’s entropy upper bound ￻[8]￻ and Sudakov’s minoration (Proposition ￺2.1￺), applied on each such neighborhood. On the other hand, the following theorem, proved in Appendix ￺B￺, relates its small-scale decay to Hölder regularity of the sample paths.",
+   "fragments": [
+    "On the one hand, since the local Gaussian width is defined in terms of expected suprema of Gaussian increments on",
+    "it can be estimated using Dudley’s entropy upper bound",
+    "applied on each such neighborhood.",
+    "On the other hand, the following theorem, proved in Appendix",
+    "relates its small-scale decay to Hölder regularity of the sample paths."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.Thmtheorem5.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "Local Gaussian width function"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Let ￼ be a nonempty compact GB-set, and let ￼. The following conditions are equivalent:",
+   "fragments": [
+    "be a nonempty compact GB-set, and let",
+    "The following conditions are equivalent:"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.I1.i1",
+   "kind": "list_item",
+   "section_path": [
+    "Preliminaries",
+    "Local Gaussian width function"
+   ],
+   "level": null,
+   "number": null,
+   "text": "the isonormal process on ￼ has a modification with almost surely ￼-Hölder sample paths;",
+   "fragments": [
+    "has a modification with almost surely"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.I1.i2",
+   "kind": "list_item",
+   "section_path": [
+    "Preliminaries",
+    "Local Gaussian width function"
+   ],
+   "level": null,
+   "number": null,
+   "text": "￼ as ￼.",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS5",
+   "kind": "heading",
+   "section_path": [
+    "Preliminaries",
+    "Intrinsic volumes"
+   ],
+   "level": 2,
+   "number": "2.5",
+   "text": "Intrinsic volumes",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS5.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "Intrinsic volumes"
+   ],
+   "level": null,
+   "number": null,
+   "text": "For a nonempty compact convex set ￼, the intrinsic volumes are defined by the Steiner formula",
+   "fragments": [
+    "For a nonempty compact convex set",
+    "the intrinsic volumes are defined by the Steiner formula"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS5.p1.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "Intrinsic volumes"
+   ],
+   "level": null,
+   "number": null,
+   "text": "where ￼ is the Euclidean unit ball and ￼. If ￼ is full-dimensional, ￼ is its volume and ￼ is half its surface area. In general, ￼ is a constant multiple of the mean width, ￼, and ￼ for ￼. This normalization is independent of the ambient Euclidean space; see, for example, ￻[28]￻.",
+   "fragments": [
+    "is the Euclidean unit ball and",
+    "is half its surface area.",
+    "is a constant multiple of the mean width,",
+    "This normalization is independent of the ambient Euclidean space; see, for example,"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS5.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "Intrinsic volumes"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Following Sudakov ￻[30]￻ and Chevet ￻[6]￻, for a compact convex set ￼ one therefore defines",
+   "fragments": [
+    "for a compact convex set"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS5.p2.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "Intrinsic volumes"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The resulting value may be infinite. Chevet proved that, for every ￼, one has ￼ if and only if ￼ ￻[6]￻. Sudakov’s formula",
+   "fragments": [
+    "The resulting value may be infinite.",
+    "Chevet proved that, for every"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS5.p2.3",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "Intrinsic volumes"
+   ],
+   "level": null,
+   "number": null,
+   "text": "shows, in particular, that a compact convex set is GB if and only if its first intrinsic volume is finite.",
+   "fragments": [
+    "shows, in particular, that a compact convex set is GB if and only if its first intrinsic volume is finite."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS5.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "Intrinsic volumes"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The intrinsic volumes satisfy the following dimension-free inequalities, which follow from the Alexandrov–Fenchel inequality.",
+   "fragments": [
+    "The intrinsic volumes satisfy the following dimension-free inequalities, which follow from the Alexandrov–Fenchel inequality."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.Thmtheorem6.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "Intrinsic volumes"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Let ￼ be a nonempty compact convex GB-set. Its intrinsic volumes satisfy the ultra-log-concavity inequality",
+   "fragments": [
+    "be a nonempty compact convex GB-set.",
+    "Its intrinsic volumes satisfy the ultra-log-concavity inequality"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.Thmtheorem6.p1.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "Intrinsic volumes"
+   ],
+   "level": null,
+   "number": null,
+   "text": "In particular, all intrinsic volumes can be bounded by the first one through the Chevet–McMullen inequality ￻[6, 23]￻:",
+   "fragments": [
+    "In particular, all intrinsic volumes can be bounded by the first one through the Chevet–McMullen inequality"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS5.p4.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "Intrinsic volumes"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Consequently, the generating series of the intrinsic volumes satisfies",
+   "fragments": [
+    "Consequently, the generating series of the intrinsic volumes satisfies"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS5.p5.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "Intrinsic volumes"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Tsirelson’s theorem represents every intrinsic volume, up to an explicit constant, as the expected volume of a Gaussian image. Let ￼ be a compact convex GB-set, and let ￼ be independent natural modifications of the restrictions to ￼ of independent copies of the isonormal process on ￼. Here naturality means that the sample paths are almost surely continuous with respect to some separable metric on ￼; this stronger choice of modification is essential for the spectrum construction. Define the random set",
+   "fragments": [
+    "Tsirelson’s theorem represents every intrinsic volume, up to an explicit constant, as the expected volume of a Gaussian image.",
+    "be a compact convex GB-set, and let",
+    "be independent natural modifications of the restrictions to",
+    "of independent copies of the isonormal process on",
+    "Here naturality means that the sample paths are almost surely continuous with respect to some separable metric on",
+    "this stronger choice of modification is essential for the spectrum construction."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS5.p5.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "Intrinsic volumes"
+   ],
+   "level": null,
+   "number": null,
+   "text": "For these natural modifications, Tsirelson’s theorem implies that the image is almost surely bounded and convex ￻[33, Theorem 6]￻. Thus ￼ is compact and convex, and taking the closure does not change its ￼-dimensional volume. This set is called the ￼-dimensional Gaussian spectrum of ￼.",
+   "fragments": [
+    "For these natural modifications, Tsirelson’s theorem implies that the image is almost surely bounded and convex",
+    "is compact and convex, and taking the closure does not change its",
+    "This set is called the"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.Thmtheorem7.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "Intrinsic volumes"
+   ],
+   "level": null,
+   "number": null,
+   "text": "For every compact convex GB-set ￼ and every ￼,",
+   "fragments": [
+    "For every compact convex GB-set"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS5.p6.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "Intrinsic volumes"
+   ],
+   "level": null,
+   "number": null,
+   "text": "For ￼, the theorem reduces to (￺8￺).",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS5.p7.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "Intrinsic volumes"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Tsirelson also gave a Gaussian representation of the generating function of the intrinsic volumes. This is the infinite-dimensional Steiner formula recalled in (￺2￺).",
+   "fragments": [
+    "Tsirelson also gave a Gaussian representation of the generating function of the intrinsic volumes.",
+    "This is the infinite-dimensional Steiner formula recalled in"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.Thmtheorem8.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "Intrinsic volumes"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Let ￼ be a nonempty compact convex GB-set, and let ￼ be the isonormal process on ￼. Then, for every ￼,",
+   "fragments": [
+    "be a nonempty compact convex GB-set, and let",
+    "be the isonormal process on"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.Thmtheorem8.p1.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "Intrinsic volumes"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The expectation on the left is understood as the supremum of the corresponding expectations over nonempty finite subsets of ￼.",
+   "fragments": [
+    "The expectation on the left is understood as the supremum of the corresponding expectations over nonempty finite subsets of"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS6",
+   "kind": "heading",
+   "section_path": [
+    "Preliminaries",
+    "The Gaussian Wills functional"
+   ],
+   "level": 2,
+   "number": "2.6",
+   "text": "The Gaussian Wills functional",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS6.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "The Gaussian Wills functional"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The Gaussian expression on the left-hand side of Theorem ￺2.8￺ makes sense for arbitrary nonempty index sets. Accordingly, for a nonempty set ￼ we define the Gaussian Wills functional",
+   "fragments": [
+    "The Gaussian expression on the left-hand side of Theorem",
+    "makes sense for arbitrary nonempty index sets.",
+    "Accordingly, for a nonempty set",
+    "we define the Gaussian Wills functional"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS6.p1.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "The Gaussian Wills functional"
+   ],
+   "level": null,
+   "number": null,
+   "text": "where, just as for the expected supremum, the expectation is defined as the supremum over finite subsets of ￼. Thus ￼. For every compact convex GB-set ￼, Tsirelson’s formula (￺2￺) gives ￼ for every ￼. This definition agrees with the intrinsic-volume definition on convex compact sets and extends it to nonconvex index sets.",
+   "fragments": [
+    "where, just as for the expected supremum, the expectation is defined as the supremum over finite subsets of",
+    "For every compact convex GB-set",
+    "This definition agrees with the intrinsic-volume definition on convex compact sets and extends it to nonconvex index sets."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS6.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "The Gaussian Wills functional"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We next derive the analogue of the integral representation (￺1￺) for arbitrary finite-dimensional sets. Mourtada ￻[25]￻ was the first to consider the Wills functional in this integral form for sets that are not necessarily convex. This representation makes the metric nature of the functional clear. Indeed, let ￼ be a finite-dimensional set, and identify a finite-dimensional linear subspace containing ￼ with ￼. Then ￼ becomes ￼, where ￼ is a standard Gaussian vector in ￼. Using ￼, we get",
+   "fragments": [
+    "We next derive the analogue of the integral representation",
+    "was the first to consider the Wills functional in this integral form for sets that are not necessarily convex.",
+    "This representation makes the metric nature of the functional clear.",
+    "be a finite-dimensional set, and identify a finite-dimensional linear subspace containing",
+    "is a standard Gaussian vector in"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS6.p2.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "The Gaussian Wills functional"
+   ],
+   "level": null,
+   "number": null,
+   "text": "When the expectation is written as an integral against the standard Gaussian density, the factor ￼ cancels, and the substitution ￼ gives",
+   "fragments": [
+    "When the expectation is written as an integral against the standard Gaussian density, the factor"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS6.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "The Gaussian Wills functional"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The right-hand side of (￺13￺) depends only on the metric space ￼. Moreover, it does not depend on the dimension of the ambient space. Indeed, for ￼ embed ￼ into ￼. Then ￼ for ￼ and ￼, and since ￼ is a probability density on ￼, Fubini’s theorem gives",
+   "fragments": [
+    "depends only on the metric space",
+    "Moreover, it does not depend on the dimension of the ambient space.",
+    "is a probability density on"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.Thmtheorem9.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "The Gaussian Wills functional"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Let ￼ be a nonempty compact set. If ￼ is not a GB-set, we set ￼. Otherwise, its Wills growth exponent is",
+   "fragments": [
+    "be a nonempty compact set.",
+    "is not a GB-set, we set",
+    "Otherwise, its Wills growth exponent is"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.Thmtheorem9.p1.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "The Gaussian Wills functional"
+   ],
+   "level": null,
+   "number": null,
+   "text": "As usual, a constant function ￼ is assigned exponent zero.",
+   "fragments": [
+    "As usual, a constant function"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS6.p4.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "The Gaussian Wills functional"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We next collect the properties of ￼ used throughout.",
+   "fragments": [
+    "We next collect the properties of"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.Thmtheorem10.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "The Gaussian Wills functional"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Let ￼ be nonempty subsets of ￼.",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.I2.i1",
+   "kind": "list_item",
+   "section_path": [
+    "Preliminaries",
+    "The Gaussian Wills functional"
+   ],
+   "level": null,
+   "number": null,
+   "text": "(Monotonicity.) If ￼, then ￼.",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.I2.i2",
+   "kind": "list_item",
+   "section_path": [
+    "Preliminaries",
+    "The Gaussian Wills functional"
+   ],
+   "level": null,
+   "number": null,
+   "text": "(Isometry invariance.) If ￼ is a surjective isometry, then ￼.",
+   "fragments": [
+    "is a surjective isometry, then"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.I2.i3",
+   "kind": "list_item",
+   "section_path": [
+    "Preliminaries",
+    "The Gaussian Wills functional"
+   ],
+   "level": null,
+   "number": null,
+   "text": "(Subadditivity.) If ￼, then ￼.",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.I2.i4",
+   "kind": "list_item",
+   "section_path": [
+    "Preliminaries",
+    "The Gaussian Wills functional"
+   ],
+   "level": null,
+   "number": null,
+   "text": "(Exponential bound.) If ￼, then for every ￼,",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS6.p5.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "The Gaussian Wills functional"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Property (1) is immediate from (￺12￺), since every finite subset of ￼ is a finite subset of ￼.",
+   "fragments": [
+    "Property (1) is immediate from",
+    "since every finite subset of",
+    "is a finite subset of"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS6.p6.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "The Gaussian Wills functional"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Property (2) follows from the integral representation (￺13￺) applied to finite-dimensional subsets.",
+   "fragments": [
+    "Property (2) follows from the integral representation"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS6.p7.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "The Gaussian Wills functional"
+   ],
+   "level": null,
+   "number": null,
+   "text": "For (3), put ￼. It suffices to prove the inequality when all the sets are finite. Since ￼ and ￼ for real numbers ￼,",
+   "fragments": [
+    "It suffices to prove the inequality when all the sets are finite."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS6.p7.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "The Gaussian Wills functional"
+   ],
+   "level": null,
+   "number": null,
+   "text": "For arbitrary sets, taking suprema over finite subsets proves (3).",
+   "fragments": [
+    "For arbitrary sets, taking suprema over finite subsets proves (3)."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS6.p8.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "The Gaussian Wills functional"
+   ],
+   "level": null,
+   "number": null,
+   "text": "For (4), fix a finite set ￼ and let ￼. Then ￼ is a finite-dimensional compact convex set, the supremum of the linear function ￼ over ￼ equals its maximum over ￼, and Sudakov’s formula gives ￼. By monotonicity, the Chevet–McMullen bound ￻[6, 23]￻, and the homogeneity ￼,",
+   "fragments": [
+    "For (4), fix a finite set",
+    "is a finite-dimensional compact convex set, the supremum of the linear function",
+    "By monotonicity, the Chevet–McMullen bound"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS6.p8.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "The Gaussian Wills functional"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Taking the supremum over finite ￼ proves the claim. ∎",
+   "fragments": [
+    "Taking the supremum over finite"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.Thmtheorem11.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "The Gaussian Wills functional"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Let ￼ be a nonempty compact set. Then ￼ is Gaussian bounded if and only if ￼ for some ￼; in this case ￼ for all ￼.",
+   "fragments": [
+    "be a nonempty compact set.",
+    "is Gaussian bounded if and only if"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS6.p9.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "The Gaussian Wills functional"
+   ],
+   "level": null,
+   "number": null,
+   "text": "By Sudakov’s criterion recalled in the Introduction, ￼ is Gaussian bounded if and only if ￼. If ￼ is Gaussian bounded, the exponential bound of Proposition ￺2.10￺ gives ￼ for all ￼. Conversely, assume ￼ for some ￼, and put ￼. For every finite ￼, Jensen’s inequality gives",
+   "fragments": [
+    "By Sudakov’s criterion recalled in the Introduction,",
+    "is Gaussian bounded if and only if",
+    "is Gaussian bounded, the exponential bound of Proposition"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS6.p9.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "The Gaussian Wills functional"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Taking the supremum over all finite ￼ shows ￼, so the same criterion shows that ￼ is Gaussian bounded. ∎",
+   "fragments": [
+    "Taking the supremum over all finite",
+    "so the same criterion shows that"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS6.p10.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "The Gaussian Wills functional"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Finally, we recall Mourtada’s comparison principle, the Wills-functional analogue of the Sudakov–Fernique comparison principle: a contraction of index sets does not increase the Wills functional, just as it does not increase the expected supremum.",
+   "fragments": [
+    "Finally, we recall Mourtada’s comparison principle, the Wills-functional analogue of the Sudakov–Fernique comparison principle: a contraction of index sets does not increase the Wills functional, just as it does not increase the expected supremum."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.Thmtheorem12.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Preliminaries",
+    "The Gaussian Wills functional"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Let ￼ and ￼ be nonempty subsets of separable Hilbert spaces. If there exists a contraction ￼, i.e., a map satisfying ￼ for all ￼, with ￼, then ￼.",
+   "fragments": [
+    "be nonempty subsets of separable Hilbert spaces.",
+    "If there exists a contraction"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3",
+   "kind": "heading",
+   "section_path": [
+    "Main results"
+   ],
+   "level": 1,
+   "number": "3",
+   "text": "Main results",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS1",
+   "kind": "heading",
+   "section_path": [
+    "Main results",
+    "From Wills growth to metric entropy"
+   ],
+   "level": 2,
+   "number": "3.1",
+   "text": "From Wills growth to metric entropy",
+   "fragments": [
+    "From Wills growth to metric entropy"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "From Wills growth to metric entropy"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The first step is the Wills-functional analogue of the elementary lemma used in the proof of Sudakov’s minoration. An ￼-separated finite set can be contracted onto the vertices of a regular simplex with mutual distance ￼; Mourtada’s comparison principle then reduces the estimate to an explicit computation for this discrete simplex.",
+   "fragments": [
+    "The first step is the Wills-functional analogue of the elementary lemma used in the proof of Sudakov’s minoration.",
+    "-separated finite set can be contracted onto the vertices of a regular simplex with mutual distance",
+    "Mourtada’s comparison principle then reduces the estimate to an explicit computation for this discrete simplex."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.Thmtheorem1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "From Wills growth to metric entropy"
+   ],
+   "level": null,
+   "number": null,
+   "text": "There exist universal constants ￼ such that, for every ￼-separated set ￼,",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS1.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "From Wills growth to metric entropy"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Let ￼ be the standard orthonormal basis of ￼, and consider the vertex set of a regular simplex scaled to edge length ￼:",
+   "fragments": [
+    "be the standard orthonormal basis of",
+    "and consider the vertex set of a regular simplex scaled to edge length"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS1.p2.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "From Wills growth to metric entropy"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Since ￼ for all ￼, the map ￼ is a contraction from ￼ onto ￼, and the comparison principle (Proposition ￺2.12￺) gives",
+   "fragments": [
+    "and the comparison principle (Proposition"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS1.p2.3",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "From Wills growth to metric entropy"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Let ￼. Since ￼ for all ￼, the Gaussian representation gives",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS1.p2.4",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "From Wills growth to metric entropy"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Jensen’s inequality ￼ and the standard lower bound",
+   "fragments": [
+    "and the standard lower bound"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS1.p2.5",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "From Wills growth to metric entropy"
+   ],
+   "level": null,
+   "number": null,
+   "text": "valid for ￼ with a universal ￼, yield",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS1.p2.6",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "From Wills growth to metric entropy"
+   ],
+   "level": null,
+   "number": null,
+   "text": "with ￼ and ￼. ∎",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.Thmtheorem2.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "From Wills growth to metric entropy"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Let ￼ be a nonempty compact set in ￼, and let ￼ be the universal constants of Lemma ￺3.1￺. Then for all ￼,",
+   "fragments": [
+    "be a nonempty compact set in",
+    "be the universal constants of Lemma"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.Thmtheorem2.p1.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "From Wills growth to metric entropy"
+   ],
+   "level": null,
+   "number": null,
+   "text": "and consequently, by (￺3￺), the same lower bound holds with ￼ replaced by ￼.",
+   "fragments": [
+    "the same lower bound holds with"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS1.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "From Wills growth to metric entropy"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Put ￼ and choose an ￼-separated set ￼ of cardinality ￼. Then ￼ is ￼-separated (cf. the scaling relation (￺4￺)), and by monotonicity of ￼ and Lemma ￺3.1￺,",
+   "fragments": [
+    "-separated (cf. the scaling relation"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS1.p3.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "From Wills growth to metric entropy"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The version with ￼ follows since ￼ is increasing. ∎",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS1.p4.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "From Wills growth to metric entropy"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Optimizing over the dilation parameter ￼ yields an upper bound on the metric entropy.",
+   "fragments": [
+    "Optimizing over the dilation parameter",
+    "yields an upper bound on the metric entropy."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.Thmtheorem3.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "From Wills growth to metric entropy"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Let ￼ be a nonempty compact set. Then there exists a universal constant ￼ such that, for every ￼,",
+   "fragments": [
+    "be a nonempty compact set.",
+    "Then there exists a universal constant"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS1.p5.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "From Wills growth to metric entropy"
+   ],
+   "level": null,
+   "number": null,
+   "text": "By Theorem ￺3.2￺, for every ￼,",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS1.p5.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "From Wills growth to metric entropy"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Dividing by ￼ and taking the infimum over ￼ proves the claim with ￼. ∎",
+   "fragments": [
+    "and taking the infimum over"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS1.p6.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "From Wills growth to metric entropy"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Now, assuming power-law bounds on ￼, one can obtain power-law bounds on ￼, and hence on the Dudley integral. Below we state the corollaries of Theorem B, with proofs given in Appendix ￺A￺.",
+   "fragments": [
+    "Now, assuming power-law bounds on",
+    "one can obtain power-law bounds on",
+    "and hence on the Dudley integral.",
+    "Below we state the corollaries of Theorem B, with proofs given in Appendix"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.Thmtheorem4.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "From Wills growth to metric entropy"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Let ￼ be a nonempty compact set with ￼. Then, for every",
+   "fragments": [
+    "be a nonempty compact set with"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.Thmtheorem4.p1.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "From Wills growth to metric entropy"
+   ],
+   "level": null,
+   "number": null,
+   "text": "there exists a constant ￼ such that",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.Thmtheorem4.p1.3",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "From Wills growth to metric entropy"
+   ],
+   "level": null,
+   "number": null,
+   "text": "for all ￼.",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.Thmtheorem5.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "From Wills growth to metric entropy"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Let ￼ be a nonempty compact set with ￼, and let ￼ be the isonormal process indexed by ￼. Then, for every",
+   "fragments": [
+    "be a nonempty compact set with",
+    "be the isonormal process indexed by"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.Thmtheorem5.p1.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "From Wills growth to metric entropy"
+   ],
+   "level": null,
+   "number": null,
+   "text": "there exist a modification ￼ and a deterministic constant ￼ such that",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.Thmtheorem5.p1.3",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "From Wills growth to metric entropy"
+   ],
+   "level": null,
+   "number": null,
+   "text": "almost surely. In particular, this modification has almost surely ￼-Hölder sample paths on ￼.",
+   "fragments": [
+    "In particular, this modification has almost surely"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS2",
+   "kind": "heading",
+   "section_path": [
+    "Main results",
+    "From local Gaussian widths to Wills growth"
+   ],
+   "level": 2,
+   "number": "3.2",
+   "text": "From local Gaussian widths to Wills growth",
+   "fragments": [
+    "From local Gaussian widths to Wills growth"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS2.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "From local Gaussian widths to Wills growth"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We estimate the Wills functional in terms of local Gaussian widths (see (￺7￺)). The key idea is to apply subadditivity to a covering by ￼-balls; this argument goes back to Vitale ￻[36]￻.",
+   "fragments": [
+    "We estimate the Wills functional in terms of local Gaussian widths (see",
+    "The key idea is to apply subadditivity to a covering by",
+    "-balls; this argument goes back to Vitale"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.Thmtheorem6.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "From local Gaussian widths to Wills growth"
+   ],
+   "level": null,
+   "number": null,
+   "text": "For every nonempty compact set ￼ and all ￼,",
+   "fragments": [
+    "For every nonempty compact set"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS2.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "From local Gaussian widths to Wills growth"
+   ],
+   "level": null,
+   "number": null,
+   "text": "If ￼, there is nothing to prove. Otherwise, let ￼ be the centers of a minimal ￼-cover and put ￼. Subadditivity, isometry invariance, and the exponential bound in Proposition ￺2.10￺ give",
+   "fragments": [
+    "there is nothing to prove.",
+    "be the centers of a minimal",
+    "Subadditivity, isometry invariance, and the exponential bound in Proposition"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS2.p2.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "From local Gaussian widths to Wills growth"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Here we used ￼. Taking the logarithm finishes the proof. ∎",
+   "fragments": [
+    "Taking the logarithm finishes the proof."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS2.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "From local Gaussian widths to Wills growth"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We next estimate the metric entropy. Sudakov’s minoration inside each ball bounds ￼, and summing these differences gives the following result.",
+   "fragments": [
+    "We next estimate the metric entropy.",
+    "Sudakov’s minoration inside each ball bounds",
+    "and summing these differences gives the following result."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.Thmtheorem7.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "From local Gaussian widths to Wills growth"
+   ],
+   "level": null,
+   "number": null,
+   "text": "There exists a universal constant ￼ such that, for every nonempty compact set ￼ and every ￼,",
+   "fragments": [
+    "There exists a universal constant",
+    "such that, for every nonempty compact set"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS2.p4.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "From local Gaussian widths to Wills growth"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Let ￼. The claim is immediate for ￼, so assume ￼. For ￼, if ￼ are the centers of a minimal ￼-cover and ￼, then ￼. Sudakov’s minoration inside each ￼ gives",
+   "fragments": [
+    "The claim is immediate for",
+    "are the centers of a minimal"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS2.p4.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "From local Gaussian widths to Wills growth"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Indeed,",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS2.p4.3",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "From local Gaussian widths to Wills growth"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Summing over ￼ until ￼ gives",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS2.p4.4",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "From local Gaussian widths to Wills growth"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Since ￼ increases with ￼, the function ￼ is nondecreasing. Put ￼. Then",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS2.p4.5",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "From local Gaussian widths to Wills growth"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The intervals ￼ are disjoint, so summation proves the claim. ∎",
+   "fragments": [
+    "are disjoint, so summation proves the claim."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS2.p5.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "From local Gaussian widths to Wills growth"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We are now ready to bound the Wills functional in terms of the local Gaussian width.",
+   "fragments": [
+    "We are now ready to bound the Wills functional in terms of the local Gaussian width."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.Thmtheorem8.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "From local Gaussian widths to Wills growth"
+   ],
+   "level": null,
+   "number": null,
+   "text": "There exists a universal constant ￼ such that, for every nonempty compact ￼ and every ￼,",
+   "fragments": [
+    "There exists a universal constant",
+    "such that, for every nonempty compact"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS2.p6.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "From local Gaussian widths to Wills growth"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Proposition ￺3.6￺ and Lemma ￺3.7￺ give, for every ￼,",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS2.p6.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "From local Gaussian widths to Wills growth"
+   ],
+   "level": null,
+   "number": null,
+   "text": "and taking the infimum proves the claim. ∎",
+   "fragments": [
+    "and taking the infimum proves the claim."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS2.p7.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "From local Gaussian widths to Wills growth"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Suppose that ￼ for small ￼. Since ￼ is bounded on a compact GB-set, the same inequality holds for all ￼ with a possibly larger constant ￼. Substitution in Theorem C gives the following result; its proof is in Appendix ￺A￺.",
+   "fragments": [
+    "is bounded on a compact GB-set, the same inequality holds for all",
+    "with a possibly larger constant",
+    "Substitution in Theorem C gives the following result; its proof is in Appendix"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.Thmtheorem9.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "From local Gaussian widths to Wills growth"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Let ￼ be a nonempty compact GB-set. Suppose that, for some ￼, ￼, and ￼,",
+   "fragments": [
+    "be a nonempty compact GB-set."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.Thmtheorem9.p1.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "From local Gaussian widths to Wills growth"
+   ],
+   "level": null,
+   "number": null,
+   "text": "for every ￼. Then there exist constants ￼ and ￼ such that, for every ￼,",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.Thmtheorem9.p1.3",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "From local Gaussian widths to Wills growth"
+   ],
+   "level": null,
+   "number": null,
+   "text": "In particular,",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS3",
+   "kind": "heading",
+   "section_path": [
+    "Main results",
+    "Relations between the exponents"
+   ],
+   "level": 2,
+   "number": "3.3",
+   "text": "Relations between the exponents",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS3.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "Relations between the exponents"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Combining Theorems B and C with Dudley’s theorem yields the explicit relations between the entropy exponent, the critical Hölder exponent, and the Wills growth exponent.",
+   "fragments": [
+    "Combining Theorems B and C with Dudley’s theorem yields the explicit relations between the entropy exponent, the critical Hölder exponent, and the Wills growth exponent."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.Thmtheorem10.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "Relations between the exponents"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Let ￼ be a compact GB-set. Then",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.Thmtheorem10.p1.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "Relations between the exponents"
+   ],
+   "level": null,
+   "number": null,
+   "text": "and",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS3.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "Relations between the exponents"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Write ￼, ￼, and ￼. We prove",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS3.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "Relations between the exponents"
+   ],
+   "level": null,
+   "number": null,
+   "text": "If ￼, then for every ￼ the definition of ￼ gives ￼. Hence ￼, and Theorem ￺2.2￺, followed by compactness, gives a ￼-Hölder modification. Letting ￼ proves the first inequality; for ￼ it is automatic.",
+   "fragments": [
+    "followed by compactness, gives a",
+    "proves the first inequality; for"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS3.p4.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "Relations between the exponents"
+   ],
+   "level": null,
+   "number": null,
+   "text": "If ￼, then for every ￼ we have ￼. Corrollary ￺3.4￺ gives",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS3.p4.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "Relations between the exponents"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Letting ￼ yields ￼, which is equivalent to the second inequality. For ￼, it follows from ￼ by Proposition ￺2.1￺.",
+   "fragments": [
+    "which is equivalent to the second inequality."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS3.p5.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "Relations between the exponents"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Finally, for every ￼, Theorem ￺2.5￺ gives ￼. By Corollary ￺3.9￺,",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS3.p5.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "Relations between the exponents"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Letting ￼ and rearranging proves the third inequality. For ￼, it follows from ￼.",
+   "fragments": [
+    "and rearranging proves the third inequality."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS3.p6.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "Relations between the exponents"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Thus all three inequalities are equalities, and the asserted identities follow. ∎",
+   "fragments": [
+    "Thus all three inequalities are equalities, and the asserted identities follow."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS4",
+   "kind": "heading",
+   "section_path": [
+    "Main results",
+    "Projection volumes and the Milman–Pisier theorem"
+   ],
+   "level": 2,
+   "number": "3.4",
+   "text": "Projection volumes and the Milman–Pisier theorem",
+   "fragments": [
+    "Projection volumes and the Milman–Pisier theorem"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS4.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "Projection volumes and the Milman–Pisier theorem"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We conclude with an application of Theorem A to maximal projection volumes, which, for a compact convex set ￼, are defined as",
+   "fragments": [
+    "We conclude with an application of Theorem A to maximal projection volumes, which, for a compact convex set"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS4.p1.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "Projection volumes and the Milman–Pisier theorem"
+   ],
+   "level": null,
+   "number": null,
+   "text": "where the supremum runs over all rank-￼ orthogonal projections ￼ on ￼, and ￼ denotes Lebesgue measure on the ￼-dimensional Euclidean space ￼.",
+   "fragments": [
+    "where the supremum runs over all rank-",
+    "denotes Lebesgue measure on the"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS4.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "Projection volumes and the Milman–Pisier theorem"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Following Dudley, define the volume exponent",
+   "fragments": [
+    "Following Dudley, define the volume exponent"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS4.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "Projection volumes and the Milman–Pisier theorem"
+   ],
+   "level": null,
+   "number": null,
+   "text": "By Tsirelson’s formula, ￼ is proportional to the mean volume of a Gaussian image; see Theorem ￺2.7￺. In contrast, ￼ is the maximal volume of a deterministic orthogonal projection. The theorem of Milman and Pisier relates the latter volumes to metric entropy.",
+   "fragments": [
+    "is proportional to the mean volume of a Gaussian image; see Theorem",
+    "is the maximal volume of a deterministic orthogonal projection.",
+    "The theorem of Milman and Pisier relates the latter volumes to metric entropy."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.Thmtheorem11.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "Projection volumes and the Milman–Pisier theorem"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Let ￼ be a compact convex subset of ￼. Suppose that there exist ￼ and ￼ such that",
+   "fragments": [
+    "be a compact convex subset of"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.Thmtheorem11.p1.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "Projection volumes and the Milman–Pisier theorem"
+   ],
+   "level": null,
+   "number": null,
+   "text": "for every ￼. Then ￼ is a GC-set. Moreover,",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS4.p4.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "Projection volumes and the Milman–Pisier theorem"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We now assume that ￼. Theorem A gives the entropy estimate used below to verify the hypothesis (￺17￺) of Theorem ￺3.11￺ for some ￼.",
+   "fragments": [
+    "Theorem A gives the entropy estimate used below to verify the hypothesis"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.Thmtheorem12.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "Projection volumes and the Milman–Pisier theorem"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Let ￼ be a compact convex GB-set such that ￼. Then",
+   "fragments": [
+    "be a compact convex GB-set such that"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS4.p5.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "Projection volumes and the Milman–Pisier theorem"
+   ],
+   "level": null,
+   "number": null,
+   "text": "By Theorem ￺3.10￺,",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS4.p5.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "Projection volumes and the Milman–Pisier theorem"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Fix ￼ with ￼. Then ￼ for all sufficiently small ￼. Writing ￼ for the volume of the Euclidean unit ball in ￼, projecting an ￼-cover and comparing volumes gives",
+   "fragments": [
+    "for the volume of the Euclidean unit ball in",
+    "-cover and comparing volumes gives"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS4.p5.3",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "Projection volumes and the Milman–Pisier theorem"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Set ￼. For all sufficiently large ￼, ￼, and ￼; hence",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS4.p5.4",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "Projection volumes and the Milman–Pisier theorem"
+   ],
+   "level": null,
+   "number": null,
+   "text": "After increasing ￼ for the finitely many remaining ￼, Theorem ￺3.11￺ applies. Its identity and Theorem A give",
+   "fragments": [
+    "for the finitely many remaining",
+    "Its identity and Theorem A give"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS4.p5.5",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "Projection volumes and the Milman–Pisier theorem"
+   ],
+   "level": null,
+   "number": null,
+   "text": "∎",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.Thmtheorem13.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "Projection volumes and the Milman–Pisier theorem"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The coefficient formula (￺21￺), applied to the Steiner entire function, gives",
+   "fragments": [
+    "applied to the Steiner entire function, gives"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.Thmtheorem13.p1.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Main results",
+    "Projection volumes and the Milman–Pisier theorem"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Consequently, under the assumptions of Corollary ￺3.12￺,",
+   "fragments": [
+    "Consequently, under the assumptions of Corollary"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "A1",
+   "kind": "heading",
+   "section_path": [
+    "Proofs of the Corollaries"
+   ],
+   "level": 1,
+   "number": "Appendix A",
+   "text": "Proofs of the Corollaries",
+   "fragments": [],
+   "in_appendix": true
+  },
+  {
+   "id": "A1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Proofs of the Corollaries"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Fix",
+   "fragments": [],
+   "in_appendix": true
+  },
+  {
+   "id": "A1.p1.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Proofs of the Corollaries"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Choose ￼ sufficiently close to ￼ so that",
+   "fragments": [],
+   "in_appendix": true
+  },
+  {
+   "id": "A1.p1.3",
+   "kind": "paragraph",
+   "section_path": [
+    "Proofs of the Corollaries"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The definition of ￼ then implies that there exist ￼ and ￼ such that",
+   "fragments": [
+    "then implies that there exist"
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A1.p1.4",
+   "kind": "paragraph",
+   "section_path": [
+    "Proofs of the Corollaries"
+   ],
+   "level": null,
+   "number": null,
+   "text": "For ￼ small enough, the choice",
+   "fragments": [],
+   "in_appendix": true
+  },
+  {
+   "id": "A1.p1.5",
+   "kind": "paragraph",
+   "section_path": [
+    "Proofs of the Corollaries"
+   ],
+   "level": null,
+   "number": null,
+   "text": "satisfies ￼, and Theorem ￺3.3￺ gives",
+   "fragments": [],
+   "in_appendix": true
+  },
+  {
+   "id": "A1.p1.6",
+   "kind": "paragraph",
+   "section_path": [
+    "Proofs of the Corollaries"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Squaring gives",
+   "fragments": [],
+   "in_appendix": true
+  },
+  {
+   "id": "A1.p1.7",
+   "kind": "paragraph",
+   "section_path": [
+    "Proofs of the Corollaries"
+   ],
+   "level": null,
+   "number": null,
+   "text": "for all sufficiently small ￼. The choice of ￼ gives",
+   "fragments": [],
+   "in_appendix": true
+  },
+  {
+   "id": "A1.p1.8",
+   "kind": "paragraph",
+   "section_path": [
+    "Proofs of the Corollaries"
+   ],
+   "level": null,
+   "number": null,
+   "text": "so the claimed estimate follows for all sufficiently small ￼. Since the covering numbers are finite and nonincreasing in ￼, we can increase the constant to cover the remaining values of ￼ as well. Thus, taking ￼ possibly larger than ￼, we obtain",
+   "fragments": [
+    "so the claimed estimate follows for all sufficiently small",
+    "Since the covering numbers are finite and nonincreasing in",
+    "we can increase the constant to cover the remaining values of"
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A1.p1.9",
+   "kind": "paragraph",
+   "section_path": [
+    "Proofs of the Corollaries"
+   ],
+   "level": null,
+   "number": null,
+   "text": "for all ￼. ∎",
+   "fragments": [],
+   "in_appendix": true
+  },
+  {
+   "id": "A1.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Proofs of the Corollaries"
+   ],
+   "level": null,
+   "number": null,
+   "text": "If ￼ is finite, take ￼. Then ￼ for all sufficiently small ￼, so the conclusion is immediate. Thus, assume that ￼ is infinite. Fix",
+   "fragments": [
+    "so the conclusion is immediate."
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A1.p2.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Proofs of the Corollaries"
+   ],
+   "level": null,
+   "number": null,
+   "text": "By Corollary ￺3.4￺, ￼ for all sufficiently small ￼, whence",
+   "fragments": [],
+   "in_appendix": true
+  },
+  {
+   "id": "A1.p2.3",
+   "kind": "paragraph",
+   "section_path": [
+    "Proofs of the Corollaries"
+   ],
+   "level": null,
+   "number": null,
+   "text": "In particular, the Dudley integral is finite, so by Theorem ￺2.2￺ the process has an almost surely uniformly continuous modification ￼ satisfying",
+   "fragments": [
+    "In particular, the Dudley integral is finite, so by Theorem",
+    "the process has an almost surely uniformly continuous modification"
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A1.p2.4",
+   "kind": "paragraph",
+   "section_path": [
+    "Proofs of the Corollaries"
+   ],
+   "level": null,
+   "number": null,
+   "text": "almost surely.",
+   "fragments": [],
+   "in_appendix": true
+  },
+  {
+   "id": "A1.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Proofs of the Corollaries"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The estimate above shows that for almost every ￼ there exists ￼ such that ￼ whenever ￼. Since ￼ is compact, each continuous sample path is bounded, so allowing a larger random constant extends this bound to all pairs of points in ￼. Thus the modification is ￼-Hölder on all of ￼. ∎",
+   "fragments": [
+    "The estimate above shows that for almost every",
+    "is compact, each continuous sample path is bounded, so allowing a larger random constant extends this bound to all pairs of points in"
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A1.p4.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Proofs of the Corollaries"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Choose ￼ so that the assumed bound holds for ￼, and put ￼, which is finite. The process is centered, so ￼ for every ￼. Since ￼, for ￼ we have",
+   "fragments": [
+    "so that the assumed bound holds for",
+    "The process is centered, so"
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A1.p4.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Proofs of the Corollaries"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Theorem ￺3.8￺ therefore gives",
+   "fragments": [],
+   "in_appendix": true
+  },
+  {
+   "id": "A1.p4.3",
+   "kind": "paragraph",
+   "section_path": [
+    "Proofs of the Corollaries"
+   ],
+   "level": null,
+   "number": null,
+   "text": "For all sufficiently large ￼, the choice ￼ lies below ￼ and balances the two terms, giving",
+   "fragments": [
+    "and balances the two terms, giving"
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A1.p4.4",
+   "kind": "paragraph",
+   "section_path": [
+    "Proofs of the Corollaries"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Taking logarithms once more, dividing by ￼, and letting ￼ yields the asserted bound on ￼. ∎",
+   "fragments": [
+    "Taking logarithms once more, dividing by",
+    "yields the asserted bound on"
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A2",
+   "kind": "heading",
+   "section_path": [
+    "Critical Hölder regularity and Gaussian width functions"
+   ],
+   "level": 1,
+   "number": "Appendix B",
+   "text": "Critical Hölder regularity and Gaussian width functions",
+   "fragments": [
+    "Critical Hölder regularity and Gaussian width functions"
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A2.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Critical Hölder regularity and Gaussian width functions"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We prove Theorem ￺2.5￺, which relates the local Gaussian width to the Hölder exponent.",
+   "fragments": [
+    "which relates the local Gaussian width to the Hölder exponent."
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A2.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Critical Hölder regularity and Gaussian width functions"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Assume first that the process has a ￼-Hölder modification and fix this modification. Corollary ￺2.4￺ gives ￼. Consequently,",
+   "fragments": [
+    "Assume first that the process has a",
+    "-Hölder modification and fix this modification."
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A2.p2.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Critical Hölder regularity and Gaussian width functions"
+   ],
+   "level": null,
+   "number": null,
+   "text": "which proves ￼.",
+   "fragments": [],
+   "in_appendix": true
+  },
+  {
+   "id": "A2.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Critical Hölder regularity and Gaussian width functions"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Conversely, suppose that ￼ as ￼. Lemma ￺3.7￺ gives",
+   "fragments": [],
+   "in_appendix": true
+  },
+  {
+   "id": "A2.p3.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Critical Hölder regularity and Gaussian width functions"
+   ],
+   "level": null,
+   "number": null,
+   "text": "and hence",
+   "fragments": [],
+   "in_appendix": true
+  },
+  {
+   "id": "A2.p3.3",
+   "kind": "paragraph",
+   "section_path": [
+    "Critical Hölder regularity and Gaussian width functions"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Theorem ￺2.2￺ gives a continuous modification ￼ satisfying",
+   "fragments": [],
+   "in_appendix": true
+  },
+  {
+   "id": "A2.p3.4",
+   "kind": "paragraph",
+   "section_path": [
+    "Critical Hölder regularity and Gaussian width functions"
+   ],
+   "level": null,
+   "number": null,
+   "text": "almost surely. As in the proof of Corollary ￺3.5￺, this local Hölder bound extends to all pairs of points in ￼, proving ￼. ∎",
+   "fragments": [
+    "As in the proof of Corollary",
+    "this local Hölder bound extends to all pairs of points in"
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A3",
+   "kind": "heading",
+   "section_path": [
+    "Examples"
+   ],
+   "level": 1,
+   "number": "Appendix C",
+   "text": "Examples",
+   "fragments": [],
+   "in_appendix": true
+  },
+  {
+   "id": "A3.Thmtheorem1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Examples"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Let ￼ be a compact set in a finite-dimensional subspace of ￼. By monotonicity, ￼, and ￼ is a finite-dimensional compact convex set, so ￼ is a polynomial in ￼. Hence ￼, and Theorem A gives ￼ and ￼. Concretely, if ￼ is the Gaussian vector representing the process, then ￼, and every sample path is Lipschitz on ￼ with Lipschitz constant ￼.",
+   "fragments": [
+    "be a compact set in a finite-dimensional subspace of",
+    "is a finite-dimensional compact convex set, so",
+    "is the Gaussian vector representing the process, then",
+    "and every sample path is Lipschitz on"
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A3.Thmtheorem2.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Examples"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Let",
+   "fragments": [],
+   "in_appendix": true
+  },
+  {
+   "id": "A3.Thmtheorem2.p1.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Examples"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Since",
+   "fragments": [],
+   "in_appendix": true
+  },
+  {
+   "id": "A3.Thmtheorem2.p1.3",
+   "kind": "paragraph",
+   "section_path": [
+    "Examples"
+   ],
+   "level": null,
+   "number": null,
+   "text": "under the parametrization ￼, the isonormal process on ￼ is a standard Brownian motion ￼. Thus a modulus at Hilbert scale ￼ corresponds to one at time scale ￼.",
+   "fragments": [
+    "is a standard Brownian motion",
+    "Thus a modulus at Hilbert scale",
+    "corresponds to one at time scale"
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A3.Thmtheorem2.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Examples"
+   ],
+   "level": null,
+   "number": null,
+   "text": "We compute the Wills functional. Put ￼ and",
+   "fragments": [
+    "We compute the Wills functional."
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A3.Thmtheorem2.p2.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Examples"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Then",
+   "fragments": [],
+   "in_appendix": true
+  },
+  {
+   "id": "A3.Thmtheorem2.p2.3",
+   "kind": "paragraph",
+   "section_path": [
+    "Examples"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Indeed, since ￼, we have",
+   "fragments": [],
+   "in_appendix": true
+  },
+  {
+   "id": "A3.Thmtheorem2.p2.4",
+   "kind": "paragraph",
+   "section_path": [
+    "Examples"
+   ],
+   "level": null,
+   "number": null,
+   "text": "and the claim follows from the finite-subset definition (￺12￺) by continuity of Brownian paths. The Bachelier–Lévy formula ￻[27]￻ yields, for ￼,",
+   "fragments": [
+    "and the claim follows from the finite-subset definition",
+    "by continuity of Brownian paths."
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A3.Thmtheorem2.p2.5",
+   "kind": "paragraph",
+   "section_path": [
+    "Examples"
+   ],
+   "level": null,
+   "number": null,
+   "text": "where ￼ is the standard normal distribution function, ￼, and ￼. Since ￼, the tail-integral identity gives",
+   "fragments": [
+    "is the standard normal distribution function,"
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A3.Thmtheorem2.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Examples"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Integration by parts gives",
+   "fragments": [],
+   "in_appendix": true
+  },
+  {
+   "id": "A3.Thmtheorem2.p3.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Examples"
+   ],
+   "level": null,
+   "number": null,
+   "text": "where we used ￼ and ￼. For the second term, the substitution ￼ and the identity ￼ yield",
+   "fragments": [
+    "For the second term, the substitution"
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A3.Thmtheorem2.p3.3",
+   "kind": "paragraph",
+   "section_path": [
+    "Examples"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Combining the two terms gives",
+   "fragments": [
+    "Combining the two terms gives"
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A3.Thmtheorem2.p3.4",
+   "kind": "paragraph",
+   "section_path": [
+    "Examples"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Substituting ￼, we obtain",
+   "fragments": [],
+   "in_appendix": true
+  },
+  {
+   "id": "A3.Thmtheorem2.p3.5",
+   "kind": "paragraph",
+   "section_path": [
+    "Examples"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Since ￼ and ￼ as ￼, we conclude that ￼. Thus the Wills functional of the spiral grows polynomially, and",
+   "fragments": [
+    "Thus the Wills functional of the spiral grows polynomially, and"
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A3.Thmtheorem2.p3.6",
+   "kind": "paragraph",
+   "section_path": [
+    "Examples"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Theorem A therefore gives ￼ and ￼. Since ￼, the exponent ￼ with respect to the Hilbert metric corresponds to the classical critical Hölder exponent ￼ of Brownian motion in the time parameter ￼. However, these exponent identities alone do not determine the logarithmic correction in the exact modulus of continuity.",
+   "fragments": [
+    "with respect to the Hilbert metric corresponds to the classical critical Hölder exponent",
+    "of Brownian motion in the time parameter",
+    "However, these exponent identities alone do not determine the logarithmic correction in the exact modulus of continuity."
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A3.Thmtheorem2.p4.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Examples"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The full Wills estimate contains more information. Since ￼ for all ￼, choosing ￼ in Theorem ￺3.3￺ gives, for all sufficiently small ￼,",
+   "fragments": [
+    "The full Wills estimate contains more information.",
+    "gives, for all sufficiently small"
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A3.Thmtheorem2.p4.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Examples"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Hence",
+   "fragments": [],
+   "in_appendix": true
+  },
+  {
+   "id": "A3.Thmtheorem2.p4.3",
+   "kind": "paragraph",
+   "section_path": [
+    "Examples"
+   ],
+   "level": null,
+   "number": null,
+   "text": "This is the sharp entropy order. Indeed, a Hilbert ball of radius ￼ corresponds to a time interval of radius ￼, and a direct covering argument gives",
+   "fragments": [
+    "This is the sharp entropy order.",
+    "Indeed, a Hilbert ball of radius",
+    "corresponds to a time interval of radius",
+    "and a direct covering argument gives"
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A3.Thmtheorem2.p4.4",
+   "kind": "paragraph",
+   "section_path": [
+    "Examples"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Consequently,",
+   "fragments": [],
+   "in_appendix": true
+  },
+  {
+   "id": "A3.Thmtheorem2.p4.5",
+   "kind": "paragraph",
+   "section_path": [
+    "Examples"
+   ],
+   "level": null,
+   "number": null,
+   "text": "and Dudley’s theorem therefore gives",
+   "fragments": [
+    "and Dudley’s theorem therefore gives"
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A3.Thmtheorem2.p4.6",
+   "kind": "paragraph",
+   "section_path": [
+    "Examples"
+   ],
+   "level": null,
+   "number": null,
+   "text": "almost surely. In the time parameter this becomes",
+   "fragments": [
+    "In the time parameter this becomes"
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A3.Thmtheorem2.p4.7",
+   "kind": "paragraph",
+   "section_path": [
+    "Examples"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Finally, Lévy’s exact modulus ￻[18, p. 172]￻ states that",
+   "fragments": [],
+   "in_appendix": true
+  },
+  {
+   "id": "A3.Thmtheorem2.p4.8",
+   "kind": "paragraph",
+   "section_path": [
+    "Examples"
+   ],
+   "level": null,
+   "number": null,
+   "text": "almost surely. Thus this order is sharp. The exponents ￼, ￼, and ￼ are insensitive to logarithmic factors, whereas the quantitative bound of Theorem ￺3.3￺ recovers the sharp order of the metric entropy and, via Dudley’s theorem, the sharp order of the uniform modulus of continuity.",
+   "fragments": [
+    "Thus this order is sharp.",
+    "are insensitive to logarithmic factors, whereas the quantitative bound of Theorem",
+    "recovers the sharp order of the metric entropy and, via Dudley’s theorem, the sharp order of the uniform modulus of continuity."
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A3.Thmtheorem3.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Examples"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Let ￼ be the Wiener spiral from Example ￺C.2￺ and set ￼, the closed convex hull of ￼. Gao and Vitale ￻[11]￻ computed its intrinsic volumes:",
+   "fragments": [
+    "be the Wiener spiral from Example",
+    "the closed convex hull of"
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A3.Thmtheorem3.p1.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Examples"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Since ￼, Stirling’s formula gives ￼ and ￼, whence",
+   "fragments": [],
+   "in_appendix": true
+  },
+  {
+   "id": "A3.Thmtheorem3.p1.3",
+   "kind": "paragraph",
+   "section_path": [
+    "Examples"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The coefficient formula (￺21￺) therefore yields",
+   "fragments": [],
+   "in_appendix": true
+  },
+  {
+   "id": "A3.Thmtheorem3.p1.4",
+   "kind": "paragraph",
+   "section_path": [
+    "Examples"
+   ],
+   "level": null,
+   "number": null,
+   "text": "(and the accompanying type formula in Appendix ￺D￺ shows that ￼ has finite positive type ￼, so ￼). This gives an example of intermediate order ￼, for which Theorem A yields the exponents",
+   "fragments": [
+    "(and the accompanying type formula in Appendix",
+    "This gives an example of intermediate order",
+    "for which Theorem A yields the exponents"
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A3.Thmtheorem3.p1.5",
+   "kind": "paragraph",
+   "section_path": [
+    "Examples"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Recall that in ￼ the closed convex hull ￼ coincides with the class of all nonincreasing functions ￼. Thus the value ￼ obtained here from the intrinsic volumes via Theorem A agrees with the classical result on the ￼-metric entropy of bounded monotone functions, ￼ as ￼; see, for example, ￻[3, Theorem 5.2]￻ and ￻[34, Theorem 2.7.5]￻.",
+   "fragments": [
+    "coincides with the class of all nonincreasing functions",
+    "obtained here from the intrinsic volumes via Theorem A agrees with the classical result on the",
+    "-metric entropy of bounded monotone functions,"
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A4",
+   "kind": "heading",
+   "section_path": [
+    "Order and type of entire functions"
+   ],
+   "level": 1,
+   "number": "Appendix D",
+   "text": "Order and type of entire functions",
+   "fragments": [
+    "Order and type of entire functions"
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A4.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Order and type of entire functions"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Let ￼ be an entire function and ￼. If ￼ is nonconstant, its order and, when ￼, its type are",
+   "fragments": [
+    "be an entire function and",
+    "is nonconstant, its order and, when"
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A4.p1.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Order and type of entire functions"
+   ],
+   "level": null,
+   "number": null,
+   "text": "A nonzero constant is assigned order zero, and every polynomial has order zero. For an entire function the order can be recovered from the Taylor coefficients by",
+   "fragments": [
+    "A nonzero constant is assigned order zero, and every polynomial has order zero.",
+    "For an entire function the order can be recovered from the Taylor coefficients by"
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A4.p1.3",
+   "kind": "paragraph",
+   "section_path": [
+    "Order and type of entire functions"
+   ],
+   "level": null,
+   "number": null,
+   "text": "and, if ￼, the type is given by",
+   "fragments": [
+    "the type is given by"
+   ],
+   "in_appendix": true
+  },
+  {
+   "id": "A4.p1.4",
+   "kind": "paragraph",
+   "section_path": [
+    "Order and type of entire functions"
+   ],
+   "level": null,
+   "number": null,
+   "text": "See, for instance, ￻[17, Ch. 1]￻.",
+   "fragments": [],
+   "in_appendix": true
+  }
+ ],
+ "tables": [],
+ "figures": [],
+ "footnotes": [],
+ "equations": [
+  {
+   "id": "S0.Ex1",
+   "number": null,
+   "latex": "\\eta(T)=\\frac{2\\rho(T)}{2-\\rho(T)},\\qquad\\alpha_{H}(T)=1-\\frac{\\eta(T)}{2}=\\frac{2-2\\rho(T)}{2-\\rho(T)}."
+  },
+  {
+   "id": "S1.Ex2",
+   "number": null,
+   "latex": "\\mathbb{E}X_{t}X_{s}=\\left\\langle t,s\\right\\rangle,"
+  },
+  {
+   "id": "S1.Ex3",
+   "number": null,
+   "latex": "\\left(\\mathbb{E}|X_{t}-X_{s}|^{2}\\right)^{1/2}=\\|t-s\\|."
+  },
+  {
+   "id": "S1.Ex4",
+   "number": null,
+   "latex": "\\mathbb{E}\\sup_{t\\in T}X_{t}:=\\sup_{T_{0}\\subset T\\text{ finite}}\\mathbb{E}\\max_{t\\in T_{0}}X_{t},"
+  },
+  {
+   "id": "S1.Ex5",
+   "number": null,
+   "latex": "V_{1}(K)=\\sqrt{2\\pi}\\,\\mathbb{E}\\sup_{t\\in K}X_{t}."
+  },
+  {
+   "id": "S1.Ex6",
+   "number": null,
+   "latex": "W(K):=\\sum_{j=0}^{\\infty}V_{j}(K)."
+  },
+  {
+   "id": "S1.E1",
+   "number": "1",
+   "latex": ""
+  },
+  {
+   "id": "S1.E2",
+   "number": "2",
+   "latex": "\\mathbb{E}\\exp\\Bigl(\\sup_{t\\in K}\\bigl[\\sqrt{2\\pi}\\,rX_{t}-\\pi r^{2}\\|t\\|^{2}\\bigr]\\Bigr)=\\sum_{j=0}^{\\infty}r^{j}V_{j}(K)."
+  },
+  {
+   "id": "S1.Ex7",
+   "number": null,
+   "latex": "V_{j}(K)\\leqslant\\frac{\\left(V_{1}(K)\\right)^{j}}{j!},"
+  },
+  {
+   "id": "S1.Ex8",
+   "number": null,
+   "latex": "f_{K}(z):=\\sum_{j=0}^{\\infty}V_{j}(K)z^{j},"
+  },
+  {
+   "id": "S1.Ex9",
+   "number": null,
+   "latex": "\\rho(K)=\\limsup_{r\\to\\infty}\\frac{\\log\\log M_{f_{K}}(r)}{\\log r},\\qquad M_{f_{K}}(r):=\\max_{|z|=r}\\left|f_{K}(z)\\right|,"
+  },
+  {
+   "id": "S1.Ex10",
+   "number": null,
+   "latex": "\\rho(T):=\\limsup_{r\\to\\infty}\\frac{\\log\\log W(rT)}{\\log r},"
+  },
+  {
+   "id": "S1.Ex11",
+   "number": null,
+   "latex": "\\eta(T):=\\limsup_{\\varepsilon\\to 0}\\frac{\\log\\log N(T,\\varepsilon)}{\\log(1/\\varepsilon)}."
+  },
+  {
+   "id": "S1.Ex12",
+   "number": null,
+   "latex": "\\alpha_{H}(T):=\\sup\\Bigl(\\{0\\}\\cup\\{\\beta>0:X\\text{ has a }\\beta\\text{-H\\\"{o}lder modification on }T\\}\\Bigr)."
+  },
+  {
+   "id": "S1.Ex13",
+   "number": null,
+   "latex": "\\eta(T)=\\frac{2\\rho(T)}{2-\\rho(T)},\\qquad\\rho(T)=\\frac{2\\eta(T)}{2+\\eta(T)},"
+  },
+  {
+   "id": "S1.Ex14",
+   "number": null,
+   "latex": "\\alpha_{H}(T)=1-\\frac{\\eta(T)}{2}=\\frac{2-2\\rho(T)}{2-\\rho(T)}."
+  },
+  {
+   "id": "S1.Ex15",
+   "number": null,
+   "latex": "\\sqrt{\\log N(T,\\varepsilon)}\\leqslant C\\inf_{r>0}\\left(\\frac{\\log W(rT)}{r\\varepsilon}+r\\varepsilon\\right)."
+  },
+  {
+   "id": "S1.Ex16",
+   "number": null,
+   "latex": "w_{T}^{\\mathrm{loc}}(\\varepsilon):=\\sup_{t_{0}\\in T}\\mathbb{E}\\sup_{t\\in T\\cap B(t_{0},\\varepsilon)}\\left(X_{t}-X_{t_{0}}\\right)."
+  },
+  {
+   "id": "S1.Ex17",
+   "number": null,
+   "latex": "\\log W(rT)\\leqslant\\inf_{\\varepsilon>0}\\left\\{C\\int_{\\varepsilon}^{\\infty}\\frac{w_{T}^{\\mathrm{loc}}(t)^{2}}{t^{3}}\\,dt+\\sqrt{2\\pi}\\,rw_{T}^{\\mathrm{loc}}(\\varepsilon)\\right\\}."
+  },
+  {
+   "id": "S1.Ex18",
+   "number": null,
+   "latex": "\\log W(rT)=O\\bigl(r^{\\rho_{1}}(\\log r)^{\\rho_{2}}\\bigr)\\quad(r\\to\\infty)"
+  },
+  {
+   "id": "S1.Ex19",
+   "number": null,
+   "latex": "\\log N(T,\\varepsilon)=O\\bigl(\\varepsilon^{-\\eta_{1}}(\\log(1/\\varepsilon))^{\\eta_{2}}\\bigr)\\quad(\\varepsilon\\to 0),"
+  },
+  {
+   "id": "S1.Ex20",
+   "number": null,
+   "latex": "\\eta_{1}=\\frac{2\\rho_{1}}{2-\\rho_{1}},\\qquad\\eta_{2}=\\frac{2\\rho_{2}}{2-\\rho_{1}}."
+  },
+  {
+   "id": "S1.Ex21",
+   "number": null,
+   "latex": "\\operatorname{EV}(K)+\\frac{1}{2}=-\\frac{1}{\\eta(K)}."
+  },
+  {
+   "id": "S2.E3",
+   "number": "3",
+   "latex": "N(T,\\varepsilon)\\leqslant M(T,\\varepsilon),"
+  },
+  {
+   "id": "S2.E4",
+   "number": "4",
+   "latex": "M(rT,r\\varepsilon)=M(T,\\varepsilon),\\qquad N(rT,r\\varepsilon)=N(T,\\varepsilon),"
+  },
+  {
+   "id": "S2.E5",
+   "number": "5",
+   "latex": "\\eta(T):=\\limsup_{\\varepsilon\\to 0}\\frac{\\log\\log N(T,\\varepsilon)}{\\log(1/\\varepsilon)}."
+  },
+  {
+   "id": "S2.Ex22",
+   "number": null,
+   "latex": "\\mathbb{E}\\sup_{t\\in T}X_{t}\\geqslant c\\varepsilon\\sqrt{\\log M(T,\\varepsilon)}\\geqslant c\\varepsilon\\sqrt{\\log N(T,\\varepsilon)}."
+  },
+  {
+   "id": "S2.Ex23",
+   "number": null,
+   "latex": "\\theta(X(\\omega),\\varepsilon):=\\sup_{\\begin{subarray}{c}s,t\\in T\\\\\nd(s,t)\\leqslant\\varepsilon\\end{subarray}}|X_{s}(\\omega)-X_{t}(\\omega)|,\\qquad\\varepsilon>0."
+  },
+  {
+   "id": "S2.Ex24",
+   "number": null,
+   "latex": "\\limsup_{\\varepsilon\\downarrow 0}\\frac{\\theta(\\widetilde{X}(\\omega),\\varepsilon)}{\\Theta(\\varepsilon)}<\\infty"
+  },
+  {
+   "id": "S2.Ex25",
+   "number": null,
+   "latex": "\\lim_{\\varepsilon\\downarrow 0}\\frac{\\varepsilon}{\\Theta(\\varepsilon)}=0,"
+  },
+  {
+   "id": "S2.Ex26",
+   "number": null,
+   "latex": "\\mathcal{D}(T,\\delta):=\\int_{0}^{\\delta}\\sqrt{\\log N(T,\\varepsilon)}\\,d\\varepsilon"
+  },
+  {
+   "id": "S2.Ex27",
+   "number": null,
+   "latex": "\\limsup_{\\delta\\downarrow 0}\\frac{\\theta(\\widetilde{X}(\\omega),\\delta)}{\\mathcal{D}(T,\\delta)}\\leqslant 36"
+  },
+  {
+   "id": "S2.Ex28",
+   "number": null,
+   "latex": "[f]_{\\alpha}:=\\sup_{\\begin{subarray}{c}s,t\\in T\\\\\ns\\neq t\\end{subarray}}\\frac{|f(s)-f(t)|}{d(s,t)^{\\alpha}}."
+  },
+  {
+   "id": "S2.E6",
+   "number": "6",
+   "latex": "\\alpha_{H}(T):=\\sup\\Bigl(\\{0\\}\\cup\\{\\beta>0:X\\text{ has a }\\beta\\text{-H\\\"{o}lder modification on }T\\}\\Bigr)."
+  },
+  {
+   "id": "S2.Ex29",
+   "number": null,
+   "latex": "\\mathbb{E}\\exp\\bigl(cq(Y)^{2}\\bigr)<\\infty."
+  },
+  {
+   "id": "S2.Ex30",
+   "number": null,
+   "latex": "\\mathbb{E}\\exp\\bigl(c[X]_{\\alpha}^{2}\\bigr)<\\infty."
+  },
+  {
+   "id": "S2.Ex31",
+   "number": null,
+   "latex": "|X_{s}(\\omega)-X_{t}(\\omega)|\\leqslant C_{\\alpha}(\\omega)d(s,t)^{\\alpha},\\qquad s,t\\in T,"
+  },
+  {
+   "id": "S2.E7",
+   "number": "7",
+   "latex": "w_{T}^{\\mathrm{loc}}(\\varepsilon):=\\sup_{t_{0}\\in T}\\mathbb{E}\\sup_{t\\in T\\cap B(t_{0},\\varepsilon)}(X_{t}-X_{t_{0}}),\\qquad\\varepsilon>0."
+  },
+  {
+   "id": "S2.Ex32",
+   "number": null,
+   "latex": "\\mathop{\\mathrm{Vol}}\\nolimits_{d}(K+\\lambda B^{d})=\\sum_{j=0}^{d}\\kappa_{d-j}V_{j}(K)\\lambda^{d-j},\\qquad\\lambda\\geqslant 0,"
+  },
+  {
+   "id": "S2.Ex33",
+   "number": null,
+   "latex": "V_{j}(K):=\\sup\\{V_{j}(K^{\\prime}):K^{\\prime}\\subset K\\text{ is compact, convex, and finite-dimensional}\\}."
+  },
+  {
+   "id": "S2.E8",
+   "number": "8",
+   "latex": "V_{1}(K)=\\sqrt{2\\pi}\\,\\mathbb{E}\\sup_{t\\in K}X_{t}"
+  },
+  {
+   "id": "S2.E9",
+   "number": "9",
+   "latex": "V_{j}(K)^{2}\\geqslant\\frac{j+1}{j}V_{j-1}(K)V_{j+1}(K),\\qquad j\\geqslant 1."
+  },
+  {
+   "id": "S2.E10",
+   "number": "10",
+   "latex": "V_{j}(K)\\leqslant\\frac{V_{1}(K)^{j}}{j!},\\qquad j\\geqslant 1."
+  },
+  {
+   "id": "S2.E11",
+   "number": "11",
+   "latex": "\\sum_{j=0}^{\\infty}\\lambda^{j}V_{j}(K)\\leqslant\\exp\\bigl(\\lambda V_{1}(K)\\bigr)<\\infty,\\qquad\\lambda\\geqslant 0."
+  },
+  {
+   "id": "S2.Ex34",
+   "number": null,
+   "latex": ""
+  },
+  {
+   "id": "S2.Ex35",
+   "number": null,
+   "latex": "V_{j}(K)=\\frac{(2\\pi)^{j/2}}{j!\\kappa_{j}}\\,\\mathbb{E}\\mathop{\\mathrm{Vol}}\\nolimits_{j}\\bigl(\\operatorname{Spec}_{j}K\\bigr),\\qquad\\kappa_{j}=\\mathop{\\mathrm{Vol}}\\nolimits_{j}(B^{j})."
+  },
+  {
+   "id": "S2.Ex36",
+   "number": null,
+   "latex": "\\mathbb{E}\\exp\\Bigl(\\sup_{t\\in K}\\bigl[\\sqrt{2\\pi}\\,\\lambda X_{t}-\\pi\\lambda^{2}\\|t\\|^{2}\\bigr]\\Bigr)=\\sum_{j=0}^{\\infty}\\lambda^{j}V_{j}(K)<\\infty."
+  },
+  {
+   "id": "S2.E12",
+   "number": "12",
+   "latex": "W(T):=\\mathbb{E}\\exp\\Bigl(\\sup_{t\\in T}\\bigl[\\sqrt{2\\pi}\\,X_{t}-\\pi\\|t\\|^{2}\\bigr]\\Bigr):=\\sup_{T_{0}\\subset T\\text{ finite}}\\mathbb{E}\\exp\\Bigl(\\max_{t\\in T_{0}}\\bigl[\\sqrt{2\\pi}\\,X_{t}-\\pi\\|t\\|^{2}\\bigr]\\Bigr),"
+  },
+  {
+   "id": "S2.Ex37",
+   "number": null,
+   "latex": "W(T)=\\mathbb{E}\\exp\\Bigl(\\sup_{t\\in T}\\bigl[\\sqrt{2\\pi}\\langle Z_{d},t\\rangle-\\pi\\|t\\|^{2}\\bigr]\\Bigr)=\\mathbb{E}\\exp\\Bigl(\\frac{\\|Z_{d}\\|^{2}-\\mathop{\\mathrm{dist}}\\nolimits^{2}(Z_{d},\\sqrt{2\\pi}\\,T)}{2}\\Bigr)."
+  },
+  {
+   "id": "S2.E13",
+   "number": "13",
+   "latex": ""
+  },
+  {
+   "id": "S2.Ex38",
+   "number": null,
+   "latex": ""
+  },
+  {
+   "id": "S2.Ex39",
+   "number": null,
+   "latex": "\\rho(T):=\\limsup_{r\\to\\infty}\\frac{\\log\\log W(rT)}{\\log r}."
+  },
+  {
+   "id": "S2.Ex40",
+   "number": null,
+   "latex": "\\log W(rA)\\leqslant\\sqrt{2\\pi}\\,r\\,\\mathbb{E}\\sup_{t\\in A}X_{t}."
+  },
+  {
+   "id": "S2.Ex41",
+   "number": null,
+   "latex": "W(A)=\\mathbb{E}\\exp\\Bigl(\\max_{t\\in A}Y_{t}\\Bigr)\\leqslant\\sum_{i=1}^{n}\\mathbb{E}\\exp\\Bigl(\\max_{t\\in A_{i}}Y_{t}\\Bigr)=\\sum_{i=1}^{n}W(A_{i})."
+  },
+  {
+   "id": "S2.Ex42",
+   "number": null,
+   "latex": "W(rA_{0})\\leqslant W(rK_{0})\\leqslant\\exp\\left(rV_{1}(K_{0})\\right)\\leqslant\\exp\\left(\\sqrt{2\\pi}\\,r\\,\\mathbb{E}\\sup_{t\\in A}X_{t}\\right)."
+  },
+  {
+   "id": "S2.Ex43",
+   "number": null,
+   "latex": "\\log W(r_{0}T)\\geqslant\\log\\mathbb{E}\\exp\\left(\\max_{t\\in T_{0}}\\left[\\sqrt{2\\pi}r_{0}X_{t}-\\pi r_{0}^{2}\\|t\\|^{2}\\right]\\right)\\geqslant\\sqrt{2\\pi}r_{0}\\,\\mathbb{E}\\max_{t\\in T_{0}}X_{t}-\\pi r_{0}^{2}R^{2}."
+  },
+  {
+   "id": "S3.Ex44",
+   "number": null,
+   "latex": "\\log W\\left(\\left\\{\\theta_{1},\\ldots,\\theta_{N}\\right\\}\\right)\\geqslant c_{1}\\varepsilon\\sqrt{\\log N}-c_{2}\\varepsilon^{2}."
+  },
+  {
+   "id": "S3.Ex45",
+   "number": null,
+   "latex": ""
+  },
+  {
+   "id": "S3.Ex46",
+   "number": null,
+   "latex": "W\\left(\\left\\{\\theta_{1},\\ldots,\\theta_{N}\\right\\}\\right)\\geqslant W(S)."
+  },
+  {
+   "id": "S3.Ex47",
+   "number": null,
+   "latex": "\\displaystyle W(S) \\displaystyle=\\mathbb{E}\\exp\\left(\\max_{1\\leqslant i\\leqslant N}\\left[\\sqrt{2\\pi}\\left\\langle v_{i},Z\\right\\rangle-\\pi\\left\\|v_{i}\\right\\|^{2}\\right]\\right)"
+  },
+  {
+   "id": "S3.Ex48",
+   "number": null,
+   "latex": "\\displaystyle=\\exp\\left(-\\frac{\\pi\\varepsilon^{2}}{2}\\right)\\mathbb{E}\\exp\\left(\\sqrt{\\pi}\\varepsilon\\max_{1\\leqslant i\\leqslant N}Z_{i}\\right)."
+  },
+  {
+   "id": "S3.Ex49",
+   "number": null,
+   "latex": "\\mathbb{E}\\max_{1\\leqslant i\\leqslant N}Z_{i}\\geqslant c^{\\prime}\\sqrt{\\log N},"
+  },
+  {
+   "id": "S3.Ex50",
+   "number": null,
+   "latex": "W(S)\\geqslant\\exp\\left(c_{1}\\varepsilon\\sqrt{\\log N}-c_{2}\\varepsilon^{2}\\right)"
+  },
+  {
+   "id": "S3.Ex51",
+   "number": null,
+   "latex": "\\log W(rT)\\geqslant c_{1}r\\varepsilon\\sqrt{\\log M(T,\\varepsilon)}-c_{2}r^{2}\\varepsilon^{2},"
+  },
+  {
+   "id": "S3.Ex52",
+   "number": null,
+   "latex": "\\log W(rT)\\geqslant\\log W\\left(\\left\\{r\\theta_{1},\\ldots,r\\theta_{M}\\right\\}\\right)\\geqslant c_{1}r\\varepsilon\\sqrt{\\log M}-c_{2}r^{2}\\varepsilon^{2}."
+  },
+  {
+   "id": "S3.Ex53",
+   "number": null,
+   "latex": "\\sqrt{\\log N(T,\\varepsilon)}\\leqslant C\\inf_{r>0}\\left(\\frac{\\log W(rT)}{r\\varepsilon}+r\\varepsilon\\right)."
+  },
+  {
+   "id": "S3.Ex54",
+   "number": null,
+   "latex": "c_{1}r\\varepsilon\\sqrt{\\log N(T,\\varepsilon)}\\leqslant\\log W(rT)+c_{2}r^{2}\\varepsilon^{2}."
+  },
+  {
+   "id": "S3.Ex55",
+   "number": null,
+   "latex": "0<\\alpha<\\frac{2-2\\rho(T)}{2-\\rho(T)},"
+  },
+  {
+   "id": "S3.Ex56",
+   "number": null,
+   "latex": "\\log N(T,\\varepsilon)\\leqslant C_{T,\\alpha}\\varepsilon^{-(2-2\\alpha)}"
+  },
+  {
+   "id": "S3.Ex57",
+   "number": null,
+   "latex": "0<\\alpha<\\frac{2-2\\rho(T)}{2-\\rho(T)},"
+  },
+  {
+   "id": "S3.Ex58",
+   "number": null,
+   "latex": "\\limsup_{\\varepsilon\\to 0}\\frac{\\theta(\\widetilde{X}(\\omega),\\varepsilon)}{\\varepsilon^{\\alpha}}\\leqslant C_{T,\\alpha}"
+  },
+  {
+   "id": "S3.Ex59",
+   "number": null,
+   "latex": "\\log W(rT)\\leqslant\\log N(T,\\varepsilon)+\\sqrt{2\\pi}\\,rw_{T}^{\\mathrm{loc}}(\\varepsilon)."
+  },
+  {
+   "id": "S3.Ex60",
+   "number": null,
+   "latex": "W(rT)\\leqslant\\sum_{i}W(rT_{i})=\\sum_{i}W\\bigl(r(T_{i}-t_{i})\\bigr)\\leqslant N(T,\\varepsilon)\\exp\\left(\\sqrt{2\\pi}\\,rw_{T}^{\\mathrm{loc}}(\\varepsilon)\\right)."
+  },
+  {
+   "id": "S3.Ex61",
+   "number": null,
+   "latex": "\\log N(T,\\varepsilon)\\leqslant C\\int_{\\varepsilon}^{\\infty}\\frac{w_{T}^{\\mathrm{loc}}(t)^{2}}{t^{3}}\\,dt."
+  },
+  {
+   "id": "S3.Ex62",
+   "number": null,
+   "latex": "\\log N(T,\\delta)-\\log N(T,2\\delta)\\leqslant C\\frac{w_{T}^{\\mathrm{loc}}(2\\delta)^{2}}{\\delta^{2}}."
+  },
+  {
+   "id": "S3.Ex63",
+   "number": null,
+   "latex": "\\delta\\sqrt{\\log N(T_{i},\\delta)}\\leqslant C\\mathbb{E}\\sup_{t\\in T_{i}}(X_{t}-X_{t_{i}})\\leqslant Cw_{T}^{\\mathrm{loc}}(2\\delta)."
+  },
+  {
+   "id": "S3.Ex64",
+   "number": null,
+   "latex": "\\log N(T,\\varepsilon)\\leqslant C\\sum_{k=0}^{\\infty}\\frac{w_{T}^{\\mathrm{loc}}(2^{k+1}\\varepsilon)^{2}}{2^{2k}\\varepsilon^{2}}."
+  },
+  {
+   "id": "S3.Ex65",
+   "number": null,
+   "latex": "\\frac{w_{T}^{\\mathrm{loc}}(2^{k+1}\\varepsilon)^{2}}{2^{2k}\\varepsilon^{2}}\\leqslant\\frac{32}{3}\\int_{s_{k}}^{2s_{k}}\\frac{w_{T}^{\\mathrm{loc}}(t)^{2}}{t^{3}}\\,dt."
+  },
+  {
+   "id": "S3.Ex66",
+   "number": null,
+   "latex": "\\log W(rT)\\leqslant\\inf_{\\varepsilon>0}\\left\\{C\\int_{\\varepsilon}^{\\infty}\\frac{w_{T}^{\\mathrm{loc}}(t)^{2}}{t^{3}}\\,dt+\\sqrt{2\\pi}\\,rw_{T}^{\\mathrm{loc}}(\\varepsilon)\\right\\}."
+  },
+  {
+   "id": "S3.Ex67",
+   "number": null,
+   "latex": "\\log W(rT)\\leqslant C\\int_{\\varepsilon}^{\\infty}\\frac{w_{T}^{\\mathrm{loc}}(t)^{2}}{t^{3}}\\,dt+\\sqrt{2\\pi}\\,rw_{T}^{\\mathrm{loc}}(\\varepsilon),"
+  },
+  {
+   "id": "S3.Ex68",
+   "number": null,
+   "latex": "w_{T}^{\\mathrm{loc}}(\\varepsilon)\\leqslant C\\varepsilon^{\\beta}"
+  },
+  {
+   "id": "S3.Ex69",
+   "number": null,
+   "latex": "\\log W(rT)\\leqslant C^{\\prime}r^{\\frac{2-2\\beta}{2-\\beta}}."
+  },
+  {
+   "id": "S3.Ex70",
+   "number": null,
+   "latex": "\\rho(T)\\leqslant\\frac{2-2\\beta}{2-\\beta}."
+  },
+  {
+   "id": "S3.E14",
+   "number": "14",
+   "latex": "\\eta(T)=\\frac{2\\rho(T)}{2-\\rho(T)},\\qquad\\rho(T)=\\frac{2\\eta(T)}{2+\\eta(T)},"
+  },
+  {
+   "id": "S3.E15",
+   "number": "15",
+   "latex": "\\alpha_{H}(T)=1-\\frac{\\eta(T)}{2}=\\frac{2-2\\rho(T)}{2-\\rho(T)}."
+  },
+  {
+   "id": "S3.Ex71",
+   "number": null,
+   "latex": "\\alpha\\geqslant 1-\\frac{\\eta}{2}\\geqslant\\frac{2-2\\rho}{2-\\rho}\\geqslant\\alpha."
+  },
+  {
+   "id": "S3.Ex72",
+   "number": null,
+   "latex": ""
+  },
+  {
+   "id": "S3.Ex73",
+   "number": null,
+   "latex": "\\rho\\leqslant\\frac{2-2\\alpha^{\\prime}}{2-\\alpha^{\\prime}}."
+  },
+  {
+   "id": "S3.Ex74",
+   "number": null,
+   "latex": "\\mathcal{V}_{n}(K):=\\sup_{\\operatorname{rank}P=n}\\mathop{\\mathrm{Vol}}\\nolimits_{n}(PK),"
+  },
+  {
+   "id": "S3.E16",
+   "number": "16",
+   "latex": "\\operatorname{EV}(K):=\\limsup_{n\\to\\infty}\\frac{\\log\\mathcal{V}_{n}(K)}{n\\log n}."
+  },
+  {
+   "id": "S3.E17",
+   "number": "17",
+   "latex": "\\mathcal{V}_{n}(K)^{1/n}\\leqslant Cn^{-1-\\delta}"
+  },
+  {
+   "id": "S3.E18",
+   "number": "18",
+   "latex": "\\operatorname{EV}(K)+\\frac{1}{2}=-\\frac{1}{\\eta(K)}."
+  },
+  {
+   "id": "S3.E19",
+   "number": "19",
+   "latex": "\\operatorname{EV}(K)=-\\frac{1}{\\rho(K)}."
+  },
+  {
+   "id": "S3.Ex75",
+   "number": null,
+   "latex": "\\eta(K)=\\frac{2\\rho(K)}{2-\\rho(K)}<2."
+  },
+  {
+   "id": "S3.Ex76",
+   "number": null,
+   "latex": "\\mathcal{V}_{n}(K)^{1/n}\\leqslant\\kappa_{n}^{1/n}\\varepsilon N(K,\\varepsilon)^{1/n}."
+  },
+  {
+   "id": "S3.Ex77",
+   "number": null,
+   "latex": ""
+  },
+  {
+   "id": "S3.Ex78",
+   "number": null,
+   "latex": "\\operatorname{EV}(K)=-\\frac{1}{\\eta(K)}-\\frac{1}{2}=-\\frac{2-\\rho(K)}{2\\rho(K)}-\\frac{1}{2}=-\\frac{1}{\\rho(K)}."
+  },
+  {
+   "id": "S3.Ex79",
+   "number": null,
+   "latex": "\\limsup_{n\\to\\infty}\\frac{\\log V_{n}(K)}{n\\log n}=-\\frac{1}{\\rho(K)}."
+  },
+  {
+   "id": "S3.Ex80",
+   "number": null,
+   "latex": "\\limsup_{n\\to\\infty}\\frac{\\log V_{n}(K)}{n\\log n}=\\operatorname{EV}(K)=\\limsup_{n\\to\\infty}\\frac{\\log\\mathcal{V}_{n}(K)}{n\\log n}."
+  },
+  {
+   "id": "A1.Ex81",
+   "number": null,
+   "latex": "0<\\alpha<\\frac{2-2\\rho(T)}{2-\\rho(T)}."
+  },
+  {
+   "id": "A1.Ex82",
+   "number": null,
+   "latex": "\\alpha<\\frac{2-2\\beta}{2-\\beta}."
+  },
+  {
+   "id": "A1.Ex83",
+   "number": null,
+   "latex": "\\log W(rT)\\leqslant Ar^{\\beta},\\qquad r\\geqslant r_{0}."
+  },
+  {
+   "id": "A1.Ex84",
+   "number": null,
+   "latex": ""
+  },
+  {
+   "id": "A1.Ex85",
+   "number": null,
+   "latex": ""
+  },
+  {
+   "id": "A1.Ex86",
+   "number": null,
+   "latex": "\\log N(T,\\varepsilon)\\leqslant C_{\\beta}^{\\prime\\prime}\\varepsilon^{-\\frac{2\\beta}{2-\\beta}}"
+  },
+  {
+   "id": "A1.Ex87",
+   "number": null,
+   "latex": "\\frac{2\\beta}{2-\\beta}<2-2\\alpha,"
+  },
+  {
+   "id": "A1.Ex88",
+   "number": null,
+   "latex": "\\log N(T,\\varepsilon)\\leqslant C_{T,\\alpha}\\varepsilon^{-(2-2\\alpha)}"
+  },
+  {
+   "id": "A1.Ex89",
+   "number": null,
+   "latex": "0<\\alpha<\\frac{2-2\\rho(T)}{2-\\rho(T)}."
+  },
+  {
+   "id": "A1.Ex90",
+   "number": null,
+   "latex": "\\mathcal{D}(T,u)=\\int_{0}^{u}\\sqrt{\\log N(T,\\varepsilon)}\\,d\\varepsilon\\leqslant\\sqrt{A_{T,\\alpha}}\\int_{0}^{u}\\varepsilon^{-(1-\\alpha)}\\,d\\varepsilon=\\frac{\\sqrt{A_{T,\\alpha}}}{\\alpha}u^{\\alpha}."
+  },
+  {
+   "id": "A1.Ex91",
+   "number": null,
+   "latex": "\\limsup_{u\\to 0}\\frac{\\theta(\\widetilde{X}(\\omega),u)}{u^{\\alpha}}\\leqslant\\frac{36\\sqrt{A_{T,\\alpha}}}{\\alpha}=:C_{T,\\alpha}"
+  },
+  {
+   "id": "A1.Ex92",
+   "number": null,
+   "latex": "\\int_{\\varepsilon}^{\\infty}\\frac{w_{T}^{\\mathrm{loc}}(t)^{2}}{t^{3}}\\,dt\\leqslant C^{2}\\int_{\\varepsilon}^{\\delta}t^{2\\beta-3}\\,dt+M^{2}\\int_{\\delta}^{\\infty}t^{-3}\\,dt\\leqslant A\\varepsilon^{2\\beta-2}."
+  },
+  {
+   "id": "A1.Ex93",
+   "number": null,
+   "latex": "\\log W(rT)\\leqslant A\\varepsilon^{2\\beta-2}+Br\\varepsilon^{\\beta}."
+  },
+  {
+   "id": "A1.Ex94",
+   "number": null,
+   "latex": "\\log W(rT)\\leqslant(A+B)r^{\\frac{2-2\\beta}{2-\\beta}}."
+  },
+  {
+   "id": "A2.Ex95",
+   "number": null,
+   "latex": "w_{T}^{\\mathrm{loc}}(\\varepsilon)\\leqslant\\mathbb{E}[X]_{\\beta}\\,\\varepsilon^{\\beta},"
+  },
+  {
+   "id": "A2.Ex96",
+   "number": null,
+   "latex": "\\log N(T,\\varepsilon)\\leqslant C\\int_{\\varepsilon}^{\\infty}\\frac{w_{T}^{\\mathrm{loc}}(t)^{2}}{t^{3}}\\,dt=O\\bigl(\\varepsilon^{-2(1-\\beta)}\\bigr),"
+  },
+  {
+   "id": "A2.Ex97",
+   "number": null,
+   "latex": "\\mathcal{D}(T,u)=O\\left(\\int_{0}^{u}\\varepsilon^{\\beta-1}\\,d\\varepsilon\\right)=O(u^{\\beta})."
+  },
+  {
+   "id": "A2.Ex98",
+   "number": null,
+   "latex": "\\limsup_{u\\downarrow 0}\\frac{\\theta(\\widetilde{X},u)}{u^{\\beta}}<\\infty"
+  },
+  {
+   "id": "A3.Ex99",
+   "number": null,
+   "latex": "S=\\left\\{\\mathbf{1}_{[0,t]}:0\\leqslant t\\leqslant 1\\right\\}\\subset L^{2}[0,1]."
+  },
+  {
+   "id": "A3.Ex100",
+   "number": null,
+   "latex": "\\langle\\mathbf{1}_{[0,s]},\\mathbf{1}_{[0,t]}\\rangle=\\min(s,t),\\qquad\\left\\|\\mathbf{1}_{[0,t]}-\\mathbf{1}_{[0,s]}\\right\\|_{L^{2}}=|t-s|^{1/2},"
+  },
+  {
+   "id": "A3.Ex101",
+   "number": null,
+   "latex": "M_{\\mu}:=\\sup_{0\\leqslant t\\leqslant 1}(B_{t}-\\mu t)."
+  },
+  {
+   "id": "A3.Ex102",
+   "number": null,
+   "latex": "W(rS)=\\mathbb{E}e^{2\\mu M_{\\mu}}."
+  },
+  {
+   "id": "A3.Ex103",
+   "number": null,
+   "latex": "\\sqrt{2\\pi}\\,rB_{t}-\\pi r^{2}t=2\\mu(B_{t}-\\mu t),"
+  },
+  {
+   "id": "A3.Ex104",
+   "number": null,
+   "latex": "\\mathbb{P}(M_{\\mu}\\geqslant a)=\\overline{\\Phi}(a+\\mu)+e^{-2\\mu a}\\Phi(\\mu-a),"
+  },
+  {
+   "id": "A3.Ex105",
+   "number": null,
+   "latex": "W(rS)=1+2\\mu\\int_{0}^{\\infty}e^{2\\mu a}\\mathbb{P}(M_{\\mu}\\geqslant a)\\,da."
+  },
+  {
+   "id": "A3.Ex106",
+   "number": null,
+   "latex": "\\displaystyle 2\\mu\\int_{0}^{\\infty}e^{2\\mu a}\\overline{\\Phi}(a+\\mu)\\,da \\displaystyle=-\\overline{\\Phi}(\\mu)+\\int_{0}^{\\infty}e^{2\\mu a}\\varphi(a+\\mu)\\,da"
+  },
+  {
+   "id": "A3.Ex107",
+   "number": null,
+   "latex": "\\displaystyle=-\\overline{\\Phi}(\\mu)+\\int_{0}^{\\infty}\\varphi(a-\\mu)\\,da"
+  },
+  {
+   "id": "A3.Ex108",
+   "number": null,
+   "latex": "\\displaystyle=2\\Phi(\\mu)-1,"
+  },
+  {
+   "id": "A3.Ex109",
+   "number": null,
+   "latex": "\\displaystyle 2\\mu\\int_{0}^{\\infty}\\Phi(\\mu-a)\\,da \\displaystyle=2\\mu\\int_{-\\infty}^{\\mu}\\Phi(x)\\,dx"
+  },
+  {
+   "id": "A3.Ex110",
+   "number": null,
+   "latex": "\\displaystyle=2\\mu\\bigl(\\mu\\Phi(\\mu)+\\varphi(\\mu)\\bigr)."
+  },
+  {
+   "id": "A3.Ex111",
+   "number": null,
+   "latex": "W(rS)=2(1+\\mu^{2})\\Phi(\\mu)+2\\mu\\varphi(\\mu)."
+  },
+  {
+   "id": "A3.E20",
+   "number": "20",
+   "latex": ""
+  },
+  {
+   "id": "A3.Ex112",
+   "number": null,
+   "latex": "\\rho(S)=0."
+  },
+  {
+   "id": "A3.Ex113",
+   "number": null,
+   "latex": "\\sqrt{\\log N(S,\\varepsilon)}\\leqslant C\\left(\\frac{C_{0}\\log r_{\\varepsilon}}{r_{\\varepsilon}\\varepsilon}+r_{\\varepsilon}\\varepsilon\\right)\\leqslant C_{1}\\sqrt{\\log(1/\\varepsilon)}."
+  },
+  {
+   "id": "A3.Ex114",
+   "number": null,
+   "latex": "\\log N(S,\\varepsilon)\\leqslant C_{2}\\log(1/\\varepsilon),\\qquad\\varepsilon\\to 0."
+  },
+  {
+   "id": "A3.Ex115",
+   "number": null,
+   "latex": "N(S,\\varepsilon)=\\left\\lceil\\frac{1}{2\\varepsilon^{2}}\\right\\rceil,\\qquad\\log N(S,\\varepsilon)\\sim 2\\log\\frac{1}{\\varepsilon}."
+  },
+  {
+   "id": "A3.Ex116",
+   "number": null,
+   "latex": "\\mathcal{D}(S,\\delta)=\\int_{0}^{\\delta}\\sqrt{\\log N(S,\\varepsilon)}\\,d\\varepsilon\\leqslant C_{3}\\delta\\sqrt{\\log(1/\\delta)},"
+  },
+  {
+   "id": "A3.Ex117",
+   "number": null,
+   "latex": "\\theta(X,\\delta)=O\\left(\\delta\\sqrt{\\log(1/\\delta)}\\right)"
+  },
+  {
+   "id": "A3.Ex118",
+   "number": null,
+   "latex": "\\sup_{|t-s|\\leqslant h}|B_{t}-B_{s}|=O\\left(\\sqrt{h\\log(1/h)}\\right)\\qquad\\text{almost surely as }h\\downarrow 0."
+  },
+  {
+   "id": "A3.Ex119",
+   "number": null,
+   "latex": "\\lim_{h\\downarrow 0}\\frac{\\sup_{|t-s|\\leqslant h}|B_{t}-B_{s}|}{\\sqrt{2h\\log(1/h)}}=1"
+  },
+  {
+   "id": "A3.Ex120",
+   "number": null,
+   "latex": "V_{j}(K)=\\frac{\\kappa_{j}}{j!},\\qquad j\\geqslant 1."
+  },
+  {
+   "id": "A3.Ex121",
+   "number": null,
+   "latex": "\\log\\frac{1}{V_{j}(K)}=\\frac{3}{2}j\\log j+O(j)."
+  },
+  {
+   "id": "A3.Ex122",
+   "number": null,
+   "latex": "\\rho(K)=\\frac{2}{3}"
+  },
+  {
+   "id": "A3.Ex123",
+   "number": null,
+   "latex": "\\eta(K)=1,\\qquad\\alpha_{H}(K)=\\frac{1}{2}."
+  },
+  {
+   "id": "A4.Ex124",
+   "number": null,
+   "latex": "\\rho=\\limsup_{r\\to\\infty}\\frac{\\log\\log M_{F}(r)}{\\log r},\\qquad\\sigma=\\limsup_{r\\to\\infty}\\frac{\\log M_{F}(r)}{r^{\\rho}}."
+  },
+  {
+   "id": "A4.E21",
+   "number": "21",
+   "latex": "\\rho=\\limsup_{\\begin{subarray}{c}j\\to\\infty\\\\\na_{j}\\neq 0\\end{subarray}}\\frac{j\\log j}{\\log(1/|a_{j}|)},"
+  },
+  {
+   "id": "A4.Ex125",
+   "number": null,
+   "latex": "e\\rho\\sigma=\\limsup_{j\\to\\infty}j|a_{j}|^{\\rho/j}."
+  }
+ ],
+ "references": [
+  {
+   "id": "bib.bib1",
+   "index": 0,
+   "label": "[1]",
+   "raw": "D. Alonso-Gutiérrez, M. A. Hernández Cifre, and J. Yepes Nicolás, Further inequalities for the (generalized) Wills functional, Commun. Contemp. Math. 23 (2021), no. 3, 2050011.",
+   "title": null,
+   "year": "2021",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib2",
+   "index": 1,
+   "label": "[2]",
+   "raw": "S. Artstein, V. D. Milman, and S. J. Szarek, Duality of metric entropy, Ann. of Math. (2) 159 (2004), no. 3, 1313–1328, DOI 10.4007/annals.2004.159.1313.",
+   "title": null,
+   "year": "2004",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib3",
+   "index": 2,
+   "label": "[3]",
+   "raw": "M. S. Birman and M. Z. Solomyak, Piecewise-polynomial approximations of functions of the classes ￼, Mat. Sb. (N.S.) 73(115) (1967), no. 3, 331–355; English transl. in Math. USSR-Sb. 2 (1967), no. 3, 295–317.",
+   "title": null,
+   "year": "1967",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib4",
+   "index": 3,
+   "label": "[4]",
+   "raw": "V. I. Bogachev, Gaussian Measures, Math. Surveys Monogr., vol. 62, Amer. Math. Soc., Providence, RI, 1998.",
+   "title": null,
+   "year": "1998",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib5",
+   "index": 4,
+   "label": "[5]",
+   "raw": "Yu. D. Burago and V. A. Zalgaller, Geometric Inequalities, Grundlehren Math. Wiss., vol. 285, Springer, Berlin, 1988; Russian original: Nauka, Leningrad, 1980.",
+   "title": null,
+   "year": "1980",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib6",
+   "index": 5,
+   "label": "[6]",
+   "raw": "S. Chevet, Processus Gaussiens et volumes mixtes, Z. Wahrscheinlichkeitstheorie verw. Gebiete 36 (1976), no. 1, 47–65.",
+   "title": null,
+   "year": "1976",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib7",
+   "index": 6,
+   "label": "[7]",
+   "raw": "M. Dospolova, M. Germanskov, and D. Zaporozhets, On Steiner entire function, arXiv:2507.11626 (2025).",
+   "title": null,
+   "year": "2025",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib8",
+   "index": 7,
+   "label": "[8]",
+   "raw": "R. M. Dudley, The sizes of compact subsets of Hilbert space and continuity of Gaussian processes, J. Funct. Anal. 1 (1967), 290–330.",
+   "title": null,
+   "year": "1967",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib9",
+   "index": 8,
+   "label": "[9]",
+   "raw": "R. M. Dudley, Sample functions of the Gaussian process, Ann. Probab. 1 (1973), no. 1, 66–103.",
+   "title": null,
+   "year": "1973",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib10",
+   "index": 9,
+   "label": "[10]",
+   "raw": "X. Fernique, Régularité des trajectoires des fonctions aléatoires gaussiennes, École d’Été de Probabilités de Saint-Flour IV—1974, Lecture Notes in Math., vol. 480, Springer, Berlin, 1975, pp. 1–96.",
+   "title": null,
+   "year": "1975",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib11",
+   "index": 10,
+   "label": "[11]",
+   "raw": "F. Gao and R. A. Vitale, Intrinsic volumes of the Brownian motion body, Discrete Comput. Geom. 26 (2001), no. 1, 41–50.",
+   "title": null,
+   "year": "2001",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib12",
+   "index": 11,
+   "label": "[12]",
+   "raw": "H. Hadwiger, Das Wills’sche Funktional, Monatsh. Math. 79 (1975), 213–221.",
+   "title": null,
+   "year": "1975",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib13",
+   "index": 12,
+   "label": "[13]",
+   "raw": "M. Henk and M. A. Hernández Cifre, Notes on the roots of Steiner polynomials, Rev. Mat. Iberoam. 24 (2008), no. 2, 631–644.",
+   "title": null,
+   "year": "2008",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib14",
+   "index": 13,
+   "label": "[14]",
+   "raw": "M. A. Hernández Cifre and J. Yepes Nicolás, On the roots of the Wills functional, J. Math. Anal. Appl. 401 (2013), no. 2, 733–742.",
+   "title": null,
+   "year": "2013",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib15",
+   "index": 14,
+   "label": "[15]",
+   "raw": "K. Itô and M. Nisio, On the oscillation functions of Gaussian processes, Math. Scand. 22 (1968), 209–223.",
+   "title": null,
+   "year": "1968",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib16",
+   "index": 15,
+   "label": "[16]",
+   "raw": "J. Kuelbs and W. V. Li, Metric entropy and the small ball problem for Gaussian measures, J. Funct. Anal. 116 (1993), no. 1, 133–157, DOI 10.1006/jfan.1993.1107.",
+   "title": null,
+   "year": "1993",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib17",
+   "index": 16,
+   "label": "[17]",
+   "raw": "B. Ya. Levin, Lectures on Entire Functions, Transl. Math. Monogr., vol. 150, Amer. Math. Soc., Providence, RI, 1996.",
+   "title": null,
+   "year": "1996",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib18",
+   "index": 17,
+   "label": "[18]",
+   "raw": "P. Lévy, Théorie de l’addition des variables aléatoires, 2nd ed., Gauthier-Villars, Paris, 1954.",
+   "title": null,
+   "year": "1954",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib19",
+   "index": 18,
+   "label": "[19]",
+   "raw": "M. A. Lifshits, Gaussian Random Functions, Math. Appl., vol. 322, Kluwer, Dordrecht, 1995.",
+   "title": null,
+   "year": "1995",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib20",
+   "index": 19,
+   "label": "[20]",
+   "raw": "W. V. Li and W. Linde, Approximation, metric entropy and small ball estimates for Gaussian measures, Ann. Probab. 27 (1999), no. 3, 1556–1578, DOI 10.1214/aop/1022677459.",
+   "title": null,
+   "year": "1999",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib21",
+   "index": 20,
+   "label": "[21]",
+   "raw": "M. A. Lifshits, Lectures on Gaussian Processes, SpringerBriefs in Mathematics, Springer, Heidelberg, 2012, DOI 10.1007/978-3-642-24939-6.",
+   "title": null,
+   "year": "2012",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib22",
+   "index": 21,
+   "label": "[22]",
+   "raw": "M. B. Marcus and J. Rosen, Markov Processes, Gaussian Processes, and Local Times, Cambridge Stud. Adv. Math., vol. 100, Cambridge Univ. Press, Cambridge, 2006.",
+   "title": null,
+   "year": "2006",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib23",
+   "index": 22,
+   "label": "[23]",
+   "raw": "P. McMullen, Inequalities between intrinsic volumes, Monatsh. Math. 111 (1991), no. 1, 47–53.",
+   "title": null,
+   "year": "1991",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib24",
+   "index": 23,
+   "label": "[24]",
+   "raw": "V. D. Milman and G. Pisier, Gaussian processes and mixed volumes, Ann. Probab. 15 (1987), no. 1, 292–304.",
+   "title": null,
+   "year": "1987",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib25",
+   "index": 24,
+   "label": "[25]",
+   "raw": "J. Mourtada, Universal coding, intrinsic volumes, and metric complexity, J. Eur. Math. Soc. (2025), published online first, DOI 10.4171/JEMS/1649; arXiv:2303.07279.",
+   "title": null,
+   "year": "2025",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib26",
+   "index": 25,
+   "label": "[26]",
+   "raw": "J. Mourtada, Quantitative characterization of Gaussian small ball probabilities, arXiv:2611.17071 (2026).",
+   "title": null,
+   "year": "2026",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib27",
+   "index": 26,
+   "label": "[27]",
+   "raw": "H. Robbins and D. Siegmund, Boundary crossing probabilities for the Wiener process and sample sums, Ann. Math. Statist. 41 (1970), 1410–1429.",
+   "title": null,
+   "year": "1970",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib28",
+   "index": 27,
+   "label": "[28]",
+   "raw": "R. Schneider, Convex Bodies: The Brunn–Minkowski Theory, 2nd ed., Encyclopedia Math. Appl., vol. 151, Cambridge Univ. Press, Cambridge, 2014.",
+   "title": null,
+   "year": "2014",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib29",
+   "index": 28,
+   "label": "[29]",
+   "raw": "V. N. Sudakov, Gaussian random processes and measures of solid angles in Hilbert space, Dokl. Akad. Nauk SSSR 197 (1971), 43–45; English transl. in Soviet Math. Dokl. 12 (1971), 412–415.",
+   "title": null,
+   "year": "1971",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib30",
+   "index": 29,
+   "label": "[30]",
+   "raw": "V. N. Sudakov, Geometric problems in the theory of infinite-dimensional probability distributions, Trudy Mat. Inst. Steklov. 141 (1976); English transl. in Proc. Steklov Inst. Math. 141 (1979), 1–178.",
+   "title": null,
+   "year": "1979",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib31",
+   "index": 30,
+   "label": "[31]",
+   "raw": "M. Talagrand, Regularity of Gaussian processes, Acta Math. 159 (1987), 99–149.",
+   "title": null,
+   "year": "1987",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib32",
+   "index": 31,
+   "label": "[32]",
+   "raw": "M. Talagrand, Upper and Lower Bounds for Stochastic Processes: Decomposition Theorems, 2nd ed., Ergeb. Math. Grenzgeb. (3), vol. 60, Springer, Cham, 2021.",
+   "title": null,
+   "year": "2021",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib33",
+   "index": 32,
+   "label": "[33]",
+   "raw": "B. S. Tsirelson, A geometric approach to maximum likelihood estimation for an infinite-dimensional Gaussian location. II, Teor. Veroyatnost. i Primenen. 30 (1985), no. 4, 772–779; English transl. in Theory Probab. Appl. 30 (1986), 820–828.",
+   "title": null,
+   "year": "1986",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib34",
+   "index": 33,
+   "label": "[34]",
+   "raw": "A. W. van der Vaart and J. A. Wellner, Weak Convergence and Empirical Processes: With Applications to Statistics, Springer Ser. Statist., Springer, New York, 1996.",
+   "title": null,
+   "year": "1996",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib35",
+   "index": 34,
+   "label": "[35]",
+   "raw": "R. A. Vitale, The Wills functional and Gaussian processes, Ann. Probab. 24 (1996), no. 4, 2172–2178.",
+   "title": null,
+   "year": "1996",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib36",
+   "index": 35,
+   "label": "[36]",
+   "raw": "R. A. Vitale, Intrinsic volumes and Gaussian processes, Adv. Appl. Probab. 33 (2001), no. 2, 354–364.",
+   "title": null,
+   "year": "2001",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib37",
+   "index": 36,
+   "label": "[37]",
+   "raw": "R. A. Vitale, On the oscillation of a Gaussian process, High Dimensional Probability V: The Luminy Volume, Inst. Math. Stat. Collect., vol. 5, IMS, Beachwood, OH, 2009, pp. 219–221.",
+   "title": null,
+   "year": "2009",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib38",
+   "index": 37,
+   "label": "[38]",
+   "raw": "J. M. Wills, Zur Gitterpunktanzahl konvexer Mengen, Elem. Math. 28 (1973), 57–63.",
+   "title": null,
+   "year": "1973",
+   "first_author_surname": null,
+   "fields_source": "html"
+  }
+ ],
+ "citations": [
+  {
+   "id": "cit1",
+   "context_before": "In",
+   "ref_ids": [
+    "bib.bib8"
+   ],
+   "element_id": "S1.SS1.p2.1"
+  },
+  {
+   "id": "cit2",
+   "context_before": "by Dudley, Sudakov, Fernique, and Talagrand, among others",
+   "ref_ids": [
+    "bib.bib8",
+    "bib.bib29",
+    "bib.bib30",
+    "bib.bib10",
+    "bib.bib31"
+   ],
+   "element_id": "S1.SS1.p2.1"
+  },
+  {
+   "id": "cit3",
+   "context_before": ". Sudakov announced in",
+   "ref_ids": [
+    "bib.bib29"
+   ],
+   "element_id": "S1.SS1.p2.1"
+  },
+  {
+   "id": "cit4",
+   "context_before": ", with detailed proofs in",
+   "ref_ids": [
+    "bib.bib30"
+   ],
+   "element_id": "S1.SS1.p2.1"
+  },
+  {
+   "id": "cit5",
+   "context_before": "A fundamental problem, going back to",
+   "ref_ids": [
+    "bib.bib8"
+   ],
+   "element_id": "S1.SS1.p3.1"
+  },
+  {
+   "id": "cit6",
+   "context_before": "the index set; we refer to Talagrand’s monograph",
+   "ref_ids": [
+    "bib.bib32"
+   ],
+   "element_id": "S1.SS1.p3.1"
+  },
+  {
+   "id": "cit7",
+   "context_before": "two classical estimates are Dudley’s entropy upper bound",
+   "ref_ids": [
+    "bib.bib8"
+   ],
+   "element_id": "S1.SS1.p3.1"
+  },
+  {
+   "id": "cit8",
+   "context_before": "and Sudakov’s minoration",
+   "ref_ids": [
+    "bib.bib29"
+   ],
+   "element_id": "S1.SS1.p3.1"
+  },
+  {
+   "id": "cit9",
+   "context_before": "description is given by Talagrand’s majorizing measure theorem",
+   "ref_ids": [
+    "bib.bib31",
+    "bib.bib32"
+   ],
+   "element_id": "S1.SS1.p4.1"
+  },
+  {
+   "id": "cit10",
+   "context_before": "approach rooted in the theory of mixed volumes",
+   "ref_ids": [
+    "bib.bib28"
+   ],
+   "element_id": "S1.SS1.p4.1"
+  },
+  {
+   "id": "cit11",
+   "context_before": "connects expected suprema with convex geometry",
+   "ref_ids": [
+    "bib.bib6",
+    "bib.bib33",
+    "bib.bib35",
+    "bib.bib36"
+   ],
+   "element_id": "S1.SS1.p4.1"
+  },
+  {
+   "id": "cit12",
+   "context_before": "The Wills functional was introduced by Wills",
+   "ref_ids": [
+    "bib.bib38"
+   ],
+   "element_id": "S1.SS2.p2.2"
+  },
+  {
+   "id": "cit13",
+   "context_before": "lattice-point enumeration and was subsequently studied by Hadwiger",
+   "ref_ids": [
+    "bib.bib12"
+   ],
+   "element_id": "S1.SS2.p2.2"
+  },
+  {
+   "id": "cit14",
+   "context_before": ". Vitale",
+   "ref_ids": [
+    "bib.bib35"
+   ],
+   "element_id": "S1.SS2.p2.2"
+  },
+  {
+   "id": "cit15",
+   "context_before": "generalized version of the functional were developed in",
+   "ref_ids": [
+    "bib.bib1"
+   ],
+   "element_id": "S1.SS2.p2.2"
+  },
+  {
+   "id": "cit16",
+   "context_before": "; see",
+   "ref_ids": [
+    "bib.bib35",
+    "bib.bib4"
+   ],
+   "element_id": "S1.SS2.p4.1"
+  },
+  {
+   "id": "cit17",
+   "context_before": "a Gaussian-weighted tube volume. Tsirelson’s infinite-dimensional Steiner formula",
+   "ref_ids": [
+    "bib.bib33"
+   ],
+   "element_id": "S1.SS2.p4.1"
+  },
+  {
+   "id": "cit18",
+   "context_before": "finite for every compact convex GB-set. Indeed, Chevet",
+   "ref_ids": [
+    "bib.bib6"
+   ],
+   "element_id": "S1.SS2.p5.1"
+  },
+  {
+   "id": "cit19",
+   "context_before": "and McMullen",
+   "ref_ids": [
+    "bib.bib23"
+   ],
+   "element_id": "S1.SS2.p5.1"
+  },
+  {
+   "id": "cit20",
+   "context_before": "is a consequence of the Alexandrov–Fenchel inequality (see",
+   "ref_ids": [
+    "bib.bib5"
+   ],
+   "element_id": "S1.SS2.p5.2"
+  },
+  {
+   "id": "cit21",
+   "context_before": "or",
+   "ref_ids": [
+    "bib.bib28"
+   ],
+   "element_id": "S1.SS2.p5.2"
+  },
+  {
+   "id": "cit22",
+   "context_before": ", Hernández Cifre and Yepes Nicolás",
+   "ref_ids": [
+    "bib.bib14"
+   ],
+   "element_id": "S1.SS3.p1.1"
+  },
+  {
+   "id": "cit23",
+   "context_before": "of research on the roots of Steiner polynomials",
+   "ref_ids": [
+    "bib.bib13"
+   ],
+   "element_id": "S1.SS3.p1.1"
+  },
+  {
+   "id": "cit24",
+   "context_before": "introduced and studied in",
+   "ref_ids": [
+    "bib.bib7"
+   ],
+   "element_id": "S1.SS3.p1.2"
+  },
+  {
+   "id": "cit25",
+   "context_before": "is attained",
+   "ref_ids": [
+    "bib.bib7"
+   ],
+   "element_id": "S1.SS3.p1.3"
+  },
+  {
+   "id": "cit26",
+   "context_before": "entire function has order zero. (We refer to",
+   "ref_ids": [
+    "bib.bib17"
+   ],
+   "element_id": "S1.SS3.p1.3"
+  },
+  {
+   "id": "cit27",
+   "context_before": "terms of the ratios of consecutive intrinsic volumes",
+   "ref_ids": [
+    "bib.bib36",
+    "bib.bib37"
+   ],
+   "element_id": "S1.SS3.p1.3"
+  },
+  {
+   "id": "cit28",
+   "context_before": ", it was shown in",
+   "ref_ids": [
+    "bib.bib7"
+   ],
+   "element_id": "S1.SS3.p1.3"
+  },
+  {
+   "id": "cit29",
+   "context_before": "in Vitale’s normalization",
+   "ref_ids": [
+    "bib.bib7",
+    "bib.bib15",
+    "bib.bib36"
+   ],
+   "element_id": "S1.SS3.p1.3"
+  },
+  {
+   "id": "cit30",
+   "context_before": ". As an application,",
+   "ref_ids": [
+    "bib.bib7"
+   ],
+   "element_id": "S1.SS3.p1.3"
+  },
+  {
+   "id": "cit31",
+   "context_before": "counterexample to a conjecture of Gao and Vitale",
+   "ref_ids": [
+    "bib.bib11"
+   ],
+   "element_id": "S1.SS3.p1.3"
+  },
+  {
+   "id": "cit32",
+   "context_before": "Following Dudley",
+   "ref_ids": [
+    "bib.bib8"
+   ],
+   "element_id": "S1.SS4.p3.1"
+  },
+  {
+   "id": "cit33",
+   "context_before": "that are not necessarily convex first appeared in",
+   "ref_ids": [
+    "bib.bib25"
+   ],
+   "element_id": "S1.SS4.p5.1"
+  },
+  {
+   "id": "cit34",
+   "context_before": "entropy duality theorem of Artstein, Milman, and Szarek",
+   "ref_ids": [
+    "bib.bib2"
+   ],
+   "element_id": "S1.Thmtheorem1.p2.1"
+  },
+  {
+   "id": "cit35",
+   "context_before": "radius. The entropy approach of Kuelbs and Li",
+   "ref_ids": [
+    "bib.bib16"
+   ],
+   "element_id": "S1.Thmtheorem1.p2.1"
+  },
+  {
+   "id": "cit36",
+   "context_before": ", further developed by Li and Linde",
+   "ref_ids": [
+    "bib.bib20"
+   ],
+   "element_id": "S1.Thmtheorem1.p2.1"
+  },
+  {
+   "id": "cit37",
+   "context_before": "entropy to small ball probabilities; see also Lifshits",
+   "ref_ids": [
+    "bib.bib21"
+   ],
+   "element_id": "S1.Thmtheorem1.p2.1"
+  },
+  {
+   "id": "cit38",
+   "context_before": "this manuscript, we became aware of Mourtada’s preprint",
+   "ref_ids": [
+    "bib.bib26"
+   ],
+   "element_id": "S1.Thmtheorem1.p3.1"
+  },
+  {
+   "id": "cit39",
+   "context_before": "Dudley",
+   "ref_ids": [
+    "bib.bib8"
+   ],
+   "element_id": "S1.SS4.p10.1"
+  },
+  {
+   "id": "cit40",
+   "context_before": "convex sets, Milman and Pisier proved Dudley’s conjecture",
+   "ref_ids": [
+    "bib.bib8"
+   ],
+   "element_id": "S1.SS4.p10.1"
+  },
+  {
+   "id": "cit41",
+   "context_before": "projection volumes. Their theorem also gives the identity",
+   "ref_ids": [
+    "bib.bib24"
+   ],
+   "element_id": "S1.SS4.p10.1"
+  },
+  {
+   "id": "cit42",
+   "context_before": "the intrinsic-volume exponent is precisely the result of",
+   "ref_ids": [
+    "bib.bib7"
+   ],
+   "element_id": "S1.SS4.p10.2"
+  },
+  {
+   "id": "cit43",
+   "context_before": "the classes of GB- and GC-sets see e.g.,",
+   "ref_ids": [
+    "bib.bib36"
+   ],
+   "element_id": "S1.SS4.p10.2"
+  },
+  {
+   "id": "cit44",
+   "context_before": "Following Dudley",
+   "ref_ids": [
+    "bib.bib8"
+   ],
+   "element_id": "S1.SS5.p1.1"
+  },
+  {
+   "id": "cit45",
+   "context_before": "distance and the index sets are separable (see",
+   "ref_ids": [
+    "bib.bib19"
+   ],
+   "element_id": "S2.p2.1"
+  },
+  {
+   "id": "cit46",
+   "context_before": "Following Dudley",
+   "ref_ids": [
+    "bib.bib8"
+   ],
+   "element_id": "S2.SS1.p2.1"
+  },
+  {
+   "id": "cit47",
+   "context_before": "Following the terminology of",
+   "ref_ids": [
+    "bib.bib19"
+   ],
+   "element_id": "S2.SS2.p1.1"
+  },
+  {
+   "id": "cit48",
+   "context_before": "then Marcus and Rosen",
+   "ref_ids": [
+    "bib.bib22"
+   ],
+   "element_id": "S2.SS2.p2.2"
+  },
+  {
+   "id": "cit49",
+   "context_before": "can be estimated using Dudley’s entropy upper bound",
+   "ref_ids": [
+    "bib.bib8"
+   ],
+   "element_id": "S2.SS4.p2.1"
+  },
+  {
+   "id": "cit50",
+   "context_before": "of the ambient Euclidean space; see, for example,",
+   "ref_ids": [
+    "bib.bib28"
+   ],
+   "element_id": "S2.SS5.p1.2"
+  },
+  {
+   "id": "cit51",
+   "context_before": "Following Sudakov",
+   "ref_ids": [
+    "bib.bib30"
+   ],
+   "element_id": "S2.SS5.p2.1"
+  },
+  {
+   "id": "cit52",
+   "context_before": "and Chevet",
+   "ref_ids": [
+    "bib.bib6"
+   ],
+   "element_id": "S2.SS5.p2.1"
+  },
+  {
+   "id": "cit53",
+   "context_before": "",
+   "ref_ids": [
+    "bib.bib6"
+   ],
+   "element_id": "S2.SS5.p2.2"
+  },
+  {
+   "id": "cit54",
+   "context_before": "by the first one through the Chevet–McMullen inequality",
+   "ref_ids": [
+    "bib.bib6",
+    "bib.bib23"
+   ],
+   "element_id": "S2.Thmtheorem6.p1.2"
+  },
+  {
+   "id": "cit55",
+   "context_before": "the image is almost surely bounded and convex",
+   "ref_ids": [
+    "bib.bib33"
+   ],
+   "element_id": "S2.SS5.p5.2"
+  },
+  {
+   "id": "cit56",
+   "context_before": ") for arbitrary finite-dimensional sets. Mourtada",
+   "ref_ids": [
+    "bib.bib25"
+   ],
+   "element_id": "S2.SS6.p2.1"
+  },
+  {
+   "id": "cit57",
+   "context_before": ". By monotonicity, the Chevet–McMullen bound",
+   "ref_ids": [
+    "bib.bib6",
+    "bib.bib23"
+   ],
+   "element_id": "S2.SS6.p8.1"
+  },
+  {
+   "id": "cit58",
+   "context_before": "-balls; this argument goes back to Vitale",
+   "ref_ids": [
+    "bib.bib36"
+   ],
+   "element_id": "S3.SS2.p1.1"
+  },
+  {
+   "id": "cit59",
+   "context_before": "by continuity of Brownian paths. The Bachelier–Lévy formula",
+   "ref_ids": [
+    "bib.bib27"
+   ],
+   "element_id": "A3.Thmtheorem2.p2.4"
+  },
+  {
+   "id": "cit60",
+   "context_before": "Finally, Lévy’s exact modulus",
+   "ref_ids": [
+    "bib.bib18"
+   ],
+   "element_id": "A3.Thmtheorem2.p4.7"
+  },
+  {
+   "id": "cit61",
+   "context_before": ". Gao and Vitale",
+   "ref_ids": [
+    "bib.bib11"
+   ],
+   "element_id": "A3.Thmtheorem3.p1.1"
+  },
+  {
+   "id": "cit62",
+   "context_before": "; see, for example,",
+   "ref_ids": [
+    "bib.bib3"
+   ],
+   "element_id": "A3.Thmtheorem3.p1.5"
+  },
+  {
+   "id": "cit63",
+   "context_before": "and",
+   "ref_ids": [
+    "bib.bib34"
+   ],
+   "element_id": "A3.Thmtheorem3.p1.5"
+  },
+  {
+   "id": "cit64",
+   "context_before": "See, for instance,",
+   "ref_ids": [
+    "bib.bib17"
+   ],
+   "element_id": "A4.p1.4"
+  }
+ ],
+ "urls": [],
+ "conversion_errors": 0
+}

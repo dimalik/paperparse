@@ -1,0 +1,3927 @@
+{
+ "paper_id": "tesfay2026-medicaid-quality",
+ "arxiv_id": "2611.20276",
+ "html_source_url": "https://arxiv.org/html/2611.20276v1",
+ "title": "Medicaid Quality Disparities: Domain-Specific Performance Analysis and Approaches for State-Level Improvement",
+ "authors": [
+  {
+   "name": "Daniel Tesfay",
+   "emails": [
+    "daniel.tesfay@chalmers.se"
+   ]
+  },
+  {
+   "name": "Almaz Abebe",
+   "emails": [
+    "almaz.abebe@howard.edu"
+   ]
+  }
+ ],
+ "elements": [
+  {
+   "id": "abstract1.1",
+   "kind": "abstract",
+   "section_path": [],
+   "level": null,
+   "number": null,
+   "text": "Medicaid covers nearly 78 million people in the United States, yet quality of care remains uneven across states, programs, and clinical domains. This study analyzes the 2024 Centers for Medicare & Medicaid Services (CMS) Child and Adult Core Sets to identify where quality shortfalls are concentrated and which reporting characteristics are associated with lower state performance. The raw dataset contained 11,100 state–measure–population records; after removing suppressed and missing values, the analytic sample included 9,781 observations. The analysis combined descriptive statistics, benchmark-gap analysis, correlation analysis, and ordinary least squares (OLS) regression, with state-level measure performance as the outcome and clinical domain, reporting program, measure direction, and data-collection methodology as predictors.",
+   "fragments": [
+    "Medicaid covers nearly 78 million people in the United States, yet quality of care remains uneven across states, programs, and clinical domains.",
+    "This study analyzes the 2024 Centers for Medicare & Medicaid Services (CMS) Child and Adult Core Sets to identify where quality shortfalls are concentrated and which reporting characteristics are associated with lower state performance.",
+    "The raw dataset contained 11,100 state–measure–population records; after removing suppressed and missing values, the analytic sample included 9,781 observations.",
+    "The analysis combined descriptive statistics, benchmark-gap analysis, correlation analysis, and ordinary least squares (OLS) regression, with state-level measure performance as the outcome and clinical domain, reporting program, measure direction, and data-collection methodology as predictors."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "abstract1.2",
+   "kind": "abstract",
+   "section_path": [],
+   "level": null,
+   "number": null,
+   "text": "Results show that Medicaid quality disparities are strongly domain-specific rather than randomly distributed across the reporting system. Maternal and Perinatal Health had the lowest average performance (28.0%), followed by Dental and Oral Health Services (38.5%) and Behavioral Health Care (44.4%), whereas Long-Term Services and Supports (82.8%) and Experience of Care (67.8%) performed best on average. State performance correlated strongly with national benchmarks (￼), indicating that measure difficulty accounts for much of the observed variation and that raw rates should be read against the benchmark for each measure. Domain membership was the strongest predictor of performance, and the model explained 31.2% of the variance. Regression diagnostics revealed heteroscedasticity and influential observations caused by mixing bounded percentage measures with utilization measures that can exceed 100%, so the pooled estimates should be treated as descriptive. Because underperformance clusters in specific domains, quality improvement investments are best targeted by domain, with maternal health, behavioral health network adequacy, and dental provider participation as the most promising priorities.",
+   "fragments": [
+    "Results show that Medicaid quality disparities are strongly domain-specific rather than randomly distributed across the reporting system.",
+    "Maternal and Perinatal Health had the lowest average performance (28.0%), followed by Dental and Oral Health Services (38.5%) and Behavioral Health Care (44.4%), whereas Long-Term Services and Supports (82.8%) and Experience of Care (67.8%) performed best on average.",
+    "State performance correlated strongly with national benchmarks",
+    "indicating that measure difficulty accounts for much of the observed variation and that raw rates should be read against the benchmark for each measure.",
+    "Domain membership was the strongest predictor of performance, and the model explained 31.2% of the variance.",
+    "Regression diagnostics revealed heteroscedasticity and influential observations caused by mixing bounded percentage measures with utilization measures that can exceed 100%, so the pooled estimates should be treated as descriptive.",
+    "Because underperformance clusters in specific domains, quality improvement investments are best targeted by domain, with maternal health, behavioral health network adequacy, and dental provider participation as the most promising priorities."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1",
+   "kind": "heading",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": 1,
+   "number": "1",
+   "text": "Introduction",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Medicaid is the largest public health insurance program in the United States and provides coverage for children, pregnant women, adults with disabilities, and low-income adults ￻[2]￻. Because Medicaid serves populations that frequently face structural barriers to care, variation in quality across states and service areas is both a performance problem and an equity problem. Prior work has shown that Medicaid beneficiaries often experience worse outcomes, lower-quality care, and greater barriers to access than commercially insured populations, with important differences across race, geography, and type of service ￻[13, 16]￻.",
+   "fragments": [
+    "Medicaid is the largest public health insurance program in the United States and provides coverage for children, pregnant women, adults with disabilities, and low-income adults",
+    "Because Medicaid serves populations that frequently face structural barriers to care, variation in quality across states and service areas is both a performance problem and an equity problem.",
+    "Prior work has shown that Medicaid beneficiaries often experience worse outcomes, lower-quality care, and greater barriers to access than commercially insured populations, with important differences across race, geography, and type of service"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The 2024 Centers for Medicare & Medicaid Services (CMS) Child and Adult Core Sets provide a timely opportunity to study these disparities at national scale. The 2024 reporting cycle is especially important because it marks the first year of mandatory reporting for the Child Core Set and selected behavioral health measures in the Adult Core Set, thereby improving the completeness and comparability of state submissions ￻[6, 2]￻. Compared with earlier voluntary reporting cycles, the 2024 data offer a stronger empirical foundation for systematic, cross-state analysis.",
+   "fragments": [
+    "The 2024 Centers for Medicare & Medicaid Services (CMS) Child and Adult Core Sets provide a timely opportunity to study these disparities at national scale.",
+    "The 2024 reporting cycle is especially important because it marks the first year of mandatory reporting for the Child Core Set and selected behavioral health measures in the Adult Core Set, thereby improving the completeness and comparability of state submissions",
+    "Compared with earlier voluntary reporting cycles, the 2024 data offer a stronger empirical foundation for systematic, cross-state analysis."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The Core Sets are a rich but heterogeneous administrative dataset. They span multiple clinical domains, reporting programs, measure types, and data-collection methodologies. They also combine bounded percentage measures with utilization-based measures that may exceed 100%, which complicates pooled statistical modeling and interpretation. Careful preprocessing and diagnostic assessment are therefore needed before the results can be used to guide policy.",
+   "fragments": [
+    "The Core Sets are a rich but heterogeneous administrative dataset.",
+    "They span multiple clinical domains, reporting programs, measure types, and data-collection methodologies.",
+    "They also combine bounded percentage measures with utilization-based measures that may exceed 100%, which complicates pooled statistical modeling and interpretation.",
+    "Careful preprocessing and diagnostic assessment are therefore needed before the results can be used to guide policy."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.p4.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "This study provides a transparent, interpretable statistical analysis of the 2024 Core Sets. The central research question is: which components of the Medicaid quality measurement system are most strongly associated with below-benchmark state performance, and how should the results be interpreted given the heterogeneity of the underlying measures?",
+   "fragments": [
+    "This study provides a transparent, interpretable statistical analysis of the 2024 Core Sets.",
+    "The central research question is: which components of the Medicaid quality measurement system are most strongly associated with below-benchmark state performance, and how should the results be interpreted given the heterogeneity of the underlying measures?"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.p5.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The study makes three contributions. First, it provides a national, domain-level portrait of Medicaid quality variation using the full 2024 reporting dataset. Second, it uses benchmark-gap analysis to distinguish low raw scores from low performance relative to national reference values. Third, it shows that mixing outcome scales creates substantial heteroscedasticity in pooled linear models, which limits how far pooled estimates can be interpreted and motivates scale-specific analysis in future work.",
+   "fragments": [
+    "The study makes three contributions.",
+    "First, it provides a national, domain-level portrait of Medicaid quality variation using the full 2024 reporting dataset.",
+    "Second, it uses benchmark-gap analysis to distinguish low raw scores from low performance relative to national reference values.",
+    "Third, it shows that mixing outcome scales creates substantial heteroscedasticity in pooled linear models, which limits how far pooled estimates can be interpreted and motivates scale-specific analysis in future work."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S1.p6.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Introduction"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The remainder of the paper is organized as follows. Section 2 reviews related work on Medicaid quality measurement, state variation, and the analytical challenges of large administrative data. Section 3 describes the data and statistical methods. Section 4 presents the results. Section 5 discusses substantive, policy, and methodological implications. Section 6 concludes.",
+   "fragments": [
+    "The remainder of the paper is organized as follows.",
+    "Section 2 reviews related work on Medicaid quality measurement, state variation, and the analytical challenges of large administrative data.",
+    "Section 3 describes the data and statistical methods.",
+    "Section 4 presents the results.",
+    "Section 5 discusses substantive, policy, and methodological implications."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2",
+   "kind": "heading",
+   "section_path": [
+    "Related Work"
+   ],
+   "level": 1,
+   "number": "2",
+   "text": "Related Work",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS1",
+   "kind": "heading",
+   "section_path": [
+    "Related Work",
+    "Medicaid Quality Measurement"
+   ],
+   "level": 2,
+   "number": "2.1",
+   "text": "Medicaid Quality Measurement",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Related Work",
+    "Medicaid Quality Measurement"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The modern Medicaid quality measurement framework emerged through federal efforts to standardize the assessment of care delivered through Medicaid and the Children’s Health Insurance Program (CHIP). CHIPRA initiated the development of a national core set of children’s quality measures, and the Affordable Care Act extended this effort to adult Medicaid populations ￻[9]￻. The resulting Child and Adult Core Sets draw heavily from established quality measurement systems, especially HEDIS, which is widely used for health plan performance monitoring ￻[1, 12]￻.",
+   "fragments": [
+    "The modern Medicaid quality measurement framework emerged through federal efforts to standardize the assessment of care delivered through Medicaid and the Children’s Health Insurance Program (CHIP).",
+    "CHIPRA initiated the development of a national core set of children’s quality measures, and the Affordable Care Act extended this effort to adult Medicaid populations",
+    "The resulting Child and Adult Core Sets draw heavily from established quality measurement systems, especially HEDIS, which is widely used for health plan performance monitoring"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS1.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Related Work",
+    "Medicaid Quality Measurement"
+   ],
+   "level": null,
+   "number": null,
+   "text": "CMS organizes Core Set reporting across major clinical domains, including behavioral health, preventive care, maternal health, chronic conditions, oral health, and long-term services. This structure supports national benchmarking, but it also introduces methodological complexity because measures differ in scale, interpretation, and underlying data collection procedures ￻[3]￻. As a result, pooled statistical analysis of Core Set data requires attention not only to substantive domain differences but also to measurement heterogeneity.",
+   "fragments": [
+    "CMS organizes Core Set reporting across major clinical domains, including behavioral health, preventive care, maternal health, chronic conditions, oral health, and long-term services.",
+    "This structure supports national benchmarking, but it also introduces methodological complexity because measures differ in scale, interpretation, and underlying data collection procedures",
+    "As a result, pooled statistical analysis of Core Set data requires attention not only to substantive domain differences but also to measurement heterogeneity."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2",
+   "kind": "heading",
+   "section_path": [
+    "Related Work",
+    "State Variation and Structural Disparities"
+   ],
+   "level": 2,
+   "number": "2.2",
+   "text": "State Variation and Structural Disparities",
+   "fragments": [
+    "State Variation and Structural Disparities"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Related Work",
+    "State Variation and Structural Disparities"
+   ],
+   "level": null,
+   "number": null,
+   "text": "A consistent theme in the Medicaid literature is that quality varies substantially across states. Differences in program design, managed care penetration, provider capacity, administrative infrastructure, and beneficiary demographics all shape performance patterns ￻[9]￻. Earlier reporting cycles were limited by voluntary participation and uneven submission practices, making robust national comparisons difficult. The shift to mandatory reporting in 2024 therefore represents a meaningful improvement in the data infrastructure available for state-level disparity analysis ￻[6]￻.",
+   "fragments": [
+    "A consistent theme in the Medicaid literature is that quality varies substantially across states.",
+    "Differences in program design, managed care penetration, provider capacity, administrative infrastructure, and beneficiary demographics all shape performance patterns",
+    "Earlier reporting cycles were limited by voluntary participation and uneven submission practices, making robust national comparisons difficult.",
+    "The shift to mandatory reporting in 2024 therefore represents a meaningful improvement in the data infrastructure available for state-level disparity analysis"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS2.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Related Work",
+    "State Variation and Structural Disparities"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Domain-specific studies also suggest that quality deficits are not uniformly distributed across services. Maternal and perinatal care, behavioral health, and oral health are frequently identified as areas of persistent underperformance for publicly insured populations ￻[5, 10]￻. These domains are often affected by workforce shortages, fragmented service delivery, and inequities in access, all of which can depress performance even when coverage is formally available.",
+   "fragments": [
+    "Domain-specific studies also suggest that quality deficits are not uniformly distributed across services.",
+    "Maternal and perinatal care, behavioral health, and oral health are frequently identified as areas of persistent underperformance for publicly insured populations",
+    "These domains are often affected by workforce shortages, fragmented service delivery, and inequities in access, all of which can depress performance even when coverage is formally available."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS3",
+   "kind": "heading",
+   "section_path": [
+    "Related Work",
+    "Large Administrative Data and Outcome Scales"
+   ],
+   "level": 2,
+   "number": "2.3",
+   "text": "Large Administrative Data and Outcome Scales",
+   "fragments": [
+    "Large Administrative Data and Outcome Scales"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS3.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Related Work",
+    "Large Administrative Data and Outcome Scales"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Large administrative health datasets can support policy-relevant analysis, but their scale and complexity introduce analytical challenges. ￻Piovani and Bonovas [14]￻ emphasize that modern healthcare datasets often combine high volume with high variety, requiring preprocessing, quality control, and methodologically appropriate analysis. For public health research, ￻Felix et al. [7]￻ argue that analysts must understand data provenance, suppression rules, and reporting conventions before drawing substantive conclusions.",
+   "fragments": [
+    "Large administrative health datasets can support policy-relevant analysis, but their scale and complexity introduce analytical challenges.",
+    "emphasize that modern healthcare datasets often combine high volume with high variety, requiring preprocessing, quality control, and methodologically appropriate analysis.",
+    "argue that analysts must understand data provenance, suppression rules, and reporting conventions before drawing substantive conclusions."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S2.SS3.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Related Work",
+    "Large Administrative Data and Outcome Scales"
+   ],
+   "level": null,
+   "number": null,
+   "text": "These concerns are directly relevant to the CMS Core Sets. The dataset combines different measure scales and methodologies, so raw state performance cannot be interpreted independently of the structure of the measurement system itself. In addition, when outcomes are bounded proportions or rates, standard linear models may violate distributional assumptions, ignore heteroscedasticity, and generate predictions outside the feasible range. Beta regression has been recommended for bounded health outcomes such as proportions and quality-of-life scores ￻[8, 11]￻. Many Core Set measures are percentages constrained to 0–100%, whereas a smaller subset are utilization-based measures that can exceed 100% and call for a different response model. This motivates a transparent baseline analysis that identifies where disparities are concentrated, and an honest account of where a pooled model reaches its limits.",
+   "fragments": [
+    "These concerns are directly relevant to the CMS Core Sets.",
+    "The dataset combines different measure scales and methodologies, so raw state performance cannot be interpreted independently of the structure of the measurement system itself.",
+    "In addition, when outcomes are bounded proportions or rates, standard linear models may violate distributional assumptions, ignore heteroscedasticity, and generate predictions outside the feasible range.",
+    "Beta regression has been recommended for bounded health outcomes such as proportions and quality-of-life scores",
+    "Many Core Set measures are percentages constrained to 0–100%, whereas a smaller subset are utilization-based measures that can exceed 100% and call for a different response model.",
+    "This motivates a transparent baseline analysis that identifies where disparities are concentrated, and an honest account of where a pooled model reaches its limits."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3",
+   "kind": "heading",
+   "section_path": [
+    "Methods"
+   ],
+   "level": 1,
+   "number": "3",
+   "text": "Methods",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS1",
+   "kind": "heading",
+   "section_path": [
+    "Methods",
+    "Data Source"
+   ],
+   "level": 2,
+   "number": "3.1",
+   "text": "Data Source",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Methods",
+    "Data Source"
+   ],
+   "level": null,
+   "number": null,
+   "text": "This study uses the 2024 CMS Child and Adult Health Care Quality Measures dataset, publicly available through the CMS Quality Measure Reporting System. The dataset contains state-level performance on standardized Medicaid quality measures for 52 reporting entities, including the 50 states, the District of Columbia, and Puerto Rico. Each record represents a unique state–measure–population observation. Measures included in the public performance data must meet CMS data quality and reporting standards.",
+   "fragments": [
+    "This study uses the 2024 CMS Child and Adult Health Care Quality Measures dataset, publicly available through the CMS Quality Measure Reporting System.",
+    "The dataset contains state-level performance on standardized Medicaid quality measures for 52 reporting entities, including the 50 states, the District of Columbia, and Puerto Rico.",
+    "Each record represents a unique state–measure–population observation.",
+    "Measures included in the public performance data must meet CMS data quality and reporting standards."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS1.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Methods",
+    "Data Source"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The 2024 reporting cycle is analytically important because it reflects the transition to mandatory reporting for the Child Core Set and selected behavioral health measures in the Adult Core Set ￻[6, 2]￻. This change improves data completeness and comparability relative to earlier cycles and makes the dataset suitable for national-scale analysis of Medicaid quality variation.",
+   "fragments": [
+    "The 2024 reporting cycle is analytically important because it reflects the transition to mandatory reporting for the Child Core Set and selected behavioral health measures in the Adult Core Set",
+    "This change improves data completeness and comparability relative to earlier cycles and makes the dataset suitable for national-scale analysis of Medicaid quality variation."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS2",
+   "kind": "heading",
+   "section_path": [
+    "Methods",
+    "Dataset Characteristics"
+   ],
+   "level": 2,
+   "number": "3.2",
+   "text": "Dataset Characteristics",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS2.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Methods",
+    "Dataset Characteristics"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The raw dataset contained 11,100 observations across 20 variables. The primary outcome variable was State.Rate, which records each reporting entity’s observed performance on a given quality measure. The dataset spans seven clinical domains: Behavioral Health Care; Care of Acute and Chronic Conditions; Dental and Oral Health Services; Experience of Care; Long-Term Services and Supports; Maternal and Perinatal Health; and Primary Care Access and Preventive Care.",
+   "fragments": [
+    "The raw dataset contained 11,100 observations across 20 variables.",
+    "The primary outcome variable was State.Rate, which records each reporting entity’s observed performance on a given quality measure.",
+    "The dataset spans seven clinical domains: Behavioral Health Care; Care of Acute and Chronic Conditions; Dental and Oral Health Services; Experience of Care; Long-Term Services and Supports; Maternal and Perinatal Health; and Primary Care Access and Preventive Care."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS3",
+   "kind": "heading",
+   "section_path": [
+    "Methods",
+    "Key Terms"
+   ],
+   "level": 2,
+   "number": "3.3",
+   "text": "Key Terms",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS3.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Methods",
+    "Key Terms"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Several terms are used throughout the paper and are defined here for readers less familiar with Core Set reporting.",
+   "fragments": [
+    "Several terms are used throughout the paper and are defined here for readers less familiar with Core Set reporting."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.I1.i1",
+   "kind": "list_item",
+   "section_path": [
+    "Methods",
+    "Key Terms"
+   ],
+   "level": null,
+   "number": null,
+   "text": "State rate (State.Rate): the performance value a state reports for a measure, usually a percentage of eligible beneficiaries who received a recommended service or had a given outcome.",
+   "fragments": [
+    "State rate (State.Rate): the performance value a state reports for a measure, usually a percentage of eligible beneficiaries who received a recommended service or had a given outcome."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.I1.i2",
+   "kind": "list_item",
+   "section_path": [
+    "Methods",
+    "Key Terms"
+   ],
+   "level": null,
+   "number": null,
+   "text": "National benchmark: a reference value computed across reporting states for the same measure. This paper uses the national median as the primary benchmark and also reports the mean, bottom quartile, and top quartile.",
+   "fragments": [
+    "National benchmark: a reference value computed across reporting states for the same measure.",
+    "This paper uses the national median as the primary benchmark and also reports the mean, bottom quartile, and top quartile."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.I1.i3",
+   "kind": "list_item",
+   "section_path": [
+    "Methods",
+    "Key Terms"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Direction of measure: most measures are “higher is better” (for example, a screening rate), but some are “lower is better” (for example, hospital readmissions). Direction must be accounted for before comparing performance across measures.",
+   "fragments": [
+    "Direction of measure: most measures are “higher is better” (for example, a screening rate), but some are “lower is better” (for example, hospital readmissions).",
+    "Direction must be accounted for before comparing performance across measures."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.I1.i4",
+   "kind": "list_item",
+   "section_path": [
+    "Methods",
+    "Key Terms"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Benchmark gap: the direction-adjusted difference between a state’s rate and the national median, defined in Section 3.4.",
+   "fragments": [
+    "Benchmark gap: the direction-adjusted difference between a state’s rate and the national median, defined in Section 3.4."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.I1.i5",
+   "kind": "list_item",
+   "section_path": [
+    "Methods",
+    "Key Terms"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Utilization measures: measures such as admission or emergency department visit rates that are not true percentages and can exceed 100.",
+   "fragments": [
+    "Utilization measures: measures such as admission or emergency department visit rates that are not true percentages and can exceed 100."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS4",
+   "kind": "heading",
+   "section_path": [
+    "Methods",
+    "Predictor Selection"
+   ],
+   "level": 2,
+   "number": "3.4",
+   "text": "Predictor Selection",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS4.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Methods",
+    "Predictor Selection"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Four explanatory variables were selected for the regression stage: Domain, Reporting.Program, Measure.Type, and Methodology. These variables capture the clinical context of the measure, the covered population, the scoring direction, and the underlying reporting mechanism.",
+   "fragments": [
+    "Four explanatory variables were selected for the regression stage: Domain, Reporting.Program, Measure.Type, and Methodology.",
+    "These variables capture the clinical context of the measure, the covered population, the scoring direction, and the underlying reporting mechanism."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.I2.i1",
+   "kind": "list_item",
+   "section_path": [
+    "Methods",
+    "Predictor Selection"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Domain identifies the clinical service area being evaluated.",
+   "fragments": [
+    "Domain identifies the clinical service area being evaluated."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.I2.i2",
+   "kind": "list_item",
+   "section_path": [
+    "Methods",
+    "Predictor Selection"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Reporting.Program distinguishes between the Child Core Set and the Adult Core Set.",
+   "fragments": [
+    "Reporting.Program distinguishes between the Child Core Set and the Adult Core Set."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.I2.i3",
+   "kind": "list_item",
+   "section_path": [
+    "Methods",
+    "Predictor Selection"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Measure.Type indicates whether a larger value reflects better performance (higher-is-better) or worse performance (lower-is-better).",
+   "fragments": [
+    "Measure.Type indicates whether a larger value reflects better performance (higher-is-better) or worse performance (lower-is-better)."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.I2.i4",
+   "kind": "list_item",
+   "section_path": [
+    "Methods",
+    "Predictor Selection"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Methodology captures the data collection approach: administrative claims, hybrid (claims plus medical record review), or electronic clinical data systems (ECDS).",
+   "fragments": [
+    "Methodology captures the data collection approach: administrative claims, hybrid (claims plus medical record review), or electronic clinical data systems (ECDS)."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS4.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Methods",
+    "Predictor Selection"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Together, these variables provide a parsimonious and interpretable representation of what is measured, for whom it is measured, and how it is measured.",
+   "fragments": [
+    "Together, these variables provide a parsimonious and interpretable representation of what is measured, for whom it is measured, and how it is measured."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS5",
+   "kind": "heading",
+   "section_path": [
+    "Methods",
+    "Data Preparation"
+   ],
+   "level": 2,
+   "number": "3.5",
+   "text": "Data Preparation",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS5.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Methods",
+    "Data Preparation"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Data preprocessing proceeded in seven steps: (1) importation of the CMS dataset; (2) standardization of variable names and text fields; (3) conversion of suppression codes to missing values; (4) recoding of categorical variables as factors; (5) conversion of benchmark columns to numeric format; (6) construction of a direction-adjusted benchmark-gap variable; and (7) removal of duplicate or analytically unusable records. After cleaning, 1,319 observations (about 12%) were removed, resulting in a final analytical sample of 9,781 observations (about 88% of the raw records). Suppressed values typically arise from small denominators.",
+   "fragments": [
+    "Data preprocessing proceeded in seven steps: (1) importation of the CMS dataset; (2) standardization of variable names and text fields; (3) conversion of suppression codes to missing values; (4) recoding of categorical variables as factors; (5) conversion of benchmark columns to numeric format; (6) construction of a direction-adjusted benchmark-gap variable; and (7) removal of duplicate or analytically unusable records.",
+    "After cleaning, 1,319 observations (about 12%) were removed, resulting in a final analytical sample of 9,781 observations (about 88% of the raw records).",
+    "Suppressed values typically arise from small denominators."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS5.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Methods",
+    "Data Preparation"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The benchmark gap for observation ￼ is defined as",
+   "fragments": [
+    "The benchmark gap for observation"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS5.p2.2",
+   "kind": "paragraph",
+   "section_path": [
+    "Methods",
+    "Data Preparation"
+   ],
+   "level": null,
+   "number": null,
+   "text": "With this definition, a negative gap always indicates performance worse than the national median, regardless of measure direction, and gaps are expressed in percentage points.",
+   "fragments": [
+    "With this definition, a negative gap always indicates performance worse than the national median, regardless of measure direction, and gaps are expressed in percentage points."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS6",
+   "kind": "heading",
+   "section_path": [
+    "Methods",
+    "Analytical Framework"
+   ],
+   "level": 2,
+   "number": "3.6",
+   "text": "Analytical Framework",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS6.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Methods",
+    "Analytical Framework"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The analysis followed four stages. First, descriptive statistics summarized the distribution of state performance overall and by reporting program. Second, domain-level summaries and benchmark-gap analysis identified areas of concentrated underperformance. Third, correlation analysis assessed the structure of the numeric benchmark variables and detected redundancy among them. Fourth, an ordinary least squares (OLS) model was estimated as an interpretable baseline for explaining variation in State.Rate, with categorical predictors for domain, reporting program (Child or Adult Core Set), measure type (higher- or lower-is-better), and methodology (administrative, hybrid, or ECDS). Regression coefficients are interpreted as adjusted differences in percentage points relative to a reference category.",
+   "fragments": [
+    "The analysis followed four stages.",
+    "First, descriptive statistics summarized the distribution of state performance overall and by reporting program.",
+    "Second, domain-level summaries and benchmark-gap analysis identified areas of concentrated underperformance.",
+    "Third, correlation analysis assessed the structure of the numeric benchmark variables and detected redundancy among them.",
+    "Fourth, an ordinary least squares (OLS) model was estimated as an interpretable baseline for explaining variation in State.Rate, with categorical predictors for domain, reporting program (Child or Adult Core Set), measure type (higher- or lower-is-better), and methodology (administrative, hybrid, or ECDS).",
+    "Regression coefficients are interpreted as adjusted differences in percentage points relative to a reference category."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS7",
+   "kind": "heading",
+   "section_path": [
+    "Methods",
+    "Model Diagnostics"
+   ],
+   "level": 2,
+   "number": "3.7",
+   "text": "Model Diagnostics",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S3.SS7.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Methods",
+    "Model Diagnostics"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Standard diagnostic plots were used to evaluate OLS assumptions: residuals-versus-fitted (linearity and constant variance), normal Q–Q (normality of residuals), scale-location (constant variance), and residuals-versus-leverage (influential observations). All analyses were conducted in R version 4.3.1.",
+   "fragments": [
+    "Standard diagnostic plots were used to evaluate OLS assumptions: residuals-versus-fitted (linearity and constant variance), normal Q–Q (normality of residuals), scale-location (constant variance), and residuals-versus-leverage (influential observations).",
+    "All analyses were conducted in R version 4.3.1."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4",
+   "kind": "heading",
+   "section_path": [
+    "Results"
+   ],
+   "level": 1,
+   "number": "4",
+   "text": "Results",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS1",
+   "kind": "heading",
+   "section_path": [
+    "Results",
+    "Analytic Sample Composition"
+   ],
+   "level": 2,
+   "number": "4.1",
+   "text": "Analytic Sample Composition",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Results",
+    "Analytic Sample Composition"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Table ￺1￺ summarizes the composition of the analytic sample. Behavioral Health Care accounts for the largest share of observations (36.4%), followed by Primary Care and Preventive Care (21.6%). The Child Core Set contributes nearly two-thirds of all usable records. Most measures are coded as “higher is better,” which reflects the preventive and quality-improvement orientation of the reporting framework. Because domains differ greatly in size, domain-level averages for small domains, especially Long-Term Services and Supports (￼), should be interpreted with more caution.",
+   "fragments": [
+    "summarizes the composition of the analytic sample.",
+    "Behavioral Health Care accounts for the largest share of observations (36.4%), followed by Primary Care and Preventive Care (21.6%).",
+    "The Child Core Set contributes nearly two-thirds of all usable records.",
+    "Most measures are coded as “higher is better,” which reflects the preventive and quality-improvement orientation of the reporting framework.",
+    "Because domains differ greatly in size, domain-level averages for small domains, especially Long-Term Services and Supports",
+    "should be interpreted with more caution."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS2",
+   "kind": "heading",
+   "section_path": [
+    "Results",
+    "Distribution of State Performance"
+   ],
+   "level": 2,
+   "number": "4.2",
+   "text": "Distribution of State Performance",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS2.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Results",
+    "Distribution of State Performance"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The overall mean State.Rate is 46.5%, slightly lower than the median of 48.5%. A mean below the median indicates that the bulk of the distribution has a longer lower tail, while a small number of extreme utilization values (maximum 304.1) create a separate long upper tail. Figure ￺1￺ compares the outcome distribution by reporting program. The Child Core Set and Adult Core Set have similar central tendencies, but the Child Core Set shows greater dispersion, with a wider interquartile range. The Adult Core Set also contains the most extreme outlier, reflecting a utilization-based measure that exceeds the scale of conventional percentage outcomes.",
+   "fragments": [
+    "The overall mean State.Rate is 46.5%, slightly lower than the median of 48.5%.",
+    "A mean below the median indicates that the bulk of the distribution has a longer lower tail, while a small number of extreme utilization values (maximum 304.1) create a separate long upper tail.",
+    "compares the outcome distribution by reporting program.",
+    "The Child Core Set and Adult Core Set have similar central tendencies, but the Child Core Set shows greater dispersion, with a wider interquartile range.",
+    "The Adult Core Set also contains the most extreme outlier, reflecting a utilization-based measure that exceeds the scale of conventional percentage outcomes."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS3",
+   "kind": "heading",
+   "section_path": [
+    "Results",
+    "Domain-Level Performance Patterns"
+   ],
+   "level": 2,
+   "number": "4.3",
+   "text": "Domain-Level Performance Patterns",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS3.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Results",
+    "Domain-Level Performance Patterns"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Table ￺2￺ ranks clinical domains by mean State.Rate. Long-Term Services and Supports and Experience of Care have the highest average performance, whereas Maternal and Perinatal Health has the lowest average performance by a substantial margin. Dental and Oral Health Services and Behavioral Health Care also perform below the overall sample mean. Note that rates are not directly comparable across all domains in an absolute sense, since each domain contains different measures with different achievable levels; the ranking therefore describes where reported performance is lowest, and the benchmark analysis below addresses performance relative to each measure’s own reference value.",
+   "fragments": [
+    "ranks clinical domains by mean State.Rate.",
+    "Long-Term Services and Supports and Experience of Care have the highest average performance, whereas Maternal and Perinatal Health has the lowest average performance by a substantial margin.",
+    "Dental and Oral Health Services and Behavioral Health Care also perform below the overall sample mean.",
+    "Note that rates are not directly comparable across all domains in an absolute sense, since each domain contains different measures with different achievable levels; the ranking therefore describes where reported performance is lowest, and the benchmark analysis below addresses performance relative to each measure’s own reference value."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS3.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Results",
+    "Domain-Level Performance Patterns"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Figure ￺2￺ shows the full distribution of State.Rate across clinical domains. Maternal and Perinatal Health combines the lowest median with one of the widest spreads (SD = 22.1 percentage points), indicating both poor average performance and large variation across reporting entities. This suggests that while the domain performs poorly overall, there is meaningful cross-state heterogeneity that could support benchmarking and best-practice diffusion: some states clearly achieve much higher rates on the same measures. Behavioral Health Care and Dental and Oral Health Services also exhibit persistent underperformance relative to other domains.",
+   "fragments": [
+    "shows the full distribution of State.Rate across clinical domains.",
+    "Maternal and Perinatal Health combines the lowest median with one of the widest spreads (SD = 22.1 percentage points), indicating both poor average performance and large variation across reporting entities.",
+    "This suggests that while the domain performs poorly overall, there is meaningful cross-state heterogeneity that could support benchmarking and best-practice diffusion: some states clearly achieve much higher rates on the same measures.",
+    "Behavioral Health Care and Dental and Oral Health Services also exhibit persistent underperformance relative to other domains."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS4",
+   "kind": "heading",
+   "section_path": [
+    "Results",
+    "Benchmark-Gap Analysis"
+   ],
+   "level": 2,
+   "number": "4.4",
+   "text": "Benchmark-Gap Analysis",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS4.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Results",
+    "Benchmark-Gap Analysis"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Figure ￺3￺ plots State.Rate against the national median benchmark for each observation. The red dashed line represents perfect alignment with the national median. Points above the line indicate above-benchmark performance, while points below indicate underperformance. The strong positive association between state performance and benchmark values indicates that measure difficulty helps shape observed variation: measures with low national medians produce low state rates almost everywhere, which is a feature of the measure rather than evidence of failure in any one state.",
+   "fragments": [
+    "plots State.Rate against the national median benchmark for each observation.",
+    "The red dashed line represents perfect alignment with the national median.",
+    "Points above the line indicate above-benchmark performance, while points below indicate underperformance.",
+    "The strong positive association between state performance and benchmark values indicates that measure difficulty helps shape observed variation: measures with low national medians produce low state rates almost everywhere, which is a feature of the measure rather than evidence of failure in any one state."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS4.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Results",
+    "Benchmark-Gap Analysis"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The correlation between State.Rate and the national median benchmark is approximately ￼ (￼), so about 59% of the variance in state rates (￼) is shared with the benchmark. This indicates that observed state scores are closely tied to the difficulty profile of the underlying measures and that raw performance rates should not be interpreted independently of national benchmark context.",
+   "fragments": [
+    "The correlation between State.Rate and the national median benchmark is approximately",
+    "so about 59% of the variance in state rates",
+    "is shared with the benchmark.",
+    "This indicates that observed state scores are closely tied to the difficulty profile of the underlying measures and that raw performance rates should not be interpreted independently of national benchmark context."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS4.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Results",
+    "Benchmark-Gap Analysis"
+   ],
+   "level": null,
+   "number": null,
+   "text": "A particularly important substantive finding emerges in the low-performing domains. For Maternal and Perinatal Health measures, states in the bottom quartile show a mean benchmark gap of ￼ percentage points relative to the national median. For Behavioral Health Care, the corresponding bottom-quartile deficit is ￼ percentage points. These patterns indicate that underperformance is especially concentrated in domains already associated with major equity concerns, and that the weakest states in maternal health fall roughly twice as far below the benchmark as the weakest states in behavioral health.",
+   "fragments": [
+    "A particularly important substantive finding emerges in the low-performing domains.",
+    "For Maternal and Perinatal Health measures, states in the bottom quartile show a mean benchmark gap of",
+    "percentage points relative to the national median.",
+    "For Behavioral Health Care, the corresponding bottom-quartile deficit is",
+    "These patterns indicate that underperformance is especially concentrated in domains already associated with major equity concerns, and that the weakest states in maternal health fall roughly twice as far below the benchmark as the weakest states in behavioral health."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS5",
+   "kind": "heading",
+   "section_path": [
+    "Results",
+    "Correlation Structure of Numeric Variables"
+   ],
+   "level": 2,
+   "number": "4.5",
+   "text": "Correlation Structure of Numeric Variables",
+   "fragments": [
+    "Correlation Structure of Numeric Variables"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS5.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Results",
+    "Correlation Structure of Numeric Variables"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Figure ￺4￺ and Table ￺3￺ summarize the correlation structure of the numeric benchmark variables. The benchmark statistics are highly intercorrelated, with pairwise correlations of at least 0.95 among the mean, median, bottom quartile, and top quartile values. This indicates that these variables carry largely overlapping information and should not be entered simultaneously as predictors in the same linear model; doing so would cause multicollinearity and unstable coefficient estimates.",
+   "fragments": [
+    "summarize the correlation structure of the numeric benchmark variables.",
+    "The benchmark statistics are highly intercorrelated, with pairwise correlations of at least 0.95 among the mean, median, bottom quartile, and top quartile values.",
+    "This indicates that these variables carry largely overlapping information and should not be entered simultaneously as predictors in the same linear model; doing so would cause multicollinearity and unstable coefficient estimates."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS5.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Results",
+    "Correlation Structure of Numeric Variables"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The near-zero correlation between State.Rate and the number of states reporting suggests that participation intensity is largely unrelated to performance level. In other words, measures reported by more states are not systematically easier or harder.",
+   "fragments": [
+    "The near-zero correlation between State.Rate and the number of states reporting suggests that participation intensity is largely unrelated to performance level.",
+    "In other words, measures reported by more states are not systematically easier or harder."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS6",
+   "kind": "heading",
+   "section_path": [
+    "Results",
+    "Regression Results"
+   ],
+   "level": 2,
+   "number": "4.6",
+   "text": "Regression Results",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS6.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Results",
+    "Regression Results"
+   ],
+   "level": null,
+   "number": null,
+   "text": "To identify the main reporting features associated with performance variation, an OLS regression model was estimated with State.Rate as the outcome and domain, reporting program, measure type, and methodology as predictors. Results are reported in Table ￺4￺. Each coefficient is the adjusted difference in State.Rate, in percentage points, between the listed category and its reference category, holding the other predictors constant.",
+   "fragments": [
+    "To identify the main reporting features associated with performance variation, an OLS regression model was estimated with State.Rate as the outcome and domain, reporting program, measure type, and methodology as predictors.",
+    "Results are reported in Table",
+    "Each coefficient is the adjusted difference in State.Rate, in percentage points, between the listed category and its reference category, holding the other predictors constant."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS6.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Results",
+    "Regression Results"
+   ],
+   "level": null,
+   "number": null,
+   "text": "All predictors are statistically significant at conventional thresholds. Domain membership is the strongest predictor of state performance. Relative to Behavioral Health Care, Long-Term Services and Supports is associated with a 38.4-percentage-point higher State.Rate, and Experience of Care is associated with a 23.4-percentage-point higher rate. By contrast, Maternal and Perinatal Health is associated with a 16.4-percentage-point lower rate, and Dental and Oral Health with a 5.9-percentage-point lower rate.",
+   "fragments": [
+    "All predictors are statistically significant at conventional thresholds.",
+    "Domain membership is the strongest predictor of state performance.",
+    "Relative to Behavioral Health Care, Long-Term Services and Supports is associated with a 38.4-percentage-point higher State.Rate, and Experience of Care is associated with a 23.4-percentage-point higher rate.",
+    "By contrast, Maternal and Perinatal Health is associated with a 16.4-percentage-point lower rate, and Dental and Oral Health with a 5.9-percentage-point lower rate."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS6.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Results",
+    "Regression Results"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The Child Core Set is associated with slightly higher performance than the Adult Core Set after adjustment for the other predictors (1.8 percentage points), a much smaller difference than any of the large domain effects. Measure direction and methodology also matter. Lower-is-better measures have significantly lower observed values, which is expected because a low rate is the desired outcome for these measures; this coefficient therefore reflects how the measures are defined and does not indicate worse care. Hybrid methodology is associated with lower reported performance and ECDS-based measures with slightly higher rates, which may reflect differences in how complete the underlying data are rather than true differences in care. Overall, the model explains 31.2% of the variance in State.Rate, meaning that the four reporting characteristics capture roughly one-third of the variation and the remainder is attributable to differences across individual measures, states, and unobserved factors.",
+   "fragments": [
+    "The Child Core Set is associated with slightly higher performance than the Adult Core Set after adjustment for the other predictors (1.8 percentage points), a much smaller difference than any of the large domain effects.",
+    "Measure direction and methodology also matter.",
+    "Lower-is-better measures have significantly lower observed values, which is expected because a low rate is the desired outcome for these measures; this coefficient therefore reflects how the measures are defined and does not indicate worse care.",
+    "Hybrid methodology is associated with lower reported performance and ECDS-based measures with slightly higher rates, which may reflect differences in how complete the underlying data are rather than true differences in care.",
+    "Overall, the model explains 31.2% of the variance in State.Rate, meaning that the four reporting characteristics capture roughly one-third of the variation and the remainder is attributable to differences across individual measures, states, and unobserved factors."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS7",
+   "kind": "heading",
+   "section_path": [
+    "Results",
+    "Diagnostic Assessment"
+   ],
+   "level": 2,
+   "number": "4.7",
+   "text": "Diagnostic Assessment",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS7.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Results",
+    "Diagnostic Assessment"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Figure ￺5￺ presents standard OLS diagnostic plots. Three issues are evident. First, the residuals-versus-fitted and scale-location plots show a fan-shaped pattern, indicating heteroscedasticity (residual variance that grows with the fitted value). Second, the Q–Q plot shows a pronounced upper-tail departure from normality. Third, the leverage plot identifies a small number of highly influential observations, corresponding to utilization-based measures with extremely large values.",
+   "fragments": [
+    "presents standard OLS diagnostic plots.",
+    "First, the residuals-versus-fitted and scale-location plots show a fan-shaped pattern, indicating heteroscedasticity (residual variance that grows with the fitted value).",
+    "Second, the Q–Q plot shows a pronounced upper-tail departure from normality.",
+    "Third, the leverage plot identifies a small number of highly influential observations, corresponding to utilization-based measures with extremely large values."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS7.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Results",
+    "Diagnostic Assessment"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Figure ￺6￺ corroborates these findings. Residuals are concentrated near zero for most observations but show a strong right tail driven by measures that are not bounded by 100%. This confirms that pooled analysis of mixed-scale quality measures creates a nontrivial variance structure. The practical consequence is that the coefficient estimates are best read as descriptive summaries of average differences, while the standard errors and ￼-values are likely less reliable than they appear.",
+   "fragments": [
+    "Residuals are concentrated near zero for most observations but show a strong right tail driven by measures that are not bounded by 100%.",
+    "This confirms that pooled analysis of mixed-scale quality measures creates a nontrivial variance structure.",
+    "The practical consequence is that the coefficient estimates are best read as descriptive summaries of average differences, while the standard errors and",
+    "-values are likely less reliable than they appear."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS8",
+   "kind": "heading",
+   "section_path": [
+    "Results",
+    "Implications of the Diagnostics for Future Analysis"
+   ],
+   "level": 2,
+   "number": "4.8",
+   "text": "Implications of the Diagnostics for Future Analysis",
+   "fragments": [
+    "Implications of the Diagnostics for Future Analysis"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S4.SS8.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Results",
+    "Implications of the Diagnostics for Future Analysis"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The diagnostic evidence indicates that a single pooled linear model is not well matched to the Core Set outcome, because the response mixes bounded percentages with utilization-type quantities that exceed 100%. Several statistical remedies follow directly. Analyses can be stratified by outcome scale, with bounded percentage measures (rescaled to the unit interval) modeled using beta regression ￻[8, 11]￻, and utilization measures modeled with a log-link or gamma-type model suited to positive, right-skewed outcomes. Heteroscedasticity-robust standard errors and sensitivity analyses excluding the most influential observations offer simpler checks on the pooled results. Finally, because each observation is nested within a state and a measure, standard errors should be clustered by state and by measure in future work.",
+   "fragments": [
+    "The diagnostic evidence indicates that a single pooled linear model is not well matched to the Core Set outcome, because the response mixes bounded percentages with utilization-type quantities that exceed 100%.",
+    "Several statistical remedies follow directly.",
+    "Analyses can be stratified by outcome scale, with bounded percentage measures (rescaled to the unit interval) modeled using beta regression",
+    "and utilization measures modeled with a log-link or gamma-type model suited to positive, right-skewed outcomes.",
+    "Heteroscedasticity-robust standard errors and sensitivity analyses excluding the most influential observations offer simpler checks on the pooled results.",
+    "Finally, because each observation is nested within a state and a measure, standard errors should be clustered by state and by measure in future work."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5",
+   "kind": "heading",
+   "section_path": [
+    "Discussion"
+   ],
+   "level": 1,
+   "number": "5",
+   "text": "Discussion",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Discussion"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The results show that Medicaid quality disparities in the 2024 CMS Core Sets are systematic rather than random. Underperformance is concentrated in specific service areas, especially Maternal and Perinatal Health, Behavioral Health Care, and Dental and Oral Health Services. These findings are consistent with prior literature documenting persistent access barriers, provider shortages, and fragmented delivery systems in these domains ￻[5, 10]￻.",
+   "fragments": [
+    "The results show that Medicaid quality disparities in the 2024 CMS Core Sets are systematic rather than random.",
+    "Underperformance is concentrated in specific service areas, especially Maternal and Perinatal Health, Behavioral Health Care, and Dental and Oral Health Services.",
+    "These findings are consistent with prior literature documenting persistent access barriers, provider shortages, and fragmented delivery systems in these domains"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Discussion"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Maternal and Perinatal Health is the clearest priority area. It has the lowest mean State.Rate, the largest bottom-quartile benchmark deficit among the domains examined, and wide cross-state variation. This pattern is substantively important because Medicaid finances a large share of births in the United States, and maternal health inequities are already well documented at the national level ￻[4, 10]￻. The low average performance observed here suggests that maternal quality deficits are embedded in the reporting data broadly rather than being isolated to a small subset of states.",
+   "fragments": [
+    "Maternal and Perinatal Health is the clearest priority area.",
+    "It has the lowest mean State.Rate, the largest bottom-quartile benchmark deficit among the domains examined, and wide cross-state variation.",
+    "This pattern is substantively important because Medicaid finances a large share of births in the United States, and maternal health inequities are already well documented at the national level",
+    "The low average performance observed here suggests that maternal quality deficits are embedded in the reporting data broadly rather than being isolated to a small subset of states."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Discussion"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Behavioral Health Care also emerges as a structural weakness. Its below-average performance aligns with previous evidence that quality deficits in mental health and substance use care are connected to fragmented systems of care, limited provider supply, and inconsistent treatment continuity ￻[5]￻. Since reporting of behavioral health measures has only recently become mandatory, the 2024 data provide a stronger baseline for tracking whether future policy efforts translate into measurable gains.",
+   "fragments": [
+    "Behavioral Health Care also emerges as a structural weakness.",
+    "Its below-average performance aligns with previous evidence that quality deficits in mental health and substance use care are connected to fragmented systems of care, limited provider supply, and inconsistent treatment continuity",
+    "Since reporting of behavioral health measures has only recently become mandatory, the 2024 data provide a stronger baseline for tracking whether future policy efforts translate into measurable gains."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.p4.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Discussion"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The regression results show that domain membership is far more informative than program type. The main source of performance variation lies not simply in whether a measure comes from the Child or Adult Core Set, but in the clinical context of the measure itself. The benchmark analysis further shows that raw performance should always be interpreted relative to the benchmark profile of the underlying measure.",
+   "fragments": [
+    "The regression results show that domain membership is far more informative than program type.",
+    "The main source of performance variation lies not simply in whether a measure comes from the Child or Adult Core Set, but in the clinical context of the measure itself.",
+    "The benchmark analysis further shows that raw performance should always be interpreted relative to the benchmark profile of the underlying measure."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.SS1",
+   "kind": "heading",
+   "section_path": [
+    "Discussion",
+    "Policy Implications"
+   ],
+   "level": 2,
+   "number": "5.1",
+   "text": "Policy Implications",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.SS1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Discussion",
+    "Policy Implications"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Because disparities cluster by domain, improvement efforts are likely to be more effective when targeted by domain than when applied uniformly across all measures. The findings point to three priorities, each of which should be understood as a hypothesis for state-level investigation rather than a causal conclusion from this analysis:",
+   "fragments": [
+    "Because disparities cluster by domain, improvement efforts are likely to be more effective when targeted by domain than when applied uniformly across all measures.",
+    "The findings point to three priorities, each of which should be understood as a hypothesis for state-level investigation rather than a causal conclusion from this analysis:"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.I1.i1",
+   "kind": "list_item",
+   "section_path": [
+    "Discussion",
+    "Policy Implications"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Maternal and perinatal health. The large gap between the weakest states and the national median, together with wide variation across states, suggests substantial room for improvement through best-practice sharing among states, such as postpartum care access and prenatal care initiation.",
+   "fragments": [
+    "The large gap between the weakest states and the national median, together with wide variation across states, suggests substantial room for improvement through best-practice sharing among states, such as postpartum care access and prenatal care initiation."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.I1.i2",
+   "kind": "list_item",
+   "section_path": [
+    "Discussion",
+    "Policy Implications"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Behavioral health. Persistent underperformance is consistent with network adequacy and continuity-of-care problems; states may prioritize provider capacity and follow-up after treatment.",
+   "fragments": [
+    "Persistent underperformance is consistent with network adequacy and continuity-of-care problems; states may prioritize provider capacity and follow-up after treatment."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.I1.i3",
+   "kind": "list_item",
+   "section_path": [
+    "Discussion",
+    "Policy Implications"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Dental and oral health. Low rates are consistent with limited provider participation in Medicaid; reimbursement and provider enrollment are natural areas to examine.",
+   "fragments": [
+    "Low rates are consistent with limited provider participation in Medicaid; reimbursement and provider enrollment are natural areas to examine."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.SS1.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Discussion",
+    "Policy Implications"
+   ],
+   "level": null,
+   "number": null,
+   "text": "States should also compare themselves with national benchmarks measure by measure, since a low raw rate on a difficult measure may represent less underperformance than a moderate rate on an easier one.",
+   "fragments": [
+    "States should also compare themselves with national benchmarks measure by measure, since a low raw rate on a difficult measure may represent less underperformance than a moderate rate on an easier one."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.SS2",
+   "kind": "heading",
+   "section_path": [
+    "Discussion",
+    "Methodological Implications"
+   ],
+   "level": 2,
+   "number": "5.2",
+   "text": "Methodological Implications",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.SS2.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Discussion",
+    "Methodological Implications"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The regression diagnostics have direct methodological implications. Because the Core Sets combine bounded percentage measures with utilization-based measures, pooled OLS generates heteroscedasticity and a small number of influential observations. Reporting the benchmark-gap analysis alongside the regression helps guard against over-reading the pooled coefficients, since the gap is expressed relative to each measure’s own reference value. As CMS expands stratified reporting by race, ethnicity, sex, geography, and other equity-relevant dimensions, analyses of the kind presented here can be extended to identify which groups and places experience the largest gaps.",
+   "fragments": [
+    "The regression diagnostics have direct methodological implications.",
+    "Because the Core Sets combine bounded percentage measures with utilization-based measures, pooled OLS generates heteroscedasticity and a small number of influential observations.",
+    "Reporting the benchmark-gap analysis alongside the regression helps guard against over-reading the pooled coefficients, since the gap is expressed relative to each measure’s own reference value.",
+    "As CMS expands stratified reporting by race, ethnicity, sex, geography, and other equity-relevant dimensions, analyses of the kind presented here can be extended to identify which groups and places experience the largest gaps."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.SSx1",
+   "kind": "heading",
+   "section_path": [
+    "Discussion",
+    "Limitations"
+   ],
+   "level": 2,
+   "number": null,
+   "text": "Limitations",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S5.SSx1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Discussion",
+    "Limitations"
+   ],
+   "level": null,
+   "number": null,
+   "text": "This study has several limitations. First, the analysis does not include external state-level covariates such as poverty, managed care penetration, provider supply, or demographic composition, all of which may influence observed performance. Second, suppressed observations were removed during preprocessing, and those omissions may not be missing at random; suppression is most common for small denominators, so smaller programs and populations may be underrepresented. Third, the regression is associational and cannot establish that domain, methodology, or program causes differences in performance. Fourth, observations are nested within states and measures but were treated as independent, and the pooled model shows heteroscedasticity, so reported standard errors and ￼-values should be interpreted cautiously. Fifth, the dataset has limited covariate depth, which constrains how much variation the model can explain; the unexplained 68.8% of variance indicates that measure-specific and state-specific factors matter substantially.",
+   "fragments": [
+    "This study has several limitations.",
+    "First, the analysis does not include external state-level covariates such as poverty, managed care penetration, provider supply, or demographic composition, all of which may influence observed performance.",
+    "Second, suppressed observations were removed during preprocessing, and those omissions may not be missing at random; suppression is most common for small denominators, so smaller programs and populations may be underrepresented.",
+    "Third, the regression is associational and cannot establish that domain, methodology, or program causes differences in performance.",
+    "Fourth, observations are nested within states and measures but were treated as independent, and the pooled model shows heteroscedasticity, so reported standard errors and",
+    "-values should be interpreted cautiously.",
+    "Fifth, the dataset has limited covariate depth, which constrains how much variation the model can explain; the unexplained 68.8% of variance indicates that measure-specific and state-specific factors matter substantially."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6",
+   "kind": "heading",
+   "section_path": [
+    "Conclusion"
+   ],
+   "level": 1,
+   "number": "6",
+   "text": "Conclusion",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Conclusion"
+   ],
+   "level": null,
+   "number": null,
+   "text": "This study analyzed 9,781 observations from the 2024 CMS Child and Adult Core Sets to examine how Medicaid quality performance varies across domains, reporting programs, measure types, and methodologies. The results show that quality disparities are concentrated in a small number of high-priority domains, especially Maternal and Perinatal Health and Behavioral Health Care, with Dental and Oral Health Services also below average. Domain membership is the strongest predictor of reported performance, while benchmark analyses show that relative underperformance also depends on the benchmark difficulty of the underlying measure.",
+   "fragments": [
+    "This study analyzed 9,781 observations from the 2024 CMS Child and Adult Core Sets to examine how Medicaid quality performance varies across domains, reporting programs, measure types, and methodologies.",
+    "The results show that quality disparities are concentrated in a small number of high-priority domains, especially Maternal and Perinatal Health and Behavioral Health Care, with Dental and Oral Health Services also below average.",
+    "Domain membership is the strongest predictor of reported performance, while benchmark analyses show that relative underperformance also depends on the benchmark difficulty of the underlying measure."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.p2.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Conclusion"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Methodologically, the study demonstrates that the CMS Core Sets are a valuable but heterogeneous data source. The coexistence of bounded percentage measures and utilization-based measures creates heteroscedasticity and influential observations in pooled linear models, which limits how precisely pooled estimates can be interpreted and points to the need for scale-specific analysis.",
+   "fragments": [
+    "Methodologically, the study demonstrates that the CMS Core Sets are a valuable but heterogeneous data source.",
+    "The coexistence of bounded percentage measures and utilization-based measures creates heteroscedasticity and influential observations in pooled linear models, which limits how precisely pooled estimates can be interpreted and points to the need for scale-specific analysis."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "S6.p3.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Conclusion"
+   ],
+   "level": null,
+   "number": null,
+   "text": "Substantively, the findings identify priority targets for Medicaid quality improvement: maternal health, behavioral health network adequacy, and dental provider participation. Future research should analyze bounded and utilization measures separately, use clustered standard errors, incorporate state policy and provider-supply covariates, and take advantage of the race-, ethnicity-, sex-, and geography-stratified reporting that CMS is expanding in future cycles ￻[15]￻.",
+   "fragments": [
+    "Substantively, the findings identify priority targets for Medicaid quality improvement: maternal health, behavioral health network adequacy, and dental provider participation.",
+    "Future research should analyze bounded and utilization measures separately, use clustered standard errors, incorporate state policy and provider-supply covariates, and take advantage of the race-, ethnicity-, sex-, and geography-stratified reporting that CMS is expanding in future cycles"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "Sx1",
+   "kind": "heading",
+   "section_path": [
+    "Data Availability"
+   ],
+   "level": 1,
+   "number": null,
+   "text": "Data Availability",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "Sx1.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Data Availability"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The datasets analyzed in this study are publicly available from the Centers for Medicare & Medicaid Services. The 2024 Child and Adult Core Set data can be accessed through the CMS Medicaid and CHIP Scorecard at ￺https://www.medicaid.gov/medicaid/quality-of-care/performance-measurement￺",
+   "fragments": [
+    "The datasets analyzed in this study are publicly available from the Centers for Medicare & Medicaid Services.",
+    "The 2024 Child and Adult Core Set data can be accessed through the CMS Medicaid and CHIP Scorecard at"
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "Sx2",
+   "kind": "heading",
+   "section_path": [
+    "Conflict of Interest"
+   ],
+   "level": 1,
+   "number": null,
+   "text": "Conflict of Interest",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "Sx2.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Conflict of Interest"
+   ],
+   "level": null,
+   "number": null,
+   "text": "The author declares no conflict of interest.",
+   "fragments": [
+    "The author declares no conflict of interest."
+   ],
+   "in_appendix": false
+  },
+  {
+   "id": "Sx3",
+   "kind": "heading",
+   "section_path": [
+    "Funding"
+   ],
+   "level": 1,
+   "number": null,
+   "text": "Funding",
+   "fragments": [],
+   "in_appendix": false
+  },
+  {
+   "id": "Sx3.p1.1",
+   "kind": "paragraph",
+   "section_path": [
+    "Funding"
+   ],
+   "level": null,
+   "number": null,
+   "text": "This research received no external funding.",
+   "fragments": [
+    "This research received no external funding."
+   ],
+   "in_appendix": false
+  }
+ ],
+ "tables": [
+  {
+   "id": "S4.T1.st1",
+   "label": "(a)",
+   "caption": "Domain Distribution",
+   "n_rows": 9,
+   "n_cols": 3,
+   "header_rows": 1,
+   "cells": [
+    {
+     "r": 0,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Domain",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "%",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 1,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Behavioral Health Care",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "3,562",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "36.4",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Primary Care & Preventive",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "2,110",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "21.6",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Maternal & Perinatal Health",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "1,205",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "12.3",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Acute & Chronic Conditions",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "1,204",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "12.3",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Experience of Care",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "1,200",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "12.3",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Dental & Oral Health",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "414",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "4.2",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Long-Term Services & Supports",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "86",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.9",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Total",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "9,781",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "100.0",
+     "has_math": false,
+     "is_header": false
+    }
+   ],
+   "in_appendix": false,
+   "nested": false
+  },
+  {
+   "id": "S4.T1.st2",
+   "label": "(b)",
+   "caption": "Summary Statistics by Reporting Program",
+   "n_rows": 8,
+   "n_cols": 4,
+   "header_rows": 1,
+   "cells": [
+    {
+     "r": 0,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Statistic",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "Overall",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "Child",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "Adult",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 1,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Observations",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 1,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "9,781",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "6,319",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "3,462",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Mean (%)",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 2,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "46.5",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "47.1",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "45.3",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Median (%)",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 3,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "48.5",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "49.0",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "47.2",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Std. Dev. (pp)",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 4,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "23.4",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "25.6",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "19.1",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Minimum (%)",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 5,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.0",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.0",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.8",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Maximum (%)",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 6,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "304.1",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "165.0",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "304.1",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "IQR (pp)",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 7,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "35.8",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "37.9",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "31.4",
+     "has_math": false,
+     "is_header": false
+    }
+   ],
+   "in_appendix": false,
+   "nested": false
+  },
+  {
+   "id": "S4.T2",
+   "label": "Table 2",
+   "caption": "Mean State.Rate by Clinical Domain, Ranked",
+   "n_rows": 9,
+   "n_cols": 4,
+   "header_rows": 0,
+   "cells": [
+    {
+     "r": 0,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Domain",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "Mean (%)",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 0,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "Median (%)",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 0,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "SD (pp)",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Long-Term Services & Supports",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 1,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "82.8",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "84.2",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "14.1",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Experience of Care",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 2,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "67.8",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "68.5",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "10.3",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Primary Care Access & Preventive",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 3,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "48.2",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "50.1",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "18.7",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Care of Acute & Chronic Conditions",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 4,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "47.2",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "48.9",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "19.4",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Behavioral Health Care",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 5,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "44.4",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "45.0",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "21.8",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Dental & Oral Health Services",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 6,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "38.5",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "37.8",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "16.2",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Maternal & Perinatal Health",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 7,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "28.0",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "26.5",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "22.1",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 0,
+     "rs": 1,
+     "cs": 4,
+     "text": "SD = standard deviation; pp = percentage points.",
+     "has_math": false,
+     "is_header": true
+    }
+   ],
+   "in_appendix": false,
+   "nested": false
+  },
+  {
+   "id": "S4.T3",
+   "label": "Table 3",
+   "caption": "Pearson Correlations Among Numeric Quality Variables",
+   "n_rows": 7,
+   "n_cols": 6,
+   "header_rows": 0,
+   "cells": [
+    {
+     "r": 0,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 0,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "State.Rate",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 0,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "Mean",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 0,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "Median",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 0,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "Bot.Q",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 0,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "Top.Q",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "State.Rate",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 1,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "1.00",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.77",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.77",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.75",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.75",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Mean",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 2,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.77",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "1.00",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.99",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.97",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.97",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Median",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 3,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.77",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.99",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "1.00",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.97",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.96",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Bottom Quartile",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 4,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.75",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.97",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.97",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "1.00",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.95",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Top Quartile",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 5,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.75",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.97",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.96",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.95",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "1.00",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Num. States Reporting",
+     "has_math": false,
+     "is_header": true
+    },
+    {
+     "r": 6,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 5,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.05",
+     "has_math": false,
+     "is_header": false
+    }
+   ],
+   "in_appendix": false,
+   "nested": false
+  },
+  {
+   "id": "S4.T4",
+   "label": "Table 4",
+   "caption": "OLS Regression Results: Predictors of State.Rate (￼)",
+   "n_rows": 19,
+   "n_cols": 5,
+   "header_rows": 0,
+   "cells": [
+    {
+     "r": 0,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Predictor",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 0,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "Coef.",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 0,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "SE",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 0,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "t",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 0,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "p",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "(Intercept)",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "48.31",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "1.92",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "25.16",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 1,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Domain (ref: Behavioral Health Care)",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 2,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Acute & Chronic Conditions",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "+2.8",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.71",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "3.94",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 3,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Dental & Oral Health",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "-5.9",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.83",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "-7.11",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 4,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Experience of Care",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "+23.4",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.89",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "26.29",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 5,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Long-Term Services & Supports",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "+38.4",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "1.12",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "34.29",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 6,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Maternal & Perinatal Health",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "-16.4",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.91",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "-18.02",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 7,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Primary Care Access & Preventive",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "+3.8",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.65",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "5.85",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 8,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 9,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Reporting.Program (ref: Adult Core Set)",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 9,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 9,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 9,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 9,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 10,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Child Core Set",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 10,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "+1.8",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 10,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.56",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 10,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "3.21",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 10,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.001",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 11,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Measure.Type (ref: Higher-is-Better)",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 11,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 11,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 11,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 11,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 12,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Lower-is-Better",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 12,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "-8.3",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 12,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "1.24",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 12,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "-6.69",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 12,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 13,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Methodology (ref: Administrative)",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 13,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 13,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 13,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 13,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 14,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Hybrid",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 14,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "-3.1",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 14,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.78",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 14,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "-3.97",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 14,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 15,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "ECDS",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 15,
+     "c": 1,
+     "rs": 1,
+     "cs": 1,
+     "text": "+2.4",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 15,
+     "c": 2,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.91",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 15,
+     "c": 3,
+     "rs": 1,
+     "cs": 1,
+     "text": "2.64",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 15,
+     "c": 4,
+     "rs": 1,
+     "cs": 1,
+     "text": "0.008",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 16,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 16,
+     "c": 1,
+     "rs": 1,
+     "cs": 4,
+     "text": "0.312",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 17,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "Adj. ￼",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 17,
+     "c": 1,
+     "rs": 1,
+     "cs": 4,
+     "text": "0.311",
+     "has_math": false,
+     "is_header": false
+    },
+    {
+     "r": 18,
+     "c": 0,
+     "rs": 1,
+     "cs": 1,
+     "text": "￼-statistic",
+     "has_math": true,
+     "is_header": false
+    },
+    {
+     "r": 18,
+     "c": 1,
+     "rs": 1,
+     "cs": 4,
+     "text": "￼, ￼",
+     "has_math": true,
+     "is_header": false
+    }
+   ],
+   "in_appendix": false,
+   "nested": false
+  }
+ ],
+ "figures": [
+  {
+   "id": "S4.F1",
+   "label": "Figure 1",
+   "caption": "Boxplot of State.Rate by reporting program. Each box spans the interquartile range; the center line marks the median; whiskers extend to ￼; dots are outliers. The Child Core Set shows wider dispersion, while the Adult Core Set includes one extreme utilization-based outlier.",
+   "in_appendix": false
+  },
+  {
+   "id": "S4.F2",
+   "label": "Figure 2",
+   "caption": "Boxplot of State.Rate by clinical domain, ranked by mean performance. Maternal and Perinatal Health has the lowest central tendency and substantial spread, while Long-Term Services and Supports shows the highest and most compact performance distribution.",
+   "in_appendix": false
+  },
+  {
+   "id": "S4.F3",
+   "label": "Figure 3",
+   "caption": "Scatter plot of State.Rate against the national median benchmark, colored by reporting program. The red dashed line represents perfect alignment with the national median. Wider dispersion at low benchmark levels indicates greater heterogeneity in lower-performing measure areas.",
+   "in_appendix": false
+  },
+  {
+   "id": "S4.F4",
+   "label": "Figure 4",
+   "caption": "Correlation analysis of numeric variables. Benchmark statistics are highly intercorrelated, while State.Rate has a strong positive association with benchmark levels and near-zero association with the number of states reporting.",
+   "in_appendix": false
+  },
+  {
+   "id": "S4.F5",
+   "label": "Figure 5",
+   "caption": "OLS diagnostic plots. The residual variance increases with fitted values, the Q–Q plot shows upper-tail non-normality, and a small number of high-leverage observations correspond to extreme utilization-based measures.",
+   "in_appendix": false
+  },
+  {
+   "id": "S4.F6",
+   "label": "Figure 6",
+   "caption": "Histogram of OLS residuals. Residuals are centered near zero for typical measures but show a pronounced right tail due to extreme utilization-based observations.",
+   "in_appendix": false
+  }
+ ],
+ "footnotes": [],
+ "equations": [
+  {
+   "id": "S3.Ex1",
+   "number": null,
+   "latex": "\\text{Gap}_{i}=\\begin{cases}\\text{State.Rate}_{i}-\\text{National.Median}_{i},&\\text{if the measure is higher-is-better},\\\\[2.0pt]\n\\text{National.Median}_{i}-\\text{State.Rate}_{i},&\\text{if the measure is lower-is-better}.\\end{cases}"
+  }
+ ],
+ "references": [
+  {
+   "id": "bib.bib1",
+   "index": 0,
+   "label": "[1]",
+   "raw": "Agency for Healthcare Research and Quality. (2023). Major health plan quality measurement sets: HEDIS and CAHPS. U.S. Department of Health and Human Services. ￺https://www.ahrq.gov/talkingquality/measures/setting/health-plan/measurement-sets.html￺",
+   "title": null,
+   "year": "2023",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib2",
+   "index": 1,
+   "label": "[2]",
+   "raw": "Centers for Medicare & Medicaid Services. (2024a). Child and adult health care quality measures. ￺https://www.medicaid.gov/medicaid/quality-of-care/performance-measurement/adult-and-child-health-care-quality-measures￺",
+   "title": null,
+   "year": "2024a",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib3",
+   "index": 2,
+   "label": "[3]",
+   "raw": "Centers for Medicare & Medicaid Services. (2024b). Frequently asked questions: Medicaid and CHIP Core Sets mandatory reporting (Updated June 2024). ￺https://www.medicaid.gov/sites/default/files/2024-06/faq-mandatory-reporting-042024.pdf￺",
+   "title": null,
+   "year": "2024",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib4",
+   "index": 3,
+   "label": "[4]",
+   "raw": "Centers for Medicare & Medicaid Services. (2024c). 2024 Core Set of Maternal and Perinatal Health Measures for Medicaid and CHIP (Maternity Core Set). ￺https://www.medicaid.gov/medicaid/quality-of-care/downloads/2024-maternity-core-set.pdf￺",
+   "title": null,
+   "year": "2024",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib5",
+   "index": 4,
+   "label": "[5]",
+   "raw": "Elliott, M. N., Breslau, J., Haas, A., Haviland, A. M., and Kanouse, D. E. (2023). Income-related disparities in Medicare Advantage behavioral health care quality. Health Services Research, 58(3), 712–721. DOI: 10.1111/1475-6773.14113",
+   "title": null,
+   "year": "2023",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib6",
+   "index": 5,
+   "label": "[6]",
+   "raw": "Federal Register. (2023, August 31). Medicaid program and CHIP; mandatory Medicaid and Children’s Health Insurance Program (CHIP) Core Set reporting. Final rule. Federal Register, 88(168), 59916–59985. ￺https://www.federalregister.gov/documents/2023/08/31/2023-18669￺",
+   "title": null,
+   "year": "2023",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib7",
+   "index": 6,
+   "label": "[7]",
+   "raw": "Felix, S. E. B., Yusuf, H., Ritchey, M., Romano, S., Namulanda, G., Wilkins, N., and Boehmer, T. K. (2024). A standard framework for evaluating large health care data and related resources. MMWR Supplements, 73(3), 1–9. DOI: 10.15585/mmwr.su7303a1",
+   "title": null,
+   "year": "2024",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib8",
+   "index": 7,
+   "label": "[8]",
+   "raw": "Hunger, M., Döring, A., and Holle, R. (2012). Longitudinal beta regression models for analyzing health-related quality of life scores over time. BMC Medical Research Methodology, 12, 144. DOI: 10.1186/1471-2288-12-144",
+   "title": null,
+   "year": "2012",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib9",
+   "index": 8,
+   "label": "[9]",
+   "raw": "Medicaid and CHIP Payment and Access Commission. (2021). Quality measures used in Medicaid and CHIP. ￺https://www.macpac.gov/subtopic/quality-measures-used-in-medicaid/￺",
+   "title": null,
+   "year": "2021",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib10",
+   "index": 9,
+   "label": "[10]",
+   "raw": "Medicaid and CHIP Payment and Access Commission. (2022). Comment letter on the Medicaid and CHIP Core Set reporting proposed rule. ￺https://www.macpac.gov/wp-content/uploads/2022/10/Medicaid-and-CHIP-Core-Set-Reporting-Comment-Letter-Final.pdf￺",
+   "title": null,
+   "year": "2022",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib11",
+   "index": 10,
+   "label": "[11]",
+   "raw": "Mayr, A., Weinhold, L., Hofner, B., Titze, S., and Schmid, M. (2018). The betaboost package—a software tool for modelling bounded outcome variables in potentially high-dimensional epidemiological data. International Journal of Epidemiology, 47(5), 1383–1384. ￺https://academic.oup.com/ije/article/47/5/1383/5037244￺",
+   "title": null,
+   "year": "2018",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib12",
+   "index": 11,
+   "label": "[12]",
+   "raw": "National Committee for Quality Assurance. (2023). HEDIS measures and technical resources. ￺https://www.ncqa.org/hedis/measures/￺",
+   "title": null,
+   "year": "2023",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib13",
+   "index": 12,
+   "label": "[13]",
+   "raw": "Nguyen, K. H., Wilson, I. B., Wallack, A. R., and Trivedi, A. N. (2022). Racial and ethnic disparities in patient experience of care among nonelderly Medicaid managed care enrollees. Health Affairs, 41(2), 227–236. DOI: 10.1377/hlthaff.2021.01331",
+   "title": null,
+   "year": "2022",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib14",
+   "index": 13,
+   "label": "[14]",
+   "raw": "Piovani, D., and Bonovas, S. (2022). Real world—big data analytics in healthcare. International Journal of Environmental Research and Public Health, 19(18), 11677. DOI: 10.3390/ijerph191811677",
+   "title": null,
+   "year": "2022",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib15",
+   "index": 14,
+   "label": "[15]",
+   "raw": "State Health and Value Strategies. (2024). Changes to the Child and Adult Core Measure Sets to advance equity. ￺https://shvs.org/changes-to-child-and-adult-core-sets-to-advance-equity/￺",
+   "title": null,
+   "year": "2024",
+   "first_author_surname": null,
+   "fields_source": "html"
+  },
+  {
+   "id": "bib.bib16",
+   "index": 15,
+   "label": "[16]",
+   "raw": "Wallace, J., Lollo, A., Duchowny, K. A., Lavallee, M., and Ndumele, C. D. (2022). Disparities in health care spending and utilization among Black and White Medicaid enrollees. JAMA Health Forum, 3(6), e221398. DOI: 10.1001/jamahealthforum.2022.1398",
+   "title": null,
+   "year": "2022",
+   "first_author_surname": null,
+   "fields_source": "html"
+  }
+ ],
+ "citations": [
+  {
+   "id": "cit1",
+   "context_before": "pregnant women, adults with disabilities, and low-income adults",
+   "ref_ids": [
+    "bib.bib2"
+   ],
+   "element_id": "S1.p1.1"
+  },
+  {
+   "id": "cit2",
+   "context_before": "differences across race, geography, and type of service",
+   "ref_ids": [
+    "bib.bib13",
+    "bib.bib16"
+   ],
+   "element_id": "S1.p1.1"
+  },
+  {
+   "id": "cit3",
+   "context_before": "improving the completeness and comparability of state submissions",
+   "ref_ids": [
+    "bib.bib6",
+    "bib.bib2"
+   ],
+   "element_id": "S1.p2.1"
+  },
+  {
+   "id": "cit4",
+   "context_before": "Act extended this effort to adult Medicaid populations",
+   "ref_ids": [
+    "bib.bib9"
+   ],
+   "element_id": "S2.SS1.p1.1"
+  },
+  {
+   "id": "cit5",
+   "context_before": "is widely used for health plan performance monitoring",
+   "ref_ids": [
+    "bib.bib1",
+    "bib.bib12"
+   ],
+   "element_id": "S2.SS1.p1.1"
+  },
+  {
+   "id": "cit6",
+   "context_before": "in scale, interpretation, and underlying data collection procedures",
+   "ref_ids": [
+    "bib.bib3"
+   ],
+   "element_id": "S2.SS1.p2.1"
+  },
+  {
+   "id": "cit7",
+   "context_before": "infrastructure, and beneficiary demographics all shape performance patterns",
+   "ref_ids": [
+    "bib.bib9"
+   ],
+   "element_id": "S2.SS2.p1.1"
+  },
+  {
+   "id": "cit8",
+   "context_before": "the data infrastructure available for state-level disparity analysis",
+   "ref_ids": [
+    "bib.bib6"
+   ],
+   "element_id": "S2.SS2.p1.1"
+  },
+  {
+   "id": "cit9",
+   "context_before": "areas of persistent underperformance for publicly insured populations",
+   "ref_ids": [
+    "bib.bib5",
+    "bib.bib10"
+   ],
+   "element_id": "S2.SS2.p2.1"
+  },
+  {
+   "id": "cit10",
+   "context_before": "but their scale and complexity introduce analytical challenges.",
+   "ref_ids": [
+    "bib.bib14"
+   ],
+   "element_id": "S2.SS3.p1.1"
+  },
+  {
+   "id": "cit11",
+   "context_before": "and methodologically appropriate analysis. For public health research,",
+   "ref_ids": [
+    "bib.bib7"
+   ],
+   "element_id": "S2.SS3.p1.1"
+  },
+  {
+   "id": "cit12",
+   "context_before": "health outcomes such as proportions and quality-of-life scores",
+   "ref_ids": [
+    "bib.bib8",
+    "bib.bib11"
+   ],
+   "element_id": "S2.SS3.p2.1"
+  },
+  {
+   "id": "cit13",
+   "context_before": "behavioral health measures in the Adult Core Set",
+   "ref_ids": [
+    "bib.bib6",
+    "bib.bib2"
+   ],
+   "element_id": "S3.SS1.p2.1"
+  },
+  {
+   "id": "cit14",
+   "context_before": "to the unit interval) modeled using beta regression",
+   "ref_ids": [
+    "bib.bib8",
+    "bib.bib11"
+   ],
+   "element_id": "S4.SS8.p1.1"
+  },
+  {
+   "id": "cit15",
+   "context_before": "shortages, and fragmented delivery systems in these domains",
+   "ref_ids": [
+    "bib.bib5",
+    "bib.bib10"
+   ],
+   "element_id": "S5.p1.1"
+  },
+  {
+   "id": "cit16",
+   "context_before": "are already well documented at the national level",
+   "ref_ids": [
+    "bib.bib4",
+    "bib.bib10"
+   ],
+   "element_id": "S5.p2.1"
+  },
+  {
+   "id": "cit17",
+   "context_before": "care, limited provider supply, and inconsistent treatment continuity",
+   "ref_ids": [
+    "bib.bib5"
+   ],
+   "element_id": "S5.p3.1"
+  },
+  {
+   "id": "cit18",
+   "context_before": "reporting that CMS is expanding in future cycles",
+   "ref_ids": [
+    "bib.bib15"
+   ],
+   "element_id": "S6.p3.1"
+  }
+ ],
+ "urls": [
+  "https://www.medicaid.gov/medicaid/quality-of-care/performance-measurement",
+  "https://www.ahrq.gov/talkingquality/measures/setting/health-plan/measurement-sets.html",
+  "https://www.medicaid.gov/medicaid/quality-of-care/performance-measurement/adult-and-child-health-care-quality-measures",
+  "https://www.medicaid.gov/sites/default/files/2024-06/faq-mandatory-reporting-042024.pdf",
+  "https://www.medicaid.gov/medicaid/quality-of-care/downloads/2024-maternity-core-set.pdf",
+  "https://www.federalregister.gov/documents/2023/08/31/2023-18669",
+  "https://www.macpac.gov/subtopic/quality-measures-used-in-medicaid/",
+  "https://www.macpac.gov/wp-content/uploads/2022/10/Medicaid-and-CHIP-Core-Set-Reporting-Comment-Letter-Final.pdf",
+  "https://academic.oup.com/ije/article/47/5/1383/5037244",
+  "https://www.ncqa.org/hedis/measures/",
+  "https://shvs.org/changes-to-child-and-adult-core-sets-to-advance-equity/"
+ ],
+ "conversion_errors": 0
+}
