@@ -2,7 +2,7 @@
 
 Status: architect-approved design for run 2026-11-16. This file is the canonical
 design reference for every `PKG-20261116-*` package. `PKG-20261116-scaffold`
-copies it verbatim to `/home/dimi/dev/paperparse/docs/DESIGN.md`; if the two ever
+copies it verbatim to `~/dev/paperparse/docs/DESIGN.md`; if the two ever
 differ, the copy in `docs/` (maintained by workers going forward) wins after the
 scaffold package lands.
 
@@ -44,12 +44,13 @@ Non-negotiable principles (every package must honour these):
   tuning one prompt reruns only that stage.
 
 Out of scope for v1 (design must not preclude): scanned/no-text-layer PDFs
-(§18.1), inline-math LaTeX (§18.2), tables spanning pages (§18.3), finetuning
-(§17.3).
+(§18.1), tables spanning pages (§18.3), finetuning (§17.3). Inline-math LaTeX
+(§18.2) was out of scope in v1; *superseded*: it is implemented by the stage
+`inline_math` (§35, default on since PKG-127).
 
 ## §1 Environment (verified facts)
 
-- Project: `/home/dimi/dev/paperparse`, fresh git repo with no commits.
+- Project: `~/dev/paperparse`, fresh git repo with no commits.
   `.gitignore` excludes `.venv/ __pycache__/ *.pyc papers/ runs/ cache/`.
 - Python 3.13 venv at `.venv`; install with
   `uv pip install --python .venv/bin/python <pkg>`.
@@ -326,6 +327,27 @@ Recursive XY-cut over text Line bboxes (horizontal, non-watermark lines):
 Figure/table region candidates (§6.5) wider than a column are treated as
 spanning items so text above and below them is zoned correctly.
 
+### §6.1a Column check (`layout.column_check`, PKG-87; default `vlm` since PKG-126)
+Geometry proposes, the model decides (stage `segment`, `layout/columns.py`
+`column_candidates`, prompt `llm/prompts/column_check.py`, version `column_check/v1`).
+1. **Candidates.** For every piece that `detect_zones` leaves single-column and that has
+   ≥ `layout.min_refine_lines` lines, the layout search runs once more on that piece's own
+   lines and hints with the size test switched off (every other threshold as is). Every
+   multi-column piece of that second search is a candidate region (bbox, gutters, line ids).
+2. **Question.** One request per page with candidates (stage `column_check`, the page image
+   at `layout_dpi`, one row per region: id `R1…`, box and gutter x in 0–1000, the first
+   characters of the text on each side; no thinking, temperature 0, JSON schema). The model
+   answers, per region, `columns` (each side is read top to bottom before the next) or
+   `across` (table rows, equations, author grids, figure labels, one line with a wide gap).
+3. **Effect.** Only regions answered `columns` are re-zoned (`detect_zones(...,
+   accepted=...)`); `across` and unasked pieces keep the rule zones. Info diagnostic
+   `column_check` per answered page.
+4. **Failure.** An answer that does not name every region exactly once with a known layout,
+   a truncated answer, an LLM error or cache miss, a request that cannot be built, an
+   unavailable LLM, or no LLM: the page keeps its rule zones (`column_check_failed`, warn;
+   after `LLMUnavailable` also every remaining page). `off` sends no request.
+Result: BENCHMARK-v1 §18 (accepted with §9a as one change).
+
 ### §6.2 Segmentation into blocks (`layout/segments.py`)
 Within each column (or single-column zone), sort lines by baseline and group
 consecutive lines into a Block; start a new block when ANY holds: vertical gap
@@ -591,6 +613,24 @@ diagnostic `footnote_unlinked` (info).
   structure is not derived from its shape (a body `A.` is not an appendix).
   Cross-check with `DocAtoms.toc`: set `toc_match`; TOC entries with no matching
   heading → diagnostic `toc_heading_missing` (warn).
+
+### §9a Contiguous continuations (`cont_interposed`, PKG-123; default `outside` since PKG-126)
+`keep` = the order as assigned. `outside` (`stages/flow.py` `contiguous_continuations`,
+after `assign_order` and `link_continuations`; `assign_order` re-runs when the page order
+changed). Rationale (adopted, amendment a): a paragraph the model links across a column or
+page break is one unit; a block the model itself calls `other` cannot be read in the middle
+of it. When the paragraph ends on the page, the block goes behind its end; when the
+paragraph runs on to the next page, the block goes in front of it, because it cannot leave
+its page. The key reorders Markdown lines; it never adds, drops or alters one.
+- For every link A → B whose B lies on a VLM page, O = the `other` blocks ordered strictly
+  between A and B on A's page. If A's same-page chain closes on the page, O moves to
+  directly after its tail; otherwise before its head (left alone when that head continues
+  a block of another page).
+- Page-local; no other role moves, no text, role or link changes; links are taken once,
+  in the order of A. Diagnostics (info): `cont_interposed` per move;
+  `cont_interposed_kept` with reason `pred_other_page`, `other_page`, `rule_page` (a rule
+  fallback page is never rewritten) or `crossing` (post-pass on the final order).
+Result: BENCHMARK-v1 §18.
 
 ## §10 References, citations, links
 
@@ -1055,8 +1095,10 @@ its target bar after prompt/process tuning.
    relaxes to "characters come from the OCR layer, double-read and
    cross-checked". Stage 1 already classifies pages (`none`/`suspect`); v1 emits
    `no_text_layer` and produces empty blocks for such pages.
-2. **Inline math LaTeX**: per page, send the image plus paragraphs with math
-   runs replaced by placeholders `⟦M3:glyphs⟧`; the VLM returns only
+2. **Inline math LaTeX** — *superseded by §35* (implemented differently:
+   cached OCR-model proposals and a text-layer guard, stored in `InlineAnn.latex`).
+   The v1 sketch, kept for the record: per page, send the image plus paragraphs with
+   math runs replaced by placeholders `⟦M3:glyphs⟧`; the VLM returns only
    `{M3: latex}`; stored in `InlineAnn(kind="math").target`-like field
    (schema bump). Non-math text is still never retyped.
 3. **Multi-page tables**, rotated (landscape) tables, nested tables.
@@ -1064,7 +1106,7 @@ its target bar after prompt/process tuning.
 
 ## §19 Worker conventions (apply to every package)
 
-- Work in `/home/dimi/dev/paperparse`. Python: `.venv/bin/python`. Tests:
+- Work in `~/dev/paperparse`. Python: `.venv/bin/python`. Tests:
   `.venv/bin/python -m pytest -q <paths>` (default `addopts` deselects markers
   `integration` and `network`).
 - Markers: `integration` = needs the LLM server at localhost:9931; `network` =
@@ -1076,7 +1118,7 @@ its target bar after prompt/process tuning.
   without noting it in the report.
 - Do not edit frozen contract files (§15.3) outside the package that owns them.
 - Do not `git commit`; the orchestrator commits after review.
-- Append a worker-log entry to `/home/dimi/dev/handoffs/RUN-STATE.md` when done
+- Append a worker-log entry to `~/dev/handoffs/RUN-STATE.md` when done
   or blocked.
 - Never paste raw logs into reports.
 
@@ -1094,7 +1136,7 @@ Status: architect revision of 2026-11-16 after three user decisions and one revi
    bbox leftovers, layout constants and confidences tuned on single documents.
 
 `PKG-20261116-30-config-vlm-first` appends this file verbatim to
-`/home/dimi/dev/paperparse/docs/DESIGN.md`. **Precedence:** where §20–§31 conflict with
+`~/dev/paperparse/docs/DESIGN.md`. **Precedence:** where §20–§31 conflict with
 §0–§19, the addendum wins. Replaced or amended: §0 P4 (→ §20); §5.3 (→ §20 P12); §6.5
 region candidates (removed); §7 (→ §21, full replacement); §8.1–8.3 (→ §23); §10–§11
 (→ §24); §12 I3 and a new I9 (→ §23.4); §13 budget (→ §25); §14 (→ §26); §16.4–16.8
@@ -1552,7 +1594,7 @@ Evaluation: `33` → `29`.
 
 Status: binding. The user delegated decision authority to the architect ("have the
 architect figure it out; harness the vlm as much as possible"). `PKG-20261116-30-config-
-vlm-first` appends this file verbatim to `/home/dimi/dev/paperparse/docs/DESIGN.md` after
+vlm-first` appends this file verbatim to `~/dev/paperparse/docs/DESIGN.md` after
 the VLM-first addendum (§20–§31). Where §32 conflicts with §0–§31, §32 wins.
 
 ## §32 Decisions
@@ -1794,3 +1836,75 @@ other rule role (shown in the block line as before; the VLM role wins under
 request bodies unchanged; fallback pages keep the rule roles; the float-content gates of
 `figures` / `tables` are unchanged.
 
+# paperparse — Defaults added on 2026-11-22 (§35–§36)
+
+## §35 Inline math LaTeX from proposals (stage `inline_math`, PKG-116; default on since PKG-127)
+
+**Stage and position.** `stages/inline_math.py`, after `insights` and directly before
+`verify` (`pipeline.STAGES`), so no LLM stage reads its output. Config `inline_math`
+(`config.py` `InlineMathConfig`): `source: off | proposal` (default `proposal`),
+`proposal_model` (default `chandra-2`; `config.py` is the only place in `paperparse` that
+names a proposal model), `proposal_dir` (default `cache/proposals`, relative to the working
+directory), `context_tokens` (K, default 2). `source: off` = no-op, no diagnostic.
+
+**Proposals on disk.** `<proposal_dir>/<pdf sha256>/<proposal_model>/pNNNN.json`
+(`model`, `revision`, `page`, `elements[{cat, text}]`) and `manifest.json` (`model`,
+`display_name`, `source`, `revision`, `license_name`, `license_url`, `license_sha256`).
+They are written beforehand by a pre-pass outside the pipeline (the OCR model's page
+transcripts, converted by `python -m paperparse_ext.proposer.convert`); the pipeline never
+calls an OCR model. A record whose `model` or `revision` differs from the manifest's counts
+as missing. Since `proposal_dir` is cwd-relative and not part of the document, the same
+config hash gives documents with or without overlays depending on that directory.
+
+**Guard** (`inline_overlay.py`, `inline_skeleton.py`). Each inline math item of a
+proposal is anchored on our blocks by K word-bearing text-layer tokens on each side
+(PKG-118 D1′–D3′; not anchored → `context`, two blocks → `cross_block`); the LaTeX is then
+compared with the text-layer range: same letters, digits and table signs (skeleton, D4′ with
+the 10a-1 variants), and the strict rules S0–S5 of amendment 10b (shape, charset, a closed
+command allowlist, numbers, negation strokes, order where linear). Two accepted items that
+overlap in one block both become `overlap` (D4). Reject classes, as counted:
+`context`, `cross_block`, `empty`, `brackets`, `unverifiable`, `shape`, `skeleton`, `ops`,
+`charset`, `command`, `number`, `negation`, `order`, `overlap`, `ann_conflict` (a range that
+partly overlaps or contains a `cite` / `link` / `footnote_ref` / `xref` annotation; lying
+inside one is allowed). Later residual cases were closed reject-only (C1–C5 PKG-125,
+C6–C8 PKG-125b, C9–C11 PKG-125c, C12–C14 PKG-125d), each reporting an existing class; the
+guard files are frozen by a lock file between such packages (`strict5.lock`). The renderer
+reads the guard's S0 predicate `inline_skeleton.shape_fails` itself (plus a brace check), so
+it never prints a string between `$` that S0 refuses. Limits and the current list:
+BENCHMARK-v1 §17.
+
+**Output.** An accepted item sets `InlineAnn.latex` on the `math` annotation with the same
+range, or adds one; **`Block.text` and every other field never change**.
+`pipeline.inline_math` (`InlineMathInfo`: the manifest fields + `n_latex`) is set iff ≥ 1
+string was accepted. Diagnostics: `inline_math_no_proposal` (info; one document-level
+diagnostic when there is no proposal directory or no page record at all, otherwise one per
+page without a readable record), `inline_math_no_manifest` (warn; nothing accepted),
+`inline_math_overlay` (info; items, accepted and every reject class),
+`inline_math_already_applied` (info; the document already carries inline LaTeX or
+`pipeline.inline_math`, nothing else changes — re-application, e.g. by
+`paperparse_ext.proposer.apply`, is a no-op).
+
+**Renderer** (`render_md.py`). Only when `pipeline.inline_math` names the model and
+licence (`model.inline_math_attributed`), a `math` annotation with `latex` whose string is
+renderable is printed as `$latex$` instead of its text-layer glyphs, in the text of flow
+blocks printed as text (paragraph, list item, abstract, …; strings on other blocks are stored
+and checked but not printed, BENCHMARK-v1 §17); the Markdown then ends with one credit line (`INLINE_MATH_CREDIT`: model, source @
+revision, licence) iff at least one `$…$` span was written.
+
+**Verify** (`verify.py`). Every annotation with `latex` must be a `math` annotation in
+bounds whose range passes the guard (`inline_latex_mismatch`, error), and a document with
+such strings must name model and licence (`inline_math_unattributed`, error).
+
+Result: BENCHMARK-v1 §17 (inline-math track, unscored; 0 flips on the scored types).
+
+## §36 Table text without structure (renderer fallback, PKG-119 / PKG-124)
+
+Invariant: no text-layer word vanishes silently from the Markdown. `render_md.py`
+`_unclaimed_table_groups`: a `table_body` block with text-layer lines that no
+`Table.body_block_ids` claims is printed verbatim (`raw_lines`) in one fence under
+`<!-- table text without structure (page N) -->` (`UNCLAIMED_TABLE_COMMENT`); the grid is not
+guessed. Not printed: a block a figure claims (`Figure.text_block_ids`; figure text stays
+unprinted, PKG-124) and a block with an `order` (it is in the flow). Blocks are sorted by
+(page, top, left, id) on the serialized (2-decimal) bbox; neighbours on one page with the
+same `float_anchor` form one group and one fence, placed after the anchor's floats, else
+after the remaining floats and before `## References`. Renderer only: `document.json` is unchanged.

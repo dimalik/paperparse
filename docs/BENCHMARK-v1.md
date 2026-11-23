@@ -1207,6 +1207,36 @@ C6–C8, each reporting an existing class; tokenizer and tables unchanged; lists
 - C8 (`command`): a command name directly followed by one or more of `\,` `\;` `\!` and then
   a letter is refused, because the tokenizer would join them (`\ne\,g` is read as `\neg`).
 
+Ill-formed LaTeX of the full-diff review (finding 3), **closed by PKG-125c** (reject-only rules
+C9–C11, all `shape`; tokenizer and tables unchanged; lists frozen again by `strict4.lock`; the
+folds A / B replays `q125c-a` / `-b` are document-identical to `r127-a` / `-b`, and none of the
+4 384 stored strings matches a rule):
+- C9: an `&`, `#` or `~` that no backslash took in the raw scan of C2 is refused, and the
+  renderer does not print such a string as LaTeX (`\&`, `\#` stay).
+- C10: a `^` or `_` token whose next token is missing or is `^`, `_` or `}` is refused
+  (`x^^2`, `x__2`, `x^2^`).
+- C11: a second `^` or `_` on one base (a `{…}` group is one atom; any atom that is neither a
+  script operator nor its operand starts a new base) is refused (`x^2^3`, `x^a_b^c`), while a
+  leading script with an empty base (`^{2}`) stays accepted.
+
+Three shapes that C11 left open (PKG-125c delta review, cases 1–3), **closed by PKG-125d**
+(reject-only rules C12–C14, all `shape`; tokenizer and tables unchanged; lists frozen again by
+`strict5.lock`; the folds A / B replays `q125d-a` / `-b` are document-identical to `r127-a` /
+`-b`, and none of the 4 384 stored strings matches a rule):
+- C12: C11 is also applied to the tokens inside every balanced `{…}` group, at every depth,
+  operands and command arguments included (`{x^2^3}`, `e^{x^2^3}`, `\frac{x^2^3}{y}`).
+- C13: when the operand of `^` / `_` is a command, the operand is that command plus every
+  balanced group that follows it directly (`x^\mathrm{T}^2`, `x^\frac{2}{3}^4`, `x^\alpha ^2`).
+- C14: a prime `'` does not start a new base and takes no operand; it is refused when `^` was
+  already seen on its base (`x^2'`, `x'^2'`; `x'^2`, `x''`, `x_i'` stay accepted).
+- Accepted over-rejection (no arity table): `x^\alpha {y}^2` is legal TeX but is refused by
+  C13, because the command operand takes the group that follows it.
+- Renderer and guard share one predicate, `inline_skeleton.shape_fails` (the whole S0
+  condition): `latex_renderable` refuses every string S0 refuses, plus an unbalanced brace, so a
+  forced `3\ %` or `x^2^3` is not printed between `$` (the range stays plain text).
+
+PKG-125b case 3 recall side (`2\pi\,r`): R-count 0 / 0, closed.
+
 Cost accepted by 10b: `ℏω` against `\hbar\omega`, `1,000` against `1000`, and `E21` against
 `E_1^2` are not taken (1 string on fold B).
 
@@ -1232,7 +1262,7 @@ Method:
 | headers_footers | 93.1 % (701) → 93.1 % (701 / 753) | 92.7 % → 92.7 % |
 | mean of the 4 scored subsets | 61.6 % → **72.5 %** (95 % CI 71.3–73.7) | 64.0 % → **74.8 %** (73.6–76.0) |
 
-The phase X figures (72.5 / 74.8) were measured before C1–C8. Re-applied with C1–C5 (PKG-125,
+The phase X figures (72.5 / 74.8) were measured before C1–C14. Re-applied with C1–C5 (PKG-125,
 integers only, no scorer call), the stage stores the same 15 269 strings (the 1 207 output files
 are byte-identical).
 
@@ -1244,3 +1274,41 @@ shipping Markdown.
 an aggregate-only set and never a bar; no package follows from that number. A plausible
 mechanism, stated without a count, is that its text tests compare plain text, and a `$…$` span
 replaces the text-layer glyphs of its range.
+
+## 18. Column check + contiguous continuation (PKG-87 + PKG-123, accepted as one change; defaults since PKG-126, 2026-11-22)
+
+**What changed.** Two keys, accepted together and flipped together by PKG-126 (default
+`897c2b9e5eae` → `29bbcc6ec4bf`; DESIGN §6.1a and §9a):
+- `layout.column_check: vlm` (PKG-87): a size-agnostic gutter search proposes column regions
+  inside pieces the rule zoning leaves single-column, and the model answers `columns` / `across`
+  per region from the page image; only regions answered `columns` are re-zoned.
+- `cont_interposed: outside` (PKG-123, amendment a): a block of role `other` ordered between the
+  two halves of a VLM continuation link is moved, page-locally, out of the paragraph.
+
+Runs: `q123-contig-87` / `-b` (both keys; fold B live, fold A `ro` replay) against
+`r111-a-p112` / `r111-b-p112`; fold C `q123-contig-87-c` against `r107-c-p112`. Restated as
+defaults by `r126-a` / `-b` / `-c` (documents identical to `q123-contig-87` / `-b`; fold C every
+type +0). Details: TUNING §7 ledger rows `q123-contig*` and `r126-*`.
+
+| fold B (`dev2`, 18 papers) type | n | `r111-b-p112` | `q123-contig-87-b` | Δ |
+|---|---:|---:|---:|---|
+| reference | 452 | 425 | 451 | +26 (+5.75 pp) |
+| citation | 611 | 559 | 581 | +22 (+3.60 pp) |
+| text_present | 2 993 | 2 942 | 2 978 | +36 (+1.20 pp) |
+| order | 2 556 | 2 507 | 2 528 | +21 (+0.82 pp) |
+| in_section | 720 | 661 | 664 | +3 (+0.42 pp) |
+| heading | 511 | 502 | 503 | +1 (+0.20 pp) |
+| ref_count | 17 | 15 | 16 | +1 (+5.88 pp) |
+| **overall** | 10 032 | 9 689 | **9 799** | **+110 (+1.10 pp)** |
+
+- Fold A (`dev`): 10 756 / 11 026 → 10 756, 0 flips.
+- Fold B f→p per paper: srinivasan 49, haberle 23, zarate 22, ye 10, dospolova 4, zhang 2;
+  p→f 0. Regions answered `columns` on 7 papers (A 1, B 6), 0 p→f.
+- `cont_interposed` alone (`q123-contig-b`): B 9 689 → 9 693 (f→p 4, one paper), A +0; with the
+  column check it adds B +6 over `q87-column-check-b` (9 793 → 9 799), 0 p→f. Moves: A 0, B 4
+  (3 `after`, 1 `before`), C 1; `cont_interposed_kept` 0.
+- **Fold C** (`shadow`, blind, aggregates only; `c_delta r107-c-p112 → q123-contig-87-c`):
+  reference +6 (+1.95 pp), text_present +5, order +4, citation +1, ref_count +1; overall
+  6 227 → 6 244 / 6 489 (+0.26 pp); crashed 0 → 0, verify errors 0 → 0; `fold C: ok`.
+- Verdict (PKG-123 phase A): D1 companion (the key alone), D2 accepted (the pair on folds A and
+  B), D3 fold C ok. Counts as one accepted change for item 7.

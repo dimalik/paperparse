@@ -12,7 +12,7 @@ Status: architect revision of 2026-11-16 after three user decisions and one revi
    bbox leftovers, layout constants and confidences tuned on single documents.
 
 `PKG-20261116-30-config-vlm-first` appends this file verbatim to
-`/home/dimi/dev/paperparse/docs/DESIGN.md`. **Precedence:** where §20–§31 conflict with
+`~/dev/paperparse/docs/DESIGN.md`. **Precedence:** where §20–§31 conflict with
 §0–§19, the addendum wins. Replaced or amended: §0 P4 (→ §20); §5.3 (→ §20 P12); §6.5
 region candidates (removed); §7 (→ §21, full replacement); §8.1–8.3 (→ §23); §10–§11
 (→ §24); §12 I3 and a new I9 (→ §23.4); §13 budget (→ §25); §14 (→ §26); §16.4–16.8

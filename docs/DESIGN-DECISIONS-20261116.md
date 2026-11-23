@@ -2,7 +2,7 @@
 
 Status: binding. The user delegated decision authority to the architect ("have the
 architect figure it out; harness the vlm as much as possible"). `PKG-20261116-30-config-
-vlm-first` appends this file verbatim to `/home/dimi/dev/paperparse/docs/DESIGN.md` after
+vlm-first` appends this file verbatim to `~/dev/paperparse/docs/DESIGN.md` after
 the VLM-first addendum (§20–§31). Where §32 conflicts with §0–§31, §32 wins.
 
 ## §32 Decisions
