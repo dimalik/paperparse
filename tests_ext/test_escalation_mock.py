@@ -58,6 +58,10 @@ def _mock(book, **kw):
     return MockProvider(book, now=lambda: T0, **kw)
 
 
+def _limits(reqs, n=10_000):
+    return {r.request_id: n for r in reqs}
+
+
 def test_registry(book):
     assert "mock" in registered()
     p = get_provider("mock", book=book)
@@ -68,14 +72,16 @@ def test_registry(book):
 
 def test_mock_poll_fetch(book, reqs):
     p = _mock(book, polls_until_done=2)
-    h = p.submit(reqs, model="mock-1", mode="batch")
+    h = p.submit(reqs, model="mock-1", mode="batch", max_output_tokens=_limits(reqs),
+                 idempotency_key="k1")
     assert len(h.handle_id) == 16 and h.request_ids == [r.request_id for r in reqs]
     with pytest.raises(RuntimeError):
         p.fetch(h)
     assert [p.poll(h), p.poll(h), p.poll(h), p.poll(h)] == ["pending", "pending", "done", "done"]
     res = p.fetch(h)
     assert [r.status for r in res] == ["ok", "ok", "ok"]
-    hs = p.submit(reqs, model="mock-1", mode="sync")
+    hs = p.submit(reqs, model="mock-1", mode="sync", max_output_tokens=_limits(reqs),
+                  idempotency_key="k2")
     assert hs.handle_id != h.handle_id and p.submit_calls == 2
     assert p.poll(hs) == "done"
     sync = p.fetch(hs)
@@ -84,7 +90,8 @@ def test_mock_poll_fetch(book, reqs):
 
 def test_mock_outputs_validate(book, reqs):
     p = _mock(book, polls_until_done=0)
-    h = p.submit(reqs, model="mock-1", mode="batch")
+    h = p.submit(reqs, model="mock-1", mode="batch", max_output_tokens=_limits(reqs),
+                 idempotency_key="k1")
     assert p.poll(h) == "done"
     res = p.fetch(h)
     by = {r.request_id: r for r in res}
@@ -156,15 +163,18 @@ def test_budget_blocks_submit(book, reqs, tmp_path):
     assert not (tmp_path / "ledger.jsonl").exists()
 
 
-def test_poll_exhaustion_releases(book, reqs, tmp_path):
+def test_poll_exhaustion_holds(book, reqs, tmp_path):
+    # PKG-146 (gate "Before N5"): poll exhaustion keeps the reservations (was: released).
     env = Env(tmp_path)
     sleeps = []
     with pytest.raises(RuntimeError, match="polls"):
         env.run(reqs, _mock(book, polls_until_done=10), book, max_polls=3,
                 sleep=sleeps.append)
     assert sleeps == [1.0, 1.0]
-    assert env.budget.spent()["open_reservations"] == {}
-    assert env.budget.spent()["total"] == 0
+    spent = env.budget.spent()
+    assert sorted(spent["open_reservations"]) == sorted(r.request_id for r in reqs)
+    assert spent["held"] == {r.request_id: "poll_exhausted" for r in reqs}
+    assert spent["total"] > 0
 
 
 def test_model_provider_mismatch(book, reqs, tmp_path):

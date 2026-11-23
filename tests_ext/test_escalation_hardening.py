@@ -82,7 +82,7 @@ class _SubmitRaising(MockProvider):
         super().__init__(book, now=lambda: T0)
         self.exc = exc
 
-    def submit(self, requests, *, model, mode):
+    def submit(self, requests, *, model, mode, max_output_tokens, idempotency_key):
         self.submit_calls += 1
         raise self.exc
 

@@ -386,7 +386,11 @@ Per paper, content-addressed by the PDF hash, written only for pages that have a
 | Manual batch | "escalate this paper / this collection" | batch |
 
 Requests are idempotent: the request id is a hash of (PDF hash, item, task, prompt version,
-image hashes). A region is never paid for twice for the same provider and model.
+image hashes, `based_on`: PDF hash, local model tag, config hash, hash of the local answer).
+A re-parse therefore yields new request ids; a region is never paid for twice for the same
+provider, model and `based_on`. Each submission carries an idempotency key, a hash of its
+(request id, attempt number) pairs: a second submit with the same key must not create or
+bill a second job.
 
 ### 4.6 Merging back: provenance, never a silent overwrite
 
@@ -416,24 +420,76 @@ image hashes). A region is never paid for twice for the same provider and model.
   2026-12-01 [ME §B.3]; an expired price is an error, not a silent stale number). Image tokens
   follow each vendor's published formula; OpenAI's is marked unverified [ME §C].
 - **Caps, checked before anything is submitted:** per request, per paper, per day, and total.
-  Reserve on submit, settle with the billed cost. Append-only ledger.
+  Reserve on submit, settle after the result. Append-only ledger.
   Exceeding a cap raises before any call; it never truncates a batch silently.
-- **When a reservation is released (amended after review).** A reservation stands for money
-  that may already be owed, so it is released only when it is certain that nothing is billable:
-  - `submit` raised `SubmitNotAccepted` (the provider adapter is certain the job was not
-    accepted) → release.
-  - `submit` raised anything else → ambiguous. The reservations stay open and keep counting
-    against every cap; the ledger gets a `hold` line per request (event `submit_ambiguous`,
-    exception type name only, never the message). The error is re-raised.
-  - The provider returned duplicate, unknown or mismatched results → nothing is stored, all
-    reservations are held (`fetch_protocol_error`).
-  - A submitted request came back without a result → the others are processed, that one is
-    held (`fetch_missing_result`).
-  - A request with an open reservation is never resubmitted (`UnresolvedReservations`). An
-    operator settles or releases it after checking with the provider; automatic reconciliation
-    is part of the "Before N5" gate (§8).
-  - Poll exhaustion and a provider-reported `failed` still release today. That is acceptable
-    for the mock only and changes under the "Before N5" gate.
+  The per-request cap bounds the sum over all attempts of a request (settled amounts plus
+  open reservations), so a retry that would exceed it is refused before anything is
+  reserved. The daily cap counts amounts settled today plus every open reservation and hold,
+  whatever its date; the per-paper and total caps count everything settled or open.
+  A new ledger starts a new budget period: caps count only what that ledger records.
+- **Reservations by attempt.** Every reserve line carries the request's attempt number,
+  assigned under the ledger lock (an exclusive `flock`): 1 + the highest attempt of the
+  request found in the ledger, the result store and the intents together, so numbers never
+  restart (a new or archived ledger included). Every ledger, result and handle append is
+  flushed and fsynced. A result is stored at most once per (request id, attempt) and
+  settles only the reservation of its own attempt; a stored result without an attempt never
+  settles anything. A fetched result that differs from the stored result of the same
+  attempt is never taken for a duplicate: the attempt's reservation is held
+  (`result_conflict`), nothing is settled, the handle stays open.
+- **One locked step per run.** Under the ledger lock, for every supplied request: settle a
+  stored result whose own attempt's reservation is still open; then a request with a stored
+  ok result is skipped, a terminal one is skipped with a counted reason (a `refused` result; or
+  `error` results of two attempts; an explicit per-request retry overrides), and one with an
+  open reservation, an open handle or an ambiguous intent raises `UnresolvedReservations`
+  (nothing is reserved or submitted); the rest are reserved. The intent write, the
+  `Provider.submit` call and the handle write belong to the same locked step.
+- **Before and after submit.** An intent record (request ids, attempts, provider, model,
+  mode, submit date, idempotency key, a copy of each request) is written before
+  `Provider.submit`; the handle, keyed by (provider, handle id), is written before the first
+  poll. An intent without a handle, not closed as not accepted, is an ambiguous submission.
+- **Fetched results.** Write order: result (fsynced) → settle → overlay. A result is settled
+  at the larger of its billed cost and the cost computed from its reported tokens at the
+  price valid on the submit date recorded on the intent. The tolerance (1 % or one cent,
+  whichever is larger) only decides the flag `settle_mismatch`; a price valid on the settle
+  date that differs from the submit date's sets `price_changed_since_submit`. A result whose
+  attempt has a settle line is a duplicate and settles nothing. A billed result whose attempt
+  has neither a settle line nor an open reservation is still stored and settled at its
+  billed cost, flagged `settled_without_reservation`, and counts against the caps. The
+  handle is closed only after these writes.
+- **Resume.** `resume_escalation` takes an explicit scope: all open handles and intents, or
+  a list of papers, each with its complete current request set (built from its current
+  manifest). It works from the persisted handles and intents, never submits, and runs in
+  this order: (1) settle every stored result whose own attempt's reservation is open;
+  (2) re-derive the missing overlays of settled ok results that are current; (3) poll and
+  fetch every open handle in scope. A handle whose poll or fetch raises keeps its hold line
+  and is skipped; every handle in scope is processed, and one error at the end lists the
+  failed handles (ids and exception type names). A scope that matches nothing says so.
+- **Staleness is decided against the paper.** A result is stale when its paper's current
+  request set no longer contains its request id; it is still settled, but marked stale and
+  proposes no overlay. A request whose paper is not in the call's scope is neither marked
+  stale nor given an overlay; a later call that covers its paper decides. A paper with no
+  current request and an open handle is resumable.
+- **What releases a reservation** (only when it is certain that nothing is billable):
+  - `submit` raised `SubmitNotAccepted` → release (own attempt); the intent is closed.
+  - The provider reports the job `failed` and `Provider.reconcile` answers `not_billable`
+    → release (own attempts); the handle is closed.
+  - `reconcile_handle` gets `not_billable` → release (own attempts); the handle is closed.
+  - An operator's `Budget.release`, after the provider confirms nothing was billed. If a
+    result arrives later anyway, it is settled with `settled_without_reservation`.
+- **What holds** (the reservation stays open and counts against every cap; the hold line
+  carries an event and a type name or reason code, never a provider message):
+  `submit_ambiguous` (submit raised anything else, or an intent without handle is found),
+  `handle_write_failed`, `handle_conflict` (a handle id the provider already returned for
+  another submission: nothing stored, both submissions held), `poll_error`, `poll_exhausted`,
+  `provider_failed` (`failed` with `billable` or `unknown`, or a reconcile that raised),
+  `fetch_error`, `fetch_protocol_error` (duplicate, unknown or mismatched results: nothing
+  stored), `fetch_missing_result`. A failure while writing a hold never masks the original
+  exception.
+- **Output bound and prices.** `Provider.submit` receives each request's maximum output
+  tokens, the figure its reservation is priced at; a billed output above it is settled at the
+  billed cost with flag `output_over_limit`. A batch submission to a provider without batch
+  support, or spending on a price marked `verified: false` without explicit confirmation,
+  raises before anything is reserved.
   Money and token fields are finite and non-negative by validation; image bytes are checked
   against the manifest hash when a request is built.
 - Scale check [ME §B.4]: 10 % of the 253 dev pages is 25 pages, about $1 at Opus 5.5 batch
@@ -553,22 +609,133 @@ rely on it, until every item is closed.
 **Before N5 (real providers, real money).** No adapter that can spend is merged before:
 - a lock around the whole read–check–append of `Budget.reserve` (two processes can pass the
   caps together today);
+  **Closed (PKG-146):** `flock` on `<ledger>.lock` around reserve, settle, release and hold;
+  `test_reserve_lock_two_processes`, `test_settle_release_hold_take_the_lock`.
 - the `SubmitHandle` is persisted before polling starts;
+  **Closed (PKG-146):** `HandleStore` (fsynced) before the first poll; `resume_escalation`;
+  `test_handle_persisted_before_poll_and_resume`.
 - reservations are kept on poll exhaustion and on ambiguous submit errors (the second is done
   by F2; poll exhaustion still releases), with resume and reconciliation against the provider
   before any release;
+  **Closed (PKG-146):** `poll_exhausted` / `provider_failed` holds, `Provider.reconcile`,
+  `reconcile_handle`; `test_poll_exhausted_held_and_resumable`,
+  `test_poll_exhausted_reconcile_not_certain_keeps_hold`,
+  `test_poll_exhausted_reconcile_not_billable_releases`,
+  `test_provider_failed_not_billable_releases`, `test_provider_failed_otherwise_held`,
+  `test_provider_failed_reconcile_raises_is_held`.
 - the re-parse dead end is fixed: either `based_on` becomes part of the request id, or an
   existing result is re-proposed after a target-identity check, so that a re-parsed paper is
   neither stuck on an obsolete result nor paid for twice;
+  **Closed (PKG-146):** `based_on` is part of the request id;
+  `test_reparse_gets_new_id_old_result_stale`, `test_local_answer_change_changes_id`.
 - `Provider.submit` receives a maximum-output-token limit, so that the reserved amount is an
   enforceable bound and not an estimate;
+  **Closed (PKG-146):** `max_output_tokens` per request = the estimate's output tokens; an
+  overrun settles at the billed cost with flag `output_over_limit`;
+  `test_output_limit_passed_reserved_and_overrun_flagged`.
 - `supports_batch` is enforced before a batch submission;
+  **Closed (PKG-146):** `UnsupportedMode` before any reservation;
+  `test_batch_unsupported_raises_before_reserve`.
 - spending on a price marked `verified: false` is refused or needs an explicit confirmation;
+  **Closed (PKG-146):** `UnverifiedPrice` unless `allow_unverified_price=True`;
+  `test_unverified_price_refused_without_confirmation`,
+  `test_unverified_price_with_confirmation_runs`.
 - the open-reservation check in `run_escalation` runs over all supplied requests before cached
   successes are filtered out (or a stored ok result auto-settles its open reservation), with a
   regression test for "stored ok result + open reservation" (Codex round-2 P2 #2);
+  **Closed (PKG-146, amendment a):** both; a stored result settles only its own attempt's
+  reservation; `test_stored_ok_result_with_open_reservation`,
+  `test_cached_ok_with_foreign_open_reservation_blocks`.
 - a failure inside `budget.hold` on the ambiguous-submit path is chained to, not masking, the
   original submit exception; `Money` uses strict mode (no `True` / numeric strings).
+  **Closed (PKG-146):** `test_hold_failure_chained_to_submit_error`, `test_money_strict`.
+
+Added by the money-path review of PKG-146 (amendment a); closed on the mock provider, tests in
+`tests_ext/test_escalation_spendgate_a.py` (restart and two-process cases run in separate
+Python processes):
+- a stored result settles only the reservation of its own attempt; an untagged stored
+  result settles nothing (its open reservation → `UnresolvedReservations`); stored once per
+  attempt. **Closed:**
+  `test_scenario_a_old_result_never_settles_new_reservation`,
+  `test_scenario_a_no_crash_variant`, `test_scenario_a_across_restarts`.
+- a billed result is never dropped (`settled_without_reservation`; the handle closes after
+  the writes). **Closed:** `test_scenario_c_billed_result_never_dropped`.
+- ledger appends fsynced. **Closed:** `test_ledger_appends_are_fsynced`.
+- a raising `fetch` is held (`fetch_error`). **Closed:** `test_fetch_raising_is_held`.
+- one locked check-then-reserve step per request. **Closed:**
+  `test_scenario_d_two_processes_one_submit`,
+  `test_two_processes_resume_one_handle_settle_once`.
+- intent record before submit; an intent without handle is held and not resubmitted (batch
+  and sync). **Closed:** `test_intent_without_handle_held_across_restart`,
+  `test_intent_written_before_submit`.
+- idempotency key in `Provider.submit`, honoured by the mock. **Closed:**
+  `test_mock_honours_idempotency_key`.
+- write order result → settle → overlay; a missing overlay is re-derived on resume.
+  **Closed:** `test_scenario_e_overlay_rederived_after_crash`,
+  `test_scenario_e_across_restart`, `test_write_order_result_settle_overlay`.
+- resume from persisted handles and intents across a re-parse (stale, no overlay).
+  **Closed:** `test_scenario_f_pending_handle_across_reparse`.
+- billed cost checked against tokens × price (`settle_mismatch`, larger amount). **Closed:**
+  `test_settle_mismatch_settles_larger`.
+- `refused` terminal; `error` two attempts, then terminal; explicit retry overrides.
+  **Closed:** `test_refused_is_terminal`, `test_error_twice_then_terminal`.
+- handles keyed by (provider, handle id); a repeated id for another submission is a protocol
+  error, both held. **Closed:** `test_duplicate_handle_id_is_protocol_error`,
+  `test_handles_keyed_by_provider_and_id`.
+
+Added by the re-review of PKG-146 (amendment b); closed on the mock provider, tests in
+`tests_ext/test_escalation_spendgate_b.py`:
+- attempt numbers never restart (ledger, result store and intents); a differing stored
+  result of the same attempt raises and holds. **Closed:**
+  `test_attempts_never_restart_with_new_ledger`,
+  `test_differing_stored_result_raises_and_holds`,
+  `test_result_conflict_holds_open_reservation`.
+- staleness is decided against the paper's current request set, never outside the call's
+  scope. **Closed:** `test_partial_request_set_never_marks_current_stale`,
+  `test_handle_spanning_two_papers_scoped_resume`.
+- resume has an explicit scope (all, or a list of papers). **Closed:**
+  `test_resume_scope_all_and_papers`, `test_paper_without_current_requests_is_resumable`.
+- resume order: stored settle → overlays → fetch. **Closed:**
+  `test_resume_settles_stored_before_fetch`.
+- resume processes every handle; one error at the end. **Closed:**
+  `test_resume_continues_after_failing_handle`.
+- `handles.add` inside the ledger lock, in the locked submit step. **Closed:**
+  `test_handles_add_inside_ledger_lock`.
+- one fsync per ledger append (the test patches the ledger module only). **Closed:**
+  `test_ledger_appends_are_fsynced`.
+- policy: settle at the larger of billed and computed cost (**Closed:**
+  `test_settle_at_larger_even_within_tolerance`); price of the submit date (**Closed:**
+  `test_price_from_submit_date`); per-request cap over all attempts (**Closed:**
+  `test_per_request_cap_summed_over_attempts`); daily cap counts every open reservation
+  (**Closed:** `test_daily_cap_counts_open_reservations_of_any_date`).
+
+Open, conditions of the first real adapter (they depend on the provider's API):
+- the adapter maps the idempotency key to the provider's own mechanism, or documents that
+  none exists and how an ambiguous submission is then reconciled by hand;
+- `reconcile_handle` against the real provider: how a job's billable state is read, for
+  batch and for synchronous calls;
+- the provider's handle-id uniqueness and lifetime (how long a pending batch can be
+  fetched);
+- the adapter's poll and rate-limit behaviour inside the existing reservation rules;
+- one end-to-end dry run of the adapter against the provider's lowest-cost model with a cap
+  of a few cents, on the user's explicit go;
+- a function that resolves an ambiguous intent against the provider (was the job accepted,
+  was it billed), for batch and synchronous calls;
+- the usage and bill of a job the provider reports as failed but billed;
+- the namespace of idempotency keys and handle ids per provider, model and account (two
+  adapters, or two accounts, must not collide).
+
+Open, from the delta review of amendment b; the mandatory first step of the adapter
+package, fixed on the mock with failing-first tests before any adapter code:
+- X: a stored billed result without a settle line is settled from the store while its
+  handle is open, also after a manual release;
+- Y: the stale mark is not final (a current standing overrides it, or the flag is not
+  stored);
+- Z: fully stored and settled handles close without a new fetch; all results of a batch are
+  processed before any raise;
+- the submit-inside-the-lock decision for synchronous adapters (a hard submit timeout, or the
+  lock released during submit), decided with the first synchronous adapter's design;
+- a resolution path for a refetch conflict (`result_conflict`).
 
 **At N2 (first live Postgres).** The live check covers, beyond the DDL and the loader:
 - `EXPLAIN` of the §1.5 statement shows the `chunk_embedding_<slug>_hnsw_idx` index (the

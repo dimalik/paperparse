@@ -104,21 +104,23 @@ def test_per_paper_counts_committed(ledger):
 
 
 def test_yesterday_counts_for_total_not_day(ledger):
+    # PKG-146 amendment b, decision 10: the daily cap counts what is settled today plus every
+    # open reservation of any date; yesterday's SETTLED amount still does not count.
     clock = Clock(T0 - timedelta(days=1))
-    cfg = BudgetConfig(max_usd_per_paper=100, max_usd_per_day=1.0, max_usd_total=1.5)
+    cfg = BudgetConfig(max_usd_per_paper=100, max_usd_per_day=1.2, max_usd_total=1.5)
     b = Budget(ledger, cfg, now=clock)
     b.reserve([_req("r1")], _est(("r1", 0.4)))
     b.settle(_res("r1", 0.4), "a" * 64)
     b.reserve([_req("r2")], _est(("r2", 0.4)))
     clock.t = T0
     s = b.spent()
-    assert s["today"] == 0 and s["total"] == pytest.approx(0.8)
-    b.reserve([_req("r3")], _est(("r3", 0.45)))  # per day: 0.45 <= 1.0
+    assert s["today"] == pytest.approx(0.4) and s["total"] == pytest.approx(0.8)
+    b.reserve([_req("r3")], _est(("r3", 0.45)))  # per day: 0.4 open + 0.45 <= 1.2
     b.settle(_res("r3", 0.45), "a" * 64)
-    with pytest.raises(BudgetExceeded) as ei:  # total: 1.25 + 0.3 > 1.5
+    with pytest.raises(BudgetExceeded) as ei:  # day 1.15 <= 1.2; total: 1.25 + 0.3 > 1.5
         b.reserve([_req("r4")], _est(("r4", 0.3)))
     assert ei.value.cap == "total"
-    assert b.spent()["today"] == pytest.approx(0.45)
+    assert b.spent()["today"] == pytest.approx(0.85)
 
 
 def test_retry_after_settle_keeps_cost(ledger):

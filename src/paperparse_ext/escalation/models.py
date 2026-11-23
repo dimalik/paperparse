@@ -21,7 +21,8 @@ __all__ = [
 
 # Finite, non-negative numbers for token counts and money (R4-2).
 NonNegInt = Annotated[int, Field(ge=0)]
-Money = Annotated[float, Field(ge=0, allow_inf_nan=False)]  # finite and >= 0
+# Strict: an int is accepted, a bool or a numeric string is not (gate "Before N5").
+Money = Annotated[float, Field(ge=0, allow_inf_nan=False, strict=True)]  # finite, >= 0
 
 Task = Literal["equation_latex", "table_grid", "page_transcribe"]
 Priority = Literal["high", "normal", "low"]
@@ -88,6 +89,9 @@ class EscalationResult(_Model):
     error: str | None
     usage: Usage
     received_at: str
+    # Set by the runner when the result is stored; a provider leaves them at their default.
+    attempt: Annotated[int, Field(ge=1)] | None = None
+    stale: bool = False  # the request is no longer produced (the paper was re-parsed)
 
 
 class SubmitHandle(_Model):
@@ -211,9 +215,15 @@ def requests_from_manifest(paper_dir: Path, *, include_page_for_crops: bool = Fa
             raise ValueError(f"item {it.item_id}: local output is not a JSON object")
 
         prompt_version = PROMPT_VERSION[task]
+        based_on = BasedOn(source_sha256=m.source_sha256, model_tag=m.model_tag,
+                           config_hash=m.config_hash,
+                           local_output_sha256=hashlib.sha256(local_bytes).hexdigest())
+        # `based_on` is part of the id: a re-parse (new model tag, config or local answer)
+        # yields a new request, so an obsolete result never blocks it (gate "Before N5").
         rid = hashlib.sha256(canonical_json({
             "source_sha256": m.source_sha256, "item_id": it.item_id, "task": task,
             "prompt_version": prompt_version, "images": [i.sha256 for i in images],
+            "based_on": based_on.model_dump(mode="json"),
         }).encode("utf-8")).hexdigest()[:24]
 
         out.append(EscalationRequest(
@@ -221,8 +231,6 @@ def requests_from_manifest(paper_dir: Path, *, include_page_for_crops: bool = Fa
             target_id=it.target_id, task=task, prompt_version=prompt_version,
             priority=it.priority, images=images, text_layer=text_layer, local_output=local,
             reasons=[r.code for r in it.difficulty] + [r.code for r in it.importance],
-            based_on=BasedOn(source_sha256=m.source_sha256, model_tag=m.model_tag,
-                             config_hash=m.config_hash,
-                             local_output_sha256=hashlib.sha256(local_bytes).hexdigest()),
+            based_on=based_on,
         ))
     return out
