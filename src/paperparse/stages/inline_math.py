@@ -19,6 +19,12 @@ another model, or lacks `model` / `license_name` / `license_url`: nothing is acc
 `inline_math_overlay` (info, one per document: items, accepted and every reject class).
 A page record whose `model` or `revision` differs from the manifest's counts as missing.
 `pipeline.inline_math` (the manifest + `n_latex`) is set iff >= 1 overlay was accepted.
+
+Re-entry (PKG-132, full-diff review finding 4): when an annotation of the document already
+has `latex` or `pipeline.inline_math` is set (e.g. `paperparse_ext.proposer.apply` on a
+document parsed with the stage on), the stage writes one document-level
+`inline_math_already_applied` (info) and changes nothing else. A fresh parse has neither,
+so its output is unchanged.
 """
 
 from __future__ import annotations
@@ -113,6 +119,11 @@ def run(ctx: ParseContext) -> None:
         return
     doc = ctx.doc
     assert doc is not None and cfg.proposal_model is not None
+    if doc.pipeline.inline_math is not None or any(
+            a.latex is not None for b in doc.blocks for a in b.anns):
+        ctx.diag("info", "inline_math_already_applied",
+                 "the document already carries inline LaTeX; nothing taken", stage=NAME)
+        return
     root = proposal_root(ctx)
     has_pages = root.is_dir() and any(root.glob("p*.json"))
     if not has_pages:  # PKG-127: no proposal directory or no page record at all

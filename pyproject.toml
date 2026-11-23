@@ -9,7 +9,7 @@ description = "Hybrid text-layer + local-VLM academic PDF parser"
 requires-python = ">=3.12"
 dependencies = [
     "pymupdf",
-    "pydantic>=2",
+    "pydantic>=2.12",
     "pillow",
     "rapidfuzz",
     "numpy",
@@ -21,6 +21,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest"]
 baselines = ["pymupdf4llm"]
+store = ["psycopg[binary]>=3"]
 
 [project.scripts]
 paperparse = "paperparse.cli:main"

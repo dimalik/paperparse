@@ -182,6 +182,34 @@ def test_failed_reconversion_keeps_the_earlier_output(tmp_path):
     assert sorted(x.name for x in d.parent.iterdir()) == ["ocr-x"]  # no staging left
 
 
+def test_failed_move_into_place_restores_the_earlier_output(tmp_path, monkeypatch):
+    # PKG-132 (review finding 5): the second rename (staging -> output) fails after the
+    # first (output -> backup) succeeded; the backup is moved back and the error re-raised
+    import hashlib
+    from pathlib import Path
+    raw, pdf = _raw(tmp_path)
+    convert_document(raw, pdf, CARD, tmp_path / "p")
+    d = tmp_path / "p" / hashlib.sha256(pdf.read_bytes()).hexdigest() / "ocr-x"
+    before = {x.name: x.read_bytes() for x in d.iterdir()}
+    real = Path.rename
+    calls = []
+
+    def rename(self, target):
+        calls.append((self.name, Path(target).name))
+        if len(calls) == 2:
+            raise OSError("injected")
+        return real(self, target)
+
+    monkeypatch.setattr(Path, "rename", rename)
+    card = {**CARD, "components": [{"hf_repo": "org/ocr-x", "revision": "e" * 40}]}
+    with pytest.raises(OSError, match="injected"):
+        convert_document(raw, pdf, card, tmp_path / "p")
+    monkeypatch.undo()
+    assert calls[0][0] == "ocr-x" and calls[1][1] == "ocr-x" and calls[2][1] == "ocr-x"
+    assert {x.name: x.read_bytes() for x in d.iterdir()} == before
+    assert sorted(x.name for x in d.parent.iterdir()) == ["ocr-x"]  # no backup, no staging
+
+
 @pytest.mark.parametrize("change", [
     {"license": []},
     {"license": [{"name": "L", "url": " "}]},

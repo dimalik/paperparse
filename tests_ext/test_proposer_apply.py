@@ -58,3 +58,25 @@ def test_apply_document_and_cli(tmp_path):
     got = Document.from_json(tmp_path / "out" / "sub" / "one" / "document.json")
     assert got.pipeline.inline_math is not None and got.blocks[0].text == _doc().blocks[0].text
     assert (tmp_path / "out" / "sub" / "two" / "status.json").read_text() == '{"status": "x"}'
+
+
+
+def test_apply_on_an_applied_document_reports_the_same_latex_count(tmp_path, capsys):
+    # PKG-132 (review finding 4): a document that already carries inline LaTeX is left as is
+    _props(tmp_path / "props")
+    cfg = {"inline_math": {"source": "proposal", "proposal_model": "ocr-x",
+                           "proposal_dir": str(tmp_path / "props")}}
+    (tmp_path / "c.yaml").write_text(yaml.safe_dump(cfg))
+    src = tmp_path / "in" / "sub" / "one"
+    src.mkdir(parents=True)
+    _doc().to_json(src / "document.json")
+    counts = []
+    for step, (a, b) in enumerate([("in", "out1"), ("out1", "out2")]):
+        assert main(["--config", str(tmp_path / "c.yaml"), "--docs-root", str(tmp_path / a),
+                     "--out-root", str(tmp_path / b)]) == 0
+        counts.append(json.loads(capsys.readouterr().out.strip().splitlines()[-1]))
+    assert counts[0]["latex_strings"] == counts[1]["latex_strings"] == 1
+    got = Document.from_json(tmp_path / "out2" / "sub" / "one" / "document.json")
+    assert [(a.start, a.end, a.latex) for a in got.blocks[0].anns] == [(10, 15, r"x \le 3")]
+    assert [d.code for d in got.diagnostics] == ["inline_math_overlay",
+                                                 "inline_math_already_applied"]

@@ -9,8 +9,9 @@ exists and is not an error record gives `pNNNN.json` with the same page number; 
 (`key`, `display_name`, `components[0].hf_repo` / `.revision`, `license[0].name` / `.url` /
 `.sha256`) gives `manifest.json`. The output is built in a staging directory and replaces
 an earlier conversion of the same PDF and model only when every page was read, so the
-directory never mixes runs and a failed run leaves the earlier output as it was. Prints
-counts only.
+directory never mixes runs and a failed run leaves the earlier output as it was (also when
+moving the new output into place fails after the earlier one was moved aside: it is moved
+back). Prints counts only.
 """
 from __future__ import annotations
 
@@ -91,7 +92,11 @@ def convert_document(raw_dir: str | Path, pdf: str | Path, card: dict[str, Any],
         if out.exists():
             backup = out.parent / f".{key}.old-{os.getpid()}"
             out.rename(backup)
-            stage.rename(out)
+            try:
+                stage.rename(out)
+            except BaseException:
+                backup.rename(out)  # the earlier output goes back in place
+                raise
             shutil.rmtree(backup)
         else:
             stage.rename(out)

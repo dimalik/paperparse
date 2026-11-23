@@ -162,12 +162,17 @@ def test_proposal_directory_without_page_records(tmp_path, files):
 
 def test_missing_pages_next_to_records_keep_the_page_diagnostic(tmp_path):
     # PKG-127: once one page record exists, every page without one keeps its own diagnostic
-    write_props(tmp_path, {1: ["so z is here"]})
-    doc = mkdoc(blk(0, "for every x ≤ 3 we have y"), blk(0, "so z is here", page=1),
+    write_props(tmp_path, {1: [r"so $\alpha$ holds here now"]})
+    doc = mkdoc(blk(0, "for every x ≤ 3 we have y"), blk(0, "so α holds here now", page=1),
                 blk(0, "and w", page=2), n_pages=3)
     run(doc, cfg_on(tmp_path))
     assert [x.page for x in diag(doc, "inline_math_no_proposal")] == [0, 2]
-    assert overlay_summary(doc)["items"] >= 0
+    # the page with a record is still read: its item is accepted and counted
+    assert latex_anns(doc) == [("p001-b000", 3, 4, r"\alpha")]
+    s = overlay_summary(doc)
+    assert s["items"] == 1 and s["accepted"] == 1
+    assert sum(s[c] for c in stage.REJECT_CLASSES) == 0
+    assert doc.pipeline.inline_math is not None and doc.pipeline.inline_math.n_latex == 1
 
 
 def test_unreadable_proposal_is_missing(tmp_path):
@@ -254,6 +259,74 @@ def test_period_outside_the_range(tmp_path):
     doc = mkdoc(b)
     run(doc, cfg_on(tmp_path))
     assert latex_anns(doc) == [(b.id, 10, 11, r"\theta")]
+
+
+
+# ---------------------------------------------------------------- re-entry (PKG-132, review finding 4)
+
+def _overlaid(tmp_path: Path) -> Document:
+    """One range on an existing `math` annotation, one added by the stage, one bold."""
+    write_props(tmp_path, {0: [r"for every $x \le 3$ we have y", r"so $\alpha$ holds here now"]})
+    return mkdoc(blk(0, "for every x ≤ 3 we have y",
+                     anns=[InlineAnn(start=0, end=3, kind="bold"),
+                           InlineAnn(start=10, end=15, kind="math")]),
+                 blk(1, "so α holds here now", order=1))
+
+
+def test_first_run_on_the_re_entry_fixture(tmp_path):
+    doc = _overlaid(tmp_path)
+    run(doc, cfg_on(tmp_path))
+    assert [(a.kind, a.start, a.end, a.latex) for a in doc.blocks[0].anns] == \
+        [("bold", 0, 3, None), ("math", 10, 15, r"x \le 3")]
+    assert [(a.kind, a.start, a.end, a.latex) for a in doc.blocks[1].anns] == \
+        [("math", 3, 4, r"\alpha")]
+    assert [d.code for d in doc.diagnostics] == ["inline_math_overlay"]
+    assert not diag(doc, "inline_math_already_applied")
+
+
+def _without_already_applied(doc: Document) -> str:
+    js = json.loads(doc.model_dump_json())
+    extra = [d for d in js["diagnostics"] if d["code"] == "inline_math_already_applied"]
+    assert extra == [{"severity": "info", "code": "inline_math_already_applied",
+                      "stage": "inline_math", "message": extra[0]["message"], "page": None,
+                      "block_id": None}]
+    js["diagnostics"] = [d for d in js["diagnostics"] if d not in extra]
+    return json.dumps(js, sort_keys=True)
+
+
+def test_second_run_on_an_overlaid_document_changes_only_one_diagnostic(tmp_path):
+    doc = _overlaid(tmp_path)
+    run(doc, cfg_on(tmp_path))
+    first = json.dumps(json.loads(doc.model_dump_json()), sort_keys=True)
+    run(doc, cfg_on(tmp_path))
+    assert _without_already_applied(doc) == first
+    # also after a JSON round trip, as `paperparse_ext.proposer.apply` reads stored documents
+    again = Document.model_validate_json(first)
+    run(again, cfg_on(tmp_path))
+    assert _without_already_applied(again) == first
+
+
+@pytest.mark.parametrize("marker", ["latex", "info"])
+def test_either_marker_stops_re_entry(tmp_path, marker):
+    doc = _overlaid(tmp_path)
+    run(doc, cfg_on(tmp_path))
+    if marker == "latex":
+        doc.pipeline.inline_math = None
+    else:
+        for b in doc.blocks:
+            for a in b.anns:
+                a.latex = None
+    before = json.dumps(json.loads(doc.model_dump_json()), sort_keys=True)
+    run(doc, cfg_on(tmp_path))
+    assert _without_already_applied(doc) == before
+
+
+def test_key_off_leaves_an_overlaid_document_alone(tmp_path):
+    doc = _overlaid(tmp_path)
+    run(doc, cfg_on(tmp_path))
+    first = doc.model_dump_json()
+    run(doc, Config(inline_math={"source": "off"}))
+    assert doc.model_dump_json() == first
 
 
 # ---------------------------------------------------------------- reject classes

@@ -8,7 +8,7 @@ from paperparse.model import Block, Cell, InlineAnn, InlineMathInfo, Table
 from paperparse_ext.store import (
     CHUNK_KINDS, ChunkConfig, ChunkOverride, ChunkSet, chunk_document,
 )
-from paperparse_ext.store.chunker import inline_latex_form
+from paperparse_ext.store.chunker import est_tokens, inline_latex_form
 
 TITLE = "A Synthetic Study of Widget Alignment"
 
@@ -463,6 +463,24 @@ def test_latex_packing_is_decided_on_exact_text():
     b = chunk_document(_latex_doc(), ChunkConfig(max_tokens=20))
     _same_but_embed(a, b)
     assert [c.chunk_id for c in b.chunks if c.text_embed != c.header + "\n" + c.body]
+
+
+
+def test_latex_hard_split_is_decided_on_exact_text():
+    # pre-commit review, PKG-129 gap: a unit whose exact text is at hard_max_tokens and whose
+    # LaTeX form is over it is not split, under either value
+    doc = _latex_doc()
+    exact = doc.block("p001-b001").text
+    embed, n = inline_latex_form(exact, doc.block("p001-b001").anns)
+    hard = est_tokens(exact)
+    assert n == 2 and est_tokens(embed) > hard  # the precondition of the test
+    a = chunk_document(_latex_doc(), ChunkConfig(hard_max_tokens=hard, inline_math="text"))
+    b = chunk_document(_latex_doc(), ChunkConfig(hard_max_tokens=hard))
+    _same_but_embed(a, b)
+    (m,) = [c for c in b.chunks if "p001-b001" in c.block_ids]
+    assert m.block_ids[0] == "p001-b001" and len(m.block_ids) > 1  # packed, not split off
+    assert m.text_embed.startswith(m.header + "\n" + embed + "\n\n")
+    assert m.meta["inline_latex"]["n"] == 2
 
 
 @pytest.mark.parametrize("info", [
