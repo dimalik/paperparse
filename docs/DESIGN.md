@@ -696,6 +696,18 @@ Result: BENCHMARK-v1 §18.
   not `[0, T]`, `[1, n]`, `[3, see the proof]`). The mention spans the whole bracket,
   its numbers go through the same label/index mapping and `numeric_gate`; the pinpoint
   text is not stored.
+- **Bracketed link numbers** (PKG-137 G, `citations.link_bracket_span`, default true since
+  PKG-137 G phase A; false = before). The brackets printed around a cited number belong to
+  the citation, whichever part of it the PDF link covers. A link mention whose text (after
+  trimming) is digits only and that is directly enclosed by `[` and `]` in the block text
+  takes the two brackets into its span (`[18]`, not `18`). Grouping and the cross-bracket
+  range join then see the separators they were written for: `[18], [19]` is one group,
+  `[1]–[3]` one mention of 1, 2 and 3 (by printed label, as above). No separator is added to
+  either rule; a link already covering its brackets, or digits not directly enclosed
+  (`[2, 3]`, `[2a]`, `(3)`), is unchanged. In Markdown the brackets are inside the link text:
+  `[\[10\]](#ref-010)` (before: `\[[10](#ref-010)\]`). A join or group built on a link whose
+  destination entry carries another printed label is possible in principle; the PKG-137
+  guard J counts them (0 on folds A, B and C at the flip).
 - Each mention adds `InlineAnn(kind="cite", target=first ref id)`.
 - **Links**: URI LinkAtoms → `Link(source="annotation")` with block/offsets;
   plus regex URLs in block text (`https?://…`, `www.…`, bare
@@ -1255,7 +1267,8 @@ winner. A block listed in a float's `content_ids` whose role is a flow role gets
 `figure_text` (figure), `table_body` (table) or `algorithm` (algorithm). `"hybrid"`: the
 VLM wins only where the rule confidence is below `page_layout.hybrid_conf`. `"rules"`:
 rule roles win; `unknown` blocks take the VLM role.
-Rule captions (`page_layout.caption_policy`, PKG-128; default `protected`): the caption
+Rule captions (`page_layout.caption_policy`, PKG-128; default `adjudicate` since PKG-139
+phase V, `protected` before and in the milestone configs): the caption
 regex only says that a block's text begins with a float label. With `adjudicate` (role
 policy `vlm` only), a rule `figure_caption` / `table_caption` at `protect_conf` whose
 first-pass VLM role is a flow role and that no float lists as a caption is not settled by
