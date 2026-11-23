@@ -30,6 +30,7 @@ from dataclasses import dataclass, field
 
 __all__ = ["VARIANTS_10A", "Skel", "skeleton_text", "skeleton_latex", "braces_balanced",
            "angle_ok", "latex_tokens", "latex_stream", "strict_class", "strict_fails", "refused_tokens",
+           "untaken_special", "shape_fails",
            "NEG_CMD", "TWO_D_CMD", "ALLOW_CMD", "ALLOW_ESC", "STRICT_CLASSES"]
 
 # PKG-116 amendment 10a-1: V1-V3 as one set (decided by the counted port check, all or
@@ -396,13 +397,127 @@ _FULLWIDTH_NOT = "\uffe2"
 # PKG-125b C8: a command name directly followed by one or more of `\,` `\;` `\!` and then a
 # letter; the tokenizer's drop rule would join the command to the letter (`\ne\,g` -> `\neg`)
 _CMD_THINSPACE_LETTER = re.compile(r"\\[A-Za-z]+(?:\\[,;!]\s*)+[A-Za-z]")
+# PKG-125c C9: `&` (alignment tab), `#` (macro parameter) and `~` (active non-breaking
+# space) are refused when no backslash took them (`\&`, `\#` stay)
+_RAW_SPECIAL = frozenset("&#~")
+_SCRIPT_OPS = frozenset({"^", "_"})
+
+
+def untaken_special(latex: str) -> bool:
+    """PKG-125c C9 on the raw string, the scan of `_raw_shape_fails` (a backslash takes the
+    next character with it): True when an `&`, `#` or `~` occurs that no backslash took.
+    Also read by `render_md.latex_renderable`."""
+    i = 0
+    while i < len(latex):
+        if latex[i] == "\\":
+            i += 2
+            continue
+        if latex[i] in _RAW_SPECIAL:
+            return True
+        i += 1
+    return False
+
+
+def _script_operand_missing(T: list[str]) -> bool:
+    """PKG-125c C10 on T: a token `^` or `_` whose next token is missing, or is `^`, `_` or
+    `}` (`x^^2`, `x__2`, `x^2^`, `x^_2`, `x^}` fail)."""
+    for i, t in enumerate(T):
+        if t in _SCRIPT_OPS and (i + 1 == len(T) or T[i + 1] in ("^", "_", "}")):
+            return True
+    return False
+
+
+def _atoms(T: list[str]) -> list[list[str]]:
+    """PKG-125c C11: T as atoms; a balanced `{...}` group is one atom, any other token is one
+    atom (an unmatched `{` or `}` is a one-token atom)."""
+    out: list[list[str]] = []
+    i = 0
+    while i < len(T):
+        if T[i] == "{":
+            depth, j = 0, i
+            while j < len(T):
+                depth += (T[j] == "{") - (T[j] == "}")
+                if depth == 0:
+                    break
+                j += 1
+            if j < len(T):
+                out.append(T[i:j + 1])
+                i = j + 1
+                continue
+        out.append([T[i]])
+        i += 1
+    return out
+
+
+def _is_group(a: list[str]) -> bool:
+    """A balanced `{...}` group atom of `_atoms` (an unmatched brace is a one-token atom)."""
+    return len(a) >= 2 and a[0] == "{"
+
+
+def _double_script_flat(atoms: list[list[str]], cmd_operand: bool, prime: bool) -> bool:
+    """C11 (with C13 / C14) on one atom list, without looking into groups."""
+    seen: set[str] = set()
+    i = 0
+    while i < len(atoms):
+        a = atoms[i]
+        if len(a) == 1 and a[0] in _SCRIPT_OPS:
+            if a[0] in seen:
+                return True
+            seen.add(a[0])
+            i += 2  # the operator and its operand atom
+            # PKG-125d C13, an added failing condition (reject-only): a command operand takes
+            # every balanced group atom that follows it directly, so those groups no longer
+            # start a new base (`x^\mathrm{T}^2`, `x^\frac{2}{3}^4`, `x^\alpha ^2` fail)
+            if cmd_operand and i - 1 < len(atoms) and len(atoms[i - 1]) == 1 \
+                    and is_command(atoms[i - 1][0]):
+                while i < len(atoms) and _is_group(atoms[i]):
+                    i += 1
+            continue
+        # PKG-125d C14, an added failing condition (reject-only): a prime (U+0027) is a
+        # superscript; it does not start a new base and takes no operand; it fails when `^`
+        # was already seen on this base (`x^2'`, `x'^2'` fail; `x'^2`, `x''`, `x_i'` pass)
+        if prime and a == ["'"]:
+            if "^" in seen:
+                return True
+            i += 1
+            continue
+        seen = set()  # a new base
+        i += 1
+    return False
+
+
+def _double_script(T: list[str], *, nested: bool = True, cmd_operand: bool = True,
+                   prime: bool = True) -> bool:
+    """PKG-125c C11 on T: a double script on one base. After a script operator and its operand
+    atom, the same operator again, directly or after one other script, fails; any atom that is
+    neither a script operator nor a script operand starts a new base (`x^2^3`, `x_i_j`,
+    `x^a_b^c` fail; `x^2_3`, `x_i^2`, `x^{2^3}`, `{x^2}^3`, `x^2y^3`, `x^\\mathrm{T}`, `^{2}`
+    pass). With two operators, "again after one other script" is "seen before on this base".
+
+    PKG-125d (each an added failing condition, reject-only; the keyword switches exist only so
+    that a rule's effect can be counted, every caller uses the defaults):
+    C12 `nested` — the same check on the tokens inside every balanced group, at every depth
+    (`{x^2^3}`, `e^{x^2^3}`, `\\frac{x^2^3}{y}` fail);
+    C13 `cmd_operand` — a command operand takes the balanced groups that follow it directly;
+    C14 `prime` — `'` keeps the base and fails after a `^` on it."""
+    stack = [_atoms(T)]
+    while stack:
+        atoms = stack.pop()
+        if _double_script_flat(atoms, cmd_operand, prime):
+            return True
+        # PKG-125d C12, an added failing condition (reject-only): every group's content too
+        if nested:
+            stack.extend(_atoms(a[1:-1]) for a in atoms if _is_group(a))
+    return False
 
 
 def _raw_shape_fails(latex: str) -> bool:
     """PKG-125 C2 on the raw string: scanned left to right, a backslash takes the next
     character with it; True when a backslash takes a white-space character, or a `%` occurs
     that no backslash took. PKG-125b C7 (a): also True when a backslash takes a backslash.
-    (`3\\ %`, `a\\ b`, `1\\\\%`, `a\\\\ b`, `x\\\\,` fail; `3\\%`, `x\\,y` pass.)"""
+    (`3\\ %`, `a\\ b`, `1\\\\%`, `a\\\\ b`, `x\\\\,` fail; `3\\%`, `x\\,y` pass.) PKG-125c C9:
+    also True when an `&`, `#` or `~` occurs that no backslash took (`x&y`, `x\\\\&y` fail;
+    `x\\&y`, `x\\#y` pass)."""
     i = 0
     while i < len(latex):
         c = latex[i]
@@ -416,8 +531,26 @@ def _raw_shape_fails(latex: str) -> bool:
             continue
         if c == "%":
             return True
+        # PKG-125c C9, an added failing condition (reject-only)
+        if c in _RAW_SPECIAL:
+            return True
         i += 1
     return False
+
+
+def shape_fails(latex: str) -> bool:
+    """S0 `shape` of the strict rules, computed from the LaTeX string alone (T =
+    `latex_stream(latex)`): empty, white space at either end, an odd number of trailing
+    backslashes, the raw scan (PKG-125 C2, PKG-125b C7 (a), PKG-125c C9), a backtick (PKG-125
+    C5), a script operator without an operand (PKG-125c C10) or a double script (PKG-125c C11,
+    PKG-125d C12-C14). PKG-125d: the one predicate of `strict_fails` and
+    `render_md.latex_renderable`, so that guard and renderer cannot drift."""
+    if not latex or latex[0].isspace() or latex[-1].isspace() \
+            or (len(latex) - len(latex.rstrip("\\"))) % 2 == 1 \
+            or _raw_shape_fails(latex) or "`" in latex:
+        return True
+    T = latex_stream(latex)
+    return _script_operand_missing(T) or _double_script(T)
 
 
 def _number_seq(items: list[str], pct: str) -> list[tuple[str, str]]:
@@ -449,9 +582,13 @@ def strict_fails(r: str, latex: str, sr: Skel, sl: Skel) -> list[str]:
     # PKG-125 C2 (backslash + white space, or a `%` no backslash took) and C5 (a backtick,
     # which can open a Markdown code span): added failing conditions, reject-only
     # PKG-125b C7 (a) (a backslash that takes a backslash) is in the same raw scan
-    if not latex or latex[0].isspace() or latex[-1].isspace() \
-            or (len(latex) - len(latex.rstrip("\\"))) % 2 == 1 \
-            or _raw_shape_fails(latex) or "`" in latex:
+    # PKG-125c C9 (an `&`, `#` or `~` no backslash took; same raw scan), C10 (a script
+    # operator without an operand) and C11 (a double script on one base), both on T: added
+    # failing conditions, reject-only
+    # PKG-125d C12-C14 (inside `_double_script`): added failing conditions, reject-only.
+    # PKG-125d: the whole S0 condition is `shape_fails(latex)` (T = latex_stream(latex), the
+    # same stream as `sl.tokens`), shared with the renderer
+    if shape_fails(latex):
         out.append("shape")
     # S1 charset
     if any(unicodedata.category(d)[0] in "LN" for d in sl.uncounted) \

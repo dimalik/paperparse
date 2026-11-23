@@ -1418,3 +1418,67 @@ def test_inline_latex_pkg125_rules_in_verify(base, tmpl, cls):
     _attribute(doc)
     diags = [d for d in verify(doc, atoms, lex) if d.code == "inline_latex_mismatch"]
     assert len(diags) == 1 and cls in diags[0].message
+
+
+@pytest.mark.parametrize("make", [
+    lambda w: w[0] + "&" + w[1:],               # PKG-125c C9
+    lambda w: w[0] + "#" + w[1:],               # C9
+    lambda w: w[0] + "~" + w[1:],               # C9
+    lambda w: w[0] + "^^" + w[1:],              # C10
+    lambda w: w + "_",                          # C10
+    lambda w: w[0] + "^{" + w[1:] + "}^{}",     # C11
+    lambda w: w[0] + "^{" + w[1:] + "}_{}^{}",  # C11
+])
+def test_inline_latex_pkg125c_rules_in_verify(base, make):
+    """PKG-125c: a stored string of each new kind (accepted by the phase-P guard) forced into
+    an annotation gives inline_latex_mismatch with the class `shape`."""
+    from paperparse.inline_overlay import guard
+    doc, atoms, lex = base
+    b, s, e = _word_block(doc)
+    w = b.text[s:e]
+    latex = make(w)
+    assert guard(w, latex, strict=False)[0] == "accepted"
+    assert guard(w, latex)[0] == "shape"
+    b.anns = [*b.anns, InlineAnn(start=s, end=e, kind="math", latex=latex)]
+    _attribute(doc)
+    diags = [d for d in verify(doc, atoms, lex) if d.code == "inline_latex_mismatch"]
+    assert len(diags) == 1 and "shape" in diags[0].message
+
+
+@pytest.mark.parametrize("make", [
+    lambda w: "{" + w[0] + "^{" + w[1:] + "}^{}}",       # PKG-125d C12
+    lambda w: w[0] + r"^\mathrm{" + w[1:] + "}^{}",      # C13
+    lambda w: w[0] + "^{" + w[1:] + "}'",                # C14
+    lambda w: w + "\\\\,%",                              # renderer kind `3\\,%`: C7 (a)
+])
+# (`3\ %`, `x^^2`, `x^2^3` are the PKG-125 / PKG-125c verify cases above)
+def test_inline_latex_pkg125d_rules_in_verify(base, make):
+    """PKG-125d: a stored string of each new kind (accepted by the phase-P guard) forced into
+    an annotation gives one inline_latex_mismatch with the class `shape`."""
+    from paperparse.inline_overlay import guard
+    doc, atoms, lex = base
+    b, s, e = _word_block(doc)
+    w = b.text[s:e]
+    latex = make(w)
+    assert guard(w, latex, strict=False)[0] == "accepted"
+    assert guard(w, latex)[0] == "shape"
+    b.anns = [*b.anns, InlineAnn(start=s, end=e, kind="math", latex=latex)]
+    _attribute(doc)
+    diags = [d for d in verify(doc, atoms, lex) if d.code == "inline_latex_mismatch"]
+    assert len(diags) == 1 and "shape" in diags[0].message
+
+
+def test_inline_latex_pkg125d_unbalanced_brace_in_verify(base):
+    """PKG-125d: a stored string with an unbalanced brace (refused by the renderer's brace
+    check; `shape` already in the guard's pre-strict check) gives one inline_latex_mismatch
+    with `shape`."""
+    from paperparse.inline_overlay import guard
+    doc, atoms, lex = base
+    b, s, e = _word_block(doc)
+    w = b.text[s:e]
+    latex = w[0] + "^{" + w[1:]
+    assert guard(w, latex, strict=False)[0] == "shape"
+    b.anns = [*b.anns, InlineAnn(start=s, end=e, kind="math", latex=latex)]
+    _attribute(doc)
+    diags = [d for d in verify(doc, atoms, lex) if d.code == "inline_latex_mismatch"]
+    assert len(diags) == 1 and "shape" in diags[0].message

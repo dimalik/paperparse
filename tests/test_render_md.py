@@ -1381,9 +1381,12 @@ def test_clean_latex_with_attribution_rendered_with_credit():
 
 def test_latex_renderable():
     from paperparse.render_md import latex_renderable
-    assert latex_renderable("x") and latex_renderable("y\\\\") and latex_renderable(r"\alpha")
+    assert latex_renderable("x") and latex_renderable(r"\alpha")
     for bad in (None, "", "y\\", " x", "x ", "a$b", "a\nb", "a\rb", "\\\\\\"):
         assert not latex_renderable(bad), bad
+    # PKG-125d: `y\\` (a backslash that takes a backslash) is S0 by PKG-125b C7 (a), and the
+    # renderer now refuses everything S0 refuses
+    assert not latex_renderable("y\\\\")
 
 
 def test_pkg125_backtick_latex_not_rendered():
@@ -1396,3 +1399,54 @@ def test_pkg125_backtick_latex_not_rendered():
     assert "$" not in md and "`" not in md and CREDIT_HEAD not in md
     assert esc_md(LTX_TEXT) in md
     assert apply_anns(LTX_TEXT, [_ltx(10, 15, "x`")], set(), render_latex=True) == esc_md(LTX_TEXT)
+
+
+def test_pkg125c_latex_renderable_specials():
+    """PKG-125c C9: an `&`, `#` or `~` that no backslash took is refused by the renderer (the
+    guard's raw scan); the escaped `\\&`, `\\#` stay renderable."""
+    from paperparse.render_md import latex_renderable
+    for bad in ("x&y", "x#y", "x~y", "x\\\\&y", "~", "a\\,b&"):
+        assert not latex_renderable(bad), bad
+    for ok in (r"x\&y", r"x\#y", r"x\,y", "x"):
+        assert latex_renderable(ok), ok
+
+
+@pytest.mark.parametrize("bad", ["x&y", "x#y", "x~y"])
+def test_pkg125c_special_latex_not_rendered(bad):
+    """PKG-125c C9: a stored string with a free `&`, `#` or `~` is not written with `$` (the
+    range stays text, no credit line)."""
+    md = render_markdown(_ltx_doc(LTX_TEXT, [_ltx(10, 15, bad)], _info()))
+    assert "$" not in md and CREDIT_HEAD not in md
+    assert esc_md(LTX_TEXT) in md
+    assert apply_anns(LTX_TEXT, [_ltx(10, 15, bad)], set(), render_latex=True) == esc_md(LTX_TEXT)
+
+
+
+def test_pkg125d_latex_renderable_is_s0_plus_braces():
+    """PKG-125d: the renderer refuses everything the guard's S0 refuses (`shape_fails`, one
+    predicate for both) and an unbalanced brace; reject-only, the range stays text."""
+    from paperparse.inline_skeleton import braces_balanced, shape_fails
+    from paperparse.render_md import latex_renderable
+    for bad in ("3\\ %", "3\\\\,%", "x^^2", "x^2^3", "{x^2^3}", "x^2'", "x^{2"):
+        assert not latex_renderable(bad), bad
+    for ok in (r"3\%", "x'^2", "x^{2^3}"):
+        assert latex_renderable(ok), ok
+    import random
+    rnd = random.Random(1251)
+    alphabet = ["x", "2", "^", "_", "{", "}", "'", " ", "\\", "%", "&", "`", "$", "\n",
+                r"\alpha", r"\mathrm", r"\,"]
+    for _ in range(3000):
+        s = "".join(rnd.choice(alphabet) for _ in range(rnd.randint(0, 8)))
+        expect = ("$" not in s and "\n" not in s and "\r" not in s and braces_balanced(s)
+                  and not shape_fails(s))
+        assert latex_renderable(s) == expect, s
+
+
+@pytest.mark.parametrize("bad", ["3\\ %", "3\\\\,%", "x^^2", "x^2^3", "{x^2^3}", "x^2'", "x^{2"])
+def test_pkg125d_s0_latex_not_rendered(bad):
+    """PKG-125d: a stored string of each kind is not written with `$` (the range stays text, no
+    credit line, since it is the only LaTeX string of the document)."""
+    md = render_markdown(_ltx_doc(LTX_TEXT, [_ltx(10, 15, bad)], _info()))
+    assert "$" not in md and CREDIT_HEAD not in md
+    assert esc_md(LTX_TEXT) in md
+    assert apply_anns(LTX_TEXT, [_ltx(10, 15, bad)], set(), render_latex=True) == esc_md(LTX_TEXT)

@@ -470,3 +470,231 @@ def test_pkg125b_c6_only_fullwidth_not():
     assert guard("¬p", "\\neg{}￢p")[0] == "negation"
     assert guard("¬p", "\\neg{}￢p", strict=False)[0] == "accepted"
     assert guard("￢p", r"\neg p")[0] == "accepted"
+
+
+# ------------------------------------------------------------------ PKG-125c well-formed LaTeX C9-C11
+
+from paperparse.inline_skeleton import (  # noqa: E402
+    _double_script, _script_operand_missing, untaken_special,
+)
+
+# (R, L, class under strict=True); every pair is `accepted` under strict=False
+PKG125C_CASES = [
+    # C9 shape (S0 raw scan): an `&`, `#` or `~` that no backslash took
+    ("xy", "x&y", "shape"),
+    ("xy", "x#y", "shape"),
+    ("xy", "x~y", "shape"),
+    ("xy", "x\\\\&y", "shape"),          # the backslash pair is taken first; `&` is free
+    # C10 shape (on T): `^` / `_` with no operand, or followed by `^`, `_`, `}`
+    ("x2", "x^^2", "shape"),
+    ("x2", "x__2", "shape"),
+    ("x2", "x^2^", "shape"),
+    ("x2", "x^_2", "shape"),
+    ("x", "{x^}", "shape"),              # `x^}` itself fails the brace check first
+    ("x", "x_", "shape"),
+    # C11 shape (on T): a double script on one base
+    ("x23", "x^2^3", "shape"),
+    ("xij", "x_i_j", "shape"),
+    ("xabc", "x^a_b^c", "shape"),
+    ("xabc", "x_a^b_c", "shape"),
+    ("x23", "x^{2}^{3}", "shape"),
+    ("x23", "x_2^3_{}", "shape"),
+]
+
+PKG125C_PASS = [
+    ("x23", "x^2_3"),
+    ("xi2", "x_i^2"),
+    ("x23", "x^{2^3}"),
+    ("x23", "{x^2}^3"),
+    ("x2y3", "x^2y^3"),
+    ("xT", r"x^\mathrm{T}"),
+    # PKG-125c decision 3: a leading script (empty base) is legal TeX and stays accepted
+    ("2", "^{2}"),
+    ("i", "_{i}"),
+    ("i2", "_{i}^{2}"),
+    # escaped specials stay
+    ("xy", r"x\&y"),
+    ("xy", r"x\#y"),
+    # an empty group is a new base
+    ("x23", "x^2{}^3"),
+    ("x", "x^{}"),
+]
+
+# the full-diff reviewer's six pairs (finding 3); PKG-125c review nit 3: built from
+# PKG125C_CASES (all six are entries of it), so no case runs twice
+REVIEWER_LATEX_125C = ("x^^2", "x__2", "x^2^", "x&y", "x#y", "x~y")
+REVIEWER_CASES_125C = [c for c in PKG125C_CASES if c[1] in REVIEWER_LATEX_125C]
+
+
+def test_pkg125c_reviewer_cases_are_in_the_case_list():
+    assert sorted(c[1] for c in REVIEWER_CASES_125C) == sorted(REVIEWER_LATEX_125C)
+    assert all(c[2] == "shape" for c in REVIEWER_CASES_125C)
+
+
+@pytest.mark.parametrize("r,latex,cls", PKG125C_CASES)
+def test_pkg125c_rules(r, latex, cls):
+    assert guard(r, latex)[0] == cls
+    assert guard(r, latex, strict=True)[0] == cls
+    # strict=False is the phase-P guard, unchanged: C9-C11 only ever reject
+    assert guard(r, latex, strict=False)[0] == "accepted"
+
+
+@pytest.mark.parametrize("r,latex", PKG125C_PASS)
+def test_pkg125c_pass_examples_stay_accepted(r, latex):
+    for strict in (True, False):
+        assert guard(r, latex, strict=strict)[0] == "accepted"
+
+
+def test_pkg125c_c9_scan():
+    for s in ("x&y", "x#y", "x~y", "&", "x\\\\&y", "\\\\~"):
+        assert untaken_special(s) and _raw_shape_fails(s), s
+    for s in (r"x\&y", r"x\#y", r"\~", "x", r"a\%b"):
+        assert not untaken_special(s), s
+    # the C9 condition is part of the C2 scan: whenever it holds, the scan fails
+    import random
+    rnd = random.Random(125)
+    for _ in range(3000):
+        s = "".join(rnd.choice("ab&#~\\ %{}") for _ in range(rnd.randint(0, 8)))
+        if untaken_special(s):
+            assert _raw_shape_fails(s), s
+
+
+def test_pkg125c_c10_tokens():
+    tok = lambda s: skeleton_latex(s).tokens  # noqa: E731
+    for s in ("x^^2", "x__2", "x^2^", "x^_2", "x^}", "x_", "^", "x^\\,", "x_}"):
+        assert _script_operand_missing(tok(s)), s
+    for s in ("x^2", "x_{i}", "x^{}", "^{2}", r"x^\alpha", r"x\^2", r"x\_2"):
+        assert not _script_operand_missing(tok(s)), s
+
+
+def test_pkg125c_c11_atoms():
+    tok = lambda s: skeleton_latex(s).tokens  # noqa: E731
+    for s in ("x^2^3", "x_i_j", "x^a_b^c", "x_a^b_c", "x^{a}^{b}", "{x}^2^3", "^2^3",
+              "x^2_3^4_5"):
+        assert _double_script(tok(s)), s
+    for s in ("x^2_3", "x_i^2", "x^{2^3}", "{x^2}^3", "x^2y^3", r"x^\mathrm{T}", "^{2}",
+              "_{i}^{2}", "x^2{}^3", "x", r"\sum_{i=1}^{n} a_i^2"):
+        assert not _double_script(tok(s)), s
+
+
+def test_pkg125c_strict_fails_reports_shape_once():
+    # C9, C10 and C11 together still give one `shape` entry (rule order unchanged); PKG-125c
+    # review nit 1: `x^2^3~y_` triggers all three (`x^^2^3~` does not trigger C11)
+    r, latex = "x23y", "x^2^3~y_"
+    T = skeleton_latex(latex).tokens
+    assert untaken_special(latex)            # C9
+    assert _script_operand_missing(T)        # C10
+    assert _double_script(T, nested=False, cmd_operand=False, prime=False)  # C11 alone
+    fails = strict_fails(r, latex, skeleton_text(r), skeleton_latex(latex))
+    assert fails.count("shape") == 1 and fails[0] == "shape"
+
+
+
+# ------------------------------------------------------------------ PKG-125d C12-C14, shape_fails
+
+from paperparse.inline_skeleton import shape_fails  # noqa: E402
+
+# (R, L, rule); each is `shape` under strict and `accepted` under strict=False
+PKG125D_CASES = [
+    # C12: C11 inside every balanced group, at every depth
+    ("x23", "{x^2^3}", "C12"),
+    ("ex23", "e^{x^2^3}", "C12"),
+    ("x23", r"\mathrm{x^2^3}", "C12"),
+    ("x23y", r"\frac{x^2^3}{y}", "C12"),
+    ("x23", "{{x_2_3}}", "C12"),
+    # C13: a command operand takes the balanced groups that follow it directly
+    ("xT2", r"x^\mathrm{T}^2", "C13"),
+    ("xa2", r"x^\hat{a}^2", "C13"),
+    ("x234", r"x^\frac{2}{3}^4", "C13"),
+    ("xα2", r"x^\alpha ^2", "C13"),
+    # PKG-125d decision 3: legal TeX, rejected (accepted over-rejection)
+    ("xαy2", r"x^\alpha {y}^2", "C13"),
+    # C14: a prime after `^` on one base
+    ("x2'", "x^2'", "C14"),
+    ("x2'", "x^{2}'", "C14"),
+    ("x23'", "x^2_3'", "C14"),
+    ("x'2'", "x'^2'", "C14"),
+    ("x'", r"x^\prime'", "C14"),
+]
+
+PKG125D_PASS = [
+    ("xT", r"x^\mathrm{T}"),
+    ("x23", r"x^\frac{2}{3}"),
+    ("xTi", r"x^\mathrm{T}_i"),
+    ("xαy2", r"x^\alpha y^2"),
+    ("x'2", "x'^2"),
+    ("x''", "x''"),
+    ("x'i", "x'_i"),
+    ("xi'", "x_i'"),
+    ("xi'2", "x_i'^2"),
+    ("x2'", "x^{2'}"),
+    ("f'(x)2", "f'(x)^2"),
+    # unchanged outcomes, tested again
+    ("x23", "{x^2}^3"),
+    ("x23", "x^{2^3}"),
+    ("x2y3", "x^2y^3"),
+    ("2", "^{2}"),
+    ("i", "_{i}"),
+    ("i2", "_{i}^{2}"),
+]
+
+
+@pytest.mark.parametrize("r,latex,rule", PKG125D_CASES)
+def test_pkg125d_rules(r, latex, rule):
+    assert guard(r, latex)[0] == "shape"
+    assert guard(r, latex, strict=True)[0] == "shape"
+    assert shape_fails(latex)
+    # strict=False is the phase-P guard, unchanged: C12-C14 only ever reject
+    assert guard(r, latex, strict=False)[0] == "accepted"
+
+
+@pytest.mark.parametrize("r,latex", PKG125D_PASS)
+def test_pkg125d_pass_examples_stay_accepted(r, latex):
+    assert not shape_fails(latex)
+    for strict in (True, False):
+        assert guard(r, latex, strict=strict)[0] == "accepted"
+
+
+@pytest.mark.parametrize("r,latex,rule", PKG125D_CASES)
+def test_pkg125d_each_case_is_its_rule(r, latex, rule):
+    """The case fails with every rule on and passes with exactly its own rule switched off."""
+    T = skeleton_latex(latex).tokens
+    assert _double_script(T)
+    off = {"C12": "nested", "C13": "cmd_operand", "C14": "prime"}[rule]
+    assert not _double_script(T, **{off: False})
+    assert not _double_script(T, nested=False, cmd_operand=False, prime=False)
+
+
+@pytest.mark.parametrize("r,latex,cls", PKG125C_CASES)
+def test_pkg125d_shape_fails_on_the_125c_cases(r, latex, cls):
+    # every PKG-125c case is still `shape`, and the shared predicate says so on L alone
+    assert shape_fails(latex)
+
+
+@pytest.mark.parametrize("r,latex", PKG125C_PASS)
+def test_pkg125d_shape_fails_on_the_125c_pass_examples(r, latex):
+    assert not shape_fails(latex)
+
+
+def test_pkg125d_shape_fails_basic_conditions():
+    for s in ("", " x", "x ", "x\\", "x\\\\", "3\\ %", "3\\\\,%", "x`", "x&y", "x^^2",
+              "x^2^3"):
+        assert shape_fails(s), s
+    for s in ("x", r"x\,y", r"3\%", r"\alpha", "x^{2^3}", "x'^2"):
+        assert not shape_fails(s), s
+
+
+def test_pkg125d_shape_fails_equals_strict_s0():
+    """`shape_fails(L)` is the S0 result of `strict_fails` (random property test)."""
+    import random
+    rnd = random.Random(1250)
+    alphabet = ["x", "y", "2", "^", "_", "{", "}", "'", " ", "\\", "%", "&", "~", "`",
+                r"\alpha", r"\mathrm", r"\frac", r"\prime", r"\,", r"\%", r"\ "]
+    n_true = 0
+    for _ in range(4000):
+        latex = "".join(rnd.choice(alphabet) for _ in range(rnd.randint(0, 9)))
+        r = "x"
+        fails = strict_fails(r, latex, skeleton_text(r), skeleton_latex(latex))
+        assert ("shape" in fails) == shape_fails(latex), latex
+        n_true += shape_fails(latex)
+    assert 0 < n_true < 4000

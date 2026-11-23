@@ -287,3 +287,31 @@ def test_pkg125b_residuals_through_evaluate_page(word, latex, cls):
     assert one([b], f"for every ${latex}$ we have y").cls == cls
     assert one([b], f"for every ${latex}$ we have y", strict=False).cls == "accepted"
     assert one([b], f"for every ${word}$ we have y").cls == "accepted"
+
+
+@pytest.mark.parametrize("latex", [
+    "x&{}", "x#{}", "x~{}",            # C9
+    "x^^{}", "x_{}_",                  # C10
+    "x^{}^{}", "x^{}_{}^{}",           # C11
+])
+def test_pkg125c_ill_formed_latex_through_evaluate_page(latex):
+    """PKG-125c: C9-C11 report `shape` through the stage's entry point; with strict=False
+    (the phase-P guard) the same item is accepted."""
+    b = blk(0, "for every x we have y")
+    assert one([b], f"for every ${latex}$ we have y").cls == "shape"
+    assert one([b], f"for every ${latex}$ we have y", strict=False).cls == "accepted"
+    assert one([b], "for every $x^{}_{}$ we have y").cls == "accepted"
+
+
+@pytest.mark.parametrize("latex", [
+    "{x^{}^{}}", r"\mathrm{x_{}_{}}",  # C12
+    r"x^\mathrm{}^{}", r"x^\hat{}^{}",  # C13
+    "x^{}'", "x'^{}'",                   # C14
+])
+def test_pkg125d_nested_scripts_through_evaluate_page(latex):
+    """PKG-125d: C12-C14 report `shape` through the stage's entry point; with strict=False
+    (the phase-P guard) the same item is accepted."""
+    b = blk(0, "for every x we have y")
+    assert one([b], f"for every ${latex}$ we have y").cls == "shape"
+    assert one([b], f"for every ${latex}$ we have y", strict=False).cls == "accepted"
+    assert one([b], "for every $x'^{}$ we have y").cls == "accepted"

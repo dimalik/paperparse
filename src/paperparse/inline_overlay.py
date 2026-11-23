@@ -9,7 +9,7 @@ Limits of the guard that stay (amendment 10b-4):
 - which glyph is a subscript, a superscript or a numerator is the model's reading and is
   not verified (`x2` in the text layer fits `x^2` and `x_2`);
 - the order of letters and signs is not checked in a string with `_`, `^` or a 2-D command
-  (`\\frac`, ...); only digits are ordered there;
+  (`\\frac`, ...); only digits and per-cent signs (C3) are ordered there;
 - signs outside the ops table (`/`, `!`, `≪`, the kind of a bracket) are not compared;
 - font commands are not compared (`\\mathbf` against `\\mathcal`); letter case is.
 

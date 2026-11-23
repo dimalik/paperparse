@@ -24,6 +24,7 @@ from collections.abc import Container
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from paperparse.inline_skeleton import braces_balanced, shape_fails
 from paperparse.model import (Block, Cell, Claim, Document, Equation, Figure, InlineAnn, Table,
                                _round_bbox, inline_math_attributed)
 from paperparse.textnorm import build_lexicon, join_lines
@@ -232,12 +233,17 @@ def latex_renderable(latex: str | None) -> bool:
     no line break, no leading or trailing white space, not ending in an odd number of
     backslashes. The renderer checks this itself; it does not trust the JSON. PKG-125 C5:
     no backtick (U+0060), which can open a Markdown code span that swallows the closing `$`
-    (an added failing condition: reject-only)."""
-    if not latex or "$" in latex or "\n" in latex or "\r" in latex or "`" in latex:
+    (an added failing condition: reject-only). PKG-125c C9: no `&`, `#` or `~` that no
+    backslash took (the guard's raw scan; `\\&`, `\\#` stay renderable; an added failing
+    condition: reject-only). PKG-125d: the renderer refuses everything the guard's S0 refuses
+    (`inline_skeleton.shape_fails`, one predicate for both, so they cannot drift; it holds the
+    empty, white-space, trailing-backslash, backtick and C9 conditions above) and an unbalanced
+    brace (added failing conditions: reject-only; the range stays plain text)."""
+    if latex is None or "$" in latex or "\n" in latex or "\r" in latex:
         return False
-    if latex[0].isspace() or latex[-1].isspace():
+    if not braces_balanced(latex):
         return False
-    return (len(latex) - len(latex.rstrip("\\"))) % 2 == 0
+    return not shape_fails(latex)
 
 
 def _apply_anns(text: str, anns: list[InlineAnn], footnote_ids: set[str],
