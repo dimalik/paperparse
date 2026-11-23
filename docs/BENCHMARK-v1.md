@@ -1178,6 +1178,11 @@ guard as frozen by `strict3.lock`; `ro` replays `q127-inline-math` / `-b` / `-c`
 - Font commands are not compared (`\mathbf` against `\mathcal`); letter case is.
 - A command directly followed by `\,` / `\;` / `\!` and a letter is always rejected (tokenizer
   joins them); recall cost counted in PKG-125b, fix deferred.
+- A prime before a subscript and then `^` or another prime (`x'_i^2`, `x'_i'`), and a prime as
+  the operand of `^` / `_` (`x^'`, `x_'`), are accepted although TeX reads them as a double
+  superscript (C14 records nothing for a prime before any `^`); 0 of the stored strings has the
+  shape, and it can break one `$…$` span at worst, never show a wrong letter or digit
+  (PKG-125d delta review; architect: limit, no rule, `strict5.lock` stands).
 
 Residual cases of the delta review, **closed by PKG-125** (reject-only rules C1–C5, each
 reporting an existing class; 0 of the 4 375 fold strings contains any of them, and the folds
@@ -1312,3 +1317,88 @@ type +0). Details: TUNING §7 ledger rows `q123-contig*` and `r126-*`.
   6 227 → 6 244 / 6 489 (+0.26 pp); crashed 0 → 0, verify errors 0 → 0; `fold C: ok`.
 - Verdict (PKG-123 phase A): D1 companion (the key alone), D2 accepted (the pair on folds A and
   B), D3 fold C ok. Counts as one accepted change for item 7.
+
+## 19. Measurement change PKG-139: single-cell table rows, reference marks, dotted caption labels (PKG-20261123-139, 2026-11-23)
+
+Measurement change, scorer only (`bench/score.py`, helpers in `bench/tablegrid.py`); test
+generation, the gold and every stored test file are unchanged, and `tablegrid.neighbour` /
+`build_grid` keep their behaviour (test generation uses them). Each rule only adds ways to pass.
+Each sits behind a module-level switch in `score.py` (`SINGLE_CELL_ROWS`, `STRIP_REF_MARK`,
+`DOTTED_CAPTION_LABELS`; all on; set only by tests and attribution scripts).
+
+**M1 — single-cell rows** (user ruling M1 (a), checkpoint 13). On a predicted table whose grid has
+at least 2 columns, row `r` is a *single-cell row* when exactly one non-empty cell starts in it,
+that cell has `c == 0` and `rs == 1`, and no other non-empty cell covers a position of row `r`.
+A lone value in a later column is not one: its column stays scored.
+- `up` / `down` of a cell that is not in a single-cell row walk row by row from the cell's edge as
+  `neighbour` does. A single-cell row never stops the walk; its text is noted whether or not it
+  covers the cell's columns. The first other row with a non-empty cell over the cell's columns
+  stops it (lowest column index). The sub-check holds when the expected text lenient-equals the
+  stopping cell's text or any noted text.
+- `up` / `down` of the cell of a single-cell row hold by `neighbour` with the cell as stored or
+  taken at full width (`c = 0`, `cs = n_cols`).
+- `top_heading`: the cell of every single-cell row with `r < header_rows` or `is_header` counts
+  for every column.
+- `left`, `right`, `left_heading`, `cell` and `table_shape` are unchanged.
+
+**M3 — reference marks.** An expected `cell` or relation text of a `table_cell` test matches a
+predicted text that lenient-equals it as stored or with its U+FFFA marks (the cross-reference /
+URL mark of the gold strings) removed; the stripped form is not used when it is empty or white
+space only (PKG-139 phase D: so a predicted text holding the mark still matches, and a
+marks-only expectation never matches an empty cell). Test generation drops the mark everywhere
+else; table cells were missed (generator fix at the next regeneration).
+
+**M4 — dotted caption labels.** `_caption_starts` tries today's label pattern first and, if that
+does not give a match, the same pattern with a dotted label id `[0-9a-z]+(?:\.[0-9]+)+`
+(`Figure B.2.`, `Table A.1:`). Nothing that matched before changes (`Figure 3. 2D …` as before).
+
+**Evidence.** PKG-134b: the column extent of a table row that holds one left-hand cell is not a
+printed fact — rows that look the same are full width, 5 of 13 columns or one column in the gold,
+depending on how the source was written (`geometry separates widen from keep: partly (italic:
+83.3 % / 42.9 %)`), so no parse can be held to it.
+
+**Restatement** (`ro` replays, offline transport, 0 misses, 0 attempts; open-fold documents
+identical to the run restated apart from `config_hash` and, for the live `q128-*` runs,
+`pipeline.llm_stats`; `document.md` byte-identical 20 / 20 (A) and 18 / 18 (B) per pair; every type not listed is
+unchanged; f→p and p→f per test):
+
+| split | run restated → restating | type | n | passed before → after |
+|---|---|---|---:|---|
+| A (`dev`) | `r127-a` → **`r139-a`** | figure | 114 | 105 → 112 |
+| | | table_cell | 1 415 | 1 307 → 1 317 |
+| | | **overall** | 11 026 | **10 756 → 10 773** (97.55 → 97.71 %) |
+| B (`dev2`) | `r127-b` → **`r139-b`** | table_cell | 1 117 | 1 064 → 1 094 |
+| | | **overall** | 10 032 | **9 799 → 9 829** (97.68 → 97.98 %) |
+| C (`shadow`, blind) | `r127-c` → **`r139-c`** | table_cell | 641 | 603 → 606 |
+| | | **overall** | 6 489 | **6 244 → 6 247** |
+| A | `q128-caption-adjudicate` → `q128r-a` | figure | 114 | 105 → 112 |
+| | | table_cell | 1 415 | 1 302 → 1 317 |
+| | | overall | 11 026 | 10 810 → 10 832 |
+| B | `q128-caption-adjudicate-b` → `q128r-b` | table_cell | 1 117 | 1 064 → 1 094 |
+| | | overall | 10 032 | 9 807 → 9 837 |
+| C | `q128-caption-adjudicate-c` → `q128r-c` | table_cell | 641 | +3 |
+| | | overall | 6 489 | +3 |
+| test (blind) | `m3-test-r111` → **`m3-test-r139`** | every type | 4 999 | 4 817 → 4 817 (4 803 in `m3-test-r111`, before PKG-112) |
+| gen (blind) | `m3-gen-r111` → **`m3-gen-r139`** | table_cell | 440 | 401 → 402 |
+| | | **overall** | 6 247 | **6 081 → 6 082** (6 033 in `m3-gen-r111`, before PKG-112) |
+
+- p→f: 0 per test on folds A and B (all four runs); 0 on the blind runs (per type, integers);
+  fold C: no type lower (`c_delta`, every type +0 apart from table_cell +3; crashed 0 → 0, verify
+  errors 0 → 0; `fold C: ok`).
+- Blind "before" is the PKG-139 scorer with its three switches off; on the milestone runs it
+  equals the PKG-112 re-score `m3-*-p112` on every type.
+- f→p per paper and rule (each switch alone gives the pass; no test needed two rules):
+  - A: chen2020-simclr 17 (M1 10, M4 7); `q128r-a` adds reimers2019-sbert 5 (M1).
+  - B: srinivasan 14, garg 4, zhao 3, vartziotis 3 (M1 24); zarate 6 (M3).
+- Against PKG-134's lists: T4a-g 24 of 24 pass (`r139-b`, `q128r-b`), T4a-c 7 of 7 (`r139-a`,
+  `q128r-a`), the 5 PKG-128 collateral tests 5 of 5 on `q128r-a`.
+
+**Known limits, not in this change** (checkpoint 13):
+- a fold A table whose gold comes from a different version of the paper than the PDF (5 tests);
+- a table whose gold holds two sub-tables under one label (20 + 3 tests): the prediction lacks the
+  second grid, a pipeline item, held;
+- limit A (architect ruling, kept): a title the gold has at one column over an empty first column,
+  predicted at full width, still fails the title's own `up` / `down`, because the cell of a
+  single-cell row is accepted at its stored and at full width only; no such case is counted on any
+  split;
+- T1 header rows merged / split (PKG-138): no tolerance; held.

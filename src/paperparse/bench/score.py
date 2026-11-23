@@ -26,7 +26,9 @@ from paperparse.bench.predview import (
     Hit, PredView, lenient, lenient_eq, norm_label, norm_url,
 )
 from paperparse.bench.schema import BenchTest, load_tests
-from paperparse.bench.tablegrid import Grid, build_grid, neighbour
+from paperparse.bench.tablegrid import (
+    Grid, build_grid, neighbour, single_cell_rows, vertical_walk,
+)
 from paperparse.geometry import area, intersect
 from paperparse.model import Cell, Document, Section, Table
 from paperparse.textnorm import squash
@@ -39,6 +41,14 @@ __all__ = [
 CITATION_WINDOW = 60  # max chars between end of context_before and mention start
 FOOTNOTE_PREFIX = 40  # squash chars of text_start compared
 CAPTION_PREFIX = 40  # squash chars of caption_start compared
+
+# PKG-20261123-139 measurement tolerances (BENCHMARK-v1 "Measurement change PKG-139").
+# Each only adds ways to pass. Module-level switches, read at call time; they are set
+# only by tests and attribution scripts (no config key, no environment switch).
+SINGLE_CELL_ROWS = True  # M1: the column extent of a single-cell table row is not scored
+STRIP_REF_MARK = True  # M3: expected table_cell texts also accepted without U+FFFA marks
+DOTTED_CAPTION_LABELS = True  # M4: "Figure B.2." in the caption-start label tolerance
+REF_MARK = "\ufffa"
 
 Sub = bool | float | None
 
@@ -270,11 +280,18 @@ def _pred_grid(table: Table) -> Grid:
     return build_grid(table.cells, n_rows, n_cols)
 
 
-def _top_headings(table: Table, cell: Cell) -> list[Cell]:
+def _top_headings(table: Table, cell: Cell,
+                  singles: dict[int, Cell] | None = None) -> list[Cell]:
+    """Header cells over the cell's columns; plus (PKG-139 M1) the cell of every
+    single-cell row in the header, for every column."""
     cols = set(_cols(cell))
     hr = table.header_rows
-    return [c for c in table.cells
-            if c is not cell and (c.r < hr or c.is_header) and cols & set(_cols(c))]
+    out = [c for c in table.cells
+           if c is not cell and (c.r < hr or c.is_header) and cols & set(_cols(c))]
+    for r, s in sorted((singles or {}).items()):
+        if s is not cell and (r < hr or s.is_header) and all(s is not c for c in out):
+            out.append(s)
+    return out
 
 
 def _left_headings(table: Table, cell: Cell) -> list[Cell]:
@@ -285,22 +302,64 @@ def _left_headings(table: Table, cell: Cell) -> list[Cell]:
 _RELATIONS = ("left", "right", "up", "down", "top_heading", "left_heading")
 
 
-def _cell_relations(table: Table, grid: Grid, cell: Cell, p: dict[str, Any]) -> dict[str, Sub]:
+def _vertical(grid: Grid, cell: Cell, rel: str, want: tuple[str, ...],
+              singles: dict[int, Cell]) -> bool:
+    """PKG-139 M1 for up / down (see ``tablegrid.vertical_walk``). The cell of a
+    single-cell row: ``neighbour`` with the cell as stored or taken at full width.
+    Any other cell: the walk's stopping cell or any single-cell row cell passed on the way."""
+    if any(s is cell for s in singles.values()):
+        n = neighbour(grid, cell, rel)
+        if n is not None and _matches(n.text, want):
+            return True
+        wide = Cell(r=cell.r, c=0, rs=1, cs=grid.n_cols, text=cell.text, bbox=None,
+                    is_header=cell.is_header)
+        n = neighbour(grid, wide, rel)
+        return n is not None and n is not cell and _matches(n.text, want)
+    stop, noted = vertical_walk(grid, cell, rel, singles)
+    return any(x is not None and _matches(x.text, want) for x in (stop, *noted))
+
+
+def _expected(s: Any) -> tuple[str, ...] | None:
+    """The accepted forms of an expected text of a table_cell test: the string as stored,
+    and (PKG-139 M3) the string with its U+FFFA marks removed, unless that form is empty or
+    white space only. None when the test has no such expectation."""
+    if s is None:
+        return None
+    forms = (s,)
+    if STRIP_REF_MARK and isinstance(s, str) and REF_MARK in s:
+        stripped = s.replace(REF_MARK, "")
+        if stripped.strip():
+            forms = (s, stripped)
+    return forms
+
+
+def _matches(text: str | None, want: tuple[str, ...] | None) -> bool:
+    """`text` lenient-equals one of the accepted forms `want` (see ``_expected``)."""
+    return want is not None and any(lenient_eq(text, w) for w in want)
+
+
+def _cell_relations(table: Table, grid: Grid, cell: Cell, p: dict[str, Any],
+                    singles: dict[int, Cell] | None = None) -> dict[str, Sub]:
     """left/right/up/down: the cell's ``tablegrid.neighbour`` in that direction has the
     expected text. top_heading / left_heading: some header cell above the cell's columns /
-    some first-column cell in its rows has it."""
+    some first-column cell in its rows has it. `singles` (PKG-139 M1, single-cell rows of
+    the table) widens up / down / top_heading as ``_vertical`` / ``_top_headings`` say."""
+    singles = singles or {}
     sub: dict[str, Sub] = {}
     for rel in _RELATIONS:
-        want = p.get(rel)
+        want = _expected(p.get(rel))
         if want is None:
             continue
         if rel == "top_heading":
-            sub[rel] = any(lenient_eq(c.text, want) for c in _top_headings(table, cell))
+            sub[rel] = any(_matches(c.text, want)
+                           for c in _top_headings(table, cell, singles))
         elif rel == "left_heading":
-            sub[rel] = any(lenient_eq(c.text, want) for c in _left_headings(table, cell))
+            sub[rel] = any(_matches(c.text, want) for c in _left_headings(table, cell))
+        elif rel in ("up", "down") and singles:
+            sub[rel] = _vertical(grid, cell, rel, want, singles)
         else:
             n = neighbour(grid, cell, rel)
-            sub[rel] = n is not None and lenient_eq(n.text, want)
+            sub[rel] = n is not None and _matches(n.text, want)
     return sub
 
 
@@ -331,10 +390,11 @@ def _table_cell(t: BenchTest, v: PredView) -> TestResult:
         except ValueError:
             oversize += 1
             continue
+        singles = single_cell_rows(tab.cells, grid) if SINGLE_CELL_ROWS else {}
         for c in tab.cells:
-            if not lenient_eq(c.text, p["cell"]):
+            if not _matches(c.text, _expected(p["cell"])):
                 continue
-            sub = _cell_relations(tab, grid, c, p)
+            sub = _cell_relations(tab, grid, c, p, singles)
             score = _n_true(sub)
             if best is None or score > best[0]:
                 best = (score, tab, c, sub)
@@ -529,6 +589,11 @@ def _equation(t: BenchTest, v: PredView) -> TestResult:
 
 # ---------------------------------------------------------------- figures
 
+_CAPTION_LABEL = re.compile(r"^(?:figure|fig\.?|table|tab\.?)\s*[0-9a-z]+[.:]?\s*")
+_CAPTION_LABEL_DOTTED = re.compile(
+    r"^(?:figure|fig\.?|table|tab\.?)\s*[0-9a-z]+(?:\.[0-9]+)+[.:]?\s*")
+
+
 def _caption_starts(caption: str, label: str, start: str) -> bool:
     """`caption` starts with the first CAPTION_PREFIX squash characters of `start`
     (a leading "Figure 3:" label in the predicted caption is tolerated)."""
@@ -537,11 +602,13 @@ def _caption_starts(caption: str, label: str, start: str) -> bool:
         return True
     if cap.startswith(want):
         return True
-    # tolerate a leading label ("Figure 3:" / "Fig. 3.") in the predicted caption
-    m = re.match(r"^(?:figure|fig\.?|table|tab\.?)\s*[0-9a-z]+[.:]?\s*", lenient(caption))
-    if m:
-        rest = squash(lenient(caption)[m.end():])
-        return rest.startswith(want)
+    # tolerate a leading label ("Figure 3:" / "Fig. 3.") in the predicted caption; then
+    # (PKG-139 M4) a dotted label id ("Figure B.2.", "Table A.1:")
+    for rx in (_CAPTION_LABEL, _CAPTION_LABEL_DOTTED) if DOTTED_CAPTION_LABELS else (
+            _CAPTION_LABEL,):
+        m = rx.match(lenient(caption))
+        if m and squash(lenient(caption)[m.end():]).startswith(want):
+            return True
     return False
 
 

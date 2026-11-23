@@ -16,6 +16,14 @@ Cells are any objects with ``r``, ``c``, ``rs``, ``cs`` and ``text`` attributes 
 
 ``testgen`` (gold grid) and ``score`` / ``metrics`` (predicted grid) use these
 functions and no other neighbour logic.
+
+PKG-20261123-139 (measurement, scorer only): ``single_cell_rows`` and ``vertical_walk``
+are tolerances read by ``score`` alone. They do not change ``build_grid`` or
+``neighbour``, which test generation uses. A *single-cell row* of a predicted grid with
+at least 2 columns is a row ``r`` in which exactly one non-empty cell starts, that cell
+has ``c == 0`` and ``rs == 1``, and no other non-empty cell covers any position of row
+``r``. Whether such a row spans one column, some columns or the full width is not a
+printed fact (PKG-134b), so an up / down walk passes over it and notes its text.
 """
 
 from __future__ import annotations
@@ -24,7 +32,8 @@ from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
-__all__ = ["Grid", "build_grid", "neighbour", "MAX_POSITIONS", "DIRECTIONS"]
+__all__ = ["Grid", "build_grid", "neighbour", "single_cell_rows", "vertical_walk",
+           "MAX_POSITIONS", "DIRECTIONS"]
 
 MAX_POSITIONS = 20_000  # covered positions allowed per table (spans included)
 DIRECTIONS = ("left", "right", "up", "down")
@@ -102,3 +111,51 @@ def neighbour(grid: Grid, cell: Any, direction: str) -> Any | None:
                 return o
         x += step
     return None
+
+
+def single_cell_rows(cells: Iterable[Any], grid: Grid) -> dict[int, Any]:
+    """PKG-139 M1: row index -> the cell of every single-cell row of `grid` (see the
+    module docstring); empty when the grid has fewer than 2 columns."""
+    if grid.n_cols < 2:
+        return {}
+    cells = [c for c in cells if _non_empty(c)]
+    starts: dict[int, list[Any]] = {}
+    for c in cells:
+        starts.setdefault(c.r, []).append(c)
+    out: dict[int, Any] = {}
+    for r, here in starts.items():
+        if len(here) != 1 or not 0 <= r < grid.n_rows:
+            continue
+        x = here[0]
+        if x.c != 0 or _span(x.rs) != 1:
+            continue
+        if any(o is not x and r in _rows(o) and o.c < grid.n_cols and o.c + _span(o.cs) > 0
+               for o in cells):
+            continue
+        out[r] = x
+    return out
+
+
+def vertical_walk(grid: Grid, cell: Any, direction: str,
+                  singles: dict[int, Any]) -> tuple[Any | None, list[Any]]:
+    """PKG-139 M1: ``neighbour``'s up / down walk in which a single-cell row (`singles`,
+    from ``single_cell_rows``) never stops the walk; its cell is noted whether or not it
+    covers `cell`'s columns. Returns (the cell that stops the walk or None, the noted
+    cells in walk order). The stopping cell is chosen as ``neighbour`` chooses it."""
+    if direction not in ("up", "down"):
+        raise ValueError(f"not a vertical direction {direction!r}")
+    step = -1 if direction == "up" else 1
+    x = cell.r - 1 if step < 0 else cell.r + _span(cell.rs)
+    noted: list[Any] = []
+    while 0 <= x < grid.n_rows:
+        s = singles.get(x)
+        if s is not None and s is not cell:
+            noted.append(s)
+            x += step
+            continue
+        for y in _cols(cell):
+            o = grid.occ.get((x, y))
+            if o is not None and o is not cell and _non_empty(o):
+                return o, noted
+        x += step
+    return None, noted
