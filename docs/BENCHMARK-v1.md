@@ -1402,3 +1402,208 @@ unchanged; f→p and p→f per test):
   single-cell row is accepted at its stored and at full width only; no such case is counted on any
   split;
 - T1 header rows merged / split (PKG-138): no tolerance; held.
+
+## 20. Milestone 4 (PKG-20261123-141, measured 2026-11-23)
+
+Blind splits: aggregates only (`results.json` aggregates, `metric_means`, run counters; no document,
+test id or paper id was opened). Default config `652021c1fca2` (no `--config`; recorded by both blind
+runs). Best triple: fold A `r137g-a` (98.24 %, 10 832 / 11 026), fold B `r137g-b` (**18 papers**,
+10 032 tests, 98.22 %, 9 853); blind runs `m4-test` (9 pairs, 126 pages, 4 999 tests) and `m4-gen`
+(12 pairs, 195 pages, 6 247 tests). Previous milestone: `m3-dev-r139` / `m3-test-r139` /
+`m3-gen-r139`; both sides of every comparison are on the PKG-139 scorer. Runs started by the
+orchestrator (`pkg141-work/scripts/live.sh 2`, 18:50:56-19:08:46), production transport (the Qwen
+llama server of the default config), cache `rw`, llm concurrency 2; all pairs `ok`, 0 crashed pairs,
+0 errors, 0 verify errors, 0 context overflows.
+
+Batch (4 accepted changes; TUNING §7): inline-math overlays `q116-inline-math` (item 22; unscored track,
+no target type); column check + contiguous continuations `r126-a` (PKG-87 + PKG-123, companion, G / N / T
+met; targets `order`, `text_present`, `in_section`); caption adjudication `r139f-a` (PKG-128, item 19 (a);
+targets `order`, `text_present`, `in_section`); bracketed link numbers `r137g-a` (PKG-137 G, item 19 (a),
+T fails on fold A; target `citation`). Measurement changes since milestone 3, not in the batch: PKG-111
+(equation sub-checks), PKG-112 (title closing punctuation, re-score), PKG-139 (M1 single-cell table rows,
+M3 reference marks in expected table texts, M4 dotted caption labels).
+
+### 20.1 Overall
+| run | previous (M3 restated) | now | delta |
+|---|---:|---:|---:|
+| dev (fold A) | 97.71 (10 773 / 11 026) | **98.24** (10 832 / 11 026) | +0.54 |
+| fold B (dev2, 18 papers) | — (no milestone-3 fold B run on the PKG-139 scorer) | **98.22** (9 853 / 10 032) | |
+| test | 96.36 (4 817 / 4 999) | **96.80** (4 839 / 4 999) | +0.44 |
+| gen | 97.36 (6 082 / 6 247) | **97.71** (6 104 / 6 247) | +0.35 |
+
+Gap: dev-test +1.35 -> **+1.44**, dev-gen +0.35 -> **+0.53**. `milestone-check m3-dev-r139 m3-test-r139
+m3-gen-r139 r137g-a m4-test m4-gen`: **overfit: no** (dev +0.5, test +0.4, gen +0.4; no blind type with
+>= 50 tests down at all).
+
+### 20.2 Per type (pass rate %: fold A prev -> now / fold B (18 p.) now / test prev -> now / gen prev -> now; gap = dev - blind in pp)
+| type | A | B (18 p.) | test | gen | n test / gen | gap test prev -> now (chg) | gap gen prev -> now (chg) |
+|---|---|---:|---|---|---|---|---|
+| citation | 94.66 -> **95.34** | 97.71 | 91.49 -> **94.95** | 95.85 -> 95.85 | 376 / 482 | +3.17 -> +0.39 (-2.78) | -1.19 -> -0.51 (+0.68) |
+| equation | 98.88 -> 98.88 | 97.41 | 82.00 -> **84.00** | 97.96 -> 97.96 | 50 / 98 | +16.88 -> +14.88 (-2.00) | +0.92 -> +0.92 (0.00) |
+| figure | 98.25 -> 98.25 | 99.03 | 96.97 -> 96.97 | 100 -> 100 | 66 / 62 | +1.28 -> +1.28 (0.00) | -1.75 -> -1.75 (0.00) |
+| footnote | 100 -> 100 | 90.00 | 62.50 -> 62.50 | 100 -> 100 | 24 / 43 | n < 50 | n < 50 |
+| heading | 98.93 -> 98.93 | 98.43 | 97.41 -> 97.41 | 99.67 -> 99.67 | 232 / 301 | +1.52 -> +1.52 (0.00) | -0.73 -> -0.73 (0.00) |
+| in_section | 98.12 -> **99.00** | 92.22 | 96.94 -> **97.22** | 95.00 -> 95.00 | 360 / 480 | +1.18 -> +1.78 (+0.60) | +3.12 -> +4.00 (+0.88) |
+| order | 98.67 -> **99.46** | 99.14 | 97.34 -> **97.66** | 97.70 -> **98.35** | 1 280 / 1 698 | +1.32 -> +1.80 (+0.48) | +0.96 -> +1.11 (+0.14) |
+| reference | 100 -> 100 | 99.78 | 100 -> 100 | 100 -> 100 | 413 / 388 | 0.00 -> 0.00 | 0.00 -> 0.00 |
+| region_not_flow | 100 -> 100 | 100 | 100 -> 100 | 100 -> 100 | 115 / 167 | 0.00 | 0.00 |
+| table_cell | 93.07 -> 93.07 | 97.94 | 92.26 -> 92.26 | 91.36 -> 91.36 | 594 / 440 | +0.82 -> +0.82 (0.00) | +1.71 -> +1.71 (0.00) |
+| table_shape | 89.60 -> 89.60 | 92.00 | 81.13 -> 81.13 | 80.00 -> 80.00 | 53 / 40 | +8.47 -> +8.47 (0.00) | n < 50 on gen (+9.60) |
+| text_present | 99.02 -> **99.80** | 99.57 | 98.68 -> **98.90** | 98.33 -> **98.92** | 1 364 / 1 854 | +0.34 -> +0.90 (+0.56) | +0.69 -> +0.88 (+0.19) |
+| url | 97.08 -> 97.08 | 88.14 | 100 -> 100 | 100 -> 100 | 25 / 142 | n < 50 | -2.92 -> -2.92 (0.00) |
+| ref_count | 94.74 -> 94.74 | 94.12 | 77.78 -> 77.78 | 100 -> 100 | 9 / 12 | n < 50 | n < 50 |
+| metadata_authors / email / title, text_absent | 100 | 86.67 / 100 / 100 / 92.59 | unchanged, n < 50 each | unchanged | | | |
+
+Blind pass changes (per-type integers): test citation 344 -> 357, order 1 246 -> 1 250, text_present
+1 346 -> 1 349, in_section 349 -> 350, equation 41 -> 42; gen order 1 659 -> 1 670, text_present
+1 823 -> 1 834. Every other blind type row is identical to milestone 3. No blind type fell.
+
+### 20.3 `gap-widened` (item 8) and item-12 lines
+**`gap-widened`: none.** No type with >= 50 tests on a blind split grew its gap by more than 2.0 pp
+(largest growth +0.88 pp, gen `in_section`, because fold A rose by 0.88 and gen stayed); no batch
+target type fell on a blind split. **`overfit`: no.**
+
+Batch target types, blind rate previous -> now:
+
+| target type | changes of the batch targeting it | test prev -> now | gen prev -> now |
+|---|---|---|---|
+| order | column check pair; caption adjudication | 97.34 -> 97.66 (1 246 -> 1 250 / 1 280) | 97.70 -> 98.35 (1 659 -> 1 670 / 1 698) |
+| text_present | column check pair; caption adjudication | 98.68 -> 98.90 (1 346 -> 1 349 / 1 364) | 98.33 -> 98.92 (1 823 -> 1 834 / 1 854) |
+| in_section | column check pair; caption adjudication | 96.94 -> 97.22 (349 -> 350 / 360) | 95.00 -> 95.00 (456 / 480) |
+| citation | bracketed link numbers | 91.49 -> 94.95 (344 -> 357 / 376) | 95.85 -> 95.85 (462 / 482) |
+
+Item-12 lines (changes accepted without transfer: both item 19 (a); the column check pair carries
+G / N / T met and needs none):
+
+| change (ledger flag) | target type | test prev -> now | gen prev -> now | verdict |
+|---|---|---|---|---|
+| caption adjudication `r139f-a` (item 19 (a)) | order | 97.34 -> 97.66 | 97.70 -> 98.35 | did not fall |
+| caption adjudication `r139f-a` (item 19 (a)) | text_present | 98.68 -> 98.90 | 98.33 -> 98.92 | did not fall |
+| caption adjudication `r139f-a` (item 19 (a)) | in_section | 96.94 -> 97.22 | 95.00 -> 95.00 | did not fall |
+| bracketed link numbers `r137g-a` (item 19 (a), T fails) | citation | 91.49 -> 94.95 | 95.85 -> 95.85 | did not fall |
+
+The blind figures are per batch: the shared target types (`order`, `text_present`, `in_section`)
+cannot be split between the column check pair and caption adjudication from aggregates.
+
+### 20.4 Sub-checks (rate %: previous -> now on test and gen; fold A and fold B (18 papers), best triple now)
+| sub-check | test | gen | A | B (18 p.) |
+|---|---|---|---:|---:|
+| heading found (= `level.n` / type n) | 97.4 -> 97.4 (226 / 232) | 99.7 -> 99.7 (300 / 301) | 98.9 | 98.4 |
+| heading level | 71.2 -> 71.2 (161 / 226) | 67.3 -> 67.3 (202 / 300) | 91.4 | 86.5 |
+| heading depth | 100 -> 100 (226 / 226) | 99.3 -> 99.3 (298 / 300) | 96.3 | 90.1 |
+| heading number | 99.3 -> 99.3 (146 / 147) | 97.9 -> 97.9 (189 / 193) | 99.2 | 98.6 |
+| heading parent | 97.9 -> 97.9 (142 / 145) | 90.8 -> 90.8 (177 / 195) | 95.3 | 92.6 |
+| in_section text_found | 98.9 -> **99.2** (356 -> 357 / 360) | 97.9 -> **98.8** (470 -> 474 / 480) | 99.8 | 99.9 |
+| table_cell cell | 96.8 -> 96.8 (575 / 594) | 95.9 -> 95.9 (422 / 440) | 97.6 | 99.7 |
+| table_shape n_cols | 96.2 -> 96.2 (51 / 53) | 87.5 -> 87.5 (35 / 40) | 95.2 | 97.0 |
+| table_shape n_rows | 83.0 -> 83.0 (44 / 53) | 90.0 -> 90.0 (36 / 40) | 89.6 | 93.0 |
+| citation refs | 93.7 -> **97.0** (344 / 367 -> 357 / 368) | 97.3 -> 97.3 (462 / 475) | 96.2 | 98.4 |
+| reference index | 87.4 -> 87.4 (354 / 405) | 95.9 -> 95.9 (370 / 386) | 100 | 73.2 |
+
+**`reference.index` (true / false / not evaluated; reference tests: fold A 739, fold B 452, test 413, gen 388),
+previous -> now:** fold A 736 / 0 / 3 -> 736 / 0 / 3 (`m3-dev-r139` -> `r137g-a`); fold B 274 / 144 / 34 ->
+325 / 119 / 8 (`r111-b-p112`, the milestone-3 behaviour on fold B, -> `r137g-b`; PKG-139 does not touch
+`reference`); test 354 / 51 / 8 -> 354 / 51 / 8; gen 370 / 16 / 2 -> 370 / 16 / 2.
+
+**Table lines**, test / gen, previous -> now: `table_cell` test 92.3 -> 92.3 (548 / 594), gen 91.4 -> 91.4
+(402 / 440); sub-check `cell` test 96.8 -> 96.8, gen 95.9 -> 95.9; failing `table_cell` tests with `cell`
+false test 19 / 46 = 41.3 % -> same, gen 18 / 38 = 47.4 % -> same; `table_shape` `n_rows` test 83.0, gen
+90.0, `n_cols` test 96.2, gen 87.5, all unchanged.
+
+### 20.5 Blind failing tests by group
+| group | test prev -> now | share of test failures now | gen prev -> now | share of gen failures now |
+|---|---|---:|---|---:|
+| heading + in_section | 17 -> 16 | 10.0 % | 25 -> 25 | 17.5 % |
+| table_cell + table_shape | 56 -> 56 | 35.0 % | 46 -> 46 | 32.2 % |
+| citation | 32 -> 19 | 11.9 % | 20 -> 20 | 14.0 % |
+| equation | 9 -> 8 | 5.0 % | 2 -> 2 | 1.4 % |
+| order + text_present | 52 -> 45 | 28.1 % | 70 -> 48 | 33.6 % |
+| rest | 16 -> 16 | 10.0 % | 2 -> 2 | 1.4 % |
+| total | 182 -> 160 | | 165 -> 143 | |
+
+### 20.6 Explicit lines
+- (a) Blind `equation`: test 82.0 -> **84.0 %** (41 -> 42 / 50), gen 98.0 -> **98.0 %** (96 / 98).
+- (b) `metric_means.equation_latex_sim`: test 0.633 -> **0.641**, gen 0.746 -> **0.746**.
+- (c) `heading` found-rate: test 97.4 -> **97.4 %** (226 / 232), gen 99.7 -> **99.7 %** (300 / 301).
+
+### 20.7 Blind diagnostic counts (protocol item 15; stages `tables` and `equations` only; integers, previous -> now)
+Produced by `pkg141-work/scripts/diag141.py` (copy of `pkg109-work/scripts/diag_counts.py`): blind runs keep
+no `document.json`, so the script replays each split `ro` on the offline transport and sums the
+diagnostics in memory. Now: default config + offline (`p141-now-replay-*`, run hash `836a8046abc9`);
+previous: `bench/configs/m3-defaults.yaml` + offline (`p141-prev-replay-*`, `d861caea3d34`). All four
+replays: 0 attempts, 0 errors, all pairs ok, aggregates identical to `m4-test` / `m4-gen` /
+`m3-test-r139` / `m3-gen-r139`. No message, page, paper or per-pair figure was read or printed.
+
+| code | test | gen |
+|---|---|---|
+| tables: `table_missing` | 9 -> **2** | 1 -> 1 |
+| tables: `table_inconsistent` | 14 -> 14 | 5 -> 5 |
+| tables: `table_invalid` | 4 -> 4 | 1 -> 1 |
+| tables: `table_requery` | 4 -> 4 | 1 -> 1 |
+| tables: `table_unverified` | 4 -> 4 | 5 -> 5 |
+| tables: `tables_truncation_retry` | 3 -> 3 | 1 -> 1 |
+| tables: `table_grid_width_retry` | 1 -> 1 | 0 -> 0 |
+| equations: `equation_unvalidated` | 11 -> 11 | 51 -> 51 |
+| equations: `equation_rows_cross_page` | 5 -> **4** | 1 -> 1 |
+| equations: `equation_latex_failed` | 0 -> 0 | 4 -> 4 |
+
+Reading (integers only, no change is made on them): `table_missing` fell by 7 on test while every
+`table_cell` / `table_shape` pass count on test is unchanged (548 / 594, 43 / 53).
+
+### 20.8 Inline math on the blind splits
+No proposals exist for `test` / `gen` papers, so the inline-math stage adds no overlay there. Documents
+carrying `inline_math_no_proposal`: test **9** (of 9 documents), gen **12** (of 12). The inline-math track is unscored and is not measured by
+this milestone.
+
+### 20.9 Remaining failures on the open folds (top three types by failing tests)
+- Fold A `r137g-a` (194 failing): table_cell 98, citation 41, order 15.
+- Fold B `r137g-b`, 18 papers (179 failing): in_section 56, table_cell 23, order 22.
+
+### 20.10 Blind cost (rw on a warm cache; only requests whose key changed were sent)
+| run | pairs / pages | wall s total | wall s / PDF | wall s / page | LLM calls / page | cached calls | attempts (failed) | prompt / completion tokens | LLM s |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| m4-test | 9 / 126 | 683 | 76 | 5.4 | 3.96 | 475 of 499 | 27 (3) | 117 207 / 47 939 | 707 |
+| m4-gen | 12 / 195 | 386 | 32 | 2.0 | 4.06 | 769 of 791 | 26 (4) | 116 727 / 24 419 | 475 |
+
+Live attempts by stage, test / gen (failed in brackets): `page_layout` 5 / 5 (0 / 1), `second_pass` 3 / 6,
+`column_check` 5 / 6 (new stage; every column-check call was live), `tables` 5 (3) / 1 (1), `tables_verify`
+4 / 0, `references_split` 2 / 4, `insights` 3 / 2, `equations` 0 / 2 (2); `runin_head`, `references`,
+`metadata`, `citations` 0 / 0. Most requests were cache hits (95 % / 97 % of calls; every `column_check` call was live); the
+package had expected a cold run "from the
+segmenter on" and several hours, the runs took 11 and 6 minutes.
+No `expected-live.json` existed for this package (no dry run), so the live attempts are listed, not
+compared with an expectation.
+
+### 20.11 Stopping rule of roadmap v2 section 5
+| clause | value | status |
+|---|---|---|
+| 1 plateau: last two quality packages each < 0.3 pp on both folds | PKG-128 (re-verdict, PKG-139 phase V): A +0.54, B +0.08; PKG-137 G: A 0.00, B +0.16 | not met (PKG-128 A +0.54) |
+| 2 dev-test <= 3.0 | +1.44 | met |
+| 2 dev-gen <= 3.0 | +0.53 | met |
+| 2 no type >= 50 blind tests with gap > 6 pp | equation 14.88 (test, n 50), table_shape 8.47 (test, n 53) | not met |
+| 2 fold B within 3 pp of fold A | 98.24 - 98.22 = 0.02 | met |
+| 2 not overfit | overfit: no | met |
+| 2 not gap-widened | none marked | met |
+
+Floors on fold A (`r137g-a`):
+
+| type | now | floor | missing tests | status |
+|---|---:|---:|---:|---|
+| overall | 98.24 | 97 | 0 | met |
+| heading | 98.93 | 93 | 0 | met |
+| in_section | 99.00 | 95 | 0 | met |
+| table_cell | 93.07 | 92 | 0 | met |
+| table_shape | 89.60 (112 / 125) | 92 | **3** | not met |
+| citation | 95.34 | 90 | 0 | met |
+| equation | 98.88 | 85 | 0 | met |
+| figure | 98.25 | 96 | 0 | met |
+| footnote | 100 | 98 | 0 | met |
+| reference | 100 | 99 | 0 | met |
+| order | 99.46 | 98.5 | 0 | met |
+| text_present | 99.80 | 99 | 0 | met |
+| metadata (authors / email / title) | 100 / 100 / 100 | 100 | 0 | met |
+| zero verification errors | 0 | 0 | 0 | met |
+| table_cells_grounded_rate | 0.990 | 0.99 | - | met at the reported precision (borderline, as at M2 / M3) |
+
+Clause 3 is not met on one type (table_shape, 3 tests). The rule does not trigger a stop (clause 1 not
+met; clause 2 type-gap line not met).
