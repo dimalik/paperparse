@@ -277,8 +277,8 @@ def test_openrouter_needs_model() -> None:
     {"budget_usd": 1.0},
 ])
 def test_backend_keys_excluded_from_hash(llm: dict) -> None:
-    assert Config.model_validate({"llm": llm}).config_hash() == "e708c3b2f00d"  # default since PKG-128 (page_layout.caption_policy added)
-    assert Config().config_hash() == "e708c3b2f00d"  # default since PKG-128 (page_layout.caption_policy added)
+    assert Config.model_validate({"llm": llm}).config_hash() == "652021c1fca2"  # default since PKG-137 G phase A (citations.link_bracket_span: true)
+    assert Config().config_hash() == "652021c1fca2"  # default since PKG-137 G phase A (citations.link_bracket_span: true)
 
 
 # ------------------------------------------------------------------ credits + runner

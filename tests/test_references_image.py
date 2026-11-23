@@ -473,8 +473,9 @@ def test_image_view_is_the_default_and_text_view_unchanged_on_attention():
     assert Config().references.split_view == "image"  # PKG-86
     # PKG-67 flip: runin_extent pinned at "style", the value of the code fingerprinted here
     # PKG-126 flip: column_check / cont_interposed pinned at their pre-PKG-126 values
+    # PKG-139 phase V flip: caption_policy pinned at "protected", its value before the flip
     d0, b0 = run(Config(references={"split_view": "text"},
-                        page_layout={"runin_extent": "style"},
+                        page_layout={"runin_extent": "style", "caption_policy": "protected"},
                         layout={"column_check": "off"}, cont_interposed="keep"))
     # the 81 request bodies of the text view, byte-identical to the default before PKG-86
     # (fingerprint taken on the pre-PKG-86 source with the default config)

@@ -102,7 +102,9 @@ class PageLayoutConfig(_Model):
     # second pass asks once more on a crop (layout.second_pass.caption_check) and that answer
     # is final. Only under role_policy "vlm", and only with second_pass.enabled and
     # second_pass.role_check on (otherwise the targets stay unadjudicated, reason no_answer).
-    caption_policy: Literal["protected", "adjudicate"] = "protected"
+    # Default "adjudicate" since PKG-139 phase V (PKG-128's re-verdict on the restated runs:
+    # accepted, item 19 (a)); the milestone configs keep "protected".
+    caption_policy: Literal["protected", "adjudicate"] = "adjudicate"
 
 
 class SecondPassConfig(_Model):
@@ -199,6 +201,11 @@ class CitationsConfig(_Model):
     # PKG-82 L: [7, Theorem 5] / [3, p. 14] — a numeric bracket whose numbers are followed
     # by a pinpoint (a named part and its number) is a numeric marker of those numbers
     numeric_locator: bool = True  # accepted: q82-cite-locator (fold B citation +2.1)
+    # PKG-137 G: a link mention whose text is digits only and that is directly enclosed by
+    # `[` and `]` takes the two brackets into its span, so `[18], [19]` groups and
+    # `[1]–[3]` joins by the existing separator rules. Default true since PKG-137 G phase A
+    # (accepted, item 19 (a)); the milestone configs keep false
+    link_bracket_span: bool = True
 
 
 class SectionsConfig(_Model):

@@ -1,12 +1,18 @@
 # PKG-126 restatement of milestone 3 (default config 897c2b9e5eae): every key whose
-# default changed since milestone 3, at the value that reproduces the milestone-3
-# behaviour. Milestone 4 uses this file for restatements of milestone 3. Replay only
-# (--cache-mode ro). Its hash is 897c2b9e5eae (pinned in tests/test_config.py); since
-# PKG-128 added page_layout.caption_policy (default protected) that is the hash of the dump
-# without that key, the full dump hashes to 2ea584263b15.
+# default changed or that was added since milestone 3, at the value that reproduces the
+# milestone-3 behaviour. Milestone 4 uses this file for restatements of milestone 3. Replay
+# only (--cache-mode ro). Full-dump hash 77fd37fc687d (pinned in tests/test_config.py);
+# without citations.link_bracket_span (PKG-137) it is 2ea584263b15, and without that key and
+# page_layout.caption_policy (PKG-128) it is 897c2b9e5eae.
 cont_interposed: keep       # PKG-123 key; default outside since PKG-126
 layout:
   column_check: "off"       # PKG-87 key; default vlm since PKG-126
 inline_math:                # PKG-116 keys; defaults proposal / chandra-2 since PKG-127
   source: "off"
   proposal_model: null      # the old default; with it the hash stays 897c2b9e5eae
+page_layout:                # PKG-128 key; default adjudicate since PKG-139 phase V
+  caption_policy: protected # the milestone-3 behaviour (2ea584263b15 without the PKG-137 key)
+# PKG-137: key added after milestone 3 (default false), at the old behaviour; the full-dump
+# hash of this file is 77fd37fc687d since then (2ea584263b15 without it)
+citations:
+  link_bracket_span: false  # PKG-137 G; default true since PKG-137 G phase A

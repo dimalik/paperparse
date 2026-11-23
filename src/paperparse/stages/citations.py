@@ -61,6 +61,8 @@ _NUM_LABEL = re.compile(r"^\[?\s*(\d+)\s*[\].]?$")
 # PKG-82 R: a range part inside a numeric bracket; the text joining two bracketed numbers
 _RANGE_PART = re.compile(r"\d+\s*[-–]\s*\d+")
 _RANGE_JOIN = re.compile(r"\s*[-–]\s*")
+# PKG-137 G: a link text of digits only
+_DIGITS = re.compile(r"[0-9]+")
 # PKG-82 L: `[numbers sep pinpoint]` — numbers as NUMERIC_RE accepts them, `,` or `;`, then
 # a pinpoint of at most 40 characters: a word of >= 2 letters, an abbreviation ending in a
 # period, or `§`, followed by a token holding a digit or a roman numeral, then anything
@@ -361,6 +363,7 @@ def mentions_from_links(ctx: ParseContext) -> LinkResults:
             last.start = min(last.start, h.start)
         else:
             merged.append(_Hit(h.block, h.start, h.end, h.kind, h.target))
+    bracket_span = ctx.config.citations.link_bracket_span
     for h in merged:
         text = h.block.text
         if h.kind == "cite":
@@ -369,6 +372,10 @@ def mentions_from_links(ctx: ParseContext) -> LinkResults:
             if (e < len(text) and text[e] == ")"
                     and text[s:e].count("(") > text[s:e].count(")")):
                 e += 1
+            # PKG-137 G: digits only, directly inside `[` `]` -> the brackets belong to it
+            if (bracket_span and _DIGITS.fullmatch(text[s:e]) and s > 0
+                    and text[s - 1] == "[" and e < len(text) and text[e] == "]"):
+                s, e = s - 1, e + 1
             res.mentions.append(CitationMention(
                 id="", block_id=h.block.id, start=s, end=e, text=text[s:e],
                 style=mention_style(text[s:e]), ref_ids=[h.target] if h.target else [],

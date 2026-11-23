@@ -26,7 +26,7 @@ def test_defaults():
         "hybrid_conf": 0.6, "max_missing_frac": 0.2, "max_blocks_per_call": 120,
         "text_head_chars": 70, "text_tail_chars": 40, "max_tokens_base": 800,
         "max_tokens_per_block": 24, "runin": True, "heading_policy": "vlm",
-        "runin_extent": "vlm", "caption_policy": "protected"}
+        "runin_extent": "vlm", "caption_policy": "adjudicate"}
     assert c.second_pass.model_dump() == {
         "enabled": True, "order_check": True, "role_check": True, "disagree_conf": 0.6,
         "dpi": 200, "crop_margin_frac": 0.15, "max_regions_per_page": 2,
@@ -48,7 +48,8 @@ def test_defaults():
                                          "group_mentions": True,
                                          "numeric_gate": "marker",
                                          "numeric_ranges": True,
-                                         "numeric_locator": True}
+                                         "numeric_locator": True,
+                                         "link_bracket_span": True}  # PKG-137 G (phase A)
     assert c.sections.model_dump() == {"number_label": "printed"}
     assert c.metadata.model_dump() == {"use_image": True, "name_marks": "script",
                                        "truncation_retry": "double"}
@@ -154,7 +155,7 @@ def test_hash_format_and_stable_across_processes():
     {"page_layout": {"runin": False}},
     {"page_layout": {"heading_policy": "protected"}},
     {"page_layout": {"runin_extent": "style"}},
-    {"page_layout": {"caption_policy": "adjudicate"}},  # PKG-128
+    {"page_layout": {"caption_policy": "protected"}},  # PKG-128 (default adjudicate since PKG-139)
     {"second_pass": {"enabled": False}},
     {"second_pass": {"order_check": False}},
     {"second_pass": {"role_check": False}},
@@ -194,6 +195,7 @@ def test_hash_format_and_stable_across_processes():
     {"citations": {"numeric_gate": "document"}},
     {"citations": {"numeric_ranges": False}},
     {"citations": {"numeric_locator": False}},
+    {"citations": {"link_bracket_span": False}},  # PKG-137 G (default true since phase A)
     {"sections": {"number_label": "legacy"}},
     {"metadata": {"use_image": False}},
     {"metadata": {"name_marks": "text"}},
@@ -277,7 +279,8 @@ def test_hash_covers_every_field():
     # PKG-116 adds inline_math.source / proposal_dir / proposal_model / context_tokens (hashed)
     # PKG-123 adds cont_interposed (hashed)
     # PKG-128 adds page_layout.caption_policy (hashed)
-    assert len(leaves(Config())) == 82 + len(LAYOUT_FIELDS)
+    # PKG-137 adds citations.link_bracket_span (hashed)
+    assert len(leaves(Config())) == 83 + len(LAYOUT_FIELDS)
 
 
 # PKG-43: the default hash captured before llm.max_concurrency was added
@@ -348,6 +351,38 @@ PRE_PKG126 = {"layout": {"column_check": "off"}, "cont_interposed": "keep", **PR
 INLINE_ON_M = {"inline_math": {"source": "proposal", "proposal_model": "m"}}
 # PKG-128: the default hash with page_layout.caption_policy (default "protected") added
 DEFAULT_HASH_PKG128_KEYS = "e708c3b2f00d"
+# PKG-139 phase V: page_layout.caption_policy flipped to "adjudicate" (PKG-128 accepted on the
+# restated runs); = the hash of bench/configs/q128-caption-adjudicate.yaml on the dump without
+# citations.link_bracket_span (pre137_hash; with the key that file hashes to today's default)
+DEFAULT_HASH_PKG139 = "07a1b3a368ae"
+PRE_PKG139 = {"page_layout": {"caption_policy": "protected"}}
+# PKG-137: the default hash with citations.link_bracket_span added (false)
+DEFAULT_HASH_PKG137_KEYS = "92fad4bc36d9"
+# PKG-137 G phase A: citations.link_bracket_span flipped to true (accepted, item 19 (a)); = the
+# hash of bench/configs/q137-bracket.yaml
+DEFAULT_HASH_PKG137 = "652021c1fca2"
+PRE_PKG137G = {"citations": {"link_bracket_span": False}}
+PKG137_KEYS = ("link_bracket_span",)
+
+
+def _pop_pkg137(d: dict) -> None:
+    """Remove the PKG-137 key from a dump: every pin before PKG-137 was taken without it."""
+    for k in PKG137_KEYS:
+        d["citations"].pop(k)
+
+
+def pre137_hash(cfg: Config) -> str:
+    """config_hash of the dump before PKG-137 (citations.link_bracket_span removed): the
+    PKG-128 / PKG-139 pins were taken on that dump."""
+    import hashlib
+    import json
+    d = cfg.model_dump(mode="json")
+    for k in ("max_concurrency", "cache_prompt", "provider", "model", "api_key_env",
+              "context_size", "budget_usd"):
+        d["llm"].pop(k)
+    _pop_pkg137(d)
+    payload = json.dumps(d, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(payload.encode()).hexdigest()[:12]
 
 
 def pre128_hash(cfg: Config) -> str:
@@ -360,6 +395,7 @@ def pre128_hash(cfg: Config) -> str:
               "context_size", "budget_usd"):
         d["llm"].pop(k)
     d["page_layout"].pop("caption_policy")
+    _pop_pkg137(d)
     payload = json.dumps(d, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(payload.encode()).hexdigest()[:12]
 
@@ -367,7 +403,12 @@ def pre128_hash(cfg: Config) -> str:
 def test_default_hash_unchanged_by_max_concurrency():
     import hashlib
     import json
-    assert Config().config_hash() == DEFAULT_HASH_PKG128_KEYS
+    assert Config().config_hash() == DEFAULT_HASH_PKG137
+    # PKG-137 G phase A: the previous default is the key at false
+    assert Config(**PRE_PKG137G).config_hash() == DEFAULT_HASH_PKG137_KEYS
+    assert pre137_hash(Config()) == DEFAULT_HASH_PKG139  # PKG-137: the PKG-139 pin
+    # PKG-139 phase V: the previous default is the key at "protected"
+    assert pre137_hash(Config(**PRE_PKG139)) == DEFAULT_HASH_PKG128_KEYS  # PKG-137: restated
     # PKG-128: every older pin is restated on the dump without page_layout.caption_policy
     assert pre128_hash(Config()) == DEFAULT_HASH_PKG127
     # the previous default, restated with the two inline_math values before the PKG-127 flip
@@ -382,6 +423,7 @@ def test_default_hash_unchanged_by_max_concurrency():
     def without_cont_interposed(cfg: Config) -> str:  # the dump before PKG-123
         d = cfg.model_dump(mode="json")
         d["page_layout"].pop("caption_policy")  # PKG-128
+        _pop_pkg137(d)
         for k in ("max_concurrency", "cache_prompt", "provider", "model", "api_key_env",
                   "context_size", "budget_usd"):
             d["llm"].pop(k)
@@ -396,6 +438,7 @@ def test_default_hash_unchanged_by_max_concurrency():
     def without_inline_math(cfg: Config) -> str:  # the dump before PKG-116
         d = cfg.model_dump(mode="json")
         d["page_layout"].pop("caption_policy")  # PKG-128
+        _pop_pkg137(d)
         for k in ("max_concurrency", "cache_prompt", "provider", "model", "api_key_env",
                   "context_size", "budget_usd"):
             d["llm"].pop(k)
@@ -410,6 +453,7 @@ def test_default_hash_unchanged_by_max_concurrency():
     def without_column_check(cfg: Config) -> str:  # the dump before PKG-87
         d = cfg.model_dump(mode="json")
         d["page_layout"].pop("caption_policy")  # PKG-128
+        _pop_pkg137(d)
         for k in ("max_concurrency", "cache_prompt", "provider", "model", "api_key_env",
                   "context_size", "budget_usd"):
             d["llm"].pop(k)
@@ -428,6 +472,7 @@ def test_default_hash_unchanged_by_max_concurrency():
     def without_split_empty(cfg: Config) -> str:  # the dump before PKG-106
         d = cfg.model_dump(mode="json")
         d["page_layout"].pop("caption_policy")  # PKG-128
+        _pop_pkg137(d)
         for k in ("max_concurrency", "cache_prompt", "provider", "model", "api_key_env",
                   "context_size", "budget_usd"):
             d["llm"].pop(k)
@@ -446,6 +491,7 @@ def test_default_hash_unchanged_by_max_concurrency():
     def without_metadata_keys(cfg: Config) -> str:  # the dump before PKG-101
         d = cfg.model_dump(mode="json")
         d["page_layout"].pop("caption_policy")  # PKG-128
+        _pop_pkg137(d)
         for k in ("max_concurrency", "cache_prompt", "provider", "model", "api_key_env",
                   "context_size", "budget_usd"):
             d["llm"].pop(k)
@@ -473,6 +519,7 @@ def test_default_hash_unchanged_by_max_concurrency():
     def without_runin_extent(cfg: Config) -> str:  # the dump before PKG-67
         d = cfg.model_dump(mode="json")
         d["page_layout"].pop("caption_policy")  # PKG-128
+        _pop_pkg137(d)
         for k in ("max_concurrency", "cache_prompt", "provider", "model", "api_key_env",
                   "context_size", "budget_usd"):
             d["llm"].pop(k)
@@ -493,6 +540,7 @@ def test_default_hash_unchanged_by_max_concurrency():
     def without_sections(cfg: Config) -> str:  # the dump before PKG-93 added `sections`
         d = cfg.model_dump(mode="json")
         d["page_layout"].pop("caption_policy")  # PKG-128
+        _pop_pkg137(d)
         for k in ("max_concurrency", "cache_prompt", "provider", "model", "api_key_env",
                   "context_size", "budget_usd"):
             d["llm"].pop(k)
@@ -519,6 +567,7 @@ def test_default_hash_unchanged_by_max_concurrency():
               "context_size", "budget_usd"):
         dump["llm"].pop(k)
     dump["page_layout"].pop("caption_policy")  # PKG-128
+    _pop_pkg137(dump)
     dump["page_layout"].pop("runin_extent")
     dump.pop("sections")
     for k in ("name_marks", "truncation_retry"):
@@ -581,7 +630,7 @@ def test_cache_prompt_default_and_hash_unchanged():
     assert Config().llm.cache_prompt is True
     off = Config.model_validate({"llm": {"cache_prompt": False}})
     assert off.llm.cache_prompt is False
-    assert off.config_hash() == Config().config_hash() == DEFAULT_HASH_PKG128_KEYS
+    assert off.config_hash() == Config().config_hash() == DEFAULT_HASH_PKG137
     assert off.model_dump()["llm"]["cache_prompt"] is False  # still in the dump / run meta
 
 
@@ -623,7 +672,8 @@ def test_pkg126_defaults_and_milestone_configs():
     m3 = Config.load(root / "m3-defaults.yaml")
     assert m3.layout.column_check == "off" and m3.cont_interposed == "keep"
     assert pre128_hash(m3) == DEFAULT_HASH_PKG123_KEYS
-    assert m3.model_dump() == Config(**PRE_PKG126).model_dump()
+    assert m3.model_dump() == Config(**PRE_PKG126, **PRE_PKG139,
+                                     **PRE_PKG137G).model_dump()  # PKG-139 V, PKG-137 G A
     # the milestone-1 restatement keeps its hash across the flip (the two old values added)
     m1 = Config.load(root / "m1-defaults.yaml")
     assert m1.layout.column_check == "off" and m1.cont_interposed == "keep"
@@ -657,20 +707,47 @@ def test_pkg127_defaults_and_milestone_configs():
 def test_pkg128_caption_policy_key_and_configs():
     from pathlib import Path
     root = Path(__file__).resolve().parents[1] / "bench" / "configs"
-    assert Config().page_layout.caption_policy == "protected"
-    assert Config().config_hash() == DEFAULT_HASH_PKG128_KEYS
-    # the key at its default restates the PKG-127 default on the old dump
-    assert pre128_hash(Config()) == DEFAULT_HASH_PKG127
+    # default "adjudicate" since PKG-139 phase V; "protected" gives the previous default
+    assert Config().page_layout.caption_policy == "adjudicate"
+    assert pre137_hash(Config()) == DEFAULT_HASH_PKG139  # PKG-137: restated
+    assert pre137_hash(Config(**PRE_PKG139)) == DEFAULT_HASH_PKG128_KEYS  # PKG-137: restated
+    # the key at "protected" restates the PKG-127 default on the old dump
+    assert pre128_hash(Config(**PRE_PKG139)) == DEFAULT_HASH_PKG127
     with pytest.raises(ValidationError):
         Config(page_layout={"caption_policy": "vlm"})
     cand = Config.load(root / "q128-caption-adjudicate.yaml")
     assert cand.page_layout.caption_policy == "adjudicate"
     assert cand.model_dump(exclude={"page_layout": {"caption_policy"}}) == \
         Config().model_dump(exclude={"page_layout": {"caption_policy"}})
-    assert cand.config_hash() == "07a1b3a368ae" != DEFAULT_HASH_PKG128_KEYS
-    # milestone restatements: today's behaviour (protected); full-dump hashes with the key
+    assert pre137_hash(cand) == "07a1b3a368ae" == DEFAULT_HASH_PKG139 != \
+        DEFAULT_HASH_PKG128_KEYS  # PKG-137: restated
+    # milestone restatements: the pre-PKG-139 behaviour (protected); hashes with the key, on
+    # the dump without citations.link_bracket_span
     for name, old, new in (("m3-defaults.yaml", DEFAULT_HASH_PKG123_KEYS, "2ea584263b15"),
                            ("m1-defaults.yaml", "57dfcb39ecdf", "94fcd208ce81")):
         m = Config.load(root / name)
         assert m.page_layout.caption_policy == "protected", name
-        assert pre128_hash(m) == old and m.config_hash() == new, name
+        assert pre128_hash(m) == old and pre137_hash(m) == new, name  # PKG-137: restated
+
+
+# ---------------------------------------------------------------- PKG-137 link_bracket_span
+def test_pkg137_link_bracket_span_key_and_configs():
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[1] / "bench" / "configs"
+    # default true since PKG-137 G phase A; false gives the previous default
+    assert Config().citations.link_bracket_span is True
+    assert Config().config_hash() == DEFAULT_HASH_PKG137
+    assert Config(**PRE_PKG137G).config_hash() == DEFAULT_HASH_PKG137_KEYS
+    # the key at false restates the PKG-139 default on the old dump
+    assert pre137_hash(Config(**PRE_PKG137G)) == DEFAULT_HASH_PKG139
+    cand = Config.load(root / "q137-bracket.yaml")
+    assert cand.citations.link_bracket_span is True
+    assert cand.model_dump(exclude={"citations": {"link_bracket_span"}}) == \
+        Config().model_dump(exclude={"citations": {"link_bracket_span"}})
+    assert cand.config_hash() == "652021c1fca2" == DEFAULT_HASH_PKG137 != DEFAULT_HASH_PKG137_KEYS
+    # milestone restatements: the key off; full-dump hashes with the key
+    for name, old, new in (("m3-defaults.yaml", "2ea584263b15", "77fd37fc687d"),
+                           ("m1-defaults.yaml", "94fcd208ce81", "ea895c76feb2")):
+        m = Config.load(root / name)
+        assert m.citations.link_bracket_span is False, name
+        assert pre137_hash(m) == old and m.config_hash() == new, name

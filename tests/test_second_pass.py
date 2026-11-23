@@ -394,6 +394,8 @@ def test_stage_uses_second_pass(two_pdf):
 # table_caption (0.95), b002 / b003 paragraphs (0.5)
 
 AD = {"page_layout": {"caption_policy": "adjudicate"}}
+# the key at "protected" (today's behaviour before PKG-139 phase V flipped the default)
+OFF = {"page_layout": {"caption_policy": "protected"}}
 FIG, TAB = B(1, "b004"), B(1, "b009")
 
 
@@ -412,7 +414,7 @@ def answer_for(roles: dict[str, dict]):
 
 
 def test_caption_policy_key():
-    assert Config().page_layout.caption_policy == "protected"
+    assert Config().page_layout.caption_policy == "adjudicate"  # default since PKG-139 phase V
     assert Config(**AD).page_layout.caption_policy == "adjudicate"
     from pydantic import ValidationError
     with pytest.raises(ValidationError):
@@ -420,7 +422,7 @@ def test_caption_policy_key():
 
 
 def test_caption_targets(two_pdf):
-    ctx = fresh(two_pdf, None)
+    ctx = fresh(two_pdf, None, **OFF)
     first = first_of(ctx, 1, roles={"b004": "paragraph", "b009": "paragraph"})
     assert sp.caption_targets(ctx, first) == []                    # key off
     ctx = fresh(two_pdf, None, **AD)
@@ -562,7 +564,7 @@ def test_caption_groups_after_regular_groups_and_regular_requests_identical(two_
     on or off; the caption group comes after them; the plan builds the same requests."""
     roles = {"b002": "other", "b004": "paragraph", "b009": "paragraph"}
     off = FakeLLM(answer_for({}))
-    ctx = fresh(two_pdf, off)
+    ctx = fresh(two_pdf, off, **OFF)
     sp.refine_page(ctx, 1, first_of(ctx, 1, roles=roles), sig())
     on = FakeLLM(answer_for({"b004": {"role": "paragraph"}, "b009": {"role": "table_caption"}}))
     ctx_on = fresh(two_pdf, on, **AD)
@@ -581,7 +583,7 @@ def test_caption_groups_after_regular_groups_and_regular_requests_identical(two_
     assert left == 30 - len(on.calls)
     assert [(r.messages, r.kwargs()) for r in reqs] == \
         [(c["messages"], {k: v for k, v in c.items() if k != "messages"}) for c in on.calls]
-    ctx_p = fresh(two_pdf, FakeLLM([]))
+    ctx_p = fresh(two_pdf, FakeLLM([]), **OFF)
     reqs, _ = sp.plan_page(ctx_p, 1, first_of(ctx_p, 1, roles=roles), sig(), 30)
     assert len(reqs) == n
 
@@ -630,15 +632,16 @@ def test_stage_caption_to_flow_joins_the_flow(two_pdf):
     assert ctx.doc.figures == []
     assert all(FIG not in r.caption_ids for p in ctx.regions for r in ctx.regions[p])
     assert ctx.llm.stats["second_pass"]["calls"] == 1
-    # the protected key: today's result (a caption-only figure from b004)
-    off = _stage(two_pdf, None)
+    # the protected value (pre-PKG-139 default): a caption-only figure from b004
+    off = _stage(two_pdf, None, **OFF)
     assert off.doc.block(FIG).role == "figure_caption" and FIG not in off.page_order[1]
     assert [f.caption_block_ids for f in off.doc.figures] == [[FIG]]
     assert "second_pass" not in off.llm.stats
 
 
 def test_stage_caption_kept_equals_today(two_pdf):
-    off = _stage(two_pdf, None)
+    # "today" = the protected value, the default before PKG-139 phase V
+    off = _stage(two_pdf, None, **OFF)
     for ans in ({"role": "figure_caption"}, {"role": "footnote"}, None):
         on = _stage(two_pdf, ans, **AD)
         assert _state_of(on) == _state_of(off)
@@ -671,7 +674,7 @@ def test_stage_table_caption_to_flow_yields_no_table(two_pdf):
     assert (b.role, b.role_source) == ("paragraph", "vlm") and TAB in on.page_order[1]
     assert on.doc.tables == [] and not diags(on, "table_missing")
     assert "tables" not in on.llm.stats                          # no page to transcribe
-    off = run()
+    off = run(**OFF)
     assert off.doc.block(TAB).role == "table_caption"
     assert [d.block_id for d in diags(off, "table_missing")] == [TAB]
 

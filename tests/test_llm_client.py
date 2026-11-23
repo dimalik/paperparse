@@ -627,5 +627,5 @@ def test_build_llm_passes_context_size() -> None:
 def test_config_hash_ignores_context_size() -> None:
     from paperparse.config import Config
     base = Config().config_hash()
-    assert base == "e708c3b2f00d"  # default since PKG-128 (page_layout.caption_policy added)
+    assert base == "652021c1fca2"  # default since PKG-137 G phase A (citations.link_bracket_span: true)
     assert Config.model_validate({"llm": {"context_size": 33792}}).config_hash() == base

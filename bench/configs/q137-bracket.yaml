@@ -1,0 +1,5 @@
+# PKG-137 G: a digit-only link mention directly enclosed by `[` and `]` takes the two
+# brackets into its span, so `[18], [19]` groups and `[1]–[3]` joins by the existing
+# separator rules. Everything else is the default.
+citations:
+  link_bracket_span: true

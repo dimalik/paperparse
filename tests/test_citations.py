@@ -1154,3 +1154,78 @@ def test_locator_inside_links_is_skipped_like_any_marker():
     ctx = linked_doc("See [2, Theorem 5] here.", [("2", 0, 1)], **LOCATOR)
     cs.run(ctx)
     assert cites(ctx) == [("2", ["ref-002"], "pdf_link", True)]
+
+
+# ---------------------------------------------------------------- PKG-137 G: link bracket span
+
+BR = {"link_bracket_span": True}  # the default since PKG-137 G phase A
+BR_OFF = {"link_bracket_span": False}
+
+
+def test_bracket_span_two_bracket_pairs_form_one_group():
+    links = [("2", 0, 1), ("3", 0, 2)]
+    off = linked_doc("Known [2], [3] results.", links, **BR_OFF)
+    cs.run(off)
+    assert cites(off) == [("2", ["ref-002"], "pdf_link", True),
+                          ("3", ["ref-003"], "pdf_link", True)]
+    ctx = linked_doc("Known [2], [3] results.", links, **BR)
+    cs.run(ctx)
+    assert cites(ctx) == [("[2], [3]", ["ref-002", "ref-003"], "pdf_link", True)]
+    check_spans(ctx)
+    assert not [d for d in verify(ctx.doc, ctx.atoms) if d.severity == "error"]
+
+
+@pytest.mark.parametrize("para", ["Known [1]–[3] results.", "Known [1]– [3] results."])
+def test_bracket_span_range_across_brackets_joins(para):
+    links = [("1", 0, 0), ("3", 0, 2)]
+    off = linked_doc(para, links, **BR_OFF)
+    cs.run(off)
+    assert [m.ref_ids for m in off.doc.citations] == [["ref-001"], ["ref-003"]]
+    ctx = linked_doc(para, links, **BR)
+    cs.run(ctx)
+    assert cites(ctx) == [(para[6:-9], ["ref-001", "ref-002", "ref-003"], "marker_match",
+                           True)]
+    assert "1 cross-bracket ranges joined" in range_diag(ctx)
+    check_spans(ctx)
+
+
+def test_bracket_span_link_over_the_brackets_is_unchanged():
+    links = [("[2]", 0, 1), ("[4]", 0, 3)]
+    off = linked_doc("Known [2] and [4] results.", links, **BR_OFF)
+    cs.run(off)
+    ctx = linked_doc("Known [2] and [4] results.", links, **BR)
+    cs.run(ctx)
+    assert cites(ctx) == cites(off) == [("[2]", ["ref-002"], "pdf_link", True),
+                                        ("[4]", ["ref-004"], "pdf_link", True)]
+
+
+@pytest.mark.parametrize("para,links", [
+    ("Known [2, 3] results.", [("2", 0, 1), ("3", 0, 2)]),
+    ("Known 2 and 3 results.", [("2", 0, 1), ("3", 0, 2)]),
+    ("Known [2a] and (3) results.", [("2", 0, 1), ("3", 0, 2)]),
+])
+def test_bracket_span_digits_not_enclosed_are_unchanged(para, links):
+    off = linked_doc(para, links, **BR_OFF)
+    cs.run(off)
+    ctx = linked_doc(para, links, **BR)
+    cs.run(ctx)
+    assert cites(ctx) == cites(off)
+
+
+def test_bracket_span_without_range_join():
+    ctx = linked_doc("Known [1]–[3] results.", [("1", 0, 0), ("3", 0, 2)], **BR, **OFF)
+    cs.run(ctx)
+    assert cites(ctx) == [("[1]", ["ref-001"], "pdf_link", True),
+                          ("[3]", ["ref-003"], "pdf_link", True)]
+
+
+def test_bracket_span_without_groups():
+    ctx = linked_doc("Known [2], [3] results.", [("2", 0, 1), ("3", 0, 2)],
+                     group_mentions=False, **BR)
+    cs.run(ctx)
+    assert cites(ctx) == [("[2]", ["ref-002"], "pdf_link", True),
+                          ("[3]", ["ref-003"], "pdf_link", True)]
+
+
+def test_link_bracket_span_on_by_default():
+    assert Config().citations.link_bracket_span is True  # since PKG-137 G phase A
