@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# Chandra-first PDF parser (paperparse_ext.chandra). Same as: .venv/bin/python -m paperparse_ext.chandra
+#   scripts/paperparse-chandra parse paper.pdf -o outdir/
+#   scripts/paperparse-chandra status
+R=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+exec "$R/.venv/bin/python" -m paperparse_ext.chandra "$@"
