@@ -1,0 +1,120 @@
+{
+ "schema": "findbench-variants/2",
+ "variants": [
+  {
+   "name": "bm25",
+   "mode": "bm25",
+   "rerank": null,
+   "pool": 50,
+   "kinds": "all",
+   "query_field": "query",
+   "types": null
+  },
+  {
+   "name": "bm25-by-target",
+   "mode": "bm25",
+   "rerank": null,
+   "pool": 50,
+   "kinds": "by_target",
+   "query_field": "query",
+   "types": null
+  },
+  {
+   "name": "dense",
+   "mode": "dense",
+   "rerank": null,
+   "pool": 50,
+   "kinds": "all",
+   "query_field": "query",
+   "types": null
+  },
+  {
+   "name": "hybrid",
+   "mode": "hybrid",
+   "rerank": null,
+   "pool": 50,
+   "kinds": "all",
+   "query_field": "query",
+   "types": null
+  },
+  {
+   "name": "hybrid-by-target",
+   "mode": "hybrid",
+   "rerank": null,
+   "pool": 50,
+   "kinds": "by_target",
+   "query_field": "query",
+   "types": null
+  },
+  {
+   "name": "hybrid-t8-raw",
+   "mode": "hybrid",
+   "rerank": null,
+   "pool": 50,
+   "kinds": "all",
+   "query_field": "variants.raw_tail",
+   "types": [
+    "T8"
+   ]
+  },
+  {
+   "name": "hybrid-t8-oracle",
+   "mode": "hybrid",
+   "rerank": null,
+   "pool": 50,
+   "kinds": "all",
+   "query_field": "variants.oracle",
+   "types": [
+    "T8"
+   ]
+  },
+  {
+   "name": "hybrid-rerank",
+   "mode": "hybrid",
+   "rerank": {
+    "model": "nvidia/nemotron-3.5-rerank-8b:free",
+    "input": "plain"
+   },
+   "pool": 50,
+   "kinds": "all",
+   "query_field": "query",
+   "types": null
+  },
+  {
+   "name": "hybrid-rerank-labelled",
+   "mode": "hybrid",
+   "rerank": {
+    "model": "nvidia/nemotron-3.5-rerank-8b:free",
+    "input": "labelled"
+   },
+   "pool": 50,
+   "kinds": "all",
+   "query_field": "query",
+   "types": null
+  },
+  {
+   "name": "hybrid-rerank-alex",
+   "mode": "hybrid",
+   "rerank": {
+    "model": "nvidia/nemotron-3.5-rerank-8b:free",
+    "input": "alex"
+   },
+   "pool": 50,
+   "kinds": "all",
+   "query_field": "query",
+   "types": null
+  },
+  {
+   "name": "hybrid-rerank-cohere",
+   "mode": "hybrid",
+   "rerank": {
+    "model": "cohere/rerank-v3.5",
+    "input": "plain"
+   },
+   "pool": 50,
+   "kinds": "all",
+   "query_field": "query",
+   "types": null
+  }
+ ]
+}

@@ -1,0 +1,15 @@
+You judge search results for a researcher who searches their own library of academic papers.
+
+Request:
+{query}
+
+Record (from a paper; the first line names the paper and the section):
+{header}
+{body}
+
+Grade the record against the request:
+2 = the record answers the request (it is what the researcher is looking for);
+1 = same topic, useful context, but it does not answer the request;
+0 = not relevant.
+
+Answer with JSON only: {{"grade": 0}}, {{"grade": 1}} or {{"grade": 2}}.
