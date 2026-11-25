@@ -13,7 +13,7 @@ from paperparse_ext.chandra import htmlmd
 from paperparse_ext.chandra.ocr import (ChandraClient, PageCache, Settings, detect_repeat_token,
                                         parse_native, scale_to_fit)
 from paperparse_ext.chandra.textcheck import (TextLayer, Word, check_block, diacritic_words_differ,
-                                              fold, norm, repair_html)
+                                              fold, norm, page_alphabet, repair_html)
 
 
 # ---------------------------------------------------------------- htmlmd
@@ -155,3 +155,30 @@ def test_textlayer_from_page_joins_hyphenated_lines(tmp_path):
         tl = TextLayer.from_page(d[0])
     assert tl.text_in([0, 0, 1000, 1000]) == "recognition works"
     assert json.dumps(tl.usable) == "false"   # < 50 characters on the page
+
+
+# ---------------------------------------------------------------- short words, capitals, both spellings
+def test_two_letter_word_repaired_through_other_case():
+    alpha = Counter({"Ħ": 1, "ħ": 5})   # capital Ħ alone is below the threshold of 3
+    html, rep = repair_html("<p>Ha nibda</p>", "Ħa nibda", alpha)
+    assert html == "<p>Ħa nibda</p>" and rep == [{"from": "Ha", "to": "Ħa", "count": 1}]
+    chk, html = check_block("Ha nibda billi nsemmi naqra", "<p>Ha nibda billi nsemmi naqra</p>",
+                            _words("Ħa nibda billi nsemmi naqra"), alphabet=alpha)
+    assert html == "<p>Ħa nibda billi nsemmi naqra</p>" and "diacritics_repaired" in chk.flags
+
+
+def test_two_letter_maths_glyph_not_flagged_without_alphabet():
+    assert not diacritic_words_differ("the value yi here", "the value ŷi here")
+    assert not diacritic_words_differ("the value yi here", "the value ŷi here", Counter({"ŷ": 1}))
+    assert diacritic_words_differ("Ha nibda", "Ħa nibda", Counter({"ħ": 3}))
+
+
+def test_word_printed_in_both_spellings_not_replaced():
+    html, rep = repair_html("<p>Ha and Ha</p>", "Ħa and Ha", Counter({"ħ": 9}))
+    assert html == "<p>Ha and Ha</p>" and rep == []
+
+
+def test_all_caps_heading_repaired():
+    alpha = page_alphabet(_words("INTRODUCCIÓN acción canción función"))   # Ó once, ó three times
+    chk, html = check_block("INTRODUCCION", "<h2>INTRODUCCION</h2>", _words("INTRODUCCIÓN"), alphabet=alpha)
+    assert html == "<h2>INTRODUCCIÓN</h2>" and "diacritics_repaired" in chk.flags

@@ -10,7 +10,7 @@ import pytest
 from chandra_helpers import BENCH_PDFS, FOLD_PDFS, RAW, div, make_pdf, page
 
 from paperparse_ext.chandra.assemble import (assemble, classify_heading, is_runin_label,
-                                             split_references)
+                                             needs_escalation, split_references)
 from paperparse_ext.chandra.ocr import RawDirSource
 from paperparse_ext.chandra.output import to_markdown
 from paperparse_ext.chandra.pipeline import parse_pdf, text_layers
@@ -195,3 +195,70 @@ def test_runin_abstract_paragraph_gets_abstract_role(lead):
               + div("Text", (50, 450, 950, 600), "<p>Abstractions are a different matter entirely here.</p>"))
     roles = [b.role for b in assemble([page(native)]).flow]
     assert roles[1] == "abstract" and roles[2] != "abstract"
+
+
+# ---------------------------------------------------------------- title / abstract fallbacks
+def test_recorded_vaswani_h2_title_promoted():
+    asm = _recorded("folds/vaswani2017-attention/arxiv", FOLD_PDFS / "vaswani2017-attention/arxiv.pdf")
+    titles = [b for b in asm.flow if b.role == "title"]
+    assert [b.text for b in titles] == ["Attention Is All You Need"] and titles[0].level == 1
+    assert sum(b.role == "author_info" for b in asm.flow) >= 8
+    j = next(j for j, b in enumerate(asm.flow) if b.role == "heading" and b.text == "Abstract")
+    assert asm.flow[j + 1].role == "abstract"
+
+
+@pytest.mark.parametrize("doc,start", [
+    ("belov2026-trion-spectrum", "Energy levels of trions"),
+    ("chou2026-double-dots", "We study single-electron scattering"),
+    ("viqueira2026-quantum-rnn", "Quantum machine learning has emerged"),
+    # the package expected "Family members provide much", but that paragraph follows the
+    # "1 Introduction" heading; the printed ACM abstract (before CCS Concepts) is this one
+    ("garg2026-ai-caregivers", "Young adult caregivers (YACs)")])
+def test_recorded_unlabelled_abstract(doc, start):
+    asm = _recorded(f"folds/{doc}/arxiv", FOLD_PDFS / f"{doc}/arxiv.pdf")
+    abstracts = [b for b in asm.flow if b.role == "abstract"]
+    assert len(abstracts) == 1 and abstracts[0].text.startswith(start)
+
+
+ABSTRACT_TEXT = "We study a problem in considerable depth and report the results here. " * 8   # > 500 chars
+
+
+def test_h2_title_after_leading_paragraph_promoted():
+    native = (div("Text", (50, 30, 950, 60), "<p>Permission to reproduce this work is granted.</p>")
+              + div("Section-Header", (50, 80, 950, 120), "<h2>Sparse Models of Everything</h2>")
+              + div("Text", (50, 130, 950, 150), "<p>A. Author, Some University</p>")
+              + div("Section-Header", (50, 400, 950, 420), "<h2>1 Introduction</h2>"))
+    flow = assemble([page(native)]).flow
+    assert [(b.role, b.text) for b in flow if b.role == "title"] == [("title", "Sparse Models of Everything")]
+    assert flow[2].role == "author_info" and flow[3].role == "heading"
+
+
+def test_numbered_first_heading_not_promoted_to_title():
+    native = (div("Text", (50, 30, 950, 60), "<p>Some leading paragraph.</p>")
+              + div("Section-Header", (50, 80, 950, 120), "<h2>1 Introduction</h2>")
+              + div("Text", (50, 130, 950, 300), "<p>Body text.</p>"))
+    assert not any(b.role == "title" for b in assemble([page(native)]).flow)
+
+
+@pytest.mark.parametrize("lead,expected", [("", "abstract"), ("Keywords: ", "paragraph")])
+def test_unlabelled_long_paragraph_after_title_is_abstract(lead, expected):
+    native = (div("Title", (50, 50, 950, 100), "<h1>A Paper Title</h1>")
+              + div("Text", (50, 110, 950, 130), "<p>A. Author</p>")
+              + div("Text", (50, 200, 950, 400), f"<p>{lead}{ABSTRACT_TEXT}</p>")
+              + div("Section-Header", (50, 450, 950, 470), "<h2>1 Introduction</h2>")
+              + div("Text", (50, 480, 950, 700), f"<p>{ABSTRACT_TEXT}</p>"))
+    flow = assemble([page(native)]).flow
+    assert flow[2].role == expected and flow[4].role == "paragraph"
+    assert sum(b.role == "abstract" for b in flow) == (expected == "abstract")
+
+
+def test_recorded_maltese_short_word_repaired():
+    name = "multi_column/031262e6346a8b7db19239800839b132c1ce_page_8_pg1"
+    asm = _recorded(f"bench/{name}", BENCH_PDFS / f"{name}.pdf")
+    b = next(b for b in asm.flow if "a nibda" in b.text)
+    md = to_markdown(asm)
+    if "Ħa nibda" in b.check.textlayer:      # the branch that holds on this page
+        assert "Ħa nibda" in md and "Ha nibda" not in md
+        assert ("Ha", "Ħa") in {(r["from"], r["to"]) for r in asm.repairs}
+    else:
+        assert needs_escalation(b)

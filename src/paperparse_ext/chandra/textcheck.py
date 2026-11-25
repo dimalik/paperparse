@@ -230,18 +230,30 @@ def _clean_tl_word(w: str) -> bool:
 _WORD = re.compile(r"[^\W\d_]+(?:['’][^\W\d_]+)*", re.U)
 
 
+def alpha_count(alphabet: Counter, c: str) -> int:
+    """Occurrences of letter ``c`` on the page, counted with its other case (``Ħ`` + ``ħ``)."""
+    forms = {c} | {x for x in (c.lower(), c.upper()) if len(x) == 1}
+    return sum(alphabet[x] for x in forms)
+
+
+def _in_alphabet(w: str, alphabet: Counter, min_alpha: int) -> bool:
+    return all(alpha_count(alphabet, c) >= min_alpha for c in w if ord(c) > 127)
+
+
 def repair_html(html: str, tl_text: str, page_alphabet: Counter | None = None,
                 min_alpha: int = 3) -> tuple[str, list[dict]]:
     """Restore accents Chandra dropped: a Chandra word in plain ASCII (outside maths) becomes the
     text-layer word that differs from it only in diacritics, when that word is unique and clean
     (no separately drawn accents) and each of its accented letters occurs >= ``min_alpha`` times
-    on the page (part of the page's alphabet, not an extraction accident).
+    on the page, either case counted (part of the page's alphabet, not an extraction accident).
+    A Chandra word that is itself printed in the block's text layer is kept (both spellings occur).
     ``tl_text`` must be the raw extraction (no accent composition). Chandra words that already
     carry accents are never changed (text-layer encodings are the usual culprit there)."""
     tlmap: dict[str, set[str]] = {}
-    for w in _WORD.findall(tl_text):
+    tl_words = set(_WORD.findall(tl_text))
+    for w in tl_words:
         if len(w) >= 2 and _clean_tl_word(w) and any(ord(c) > 127 for c in w):
-            if page_alphabet is not None and any(page_alphabet[c] < min_alpha for c in w if ord(c) > 127):
+            if page_alphabet is not None and not _in_alphabet(w, page_alphabet, min_alpha):
                 continue
             tlmap.setdefault(fold(w), set()).add(w)
     if not tlmap:
@@ -251,7 +263,7 @@ def repair_html(html: str, tl_text: str, page_alphabet: Counter | None = None,
 
     def fix(m):
         w = m.group(0)
-        if any(ord(c) > 127 for c in w):
+        if any(ord(c) > 127 for c in w) or w in tl_words:
             return w
         cands = tlmap.get(fold(w))
         if not cands or len(cands) != 1:
@@ -330,7 +342,7 @@ def check_block(chandra_text: str, html: str, words: list[Word] | None,
         return Check(None, None, ["no_textlayer"]), html
     fs = float(fuzz.ratio(_alnum(norm(chandra_text)), _alnum(norm(tl_text))))
     repairs: list[dict] = []
-    if fs >= FOLD_TRUST and diacritic_words_differ(_no_math(chandra_text), tl_text):
+    if fs >= FOLD_TRUST and diacritic_words_differ(_no_math(chandra_text), tl_text, alphabet):
         html, repairs = repair_html(html, join_words(words, compose=False), alphabet)
         if repairs:
             from .htmlmd import to_text
@@ -344,7 +356,7 @@ def check_block(chandra_text: str, html: str, words: list[Word] | None,
             flags.append("bbox_offset")
         else:
             flags.append("low_match")
-    if diacritic_words_differ(_no_math(chandra_text), tl_text):
+    if diacritic_words_differ(_no_math(chandra_text), tl_text, alphabet):
         flags.append("diacritics_mismatch")
     if repairs:
         flags.append("diacritics_repaired")
@@ -355,15 +367,22 @@ def _no_math(s: str) -> str:
     return re.sub(r"\$\$.+?\$\$|\$.+?\$", " ", s, flags=re.S)
 
 
-def _words(s: str) -> list[str]:
-    return [w for w in _WORD.findall(unicodedata.normalize("NFKC", s)) if len(w) >= 3]
+def _words(s: str, min_len: int = 3) -> list[str]:
+    return [w for w in _WORD.findall(unicodedata.normalize("NFKC", s)) if len(w) >= min_len]
 
 
-def diacritic_words_differ(chandra: str, tl: str) -> bool:
+def diacritic_words_differ(chandra: str, tl: str, alphabet: Counter | None = None,
+                           min_alpha: int = 3) -> bool:
     """A word with accented / non-Latin letters on one side whose diacritic-folded form is on the
     other side with different letters (e.g. Chandra 'izzewwigha' vs text layer 'iżżewwiġha').
-    Words of < 3 letters (maths glyphs such as 'ŷ') are ignored."""
-    cw, tw = set(_words(chandra)), set(_words(tl))
+    Words of < 3 letters (maths glyphs such as 'ŷ') are ignored; with the page ``alphabet``,
+    2-letter words are compared too when each non-ASCII letter of the text-layer word occurs
+    >= ``min_alpha`` times on the page, either case counted (Maltese 'Ħa')."""
+    if alphabet is None:
+        cw, tw = set(_words(chandra)), set(_words(tl))
+    else:
+        cw = set(_words(chandra, 2))
+        tw = {w for w in _words(tl, 2) if len(w) >= 3 or _in_alphabet(w, alphabet, min_alpha)}
     cf = {fold(w) for w in cw}
     for w in tw:
         if any(ord(c) > 127 for c in w) and w not in cw and fold(w) in cf:

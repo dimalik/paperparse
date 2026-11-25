@@ -1,8 +1,8 @@
 """Opt-in Opus re-reading of flagged blocks (``--escalate opus``).
 
 A block is escalated when the text-layer check flagged it (``low_match`` or
-``diacritics_mismatch``) and it is prose (never tables, maths or headings; see
-``assemble.ESCALATABLE``). The block's bbox is cropped at 200 dpi and Opus is asked for an
+``diacritics_mismatch``) and it is prose, a heading or the title (never tables, maths or code;
+see ``assemble.ESCALATABLE``). The block's bbox is cropped at 200 dpi and Opus is asked for an
 exact transcription, which replaces the block's Markdown; Chandra's version stays in the JSON.
 
 Money rules, enforced here:
@@ -23,6 +23,7 @@ import base64
 import hashlib
 import io
 import json
+import re
 import threading
 import time
 import urllib.error
@@ -56,6 +57,17 @@ PROMPT = """This image is one block (a paragraph, list, caption, footnote or ref
 - Join the printed lines of a paragraph into one line; join words hyphenated across a line break, keep hyphens that belong to the word.
 - Inline maths as $...$ LaTeX. List items one per line starting with "- " followed by the printed marker if any. A bold run-in label at the start stays inside the paragraph as **...**.
 - Ignore text cut by the crop edge that belongs to neighbouring blocks. If something is illegible write [illegible]."""
+
+
+def heading_md(content: str) -> str:
+    """A heading / title answer as one line: leading ``#`` marks and outer whitespace dropped,
+    lines joined with one space, and a ``**...**`` pair removed only when it wraps the whole
+    text (partial emphasis such as ``**B**idirectional`` is kept)."""
+    s = re.sub(r"(?m)^\s*#{1,6}\s*", "", content)
+    s = re.sub(r"\s*\n\s*", " ", s.strip())
+    if len(s) > 4 and s.startswith("**") and s.endswith("**") and "**" not in s[2:-2]:
+        s = s[2:-2].strip()
+    return s
 
 
 class CapExceeded(RuntimeError):
@@ -261,6 +273,8 @@ class Escalator:
     @staticmethod
     def _apply(b: Block, content: str, rec: dict) -> None:
         b.escalation = {**rec, "chandra_md": b.md}
+        if b.role in ("heading", "title"):
+            content = heading_md(content)
         b.md = content
         b.text = content.replace("**", "")
         b.flags = list(dict.fromkeys(b.flags + ["escalated"]))

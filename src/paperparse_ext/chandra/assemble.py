@@ -38,13 +38,16 @@ FLOATS = {"figure", "table_body", "figure_caption", "table_caption"}
 TEXT_ROLES = {"paragraph", "list_item", "figure_caption", "table_caption", "footnote", "heading",
               "title", "reference_entry", "abstract", "author_info", "other"}
 ESCALATABLE = {"paragraph", "list_item", "figure_caption", "table_caption", "footnote",
-               "reference_entry", "abstract", "author_info", "other"}
+               "reference_entry", "abstract", "author_info", "other", "heading", "title"}
 
 _REF_HEAD = re.compile(r"^\s*(?:[\dIVX]+\.?\s*)?(references?|bibliography|literature cited|works cited|"
                        r"references and notes|cited literature|literatur|bibliografía|références)\s*$", re.I)
 _KNOWN_HEAD = re.compile(r"^\s*(abstract|introduction|related work|background|method(s|ology)?|"
                          r"experiments?|results|discussion|conclusions?|acknowledge?ments?|appendix|"
                          r"references|limitations|future work|summary)\b", re.I)
+_NOT_ABSTRACT = re.compile(r"^[\s*_]*(keywords|index terms|ccs concepts)", re.I)
+TITLE_SIZE = 1.15          # title fallback: heading words >= 1.15x the page-0 paragraph words
+ABSTRACT_MIN = 400         # abstract fallback: unlabelled paragraph of >= 400 characters
 _NUM = re.compile(r"^\s*((?:\d+|[A-Z])(?:\.\d+)*|[IVXLC]+)(\.?)\s+(?=\S)")
 _TERMINAL = re.compile(r"[.!?:]['\"’”)\]]*\s*$")
 _PAGE_NO = re.compile(r"^\s*(?:page\s*)?(?:\d{1,4}|[ivxlc]{1,6})(?:\s*(?:of|/)\s*\d{1,4})?\s*$", re.I)
@@ -281,7 +284,8 @@ def prepare(pages: list[PageResult], layers: list[TextLayer | None] | None = Non
 
 
 def needs_escalation(b: Block) -> bool:
-    """Prose only: no tables, code / algorithm listings or display maths inside the block."""
+    """Prose, headings and titles only: no tables, code / algorithm listings or display maths
+    inside the block."""
     if b.role not in ESCALATABLE or b.check is None:
         return False
     if not {"low_match", "diacritics_mismatch"} & set(b.check.flags):
@@ -332,6 +336,10 @@ def assemble(pages: list[PageResult], layers: list[TextLayer | None] | None = No
         if b.role == "heading" and b.page == 0 and (htmlmd.heading_level(b.html) == 1):
             b.role, b.level = "title", 1
             break
+    if not any(b.role == "title" for b in flow):
+        t = _title_fallback(flow, tl_of.get(0), psize.get(0))
+        if t is not None:
+            t.role, t.level = "title", 1
 
     # ---- (b) headings: run-in labels -> bold run-in text; levels
     roman_doc = sum(1 for b in flow if b.role == "heading" and re.match(r"^[IVX]+\.\s", b.text)) >= 2
@@ -380,6 +388,8 @@ def assemble(pages: list[PageResult], layers: list[TextLayer | None] | None = No
                 b.role = "author_info"
         if b.page > 0 and seen_head:
             break
+    if not any(b.role == "abstract" for b in flow):
+        _abstract_fallback(flow)
 
     # ---- (a) paragraph re-join across column / page breaks and interposed floats
     corpus = " ".join(b.text.lower() for b in flow if b.role == "paragraph")
@@ -426,6 +436,52 @@ def assemble(pages: list[PageResult], layers: list[TextLayer | None] | None = No
            "error": pr.error, "cached": pr.cached, "seconds": pr.seconds, "tokens": pr.token_count,
            "finish": pr.finish} for pr in pages]
     return Assembled(pg, flow, furniture, footnotes, references, repairs, demoted, joins, absorbed)
+
+
+def _median(xs: list[float]) -> float:
+    xs = sorted(xs)
+    n = len(xs)
+    return (xs[n // 2] + xs[(n - 1) // 2]) / 2
+
+
+def _title_fallback(flow: list[Block], tl: TextLayer | None, size) -> Block | None:
+    """No <h1> title: the first page-0 heading that is unnumbered, not a known section name or a
+    run-in label, starts in the upper half of the page and (with a usable text layer) is printed
+    >= TITLE_SIZE x larger than the page-0 paragraphs (median text-layer word height)."""
+    if size is None:
+        return None
+    usable = tl is not None and tl.usable
+    body_h: list[float] = []
+    if usable:
+        body_h = [w.y1 - w.y0 for b in flow if b.page == 0 and b.role == "paragraph"
+                  for w in tl.words_in(b.bbox)]
+    for b in flow:
+        if b.page > 0:
+            break
+        if b.role != "heading" or b.bbox[1] >= size[1] / 2:
+            continue
+        if heading_number(b.text)[0] is not None or _KNOWN_HEAD.match(b.text) or is_runin_label(b.text):
+            continue
+        if usable and body_h:
+            head_h = [w.y1 - w.y0 for w in tl.words_in(b.bbox)]
+            if not head_h or _median(head_h) < TITLE_SIZE * _median(body_h):
+                continue
+        return b
+    return None
+
+
+def _abstract_fallback(flow: list[Block]) -> None:
+    """No "Abstract" label (APS / ACM styles): the first page-0 paragraph of >= ABSTRACT_MIN
+    characters after the title and before the first heading, unless it is a keyword line."""
+    ti = next((j for j, b in enumerate(flow) if b.role == "title" and b.page == 0), None)
+    if ti is None:
+        return
+    for b in flow[ti + 1:]:
+        if b.page > 0 or b.role == "heading":
+            return
+        if b.role == "paragraph" and len(b.text) >= ABSTRACT_MIN and not _NOT_ABSTRACT.match(b.text):
+            b.role = "abstract"
+            return
 
 
 def _join(p: Block, q: Block, corpus: str) -> None:

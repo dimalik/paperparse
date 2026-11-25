@@ -89,3 +89,21 @@ def test_http_402_stops_further_calls(pdf, tmp_path):
     recs = e.run([_block(0), _block(1), _block(2)])
     assert len(calls) == 1 and "402" in recs[0]["status"] and recs[2]["status"].startswith("skipped: HTTP 402")
     assert not (tmp_path / "c/opus-ledger.jsonl").exists()
+
+
+# ---------------------------------------------------------------- headings and titles
+def test_flagged_heading_in_dry_run(pdf, tmp_path):
+    h = _block(0, flags=("diacritics_mismatch",), role="heading", html="<h2>Resume</h2>")
+    r = Escalator(pdf, "sha", cache_root=tmp_path / "c", key_reader=_no_key).dry_run([h])
+    assert [(x["block_id"], x["role"]) for x in r["rows"]] == [("p000-b000", "heading")]
+
+
+@pytest.mark.parametrize("role,answer,md", [
+    ("heading", "## **Résumé**", "Résumé"),
+    ("title", "# **B**idirectional\nModels ", "**B**idirectional Models"),
+    ("title", "**B**idirectional Models", "**B**idirectional Models")])
+def test_heading_answer_normalised(pdf, tmp_path, role, answer, md):
+    b = _block(0, flags=("diacritics_mismatch",), role=role, html="<h2>x</h2>")
+    e = Escalator(pdf, "sha", cache_root=tmp_path / "c", transport=_ok(content=answer), key_reader=lambda: "k")
+    assert e.run([b])[0]["status"] == "ok"
+    assert b.md == md and b.text == md.replace("**", "")
