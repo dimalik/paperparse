@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Literature catalog (paperparse_ext.lit). Same as: .venv/bin/python -m paperparse_ext.lit
+#   scripts/lit sync-local                 every corpus bundle becomes a work (offline)
+#   scripts/lit show arxiv:2301.01234      metadata, identifiers, versions, what we hold
+#   scripts/lit --corpus DIR show 1a2b3c   a corpus paper_id prefix works too
+R=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+PYTHONPATH="$R/src${PYTHONPATH:+:$PYTHONPATH}" exec "$R/.venv/bin/python" -m paperparse_ext.lit "$@"

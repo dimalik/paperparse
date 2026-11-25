@@ -1,0 +1,814 @@
+{
+ "about": "PKG-20261126-155 identity fixtures. Records are upserted in order into an empty catalog; groups is the expected partition of record indices into works; merge_events is the number of identity_merge events (default 0).",
+ "cases": [
+  {
+   "name": "doi_letter_case",
+   "records": [
+    {
+     "source": "openalex",
+     "ids": {
+      "doi": "10.1000/ABC.Def"
+     }
+    },
+    {
+     "source": "s2",
+     "ids": {
+      "doi": "10.1000/abc.def"
+     }
+    }
+   ],
+   "groups": [
+    [
+     0,
+     1
+    ]
+   ]
+  },
+  {
+   "name": "doi_url_and_prefix_forms",
+   "records": [
+    {
+     "source": "openalex",
+     "ids": {
+      "doi": "https://doi.org/10.1000/XYZ-9"
+     }
+    },
+    {
+     "source": "s2",
+     "ids": {
+      "doi": "doi:10.1000/xyz-9"
+     }
+    }
+   ],
+   "groups": [
+    [
+     0,
+     1
+    ]
+   ]
+  },
+  {
+   "name": "arxiv_with_and_without_version",
+   "records": [
+    {
+     "source": "s2",
+     "ids": {
+      "arxiv": "2301.01234v2"
+     }
+    },
+    {
+     "source": "openalex",
+     "ids": {
+      "arxiv": "2301.01234"
+     }
+    }
+   ],
+   "groups": [
+    [
+     0,
+     1
+    ]
+   ]
+  },
+  {
+   "name": "arxiv_prefix_and_abs_url",
+   "records": [
+    {
+     "source": "s2",
+     "ids": {
+      "arxiv": "arXiv:2301.01234v1"
+     }
+    },
+    {
+     "source": "openalex",
+     "ids": {
+      "arxiv": "https://arxiv.org/abs/2301.01234v3"
+     }
+    }
+   ],
+   "groups": [
+    [
+     0,
+     1
+    ]
+   ]
+  },
+  {
+   "name": "arxiv_pdf_url",
+   "records": [
+    {
+     "source": "openalex",
+     "ids": {
+      "arxiv": "https://arxiv.org/pdf/2301.01234v2.pdf"
+     }
+    },
+    {
+     "source": "s2",
+     "ids": {
+      "arxiv": "2301.01234"
+     }
+    }
+   ],
+   "groups": [
+    [
+     0,
+     1
+    ]
+   ]
+  },
+  {
+   "name": "arxiv_old_style",
+   "records": [
+    {
+     "source": "openalex",
+     "ids": {
+      "arxiv": "cs/0301001v2"
+     }
+    },
+    {
+     "source": "s2",
+     "ids": {
+      "arxiv": "arXiv:cs/0301001"
+     }
+    }
+   ],
+   "groups": [
+    [
+     0,
+     1
+    ]
+   ]
+  },
+  {
+   "name": "arxiv_doi_then_id",
+   "records": [
+    {
+     "source": "openalex",
+     "ids": {
+      "doi": "10.48550/arXiv.2301.01234"
+     }
+    },
+    {
+     "source": "s2",
+     "ids": {
+      "arxiv": "2301.01234v4"
+     }
+    }
+   ],
+   "groups": [
+    [
+     0,
+     1
+    ]
+   ]
+  },
+  {
+   "name": "arxiv_id_then_doi",
+   "records": [
+    {
+     "source": "s2",
+     "ids": {
+      "arxiv": "2302.04567"
+     }
+    },
+    {
+     "source": "openalex",
+     "ids": {
+      "doi": "https://doi.org/10.48550/ARXIV.2302.04567"
+     }
+    }
+   ],
+   "groups": [
+    [
+     0,
+     1
+    ]
+   ]
+  },
+  {
+   "name": "acl_doi_then_id",
+   "records": [
+    {
+     "source": "openalex",
+     "ids": {
+      "doi": "10.18653/v1/2020.acl-main.1"
+     }
+    },
+    {
+     "source": "s2",
+     "ids": {
+      "acl": "2020.acl-main.1"
+     }
+    }
+   ],
+   "groups": [
+    [
+     0,
+     1
+    ]
+   ]
+  },
+  {
+   "name": "acl_old_id_url_and_doi",
+   "records": [
+    {
+     "source": "s2",
+     "ids": {
+      "acl": "https://aclanthology.org/P19-1001.pdf"
+     }
+    },
+    {
+     "source": "openalex",
+     "ids": {
+      "doi": "10.18653/v1/P19-1001"
+     }
+    }
+   ],
+   "groups": [
+    [
+     0,
+     1
+    ]
+   ]
+  },
+  {
+   "name": "s2_and_openalex_share_only_doi",
+   "records": [
+    {
+     "source": "s2",
+     "ids": {
+      "s2": "0123456789abcdef0123456789abcdef01234567",
+      "doi": "10.1145/3301.4402"
+     },
+     "title": "A Study"
+    },
+    {
+     "source": "openalex",
+     "ids": {
+      "openalex": "W2741809807",
+      "doi": "10.1145/3301.4402"
+     },
+     "title": "A study."
+    },
+    {
+     "source": "s2",
+     "ids": {
+      "s2": "0123456789abcdef0123456789abcdef01234567"
+     }
+    },
+    {
+     "source": "openalex",
+     "ids": {
+      "openalex": "https://openalex.org/W2741809807"
+     }
+    }
+   ],
+   "groups": [
+    [
+     0,
+     1,
+     2,
+     3
+    ]
+   ]
+  },
+  {
+   "name": "openalex_url_and_bare",
+   "records": [
+    {
+     "source": "openalex",
+     "ids": {
+      "openalex": "https://openalex.org/W123456"
+     }
+    },
+    {
+     "source": "s2",
+     "ids": {
+      "openalex": "w123456"
+     }
+    }
+   ],
+   "groups": [
+    [
+     0,
+     1
+    ]
+   ]
+  },
+  {
+   "name": "preprint_and_published_by_title",
+   "records": [
+    {
+     "source": "s2",
+     "ids": {
+      "arxiv": "2305.11111"
+     },
+     "title": "Learning to Parse Scientific Documents with Vision Language Models",
+     "year": 2023,
+     "authors": [
+      "Ada Lovelace",
+      "Alan Turing"
+     ]
+    },
+    {
+     "source": "openalex",
+     "ids": {
+      "doi": "10.1000/journal.2024.7"
+     },
+     "title": "LEARNING TO PARSE SCIENTIFIC DOCUMENTS WITH VISION LANGUAGE MODELS.",
+     "year": 2024,
+     "authors": [
+      "A. Lovelace"
+     ]
+    }
+   ],
+   "groups": [
+    [
+     0,
+     1
+    ]
+   ]
+  },
+  {
+   "name": "title_same_year_same_author_different_dois",
+   "records": [
+    {
+     "source": "openalex",
+     "ids": {
+      "doi": "10.1000/a1"
+     },
+     "title": "Learning to Parse Scientific Documents with Vision Language Models",
+     "year": 2022,
+     "authors": [
+      "Grace Hopper"
+     ]
+    },
+    {
+     "source": "s2",
+     "ids": {
+      "doi": "10.1000/b2"
+     },
+     "title": "Learning to Parse Scientific Documents with Vision Language Models",
+     "year": 2022,
+     "authors": [
+      "Grace Hopper"
+     ]
+    }
+   ],
+   "groups": [
+    [
+     0,
+     1
+    ]
+   ]
+  },
+  {
+   "name": "title_diacritics_fold",
+   "records": [
+    {
+     "source": "s2",
+     "title": "Über die Zerlegung von Dokumenten in Abschnitte",
+     "year": 2021,
+     "authors": [
+      "Jörg Müller"
+     ]
+    },
+    {
+     "source": "openalex",
+     "title": "Uber die Zerlegung von Dokumenten in Abschnitte",
+     "year": 2021,
+     "authors": [
+      "Jorg Muller"
+     ]
+    }
+   ],
+   "groups": [
+    [
+     0,
+     1
+    ]
+   ]
+  },
+  {
+   "name": "title_years_two_apart",
+   "records": [
+    {
+     "source": "s2",
+     "title": "Learning to Parse Scientific Documents with Vision Language Models",
+     "year": 2020,
+     "authors": [
+      "Ada Lovelace"
+     ]
+    },
+    {
+     "source": "openalex",
+     "title": "Learning to Parse Scientific Documents with Vision Language Models",
+     "year": 2022,
+     "authors": [
+      "Ada Lovelace"
+     ]
+    }
+   ],
+   "groups": [
+    [
+     0
+    ],
+    [
+     1
+    ]
+   ]
+  },
+  {
+   "name": "title_same_year_different_first_author",
+   "records": [
+    {
+     "source": "s2",
+     "title": "Learning to Parse Scientific Documents with Vision Language Models",
+     "year": 2023,
+     "authors": [
+      "Ada Lovelace"
+     ]
+    },
+    {
+     "source": "openalex",
+     "title": "Learning to Parse Scientific Documents with Vision Language Models",
+     "year": 2023,
+     "authors": [
+      "Alan Turing",
+      "Ada Lovelace"
+     ]
+    }
+   ],
+   "groups": [
+    [
+     0
+    ],
+    [
+     1
+    ]
+   ]
+  },
+  {
+   "name": "title_key_too_short",
+   "records": [
+    {
+     "source": "s2",
+     "title": "Deep Parsing",
+     "year": 2023,
+     "authors": [
+      "Ada Lovelace"
+     ]
+    },
+    {
+     "source": "openalex",
+     "title": "Deep parsing!",
+     "year": 2023,
+     "authors": [
+      "Ada Lovelace"
+     ]
+    }
+   ],
+   "groups": [
+    [
+     0
+    ],
+    [
+     1
+    ]
+   ]
+  },
+  {
+   "name": "title_without_year",
+   "records": [
+    {
+     "source": "s2",
+     "title": "Learning to Parse Scientific Documents with Vision Language Models",
+     "authors": [
+      "Ada Lovelace"
+     ]
+    },
+    {
+     "source": "openalex",
+     "title": "Learning to Parse Scientific Documents with Vision Language Models",
+     "year": 2023,
+     "authors": [
+      "Ada Lovelace"
+     ]
+    }
+   ],
+   "groups": [
+    [
+     0
+    ],
+    [
+     1
+    ]
+   ]
+  },
+  {
+   "name": "title_without_authors",
+   "records": [
+    {
+     "source": "s2",
+     "title": "Learning to Parse Scientific Documents with Vision Language Models",
+     "year": 2023
+    },
+    {
+     "source": "openalex",
+     "title": "Learning to Parse Scientific Documents with Vision Language Models",
+     "year": 2023
+    }
+   ],
+   "groups": [
+    [
+     0
+    ],
+    [
+     1
+    ]
+   ]
+  },
+  {
+   "name": "bridge_two_works",
+   "records": [
+    {
+     "source": "s2",
+     "ids": {
+      "doi": "10.1000/bridge"
+     }
+    },
+    {
+     "source": "openalex",
+     "ids": {
+      "arxiv": "2310.00001"
+     }
+    },
+    {
+     "source": "s2",
+     "ids": {
+      "doi": "10.1000/BRIDGE",
+      "arxiv": "2310.00001v2"
+     }
+    }
+   ],
+   "groups": [
+    [
+     0,
+     1,
+     2
+    ]
+   ],
+   "merge_events": 1
+  },
+  {
+   "name": "bridge_three_works",
+   "records": [
+    {
+     "source": "openalex",
+     "ids": {
+      "doi": "10.1000/tri"
+     }
+    },
+    {
+     "source": "s2",
+     "ids": {
+      "arxiv": "2310.00002"
+     }
+    },
+    {
+     "source": "s2",
+     "ids": {
+      "s2": "fedcba9876543210fedcba9876543210fedcba98"
+     }
+    },
+    {
+     "source": "openalex",
+     "ids": {
+      "doi": "10.1000/tri",
+      "arxiv": "2310.00002",
+      "s2": "fedcba9876543210fedcba9876543210fedcba98"
+     }
+    }
+   ],
+   "groups": [
+    [
+     0,
+     1,
+     2,
+     3
+    ]
+   ],
+   "merge_events": 2
+  },
+  {
+   "name": "bridge_then_more",
+   "records": [
+    {
+     "source": "openalex",
+     "ids": {
+      "doi": "10.1000/bt"
+     }
+    },
+    {
+     "source": "s2",
+     "ids": {
+      "acl": "2021.emnlp-main.5"
+     }
+    },
+    {
+     "source": "openalex",
+     "ids": {
+      "doi": "10.18653/v1/2021.emnlp-main.5",
+      "s2": "0123456789abcdef0123456789abcdef01234567"
+     }
+    },
+    {
+     "source": "s2",
+     "ids": {
+      "s2": "0123456789abcdef0123456789abcdef01234567",
+      "doi": "10.1000/bt"
+     }
+    }
+   ],
+   "groups": [
+    [
+     0,
+     1,
+     2,
+     3
+    ]
+   ],
+   "merge_events": 1
+  },
+  {
+   "name": "different_dois_stay_apart",
+   "records": [
+    {
+     "source": "openalex",
+     "ids": {
+      "doi": "10.1000/one"
+     },
+     "title": "First"
+    },
+    {
+     "source": "openalex",
+     "ids": {
+      "doi": "10.1000/two"
+     },
+     "title": "Second"
+    }
+   ],
+   "groups": [
+    [
+     0
+    ],
+    [
+     1
+    ]
+   ]
+  },
+  {
+   "name": "different_arxiv_ids_stay_apart",
+   "records": [
+    {
+     "source": "openalex",
+     "ids": {
+      "arxiv": "2301.01234"
+     }
+    },
+    {
+     "source": "openalex",
+     "ids": {
+      "arxiv": "2301.01235"
+     }
+    }
+   ],
+   "groups": [
+    [
+     0
+    ],
+    [
+     1
+    ]
+   ]
+  },
+  {
+   "name": "strong_match_despite_different_titles",
+   "records": [
+    {
+     "source": "openalex",
+     "ids": {
+      "doi": "10.1000/same"
+     },
+     "title": "Alpha paper"
+    },
+    {
+     "source": "s2",
+     "ids": {
+      "doi": "10.1000/same"
+     },
+     "title": "Beta paper"
+    }
+   ],
+   "groups": [
+    [
+     0,
+     1
+    ]
+   ]
+  },
+  {
+   "name": "local_sha_and_arxiv_then_provider",
+   "records": [
+    {
+     "source": "local",
+     "ids": {
+      "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "arxiv": "2401.09999"
+     },
+     "title": "Local title"
+    },
+    {
+     "source": "openalex",
+     "ids": {
+      "doi": "10.48550/arxiv.2401.09999"
+     },
+     "title": "Provider title"
+    }
+   ],
+   "groups": [
+    [
+     0,
+     1
+    ]
+   ]
+  },
+  {
+   "name": "invalid_ids_ignored",
+   "records": [
+    {
+     "source": "openalex",
+     "ids": {
+      "doi": "not-a-doi"
+     },
+     "title": "X one"
+    },
+    {
+     "source": "s2",
+     "ids": {
+      "doi": "not-a-doi"
+     },
+     "title": "X two"
+    }
+   ],
+   "groups": [
+    [
+     0
+    ],
+    [
+     1
+    ]
+   ]
+  },
+  {
+   "name": "strong_id_wins_over_title_rule",
+   "records": [
+    {
+     "source": "s2",
+     "ids": {
+      "doi": "10.1000/strong"
+     },
+     "title": "Learning to Parse Scientific Documents with Vision Language Models",
+     "year": 2023,
+     "authors": [
+      "Ada Lovelace"
+     ]
+    },
+    {
+     "source": "openalex",
+     "ids": {
+      "doi": "10.1000/other"
+     },
+     "title": "Learning to Parse Scientific Documents with Vision Language Models",
+     "year": 2023,
+     "authors": [
+      "Ada Lovelace"
+     ]
+    },
+    {
+     "source": "s2",
+     "ids": {
+      "doi": "10.1000/strong"
+     }
+    }
+   ],
+   "groups": [
+    [
+     0,
+     1,
+     2
+    ]
+   ]
+  }
+ ]
+}
