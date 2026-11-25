@@ -66,6 +66,7 @@ def test_cache_key_depends_on_page_and_settings(tmp_path):
     s = Settings()
     assert c.key("sha", 0, s) != c.key("sha", 1, s)
     assert c.key("sha", 0, s) != c.key("sha", 0, Settings(dpi=200))
+    assert c.key("sha", 0, s) != c.key("sha", 0, Settings(serving="bf16"))
     c.put("sha", 3, s, {"native": "x"})
     assert c.get("sha", 3, s)["native"] == "x" and c.get("sha", 4, s) is None
 

@@ -33,6 +33,7 @@ ROLE_OF = {"Title": "title", "Section-Header": "heading", "Text": "paragraph",
            "Page-Header": "page_header", "Page-Footer": "page_footer", "Bibliography": "reference_entry",
            "Code-Block": "code", "Form": "other", "Complex-Block": "other", "Table-Of-Contents": "other"}
 FURNITURE = {"page_header", "page_footer", "page_number"}
+_RUNIN_ABSTRACT = re.compile(r"^\s*(\*\*|\*|_)?\s*abstract\s*[.:\u2014\u2013-]?\s*(\*\*|\*|_)?\s*[\u2014\u2013:.-]", re.I)
 FLOATS = {"figure", "table_body", "figure_caption", "table_caption"}
 TEXT_ROLES = {"paragraph", "list_item", "figure_caption", "table_caption", "footnote", "heading",
               "title", "reference_entry", "abstract", "author_info", "other"}
@@ -372,6 +373,8 @@ def assemble(pages: list[PageResult], layers: list[TextLayer | None] | None = No
             seen_head = True
             if re.match(r"^\s*abstract\s*$", b.text, re.I) and j + 1 < len(flow) and flow[j + 1].role == "paragraph":
                 flow[j + 1].role = "abstract"
+        elif b.role == "paragraph" and b.page <= 1 and _RUNIN_ABSTRACT.match(b.text):
+            b.role = "abstract"   # run-in "Abstract—…" / "**Abstract.** …" (IEEE / ACM style)
         elif b.role == "paragraph" and b.page == 0 and not seen_head and any(x.role == "title" for x in flow[:j]):
             if len(b.text) < 400:
                 b.role = "author_info"

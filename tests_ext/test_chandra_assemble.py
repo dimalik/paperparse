@@ -186,3 +186,12 @@ def test_cli_parse_from_raw_writes_outputs(tmp_path):
     assert Path(s["md"]).read_text().startswith("# ")
     assert all(f["image"] and (tmp_path / f["image"]).exists() for f in d["figures"])
     assert {b["role"] for b in d["blocks"]} >= {"heading", "paragraph", "page_header"} or d["furniture"]
+
+
+@pytest.mark.parametrize("lead", ["**Abstract**—", "Abstract—", "**Abstract.** ", "Abstract: "])
+def test_runin_abstract_paragraph_gets_abstract_role(lead):
+    native = (div("Title", (50, 50, 950, 100), "<h1>A Paper Title</h1>")
+              + div("Text", (50, 200, 950, 400), f"<p>{lead}We study things in depth and report results.</p>")
+              + div("Text", (50, 450, 950, 600), "<p>Abstractions are a different matter entirely here.</p>"))
+    roles = [b.role for b in assemble([page(native)]).flow]
+    assert roles[1] == "abstract" and roles[2] != "abstract"

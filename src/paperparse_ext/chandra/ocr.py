@@ -8,8 +8,10 @@ The prompt and ``scale_to_fit`` / ``detect_repeat_token`` are copied from chandr
 (Apache-2.0, datalab-to/chandra @ 9c3a195) so this module runs in the paperparse venv without
 the chandra package. Rendering uses PyMuPDF instead of pypdfium2 (same dpi rule).
 
-Cache key = sha256(pdf sha256, page, model, every setting above, prompt sha). A cached page is
-never re-requested.
+Cache key = sha256(pdf sha256, page, model, every setting above, prompt sha, serving profile).
+``serving`` names the server's weight / KV-cache precision (scripts/chandra-up.sh defaults:
+fp8 weights + fp8 KV since 2026-11-24); bf16-served pages cached before that keep their old key
+and are not mixed in. A cached page is never re-requested.
 """
 
 from __future__ import annotations
@@ -104,13 +106,15 @@ class Settings:
     top_p: float = 0.1
     max_retries: int = 6
     timeout: float = 900.0
+    serving: str = "w-fp8,kv-fp8"               # must match scripts/chandra-up.sh (cache key)
 
     def key_dict(self) -> dict:
         return {"client": CLIENT_VERSION, "model": self.model, "model_id": self.model_id,
                 "dpi": self.dpi, "min_dim": self.min_pdf_image_dim, "max_size": list(self.max_size),
                 "min_size": list(self.min_size), "grid": self.grid, "max_tokens": self.max_tokens,
                 "temperature": self.temperature, "top_p": self.top_p, "max_retries": self.max_retries,
-                "prompt_sha": hashlib.sha256(OCR_LAYOUT_PROMPT.encode()).hexdigest()[:16]}
+                "prompt_sha": hashlib.sha256(OCR_LAYOUT_PROMPT.encode()).hexdigest()[:16],
+                "serving": self.serving}
 
 
 @dataclass
