@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Parsed-paper corpus (paperparse_ext.corpus). Same as: .venv/bin/python -m paperparse_ext.corpus
+#   scripts/paperparse-corpus add out/paper/            bundle + index a paperparse-chandra output dir
+#   scripts/paperparse-corpus search "query"            BM25 search, JSON on stdout
+#   scripts/paperparse-corpus get-section ID SECTION_ID
+R=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+exec "$R/.venv/bin/python" -m paperparse_ext.corpus "$@"

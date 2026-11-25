@@ -14,3 +14,17 @@ def synth_pdf(tmp_path_factory) -> Path:
 @pytest.fixture(scope="session")
 def synth_doc(synth_pdf) -> Document:
     return make_document(synth_pdf, hard=True)
+
+
+@pytest.fixture(autouse=True)
+def _corpus_offline(monkeypatch, tmp_path_factory):
+    """Corpus tests never see the real OpenRouter key, ledger or embedding cache."""
+    import paperparse_ext.corpus.embed as embed_mod
+    d = tmp_path_factory.mktemp("corpus-offline")
+    monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
+    monkeypatch.delenv("PAPERPARSE_EMBED_MODEL", raising=False)
+    monkeypatch.delenv("PAPERPARSE_EMBED_DIM", raising=False)
+    monkeypatch.delenv("PAPERPARSE_RERANK_MODEL", raising=False)
+    monkeypatch.setattr(embed_mod, "KEY_FILE", d / "no-key.env")
+    monkeypatch.setenv("PAPERPARSE_SPEND_LEDGER", str(d / "ledger.jsonl"))
+    monkeypatch.setenv("PAPERPARSE_EMBED_CACHE", str(d / "embed-cache.sqlite"))

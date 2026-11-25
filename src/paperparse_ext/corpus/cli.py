@@ -1,0 +1,288 @@
+"""``paperparse-corpus`` / ``python -m paperparse_ext.corpus`` — one JSON object on stdout.
+
+Maintenance: add, rebuild, index (PKG-148, explicit ``--db``), embed, spend.
+Reads: list, search, get-paper, get-section, get-object, get-chunk.
+Paid calls (embed, query embedding, rerank) share hard caps: $0.50 per command, $2 per month.
+Exit codes: 0 ok, 1 partial failure (add, rebuild, index), 2 usage, 3 not found.
+Corpus directory: ``--corpus DIR``, else ``$PAPERPARSE_CORPUS``, else ``~/.local/share/paperparse/corpus``.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from .bundle import AddError, add_paper, corpus_dir, db_path, rebuild
+from .chunker import chunk_paper
+from .db import index_paper, open_db
+from .read import CorpusError, get_chunk, get_object, get_paper, get_section, list_papers, open_index
+from .search import MODES, search
+from .spend import COMMAND_CAP, MONTH_CAP, Budget, default_ledger, month_spent
+
+__all__ = ["main"]
+
+
+def _print(obj) -> None:
+    print(json.dumps(obj, ensure_ascii=False, indent=1))
+
+
+class _UsageError(Exception):
+    pass
+
+
+class _Parser(argparse.ArgumentParser):
+    def error(self, message):  # JSON on stdout instead of argparse's usage text
+        raise _UsageError(f"{self.prog}: {message}")
+
+
+def _fail(code: str, message: str, exit_code: int, **extra) -> int:
+    print(f"error: {message}", file=sys.stderr)
+    _print({"error": {"code": code, "message": message, **extra}})
+    return exit_code
+
+
+def _build() -> argparse.ArgumentParser:
+    ap = _Parser(prog="paperparse-corpus", description="Parsed-paper corpus: bundles, BM25 index, reads.")
+    sub = ap.add_subparsers(dest="cmd", required=True, parser_class=_Parser)
+
+    def cmd(name, help_):
+        p = sub.add_parser(name, help=help_)
+        p.add_argument("--corpus", help="corpus directory (default $PAPERPARSE_CORPUS or "
+                                        "~/.local/share/paperparse/corpus)")
+        return p
+
+    def model_args(p):
+        p.add_argument("--model", help="embedding model (default $PAPERPARSE_EMBED_MODEL or "
+                                       "the corpus's only model or openai/text-embedding-3-small)")
+        p.add_argument("--dimensions", type=int, help="truncate embeddings to this width (Matryoshka)")
+
+    p = cmd("add", "bundle parser output directories (or their JSON) into the corpus and index them")
+    p.add_argument("paths", nargs="+")
+    p.add_argument("--copy-pdf", action="store_true", help="also copy the source PDF if its sha256 matches")
+    p.add_argument("--no-embed", action="store_true", help="do not embed (default: embed when a key is found)")
+    model_args(p)
+    cmd("rebuild", "delete corpus.sqlite and re-index every bundle (vectors are reloaded from the bundles)")
+    p = cmd("embed", "embed records that lack a current vector (cache, batching, caps, ledger)")
+    p.add_argument("--paper", help="only this paper id")
+    p.add_argument("--dry-run", action="store_true", help="count records and estimate the cost; no key, no call")
+    model_args(p)
+    cmd("spend", "this month's paid spend (embed + rerank) and the caps")
+    p = cmd("index", "chunk parser JSON files and (re)index them (no bundle)")
+    p.add_argument("json", nargs="+")
+    p.add_argument("--db", help="index file (default <corpus>/corpus.sqlite)")
+    p = cmd("search", "hybrid (BM25 + dense, RRF) search; `mode` in the output says what ran")
+    p.add_argument("query")
+    p.add_argument("--db", help="index file (default <corpus>/corpus.sqlite)")
+    p.add_argument("-k", type=int, default=8)
+    p.add_argument("--mode", choices=MODES, default="hybrid")
+    p.add_argument("--rerank", nargs="?", const="", default=None, metavar="MODEL",
+                   help="rerank the fused pool (off by default; default model $PAPERPARSE_RERANK_MODEL "
+                        "or cohere/rerank-v3.5)")
+    p.add_argument("--group", choices=["paper"], help="best record per paper")
+    p.add_argument("--pool", type=int, default=50, help="candidates per list before fusion")
+    model_args(p)
+    p.add_argument("--kind", action="append", dest="kinds")
+    p.add_argument("--paper")
+    p.add_argument("--max-chars", type=int, default=1200)
+    p = cmd("list", "papers in the corpus, newest first")
+    p.add_argument("--match", help="title substring")
+    p.add_argument("--limit", type=int, default=50)
+    p = cmd("get-paper", "metadata, abstract and outline of one paper (no body)")
+    p.add_argument("paper")
+    p = cmd("get-section", "Markdown of one section including its subsections")
+    p.add_argument("paper")
+    p.add_argument("section_id")
+    p.add_argument("--max-chars", type=int, default=20_000)
+    p = cmd("get-object", "a table, equation, figure or reference by id")
+    p.add_argument("paper")
+    p.add_argument("object_id")
+    p = cmd("get-chunk", "one indexed record in full, with neighbouring passage ids")
+    p.add_argument("chunk_id")
+    return ap
+
+
+def _index(a, corpus: Path) -> int:
+    db = Path(a.db) if a.db else db_path(corpus)
+    db.parent.mkdir(parents=True, exist_ok=True)
+    store = open_db(db)
+    out = {"indexed": [], "errors": []}
+    try:
+        for path in a.json:
+            try:
+                with open(path, encoding="utf-8") as f:
+                    ch = chunk_paper(json.load(f))
+                index_paper(store, ch)
+                out["indexed"].append({"paper_id": ch["paper"]["paper_id"], "title": ch["paper"]["title"],
+                                       "stats": ch["stats"]})
+            except (OSError, ValueError, KeyError, TypeError) as e:
+                out["errors"].append({"path": path, "error": f"{type(e).__name__}: {e}"})
+    finally:
+        store.close()
+    _print(out)
+    return 1 if out["errors"] else 0
+
+
+def _config(a, store=None):
+    from .embed import embed_config
+    import os
+    if a.model or os.environ.get("PAPERPARSE_EMBED_MODEL") or store is None:
+        return embed_config(a.model, a.dimensions)
+    have = list(store.vector_models())
+    if len(have) == 1 and a.dimensions is None:  # use the model the corpus was embedded with
+        model, _, dim = have[0].partition("@")
+        return embed_config(model, int(dim) if dim else None)
+    return embed_config(None, a.dimensions)
+
+
+def _embedder(a, budget, store=None):
+    """``(Embedder | None, reason)``; None when there is no key."""
+    from .embed import Embedder, OpenRouterClient, default_cache_path, load_key
+    from .db import EmbedCache
+    cfg = _config(a, store)
+    key = load_key()
+    if not key:
+        return None, "no OpenRouter key (OPENROUTER_API_KEY or ~/.config/paperparse/openrouter.env)", cfg
+    return Embedder(cfg, OpenRouterClient(key), budget, EmbedCache(default_cache_path())), None, cfg
+
+
+def _embed_into(store, corpus: Path, emb, paper_ids=None) -> dict:
+    from .embed import embed_store
+    from .vectors import export_bundles
+    res = {"model_id": emb.model_id, "stored": 0, "embedded": 0, "cached": 0, "tokens": 0, "cost_usd": 0.0,
+           "error": None}
+    for pid in (paper_ids or [None]):
+        r = embed_store(store, emb, paper_id=pid)
+        for k in ("stored", "embedded", "cached", "tokens", "cost_usd"):
+            res[k] += r[k]
+        if r["error"]:
+            res["error"] = r["error"]
+            break
+    res["cost_usd"] = round(res["cost_usd"], 8)
+    res["bundles_written"] = export_bundles(store, corpus, emb.model_id, paper_ids)
+    return res
+
+
+def _add(a, corpus: Path) -> int:
+    corpus.mkdir(parents=True, exist_ok=True)
+    out = {"added": [], "errors": []}
+    store = open_db(db_path(corpus))
+    try:
+        for path in a.paths:
+            try:
+                out["added"].append(add_paper(corpus, Path(path), copy_pdf=a.copy_pdf, store=store))
+            except AddError as e:
+                out["errors"].append({"path": path, "error": str(e)})
+        if not a.no_embed and out["added"]:
+            budget = Budget()
+            emb, why, _ = _embedder(a, budget, store)
+            if emb is None:
+                out["embed"] = {"skipped": why}
+            else:
+                out["embed"] = _embed_into(store, corpus, emb, [x["paper_id"] for x in out["added"]])
+                out["embed"]["month_spent_usd"] = round(budget.month_total(), 6)
+    finally:
+        store.close()
+    _print(out)
+    return 1 if out["errors"] else 0
+
+
+def _embed_cmd(a, corpus: Path) -> int:
+    from .embed import _est_tokens
+    store = open_index(corpus)
+    try:
+        cfg = _config(a, store)
+        todo = [r for r in store.chunks_for_embedding(cfg.model_id, paper_id=a.paper) if (r["text_embed"] or "").strip()]
+        if a.dry_run:
+            tok = sum(_est_tokens(r["text_embed"]) for r in todo)
+            _print({"model_id": cfg.model_id, "dry_run": True, "missing": len(todo), "est_tokens": tok,
+                    "est_cost_usd": round(tok * cfg.price, 6), "note": "cached texts cost nothing"})
+            return 0
+        budget = Budget()
+        emb, why, _ = _embedder(a, budget, store)
+        if emb is None:
+            return _fail("no_key", why, 1)
+        res = _embed_into(store, corpus, emb, [a.paper] if a.paper else None)
+        res["month_spent_usd"] = round(budget.month_total(), 6)
+        res["vectors"] = store.vector_models()
+    finally:
+        store.close()
+    _print(res)
+    return 1 if res["error"] else 0
+
+
+def _search(a, corpus: Path) -> int:
+    if a.db:
+        store = open_db(a.db)
+    else:
+        store = open_index(corpus)
+    try:
+        emb = why = reranker = None
+        budget = Budget()
+        if a.mode != "bm25" or a.rerank is not None:
+            emb, why, _ = _embedder(a, budget, store)
+        if a.mode == "bm25":
+            emb, why = None, None
+        if a.rerank is not None:
+            from .embed import OpenRouterClient, load_key
+            from .rerank import OpenRouterReranker
+            key = load_key()
+            if key:
+                reranker = OpenRouterReranker(OpenRouterClient(key), budget, a.rerank or None)
+        try:
+            res = search(store, a.query, k=a.k, kinds=a.kinds, paper_id=a.paper, max_chars=a.max_chars,
+                         mode=a.mode, embedder=emb, embedder_error=why, reranker=reranker, group=a.group,
+                         pool=max(1, a.pool))
+        except ValueError as e:
+            return _fail("usage", str(e), 2)
+        if a.rerank is not None and reranker is None:
+            res.setdefault("degraded", []).append("rerank unavailable: no OpenRouter key")
+        if budget.spent:
+            res["cost_usd"] = round(budget.spent, 8)
+    finally:
+        store.close()
+    _print(res)
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    try:
+        a = _build().parse_args(argv)
+    except _UsageError as e:
+        return _fail("usage", str(e), 2)
+    corpus = corpus_dir(a.corpus)
+    try:
+        if a.cmd == "add":
+            return _add(a, corpus)
+        if a.cmd == "rebuild":
+            out = rebuild(corpus)
+            _print(out)
+            return 1 if out["errors"] else 0
+        if a.cmd == "index":
+            return _index(a, corpus)
+        if a.cmd == "search":
+            return _search(a, corpus)
+        if a.cmd == "embed":
+            return _embed_cmd(a, corpus)
+        if a.cmd == "spend":
+            led = default_ledger()
+            _print({"ledger": str(led), "month_spent_usd": round(month_spent(led), 6),
+                    "month_cap_usd": MONTH_CAP, "command_cap_usd": COMMAND_CAP})
+            return 0
+        if a.cmd == "list":
+            res = list_papers(corpus, match=a.match, limit=a.limit)
+        elif a.cmd == "get-paper":
+            res = get_paper(corpus, a.paper)
+        elif a.cmd == "get-section":
+            res = get_section(corpus, a.paper, a.section_id, max_chars=a.max_chars)
+        elif a.cmd == "get-object":
+            res = get_object(corpus, a.paper, a.object_id)
+        else:
+            res = get_chunk(corpus, a.chunk_id)
+    except CorpusError as e:
+        return _fail(e.code, str(e), e.exit_code, **e.extra)
+    except (OSError, ValueError) as e:
+        return _fail("error", f"{type(e).__name__}: {e}", 1)
+    _print(res)
+    return 0
