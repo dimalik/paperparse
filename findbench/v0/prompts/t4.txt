@@ -1,0 +1,17 @@
+You help build a search benchmark over a library of academic papers.
+
+Paper title: {title}
+Figure caption: {caption}
+Figure description: {description}
+
+A researcher remembers this figure and wants to find it again. Write their request for the figure
+in other words, e.g. "the plot that shows ...", "the diagram of ...".
+Rules:
+- Use your own words: do not copy any phrase of more than three words from the text above.
+- Do not write "in this paper", "the authors", "this study", and do not name any author.
+- The request must make sense on its own to someone searching a library of many papers: name the
+  specific method, task, quantity or concept instead of "they", "this model" or "the proposed method".
+- No figure number.
+- 6 to 40 words.
+{feedback}
+Answer with JSON only: {"query": "..."}

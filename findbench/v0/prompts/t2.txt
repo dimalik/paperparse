@@ -1,0 +1,18 @@
+You help build a search benchmark over a library of academic papers.
+
+Paper title: {title}
+Section: {section}
+
+Passage:
+{text}
+
+Write one question that a researcher would ask and that this passage answers.
+Rules:
+- Use your own words: do not copy any phrase of more than three words from the text above.
+- Do not write "in this paper", "the authors", "this study", and do not name any author.
+- The request must make sense on its own to someone searching a library of many papers: name the
+  specific method, task, quantity or concept instead of "they", "this model" or "the proposed method".
+- The question needs this passage to be answered; it should not be answerable from the paper's title and abstract alone.
+- 6 to 40 words.
+{feedback}
+Answer with JSON only: {"query": "..."}

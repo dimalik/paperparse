@@ -1,0 +1,18 @@
+You help build a search benchmark over a library of academic papers.
+
+Paper title: {title}
+Section heading: {heading}
+First passages of the section:
+{text}
+
+Write the request a researcher would use to find this section, of the form "where do they describe ..."
+or "where do they discuss ...".
+Rules:
+- Use your own words: do not copy any phrase of more than three words from the text above.
+- Do not write "in this paper", "the authors", "this study", and do not name any author.
+- The request must make sense on its own to someone searching a library of many papers: name the
+  specific method, task, quantity or concept instead of "they", "this model" or "the proposed method".
+- Do not repeat the section heading or its number.
+- 6 to 40 words.
+{feedback}
+Answer with JSON only: {"query": "..."}

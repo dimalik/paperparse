@@ -1,0 +1,21 @@
+Write a simulated working session between a researcher (User) and an AI assistant (Assistant).
+
+The researcher's hidden need: {seed_query}
+
+Background, for your understanding only (never quote it, never copy phrases from it):
+{source}
+
+Two other topics the researcher also works with (distractor threads; both must come up in the session):
+Topic A: {abstract_a}
+Topic B: {abstract_b}
+
+Requirements:
+- 600 to 1000 words in total.
+- Alternating turns, each starting on a new line with "User:" or "Assistant:"; the first turn is a User turn.
+- The researcher is working on a writing or analysis task (for example a related-work section, a grant
+  proposal, a review, an analysis plan); topics A and B are both discussed along the way.
+- The hidden need emerges gradually over at least two User turns; it is never stated in one sentence.
+- Never quote the background text.
+- The last turn is a short User request to find that in their papers (for example "Can you find that in my papers?").
+{feedback}
+Answer with JSON only: {"session": "..."}

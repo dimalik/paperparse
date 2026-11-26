@@ -1,0 +1,8 @@
+Question: {query}
+
+Paper title: {title}
+Abstract: {abstract}
+
+Can this question be answered fully and specifically from the title and abstract alone, without reading
+the body of the paper?
+Answer with JSON only: {"answers": true} or {"answers": false}.

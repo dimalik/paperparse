@@ -1,0 +1,9 @@
+A researcher's search question:
+{query}
+
+Compress it into 2 to 5 keywords, the way a researcher types into a search box.
+Rules:
+- 2 to 5 words in total; no question words; no punctuation except hyphens.
+- Keep the most specific terms (method, task, quantity).
+{feedback}
+Answer with JSON only: {"query": "..."}

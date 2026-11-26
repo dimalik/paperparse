@@ -1,0 +1,15 @@
+You help build a search benchmark over a library of academic papers.
+
+Paper title: {title}
+Section: {section}
+Equation with its surrounding sentences:
+{text}
+
+Write the request a researcher would use to find this equation, naming what the equation defines or
+computes, e.g. "the equation that defines ...", "the formula for ...".
+Rules:
+- No LaTeX, no dollar signs, no backslashes, no symbols; describe the quantities in words.
+- No equation number; no author names.
+- 6 to 40 words.
+{feedback}
+Answer with JSON only: {"query": "..."}

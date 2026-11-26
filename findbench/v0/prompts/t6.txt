@@ -1,0 +1,14 @@
+You help build a search benchmark over a library of academic papers.
+
+Abstract:
+{abstract}
+
+Title (do not reuse it): {title}
+
+Write the topic request a researcher would use to find papers like this one, of the form "papers about ...".
+Rules:
+- Do not reuse the title or its distinctive phrases; describe the topic in other words.
+- Do not copy phrases of more than three words from the abstract; no author names.
+- 6 to 40 words.
+{feedback}
+Answer with JSON only: {"query": "..."}

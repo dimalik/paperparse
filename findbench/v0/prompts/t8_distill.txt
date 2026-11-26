@@ -1,0 +1,8 @@
+Below is a working session between a researcher and an assistant. At the end the researcher asks
+to find something in their papers.
+
+{session}
+
+In one sentence of at most 40 words, state what the researcher needs to find in their papers.
+{feedback}
+Answer with JSON only: {"query": "..."}

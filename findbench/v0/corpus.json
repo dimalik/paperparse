@@ -1,0 +1,506 @@
+{
+ "schema": "findbench-corpus/1",
+ "corpus": "/home/dimi/dev/paperparse-recovery/findbench/corpus",
+ "n_papers": 30,
+ "papers": [
+  {
+   "work": "belov2026-trion-spectrum",
+   "version": "arxiv",
+   "pdf_sha256": "26989b7d482461bb87044864560d2cd36be7fced92bd0dc715ef5924ee8fd612",
+   "paper_id": "26989b7d482461bb",
+   "title": "Energy spectrum of trions in semiconductors",
+   "n_pages": 20,
+   "counts": {
+    "equation": 20,
+    "figure": 5,
+    "paper": 1,
+    "passage": 77,
+    "table": 5
+   },
+   "page_errors": [],
+   "error": null
+  },
+  {
+   "work": "chaouch2026-functional-arch",
+   "version": "arxiv",
+   "pdf_sha256": "03b7e68e7a4c5fb3353d9536b1e9b95c6471428ebcc640d699bd659eb3bccc64",
+   "paper_id": "03b7e68e7a4c5fb3",
+   "title": "FARCH: A FUNCTIONAL ARCH MODEL FOR CALIBRATED PREDICTION BANDS",
+   "n_pages": 23,
+   "counts": {
+    "equation": 34,
+    "figure": 5,
+    "paper": 1,
+    "passage": 46,
+    "table": 3
+   },
+   "page_errors": [],
+   "error": null
+  },
+  {
+   "work": "chen2016-xgboost",
+   "version": "arxiv",
+   "pdf_sha256": "52bc282c922a239134ee4d6f4367c58bf920a9bdd53acbb3b2aa3342e2bb7214",
+   "paper_id": "52bc282c922a2391",
+   "title": "XGBoost: A Scalable Tree Boosting System",
+   "n_pages": 13,
+   "counts": {
+    "equation": 50,
+    "figure": 15,
+    "paper": 1,
+    "passage": 60,
+    "table": 4
+   },
+   "page_errors": [],
+   "error": null
+  },
+  {
+   "work": "chen2020-simclr",
+   "version": "venue",
+   "pdf_sha256": "cc620e511bafe8b4b11ca3415f6d7bcf127a05818087bfa49905de3a2e50bc2d",
+   "paper_id": "cc620e511bafe8b4",
+   "title": "A Simple Framework for Contrastive Learning of Visual Representations",
+   "n_pages": 11,
+   "counts": {
+    "equation": 1,
+    "figure": 9,
+    "paper": 1,
+    "passage": 28,
+    "table": 8
+   },
+   "page_errors": [],
+   "error": null
+  },
+  {
+   "work": "chou2026-double-dots",
+   "version": "arxiv",
+   "pdf_sha256": "8d60a5868ebef77a65b1683b0ce9920ea39764270902d6c6c0df3d5a8331ff65",
+   "paper_id": "8d60a5868ebef77a",
+   "title": "Double quantum dots as dynamical impurities in one-dimensional transport",
+   "n_pages": 8,
+   "counts": {
+    "equation": 28,
+    "figure": 3,
+    "paper": 1,
+    "passage": 28
+   },
+   "page_errors": [],
+   "error": null
+  },
+  {
+   "work": "devlin2019-bert",
+   "version": "venue",
+   "pdf_sha256": "987545ffb087f1ece898142c403a516baeabeb70ce19089397fac6f7db12c3d4",
+   "paper_id": "987545ffb087f1ec",
+   "title": "BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding",
+   "n_pages": 16,
+   "counts": {
+    "figure": 4,
+    "paper": 1,
+    "passage": 49,
+    "table": 9
+   },
+   "page_errors": [],
+   "error": null
+  },
+  {
+   "work": "dosovitskiy2021-vit",
+   "version": "arxiv",
+   "pdf_sha256": "8ce7b83971a14508ca711a27c875c9b6914c4f6767cf3150fb1ca6c07aa056d6",
+   "paper_id": "8ce7b83971a14508",
+   "title": "AN IMAGE IS WORTH 16X16 WORDS: TRANSFORMERS FOR IMAGE RECOGNITION AT SCALE",
+   "n_pages": 22,
+   "counts": {
+    "equation": 8,
+    "figure": 14,
+    "paper": 1,
+    "passage": 45,
+    "table": 9
+   },
+   "page_errors": [],
+   "error": null
+  },
+  {
+   "work": "dospolova2026-gaussian-regularity",
+   "version": "arxiv",
+   "pdf_sha256": "552dc604588db90d9eec2968dc22a5de1ba91e451f664ec661a58d4ac73bec2e",
+   "paper_id": "552dc604588db90d",
+   "title": "REGULARITY OF GAUSSIAN PROCESSES, METRIC ENTROPY AND THE WILLS FUNCTIONAL",
+   "n_pages": 25,
+   "counts": {
+    "equation": 142,
+    "paper": 1,
+    "passage": 46
+   },
+   "page_errors": [],
+   "error": null
+  },
+  {
+   "work": "finn2017-maml",
+   "version": "venue",
+   "pdf_sha256": "e9f197b4b3a18c7d5f693e87442ce8ec7837726b4218451eb726565799612353",
+   "paper_id": "e9f197b4b3a18c7d",
+   "title": "Model-Agnostic Meta-Learning for Fast Adaptation of Deep Networks",
+   "n_pages": 10,
+   "counts": {
+    "equation": 6,
+    "figure": 5,
+    "paper": 1,
+    "passage": 36,
+    "table": 2
+   },
+   "page_errors": [],
+   "error": null
+  },
+  {
+   "work": "garg2026-ai-caregivers",
+   "version": "arxiv",
+   "pdf_sha256": "0e24d391a446aeb5d2de7d6798b7299da5312ad8426c65bcbf701eb94aedc4b9",
+   "paper_id": "0e24d391a446aeb5",
+   "title": "AI Companions for Young Adult Caregivers: Practical Advice, Emotional Depth, and the Limits of Metric Evaluation",
+   "n_pages": 21,
+   "counts": {
+    "figure": 2,
+    "paper": 1,
+    "passage": 53,
+    "table": 10
+   },
+   "page_errors": [],
+   "error": null
+  },
+  {
+   "work": "haberle2026-omegacat-jwst",
+   "version": "arxiv",
+   "pdf_sha256": "09422e062cab29bd1e7f2fd693d0a0035653bdea51c786bcc2ac75a6c6fc36d8",
+   "paper_id": "09422e062cab29bd",
+   "title": "oMEGACat-JWST I.: Project description and photometric data release",
+   "n_pages": 16,
+   "counts": {
+    "equation": 1,
+    "figure": 11,
+    "paper": 1,
+    "passage": 46,
+    "table": 4
+   },
+   "page_errors": [],
+   "error": null
+  },
+  {
+   "work": "he2016-resnet",
+   "version": "venue",
+   "pdf_sha256": "51b5de45eb0b558b19c3affe49503cff50cb170a32de602983d6e2ec286942a7",
+   "paper_id": "51b5de45eb0b558b",
+   "title": "Deep Residual Learning for Image Recognition",
+   "n_pages": 9,
+   "counts": {
+    "equation": 2,
+    "figure": 7,
+    "paper": 1,
+    "passage": 26,
+    "table": 9
+   },
+   "page_errors": [],
+   "error": null
+  },
+  {
+   "work": "ioffe2015-batchnorm",
+   "version": "arxiv",
+   "pdf_sha256": "bdc69e0b568f41d8d3181cc9077a461f58fcdd1c70c9f49efe60a05ee6109655",
+   "paper_id": "bdc69e0b568f41d8",
+   "title": "Batch Normalization: Accelerating Deep Network Training by Reducing Internal Covariate Shift",
+   "n_pages": 11,
+   "counts": {
+    "equation": 17,
+    "figure": 2,
+    "paper": 1,
+    "passage": 36,
+    "table": 3
+   },
+   "page_errors": [],
+   "error": null
+  },
+  {
+   "work": "kessler2026-competition-cutoff",
+   "version": "arxiv",
+   "pdf_sha256": "fdf720e08c1d9503eedac5961f928d83ea21099094f0720412657e1b5ea3cae8",
+   "paper_id": "fdf720e08c1d9503",
+   "title": "Diversification under Global Competition: A Cutoff-Induced Localization Mechanism",
+   "n_pages": 25,
+   "counts": {
+    "equation": 56,
+    "figure": 5,
+    "paper": 1,
+    "passage": 37
+   },
+   "page_errors": [],
+   "error": null
+  },
+  {
+   "work": "khan2026-isac-privacy",
+   "version": "arxiv",
+   "pdf_sha256": "139b5551d2002651bf8e412ce8f1f421c3c6c7b838c74faf98c2f79fa65d4fd1",
+   "paper_id": "139b5551d2002651",
+   "title": "Location Privacy for ISAC Systems: Rate, Sensing, and Privacy Tradeoff",
+   "n_pages": 6,
+   "counts": {
+    "equation": 43,
+    "figure": 5,
+    "paper": 1,
+    "passage": 28
+   },
+   "page_errors": [],
+   "error": null
+  },
+  {
+   "work": "kingma2014-vae",
+   "version": "arxiv",
+   "pdf_sha256": "bdcb63b79ed88f64f8ee2d43a721930d01dde5441a4dba20ecaa2342b34e017c",
+   "paper_id": "bdcb63b79ed88f64",
+   "title": "Auto-Encoding Variational Bayes",
+   "n_pages": 14,
+   "counts": {
+    "equation": 30,
+    "figure": 5,
+    "paper": 1,
+    "passage": 44
+   },
+   "page_errors": [],
+   "error": null
+  },
+  {
+   "work": "peters2018-elmo",
+   "version": "venue",
+   "pdf_sha256": "7539c5dbcabadd66a3096dd59cb4275e5ce1c44a1161d5775cea38bdd0914e23",
+   "paper_id": "7539c5dbcabadd66",
+   "title": "Deep contextualized word representations",
+   "n_pages": 11,
+   "counts": {
+    "equation": 5,
+    "figure": 2,
+    "paper": 1,
+    "passage": 31,
+    "table": 7
+   },
+   "page_errors": [],
+   "error": null
+  },
+  {
+   "work": "reimers2019-sbert",
+   "version": "venue",
+   "pdf_sha256": "e2703128039850ba7e098bfc6c7d9f3f3e75e6318815c5dd90af71085b1d384e",
+   "paper_id": "e2703128039850ba",
+   "title": "Sentence-BERT: Sentence Embeddings using Siamese BERT-Networks",
+   "n_pages": 11,
+   "counts": {
+    "equation": 2,
+    "figure": 2,
+    "paper": 1,
+    "passage": 28,
+    "table": 7
+   },
+   "page_errors": [],
+   "error": null
+  },
+  {
+   "work": "sarvghadi2026-wake-on-radio",
+   "version": "arxiv",
+   "pdf_sha256": "99b3bf7c86fc45e18f15b1fa540c01c4a0d2598ccc0bc8a79bc583cae31086b3",
+   "paper_id": "99b3bf7c86fc45e1",
+   "title": "Adaptive Wake-on-Radio Communication for Batteryless IoT Systems",
+   "n_pages": 6,
+   "counts": {
+    "figure": 3,
+    "paper": 1,
+    "passage": 11,
+    "table": 1
+   },
+   "page_errors": [],
+   "error": null
+  },
+  {
+   "work": "srinivasan2026-se-agents",
+   "version": "arxiv",
+   "pdf_sha256": "525c839908548821dedfa2870da71e35b603001723c89ff121b01845ac3495a2",
+   "paper_id": "525c839908548821",
+   "title": "Beyond Leaderboard Ranks: Selecting Software Engineering Agents Under Budget Constraints",
+   "n_pages": 11,
+   "counts": {
+    "equation": 3,
+    "figure": 2,
+    "paper": 1,
+    "passage": 42,
+    "table": 5
+   },
+   "page_errors": [],
+   "error": null
+  },
+  {
+   "work": "strubell2019-energy",
+   "version": "venue",
+   "pdf_sha256": "184c42b148a3db99f4a59ed8336c403dc2229bf3100bbc934212116acd8c61d9",
+   "paper_id": "184c42b148a3db99",
+   "title": "Energy and Policy Considerations for Deep Learning in NLP",
+   "n_pages": 6,
+   "counts": {
+    "equation": 2,
+    "paper": 1,
+    "passage": 18,
+    "table": 4
+   },
+   "page_errors": [],
+   "error": null
+  },
+  {
+   "work": "tesfay2026-medicaid-quality",
+   "version": "arxiv",
+   "pdf_sha256": "bca3e3d374256f9ec8df762a337d19d0ef885139ead47de2eeccaca22c1a17ae",
+   "paper_id": "bca3e3d374256f9e",
+   "title": "Medicaid Quality Disparities: Domain-Specific Performance Analysis and Approaches for State-Level Improvement",
+   "n_pages": 21,
+   "counts": {
+    "equation": 1,
+    "figure": 6,
+    "paper": 1,
+    "passage": 34,
+    "table": 5
+   },
+   "page_errors": [],
+   "error": null
+  },
+  {
+   "work": "tian2026-gpu-nvmeof",
+   "version": "arxiv",
+   "pdf_sha256": "921cdb90bafedd9d1aaf3e2026cc38c46268af5a1201840bf1f8cc3749a894c3",
+   "paper_id": "921cdb90bafedd9d",
+   "title": "GNoF: A Low-SM-Overhead GPU-Native NVMe-over-Fabrics Completion Path for Data-Intensive GPU Workloads",
+   "n_pages": 9,
+   "counts": {
+    "figure": 5,
+    "paper": 1,
+    "passage": 35,
+    "table": 5
+   },
+   "page_errors": [],
+   "error": null
+  },
+  {
+   "work": "vartziotis2026-token-energy",
+   "version": "arxiv",
+   "pdf_sha256": "b816a754bab988529b6e8d45ecc496c99ae0b02593c67cd107b96f9eee9403e8",
+   "paper_id": "b816a754bab98852",
+   "title": "Re-Reading Is Not Free: Token Traces and Cache-Aware Energy Estimation for LLM Agents in Software Engineering",
+   "n_pages": 21,
+   "counts": {
+    "equation": 26,
+    "figure": 14,
+    "paper": 1,
+    "passage": 67,
+    "table": 18
+   },
+   "page_errors": [],
+   "error": null
+  },
+  {
+   "work": "vaswani2017-attention",
+   "version": "venue",
+   "pdf_sha256": "d87d482d5ae7960e2e43d7dd6d21377e60e73e8fce1bf2a01aff7aca8a08c537",
+   "paper_id": "d87d482d5ae7960e",
+   "title": "Attention Is All You Need",
+   "n_pages": 11,
+   "counts": {
+    "equation": 5,
+    "figure": 2,
+    "paper": 1,
+    "passage": 27,
+    "table": 3
+   },
+   "page_errors": [],
+   "error": null
+  },
+  {
+   "work": "viqueira2026-quantum-rnn",
+   "version": "arxiv",
+   "pdf_sha256": "3e2fea0e861dacc8f95b4628888e4859232ead11aff115dd6b1242c22a85cb12",
+   "paper_id": "3e2fea0e861dacc8",
+   "title": "Benchmarking memory and nonlinear processing capacity of quantum recurrent neural networks for time series prediction",
+   "n_pages": 20,
+   "counts": {
+    "equation": 49,
+    "figure": 7,
+    "paper": 1,
+    "passage": 72,
+    "table": 8
+   },
+   "page_errors": [],
+   "error": null
+  },
+  {
+   "work": "ye2026-intentgr",
+   "version": "arxiv",
+   "pdf_sha256": "ffeea04dafe9c19b2583c257bc9fb162f7d19cb9d213c2cd7911d9a759850ebb",
+   "paper_id": "ffeea04dafe9c19b",
+   "title": "IntentGR: Enhancing Intent for End-to-End Personalized Generative Retrieval in Search",
+   "n_pages": 11,
+   "counts": {
+    "equation": 19,
+    "figure": 5,
+    "paper": 1,
+    "passage": 47,
+    "table": 6
+   },
+   "page_errors": [],
+   "error": null
+  },
+  {
+   "work": "zarate2026-specialist-memory",
+   "version": "arxiv",
+   "pdf_sha256": "469d23a526008e102094cd1e0a9d293e81fc7443742c7642896c7ee24fb98db4",
+   "paper_id": "469d23a526008e10",
+   "title": "Mitigating Catastrophic Forgetting with Physics-Indexed Specialist Memory: the Evolutionary Neuroplastic Agent",
+   "n_pages": 25,
+   "counts": {
+    "equation": 9,
+    "figure": 6,
+    "paper": 1,
+    "passage": 100,
+    "table": 23
+   },
+   "page_errors": [],
+   "error": null
+  },
+  {
+   "work": "zhang2026-quarkdb",
+   "version": "arxiv",
+   "pdf_sha256": "1b138a930a32f6b63379c775eff80eee11c624b2d99b01f58f19fdabd84527ad",
+   "paper_id": "1b138a930a32f6b6",
+   "title": "QuarkDB: A Hybrid Database System for Quantum Data Management",
+   "n_pages": 14,
+   "counts": {
+    "equation": 4,
+    "figure": 12,
+    "paper": 1,
+    "passage": 53,
+    "table": 5
+   },
+   "page_errors": [],
+   "error": null
+  },
+  {
+   "work": "zhao2026-intrusion-fewshot",
+   "version": "arxiv",
+   "pdf_sha256": "73f1f9c5658373918195a9a1cf9100612903ab5df718786e232361bc6b9f8cd5",
+   "paper_id": "73f1f9c565837391",
+   "title": "Network Intrusion Detection Adaptability under Spurious Labels: A Noise-Aware Few-Shot Class-Incremental Learning Framework",
+   "n_pages": 20,
+   "counts": {
+    "equation": 20,
+    "figure": 12,
+    "paper": 1,
+    "passage": 69,
+    "table": 6
+   },
+   "page_errors": [],
+   "error": null
+  }
+ ]
+}

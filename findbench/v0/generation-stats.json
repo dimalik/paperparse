@@ -1,0 +1,42 @@
+{
+ "schema": "findbench-generation-stats/1",
+ "seed": 20261125,
+ "generator": "unsloth/Qwen3.8-27B-GGUF/Qwen3.8-27B-UD-Q4_K_XL.gguf",
+ "types": {
+  "T2": {
+   "target": 40,
+   "produced": 40,
+   "eligible": 1254,
+   "candidates_tried": 44,
+   "regenerated": 0,
+   "qwen_calls": 128,
+   "wall_s": 247.8,
+   "dropped": {
+    "answerable": 4
+   },
+   "shortfall": 0,
+   "eligible_papers": 30
+  },
+  "T1": {
+   "target": 30,
+   "produced": 14,
+   "eligible": 40,
+   "candidates_tried": 14,
+   "regenerated": 3,
+   "qwen_calls": 31,
+   "wall_s": 0.0,
+   "dropped": {},
+   "shortfall": 0
+  }
+ },
+ "rejected": {
+  "T2": {
+   "909b4c7412ac8030c5559f18": "answerable",
+   "b9b35e0a99b25491a910d76c": "answerable",
+   "2a238e5ed05ee28e531bef52": "answerable",
+   "8c17b166e347b024fca3c548": "answerable"
+  }
+ },
+ "qwen_calls_total": 159,
+ "wall_s_total": 247.8
+}

@@ -1,0 +1,17 @@
+You help build a search benchmark over a library of academic papers.
+
+Paper title: {title}
+Abstract: {abstract}
+Table caption: {caption}
+Row of the table: {row_header}
+Column of the table: {col_header}
+
+A researcher wants to find the reported result for this row and this column. Write their request
+in the form "results for <task, model or method> on <dataset, condition or metric>", in natural words.
+Rules:
+- No numbers or result values (names that contain digits, such as ResNet-50, are allowed).
+- Do not mention a table or its number ("Table 2"); do not name any author.
+- Expand cryptic abbreviations of the row or column where the caption or abstract explains them.
+- 6 to 40 words.
+{feedback}
+Answer with JSON only: {"query": "..."}

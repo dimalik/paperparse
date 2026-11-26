@@ -1,0 +1,9 @@
+You check a search benchmark over academic papers.
+
+Request: {query}
+
+Record (from the paper "{title}"; {where}):
+{text}
+
+Does this record answer the request, i.e. is it what a researcher making this request is looking for?
+Answer with JSON only: {"answers": true} or {"answers": false}.
