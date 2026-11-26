@@ -1,0 +1,65 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<!-- Fixture in the layout of the real P19.xml (probed 2026-11-26); values synthetic. Old style, 2016,
+     <meta><venue>acl</venue>. Papers: inline markup in title/abstract, no <pdf>, removed, id mismatch. -->
+<collection id="P16">
+  <volume id="1" ingest-date="2016-08-01" type="proceedings">
+    <!-- https://aclanthology.org/P16-1/ -->
+    <meta>
+      <booktitle>Proceedings of the 54th Annual Meeting of the <fixed-case>A</fixed-case>ssociation for <fixed-case>C</fixed-case>omputational <fixed-case>L</fixed-case>inguistics</booktitle>
+      <pdf hash="8d8cdc49"/>
+      <editor><first>Anna</first><last>Korhonen</last></editor>
+      <publisher>Association for Computational Linguistics</publisher>
+      <address>Berlin, Germany</address>
+      <month>August</month>
+      <year>2016</year>
+      <venue>acl</venue>
+      <doi>10.18653/v1/P16-1</doi>
+    </meta>
+    <frontmatter>
+      <!-- https://aclanthology.org/P16-1000/ -->
+      <pdf hash="5c925b1d"/>
+      <doi>10.18653/v1/P16-1000</doi>
+      <bibkey>acl-2016-association</bibkey>
+    </frontmatter>
+    <paper id="1">
+      <!-- https://aclanthology.org/P16-1001/ -->
+      <title>Neural <fixed-case>G</fixed-case>rammatical   Error
+        Correction with Character Models</title>
+      <author><first>Chongyang</first><last>Tao</last></author>
+      <author id="wei-wu"><first>Wei</first><last>Wu</last></author>
+      <pages>1–11</pages>
+      <abstract>We correct learner errors. Code is at <url>https://example.org/gec</url>.</abstract>
+      <pdf hash="a1b2c3d4"/>
+      <video href="P16-1001.mp4"/>
+      <doi>10.18653/v1/P16-1001</doi>
+      <bibkey>tao-etal-2016-neural</bibkey>
+    </paper>
+    <paper id="2">
+      <!-- https://aclanthology.org/P16-1002/ -->
+      <title>A Paper Without a PDF</title>
+      <author><first>Zekang</first><last>Li</last></author>
+      <pages>12–21</pages>
+      <abstract>No pdf element.</abstract>
+      <doi>10.18653/v1/P16-1002</doi>
+      <bibkey>li-etal-2016-nopdf</bibkey>
+    </paper>
+    <paper id="3">
+      <!-- https://aclanthology.org/P16-1003/ -->
+      <title>A Removed Paper</title>
+      <author><first>Valentin</first><last>Malykh</last></author>
+      <pages>22–31</pages>
+      <pdf hash="deadbeef"/>
+      <removed date="2017-01-01">Removed at the authors' request.</removed>
+      <bibkey>malykh-2016-removed</bibkey>
+    </paper>
+    <paper id="4">
+      <!-- https://aclanthology.org/P16-1099/ -->
+      <title>Dialogue Response Selection</title>
+      <author><first>Rui</first><last>Yan</last></author>
+      <pages>32–41</pages>
+      <abstract>Comment id differs from the computed id.</abstract>
+      <pdf hash="0badf00d"/>
+      <bibkey>yan-2016-dialogue</bibkey>
+    </paper>
+  </volume>
+</collection>

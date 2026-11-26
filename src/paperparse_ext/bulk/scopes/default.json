@@ -1,0 +1,13 @@
+{
+ "schema": "paperparse-bulk-scope/1",
+ "pages_per_paper_est": 12,
+ "mb_per_paper_est": 4,
+ "rules": [
+  {"name": "seeds", "priority": 100, "enabled": true, "where": {"set": "seeds"}},
+  {"name": "t0-gec-keywords", "priority": 90, "enabled": true, "where": {"source": "acl", "match": "grammatical error (correction|detection)|grammar (error )?(correction|checking|checker)|\\bGEC\\b|\\bGED\\b|error correction|spelling (correction|errors?)|spell[- ]?check|learner (corpus|corpora|errors?|english|texts?|language)"}},
+  {"name": "t0-bea", "priority": 90, "enabled": true, "where": {"source": "acl", "venues": ["bea"]}},
+  {"name": "t0-shared-tasks", "priority": 90, "enabled": true, "where": {"source": "acl", "volumes": ["W13-36", "W14-17", "W19-44"]}},
+  {"name": "t1-main", "priority": 50, "enabled": true, "where": {"source": "acl", "year_from": 2018, "venues": ["acl", "emnlp", "naacl", "eacl", "aacl", "coling", "findings", "tacl", "cl", "conll", "P", "D", "N", "E", "C", "Q", "J", "K"]}},
+  {"name": "t2-rest", "priority": 10, "enabled": false, "where": {"source": "acl", "year_from": 2010}}
+ ]
+}

@@ -1,0 +1,38 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<!-- Fixture in the layout of the real P19.xml / 2020.bea.xml; values synthetic. Old-style W collection
+     (ids {coll}-{vol:02d}{paper:02d}); volume 36 has only <venue>ws</venue> (falls back to "W"). -->
+<collection id="W13">
+  <volume id="36" ingest-date="2013-08-01" type="proceedings">
+    <!-- https://aclanthology.org/W13-36/ -->
+    <meta>
+      <booktitle>Proceedings of the Seventeenth Conference on Computational Natural Language Learning: Shared Task</booktitle>
+      <year>2013</year>
+      <venue>ws</venue>
+    </meta>
+    <paper id="1">
+      <!-- https://aclanthology.org/W13-3601/ -->
+      <title>Overview of the Shared Task</title>
+      <author><first>Hwee Tou</first><last>Ng</last></author>
+      <abstract>The task overview.</abstract>
+      <pdf hash="22222222"/>
+      <bibkey>ng-2013-overview</bibkey>
+    </paper>
+  </volume>
+  <volume id="50" ingest-date="2013-06-01" type="proceedings">
+    <!-- https://aclanthology.org/W13-50/ -->
+    <meta>
+      <booktitle>Proceedings of the Eighth Workshop on Innovative Use of NLP</booktitle>
+      <year>2013</year>
+      <venue>ws</venue>
+      <venue>bea</venue>
+    </meta>
+    <paper id="2">
+      <!-- https://aclanthology.org/W13-5002/ -->
+      <title>Automated Essay Scoring</title>
+      <author><first>Jill</first><last>Burstein</last></author>
+      <abstract>Scoring essays.</abstract>
+      <pdf hash="33333333"/>
+      <bibkey>burstein-2013-essay</bibkey>
+    </paper>
+  </volume>
+</collection>

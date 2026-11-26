@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Bulk corpus (paperparse_ext.bulk). Same as: .venv/bin/python -m paperparse_ext.bulk
+#   scripts/paperparse-bulk meta acl --download        Anthology metadata (one tarball request)
+#   scripts/paperparse-bulk plan [--apply]              tiers, counts, estimates
+#   scripts/paperparse-bulk fetch --limit 50            polite, resumable PDF download
+#   scripts/paperparse-bulk status
+R=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+exec "$R/.venv/bin/python" -m paperparse_ext.bulk "$@"

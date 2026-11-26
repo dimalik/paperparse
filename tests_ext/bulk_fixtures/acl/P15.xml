@@ -1,0 +1,21 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<!-- Fixture in the layout of the real P19.xml; values synthetic. Old style, 2015, no <venue> in <meta>
+     (venue falls back to the collection letters "P"). -->
+<collection id="P15">
+  <volume id="2" ingest-date="2015-07-26" type="proceedings">
+    <!-- https://aclanthology.org/P15-2/ -->
+    <meta>
+      <booktitle>Proceedings of the 53rd Annual Meeting (Short Papers)</booktitle>
+      <year>2015</year>
+    </meta>
+    <paper id="1">
+      <!-- https://aclanthology.org/P15-2001/ -->
+      <title>Short Paper on Parsing</title>
+      <author><first>Anna</first><last>Smith</last></author>
+      <abstract>Parsing.</abstract>
+      <pdf hash="11111111"/>
+      <doi>10.3115/V1/P15-2001</doi>
+      <bibkey>smith-2015-short</bibkey>
+    </paper>
+  </volume>
+</collection>
