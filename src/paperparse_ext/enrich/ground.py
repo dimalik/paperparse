@@ -1,0 +1,180 @@
+"""Deterministic verification of a record against the stored bundle (design part 2, §15.2).
+
+Exact, not fuzzy: a quote is found when its folded form is a substring of the folded source text.
+Whatever a record claims under computed names (``found``, ``grounded``, ``checks`` …) is replaced.
+"""
+
+from __future__ import annotations
+
+import copy
+import re
+import unicodedata
+from decimal import Decimal, InvalidOperation
+
+from .render import flow_text
+from .schema import META_LISTS, SUMMARY_PARTS, lang_norm, norm_term, profile_id
+from .tables import grid, number, numbers
+
+__all__ = ["fold", "Source", "ground"]
+
+_FOLD_DASH = str.maketrans({"−": "-", "–": "-", "—": "-", "‐": "-", "‑": "-",
+                            "­": None})
+_WS = re.compile(r"\s+")
+FACT_TEXT_FIELDS = ("dataset", "metric", "system", "task", "language")
+
+
+def fold(s) -> str:
+    s = unicodedata.normalize("NFKC", str(s or "")).translate(_FOLD_DASH)
+    return _WS.sub(" ", s).strip()
+
+
+def _dec(v: str | None):
+    if v is None:
+        return None
+    try:
+        return Decimal(v)
+    except InvalidOperation:
+        return None
+
+
+class Source:
+    """Lookups over one bundle document (``paper.json``)."""
+
+    def __init__(self, doc: dict):
+        self.doc = doc
+        self.blocks = {b["id"]: b for b in doc.get("blocks") or []}
+        self.tables = {t["id"]: t for t in doc.get("tables") or []}
+        self._grids: dict = {}
+        self._folded: dict = {}
+        self.flow_norm = norm_term(flow_text(doc))
+
+    def grid(self, table_id: str) -> list[list[str]] | None:
+        t = self.tables.get(table_id)
+        if t is None:
+            return None
+        if table_id not in self._grids:
+            self._grids[table_id] = grid(t)
+        return self._grids[table_id]
+
+    def _source(self, ev_id: str) -> str | None:
+        if ev_id in self._folded:
+            return self._folded[ev_id]
+        kind, _, oid = (ev_id or "").partition(":")
+        out = None
+        if kind == "b" and oid in self.blocks:
+            out = fold(self.blocks[oid].get("md") or "")
+        elif kind == "t" and oid in self.tables:
+            cap = self.blocks.get(self.tables[oid].get("caption_id") or "")
+            cells = " ".join(c for row in self.grid(oid) for c in row)
+            out = fold((((cap.get("md") or "") if cap else "") + " " + cells).replace("|", ""))
+        self._folded[ev_id] = out
+        return out
+
+    def found(self, ev_id: str, quote) -> bool:
+        src = self._source(ev_id)
+        if src is None or not isinstance(quote, str):
+            return False
+        q = quote.replace("|", "") if ev_id.startswith("t:") else quote
+        q = fold(q)
+        return len(q) >= 3 and q in src
+
+    def page(self, oid: str | None, table: bool) -> int | None:
+        obj = (self.tables if table else self.blocks).get(oid or "")
+        if obj is None or obj.get("page") is None:
+            return None
+        return obj["page"] + 1
+
+
+def _evidence(src: Source, ev) -> bool:
+    any_found = False
+    for e in ev or []:
+        e["found"] = src.found(e.get("id") or "", e.get("quote"))
+        any_found = any_found or e["found"]
+    return any_found
+
+
+def _headers_found(g: list[list[str]], row: int, col: int, rh, ch) -> bool:
+    if rh:
+        n = norm_term(rh)
+        if not any(n in norm_term(c) for c in g[row]):
+            return False
+    if ch:
+        n = norm_term(ch)
+        above = [g[i][col] for i in range(row) if col < len(g[i])]
+        if not any(n in norm_term(c) for c in above):
+            return False
+    return True
+
+
+def _fact(src: Source, f: dict, i: int) -> None:
+    f["id"] = f"f{i + 1:03d}"
+    loc = f.get("locator") or {}
+    is_table = "object_id" in loc
+    value = f.get("value")
+    vnum = number(str(value)) if value is not None else None
+    vdec = _dec(vnum)
+    quote = f.get("quote")
+    checks: dict = {}
+    if is_table:
+        checks["quote_found"] = src.found(f"t:{loc['object_id']}", quote)
+    else:
+        checks["quote_found"] = src.found(f"b:{loc.get('block_id')}", quote)
+    checks["value_in_quote"] = vdec is not None and any(_dec(n) == vdec for n in numbers(quote or ""))
+    if is_table:
+        g = src.grid(loc["object_id"]) or []
+        r, c = loc.get("row"), loc.get("col")
+        inside = isinstance(r, int) and isinstance(c, int) and 0 <= r < len(g) and 0 <= c < len(g[r])
+        cell = number(g[r][c]) if inside else None
+        checks["cell_match"] = bool(inside and cell is not None and vdec is not None and _dec(cell) == vdec)
+        checks["headers_found"] = bool(inside and _headers_found(g, r, c, loc.get("row_header"),
+                                                                 loc.get("col_header")))
+    else:
+        checks["cell_match"] = None
+        checks["headers_found"] = None
+    checks["fields_in_text"] = {
+        k: (None if not f.get(k) else (bool(norm_term(f[k])) and norm_term(f[k]) in src.flow_norm))
+        for k in FACT_TEXT_FIELDS}
+    grounded = checks["quote_found"] and checks["value_in_quote"]
+    if is_table:
+        grounded = grounded and checks["cell_match"] and checks["headers_found"]
+    f["checks"] = checks
+    f["grounded"] = bool(grounded)
+    f["page"] = src.page(loc.get("object_id") if is_table else loc.get("block_id"), is_table)
+    f["value_num"] = float(vnum) if vdec is not None else None
+    f["norms"] = {"task": norm_term(f.get("task")), "dataset": norm_term(f.get("dataset")),
+                  "metric": norm_term(f.get("metric")), "language": lang_norm(f.get("language"))}
+
+
+def ground(record: dict, doc: dict, bundle_sha256: str | None = None) -> dict:
+    """A copy of a valid record with every computed field filled in."""
+    rec = copy.deepcopy(record)
+    src = Source(doc)
+    rec["profile_id"] = profile_id(rec["profile"])
+    rec["bundle_sha256"] = bundle_sha256
+    summ = rec.get("summary")
+    if isinstance(summ, dict):
+        for part in SUMMARY_PARTS:
+            p = summ.get(part)
+            if isinstance(p, dict):
+                p.setdefault("evidence", [])
+                p["grounded"] = _evidence(src, p["evidence"])
+                p["norm"] = norm_term(p.get("text"))
+    meta = rec["meta"]
+    n_items = n_meta_ok = 0
+    for key in META_LISTS:
+        items = meta.get(key) or []
+        for it in items:
+            it.setdefault("evidence", [])
+            it["grounded"] = _evidence(src, it["evidence"])
+            it["norm"] = lang_norm(it.get("name"), it.get("code")) if key == "languages" else norm_term(it["name"])
+            n_items += 1
+            n_meta_ok += it["grounded"]
+    for kw in rec["keywords"]:
+        kw["norm"] = norm_term(kw["term"])
+        kw["in_text"] = bool(kw["norm"]) and kw["norm"] in src.flow_norm
+    for i, f in enumerate(rec["facts"]):
+        _fact(src, f, i)
+    rec["stats"] = {"facts": len(rec["facts"]), "facts_grounded": sum(f["grounded"] for f in rec["facts"]),
+                    "meta_items": n_items, "meta_grounded": n_meta_ok, "keywords": len(rec["keywords"]),
+                    "keywords_in_text": sum(k["in_text"] for k in rec["keywords"])}
+    return rec

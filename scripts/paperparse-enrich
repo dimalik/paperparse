@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Enrichment records (paperparse_ext.enrich). Same as: .venv/bin/python -m paperparse_ext.enrich
+#   scripts/paperparse-enrich render PAPER [--table OID]      model input with block / table ids
+#   scripts/paperparse-enrich put record.json                 verify against the bundle, store, index
+#   scripts/paperparse-enrich facts --task gec --language it  grounded result facts
+#   scripts/paperparse-enrich bench gold-check gold/          enrichbench tooling
+R=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+exec "$R/.venv/bin/python" -m paperparse_ext.enrich "$@"
