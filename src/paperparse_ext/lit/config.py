@@ -44,16 +44,60 @@ def env_file() -> Path:
     return Path(p).expanduser() if p else Path.home() / ".config/paperparse/literature.env"
 
 
-class Credentials(dict):
-    """A dict of credential values whose ``repr``/``str`` name only the keys that are present."""
+class Credentials:
+    """Credential values by name. Not a mapping on purpose: ``repr``/``str`` name only the keys that
+    are present, and the object cannot be serialised by accident (``json.dumps``, ``pickle``,
+    ``copy`` raise ``TypeError``; there is no ``keys()``/``items()``, so ``dict(c)`` fails too).
+    Values are read one at a time with ``c["NAME"]`` or ``c.get("NAME")``."""
+
+    __slots__ = ("_v",)
+
+    def __init__(self, values: dict | None = None):
+        object.__setattr__(self, "_v", {k: v for k, v in (values or {}).items() if k in CRED_NAMES and v})
 
     def __repr__(self) -> str:
-        return f"Credentials(present={sorted(self)})"
+        return f"Credentials(present={sorted(self._v)})"
 
     __str__ = __repr__
 
+    def __format__(self, spec: str) -> str:
+        return repr(self)
+
+    def __setattr__(self, name, value):
+        raise AttributeError("Credentials is read-only")
+
+    def __getitem__(self, name: str) -> str:
+        return self._v[name]
+
+    def get(self, name: str, default=None):
+        return self._v.get(name, default)
+
+    def __contains__(self, name) -> bool:
+        return name in self._v
+
+    def __iter__(self):
+        raise TypeError("Credentials is not iterable; use present() for the names")
+
+    def __len__(self) -> int:
+        return len(self._v)
+
+    def __eq__(self, other) -> bool:
+        if isinstance(other, Credentials):
+            return self._v == other._v
+        if isinstance(other, dict):
+            return self._v == other
+        return NotImplemented
+
+    __hash__ = None
+
+    def __reduce_ex__(self, protocol):
+        raise TypeError("Credentials cannot be pickled or copied")
+
+    def __getstate__(self):
+        raise TypeError("Credentials cannot be serialised")
+
     def present(self) -> dict:
-        return {n: n in self for n in CRED_NAMES}
+        return {n: n in self._v for n in CRED_NAMES}
 
 
 def _read_env_file(path: Path) -> dict:
@@ -83,7 +127,7 @@ def credentials() -> Credentials:
     """``S2_API_KEY``, ``OPENALEX_API_KEY``, ``UNPAYWALL_EMAIL``: environment first
     (``SEMANTIC_SCHOLAR_API_KEY`` accepted as an alias), else ``NAME=value`` lines of
     ``$PAPERPARSE_LIT_ENV`` or ``~/.config/paperparse/literature.env``. A missing file is not an error."""
-    out = Credentials()
+    out: dict = {}
     for name in CRED_NAMES:
         v = os.environ.get(name)
         if not v:
@@ -93,4 +137,4 @@ def credentials() -> Credentials:
     if len(out) < len(CRED_NAMES):
         for name, v in _read_env_file(env_file()).items():
             out.setdefault(name, v)
-    return out
+    return Credentials(out)

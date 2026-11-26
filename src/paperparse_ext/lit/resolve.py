@@ -11,6 +11,11 @@ Rules, in order:
 Field precedence: a non-empty value is never replaced by an empty one (title, year, venue,
 authors and type keep the first non-empty value); the longer abstract wins and records
 ``abstract_source``; ``cited_by_count`` is the maximum; ``oa`` locations accumulate, unique by URL.
+
+Local titles: a title read by the parser (``source="local"``) is provisional. While every
+identifier of a work came from ``local`` records (no provider has joined it yet), the first
+provider record (any other source) resolved to that work by a strong identifier replaces the
+title with its own non-empty title. After that the title keeps its value like any other field.
 """
 
 from __future__ import annotations
@@ -80,12 +85,14 @@ def new_work_id(catalog: Catalog, ids: dict, tkey: str, year) -> str:
     return f"w{h[:n]}"
 
 
-def merge_fields(work: dict, rec: dict, source: str | None, abstract_source: str | None = None) -> dict:
+def merge_fields(work: dict, rec: dict, source: str | None, abstract_source: str | None = None,
+                 replace_title: bool = False) -> dict:
     """Changed columns when ``rec`` (record-shaped: title, year, venue, authors, abstract, type,
-    cited_by_count, oa) is folded into ``work`` under the precedence rules. Empty dict = no change."""
+    cited_by_count, oa) is folded into ``work`` under the precedence rules. Empty dict = no change.
+    ``replace_title``: the work's title is a local one and ``rec`` is a provider's (module docstring)."""
     upd: dict = {}
     title = (rec.get("title") or "").strip() or None
-    if title and _empty(work.get("title")):
+    if title and (_empty(work.get("title")) or (replace_title and title != work.get("title"))):
         upd["title"] = title
         upd["title_norm"] = title_key(title)
     year = _year(rec.get("year"))
@@ -120,8 +127,8 @@ def merge_fields(work: dict, rec: dict, source: str | None, abstract_source: str
     return upd
 
 
-def _apply(catalog: Catalog, work: dict, rec: dict, source, abstract_source=None) -> None:
-    upd = merge_fields(work, rec, source, abstract_source)
+def _apply(catalog: Catalog, work: dict, rec: dict, source, abstract_source=None, replace_title=False) -> None:
+    upd = merge_fields(work, rec, source, abstract_source, replace_title)
     if upd:
         upd["updated_at"] = now_iso()
         catalog.update_work(work["work_id"], upd)
@@ -155,9 +162,12 @@ def upsert(catalog: Catalog, record: dict, *, session: str | None = None) -> Ups
                 if w and all(h["work_id"] != w["work_id"] for h in hits):
                     hits.append(w)
         merged: list[str] = []
+        local_title = False
         if hits:
             hits.sort(key=lambda w: (w["first_seen"] or "", w["work_id"]))
             keep = hits[0]
+            local_title = (source not in (None, "local") and not _empty(keep.get("title"))
+                           and catalog.ident_sources(keep["work_id"]) == {"local"})
             for gone in hits[1:]:
                 catalog.merge_works(keep["work_id"], gone["work_id"])
                 _apply(catalog, keep, gone, gone.get("abstract_source"), gone.get("abstract_source"))
@@ -178,7 +188,7 @@ def upsert(catalog: Catalog, record: dict, *, session: str | None = None) -> Ups
                                      "authors": [], "oa": [], "first_seen": now, "updated_at": now})
                 work = catalog.get_work(wid)
                 status = "new"
-        _apply(catalog, work, record, source)
+        _apply(catalog, work, record, source, replace_title=local_title)
         for scheme, value in ids.items():
             catalog.add_ident(scheme, value, work["work_id"], source)
     return Upsert(work["work_id"], status, version, tuple(merged))

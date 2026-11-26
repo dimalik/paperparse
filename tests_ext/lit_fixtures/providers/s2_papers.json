@@ -1,0 +1,75 @@
+{
+ "about": "PKG-20261126-156: Semantic Scholar paper objects (fields S2_FIELDS + openAccessPdf), keyed by paperId. Search returns search_order; references, citations, recommendations and title match are built from these in the shapes of /references (data[].citedPaper), /citations (data[].citingPaper), /recommendations (recommendedPapers), /search/match (data[0]).",
+ "search_order": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"],
+ "papers": {
+  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": {
+   "paperId": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "corpusId": 1001,
+   "title": "Widgets From arXiv: Published Version",
+   "abstract": "We study widgets in depth, at greater length than the preprint does.",
+   "year": 2023,
+   "authors": [{"authorId": "1", "name": "Ada Lovelace"}, {"authorId": "2", "name": "Charles Babbage"}],
+   "externalIds": {"ArXiv": "2301.01234", "DOI": "10.1000/widgets", "CorpusId": 1001},
+   "url": "https://www.semanticscholar.org/paper/aaaa",
+   "citationCount": 15,
+   "referenceCount": 2,
+   "influentialCitationCount": 1,
+   "venue": "Widget Conference",
+   "publicationTypes": ["Conference"],
+   "fieldsOfStudy": ["Computer Science"],
+   "tldr": null,
+   "openAccessPdf": {"url": "https://arxiv.org/pdf/2301.01234", "status": "GREEN", "license": null}
+  },
+  "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb": {
+   "paperId": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+   "title": "Gadget Theory",
+   "abstract": null,
+   "year": 2019,
+   "authors": [{"name": "Grace Hopper"}],
+   "externalIds": {"DOI": "10.1000/GADGET", "ACL": "P19-1001"},
+   "citationCount": 310,
+   "venue": "",
+   "publicationTypes": null,
+   "openAccessPdf": {"url": "", "status": null}
+  },
+  "cccccccccccccccccccccccccccccccccccccccc": {
+   "paperId": "cccccccccccccccccccccccccccccccccccccccc",
+   "title": "Citing widgets with context",
+   "year": 2025,
+   "authors": [{"name": "Barbara Liskov"}],
+   "externalIds": {},
+   "citationCount": 0,
+   "openAccessPdf": null
+  },
+  "dddddddddddddddddddddddddddddddddddddddd": {
+   "paperId": "dddddddddddddddddddddddddddddddddddddddd",
+   "title": "Widgets Without Identifiers",
+   "year": 2022,
+   "authors": [{"name": "Ada Author"}],
+   "externalIds": {"DOI": "10.1000/noids"},
+   "citationCount": 3,
+   "openAccessPdf": {"url": "https://example.org/noids.pdf", "license": "cc-by"}
+  },
+  "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee": {
+   "paperId": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+   "title": "Widgets without identifiers, revisited",
+   "year": 2024,
+   "authors": [{"name": "Someone Else"}],
+   "externalIds": {"DOI": "10.1000/revisited"}
+  }
+ },
+ "references": {
+  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": [
+   {"paper": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "isInfluential": true, "intents": ["methodology", "background"],
+    "contexts": ["ctx one", "ctx two", "ctx three", "ctx four is dropped"]},
+   {"paper": "cccccccccccccccccccccccccccccccccccccccc", "isInfluential": false, "intents": [], "contexts": []}
+  ]
+ },
+ "citations": {
+  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": [
+   {"paper": "cccccccccccccccccccccccccccccccccccccccc", "isInfluential": false, "intents": ["result"],
+    "contexts": ["As shown by the widget paper, widgets are small."]}
+  ]
+ },
+ "recommendations": ["bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "cccccccccccccccccccccccccccccccccccccccc"]
+}

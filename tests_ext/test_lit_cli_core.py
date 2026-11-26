@@ -50,6 +50,21 @@ def _doc(kind: str) -> dict:
     return d
 
 
+@pytest.fixture(autouse=True)
+def _offline(monkeypatch):
+    """Provider traffic (``show`` of an unknown id, ``--resolve``) gets 404 from a fake; no network."""
+    from paperparse_ext.lit import transport as http
+
+    calls = []
+
+    def fake(method, url, headers, body, timeout):
+        calls.append(url)
+        return 404, {}, b'{"error": "not found"}'
+
+    monkeypatch.setattr(http, "http_transport", fake)
+    return calls
+
+
 @pytest.fixture()
 def corpus(tmp_path, monkeypatch):
     for n in ("S2_API_KEY", "SEMANTIC_SCHOLAR_API_KEY", "OPENALEX_API_KEY", "UNPAYWALL_EMAIL"):
@@ -100,10 +115,12 @@ def test_sync_local_creates_works_and_is_idempotent(corpus):
         cat.close()
 
 
-def test_sync_local_resolve_not_available(corpus):
+def test_sync_local_resolve_unmatched_stays_local(corpus, _offline):
     rc, out, _ = run("--corpus", corpus, "sync-local", "--resolve")
-    assert rc == 2 and out["error"]["code"] == "not_available"
-    assert not config.catalog_path(corpus).exists()
+    assert rc == 0 and out["works_new"] == 3
+    r = out["resolve"]
+    assert (r["resolved_by_id"], r["resolved_by_title"], r["unresolved"]) == (0, 0, 3)
+    assert r["sources"] == {"s2": "ok", "openalex": "ok"} and _offline  # looked up, nothing found
 
 
 def test_show_by_every_reference_form(corpus):

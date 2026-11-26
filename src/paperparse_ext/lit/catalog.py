@@ -143,6 +143,29 @@ class Catalog(Protocol):
 
     def counts(self) -> dict: ...
 
+    def ident_sources(self, work_id: str) -> set:
+        """The ``source`` values of the work's identifier rows."""
+
+    def local_works(self) -> list[str]:
+        """Live work ids that hold a ``local`` version, in version order."""
+
+    # edge fetches, provider cache and usage
+    def get_edge_fetch(self, work_id: str, direction: str, source: str) -> dict | None: ...
+
+    def set_edge_fetch(self, work_id: str, direction: str, source: str, n: int, complete: bool,
+                       fetched_at: str | None = None) -> None: ...
+
+    def cache_get(self, provider: str, key_sha256: str) -> dict | None:
+        """``{request, fetched_at, status, body}`` or None."""
+
+    def cache_put(self, provider: str, key_sha256: str, request: str, status: int, body: str,
+                  fetched_at: str) -> None: ...
+
+    def usage(self, provider: str, day: str) -> dict:
+        """``{requests, cost_units}`` of one UTC day (zeros when nothing was counted)."""
+
+    def add_usage(self, provider: str, day: str, requests: int, cost_units: float) -> None: ...
+
 
 class SqliteCatalog:
     def __init__(self, path: str | Path):
@@ -340,6 +363,55 @@ class SqliteCatalog:
         if (w["abstract"] or "").strip():
             return "abstract"
         return "nothing"
+
+    def ident_sources(self, work_id: str) -> set:
+        return {r[0] for r in self.conn.execute("SELECT DISTINCT source FROM work_ident WHERE work_id = ?",
+                                                 (work_id,))}
+
+    def local_works(self) -> list[str]:
+        out: list[str] = []
+        for r in self.conn.execute("SELECT work_id FROM version WHERE kind = 'local' ORDER BY version_id"):
+            w = self.get_work(r[0])
+            if w and w["work_id"] not in out:
+                out.append(w["work_id"])
+        return out
+
+    # edge fetches
+    def get_edge_fetch(self, work_id: str, direction: str, source: str) -> dict | None:
+        r = self.conn.execute("SELECT work_id, direction, source, fetched_at, n, complete FROM edge_fetch "
+                              "WHERE work_id = ? AND direction = ? AND source = ?",
+                              (work_id, direction, source)).fetchone()
+        return None if r is None else {**dict(r), "complete": bool(r["complete"])}
+
+    def set_edge_fetch(self, work_id: str, direction: str, source: str, n: int, complete: bool,
+                       fetched_at: str | None = None) -> None:
+        self.conn.execute(
+            "INSERT INTO edge_fetch(work_id, direction, source, fetched_at, n, complete) VALUES (?,?,?,?,?,?) "
+            "ON CONFLICT(work_id, direction, source) DO UPDATE SET fetched_at = excluded.fetched_at, "
+            "n = excluded.n, complete = excluded.complete",
+            (work_id, direction, source, fetched_at or now_iso(), int(n), int(bool(complete))))
+
+    # provider cache and usage
+    def cache_get(self, provider: str, key_sha256: str) -> dict | None:
+        r = self.conn.execute("SELECT request, fetched_at, status, body FROM provider_cache "
+                              "WHERE provider = ? AND key_sha256 = ?", (provider, key_sha256)).fetchone()
+        return None if r is None else dict(r)
+
+    def cache_put(self, provider: str, key_sha256: str, request: str, status: int, body: str,
+                  fetched_at: str) -> None:
+        self.conn.execute("INSERT OR REPLACE INTO provider_cache(provider, key_sha256, request, fetched_at, status, "
+                          "body) VALUES (?,?,?,?,?,?)", (provider, key_sha256, request, fetched_at, status, body))
+
+    def usage(self, provider: str, day: str) -> dict:
+        r = self.conn.execute("SELECT requests, cost_units FROM provider_usage WHERE provider = ? AND day = ?",
+                              (provider, day)).fetchone()
+        return {"requests": r[0], "cost_units": r[1]} if r else {"requests": 0, "cost_units": 0.0}
+
+    def add_usage(self, provider: str, day: str, requests: int, cost_units: float) -> None:
+        self.conn.execute(
+            "INSERT INTO provider_usage(provider, day, requests, cost_units) VALUES (?,?,?,?) "
+            "ON CONFLICT(provider, day) DO UPDATE SET requests = requests + excluded.requests, "
+            "cost_units = cost_units + excluded.cost_units", (provider, day, int(requests), float(cost_units)))
 
 
 def open_catalog(path: str | Path) -> SqliteCatalog:
