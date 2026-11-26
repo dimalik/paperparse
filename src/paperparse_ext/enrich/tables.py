@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import re
 
-from ..chandra.htmlmd import table_grid
+from ..chandra.htmlmd import soup_of, table_grid
 
-__all__ = ["grid", "number", "numbers", "numeric_cells", "label"]
+__all__ = ["grid", "number", "numbers", "numeric_cells", "header_path", "label"]
 
 _SEP_CELL = re.compile(r"^:?-{2,}:?$")
 _STRIP = re.compile(r"\*\*|__|[*_`$]")
@@ -33,12 +33,63 @@ def _pipe_grid(md: str) -> list[list[str]]:
     return rows
 
 
-def grid(table: dict) -> list[list[str]]:
+def _span(v) -> int:
+    try:
+        return max(1, int(v or 1))
+    except (TypeError, ValueError):
+        return 1
+
+
+def _origins(html: str) -> tuple[dict, dict]:
+    """``(origin, is_th)``: grid position -> the position of the cell that covers it (the same walk
+    as ``table_grid``), and per origin whether it is a ``<th>``."""
+    t = soup_of(html).find("table")
+    origin: dict = {}
+    is_th: dict = {}
+    if t is None:
+        return origin, is_th
+    for r, tr in enumerate(t.find_all("tr")):
+        c = 0
+        for cell in tr.find_all(["td", "th"], recursive=False):
+            while (r, c) in origin:
+                c += 1
+            rs, cs = _span(cell.get("rowspan")), _span(cell.get("colspan"))
+            is_th[(r, c)] = cell.name == "th"
+            for dr in range(rs):
+                for dc in range(cs):
+                    origin[(r + dr, c + dc)] = (r, c)
+            c += cs
+    return origin, is_th
+
+
+def _fill_header_colspans(g: list[list[str]], html: str) -> list[list[str]]:
+    """In header rows only, a colspan header's text is copied into every column it covers. Header rows
+    are the leading rows whose own cells are all ``<th>`` or that hold no numeric cell."""
+    origin, is_th = _origins(html)
+    if not any(o != p and o[0] == p[0] for p, o in origin.items()):
+        return g
+    header_rows = []
+    for r, row in enumerate(g):
+        own = [p for p, o in origin.items() if p == o and p[0] == r]
+        if (own and all(is_th.get(p) for p in own)) or all(number(x) is None for x in row):
+            header_rows.append(r)
+        else:
+            break
+    out = [list(row) for row in g]
+    for (r, c), (r0, c0) in origin.items():
+        if r in header_rows and r == r0 and c != c0 and r < len(out) and c < len(out[r]):
+            out[r][c] = g[r0][c0]
+    return out
+
+
+def grid(table: dict, raw: bool = False) -> list[list[str]]:
+    """Rows of cell text. From ``html`` (spans expanded; in header rows a colspan header fills every
+    column it covers unless ``raw``) when it gives a row, else from the pipe table in ``md``."""
     html = table.get("html") or ""
     if html.strip():
         g = table_grid(html)
         if g:
-            return g
+            return g if raw else _fill_header_colspans(g, html)
     return _pipe_grid(table.get("md") or "")
 
 
@@ -88,10 +139,14 @@ def numeric_cells(table: dict) -> list[dict]:
             if v is None:
                 continue
             rh = next((x for x in row[:c] if x.strip() and number(x) is None), "")
-            above = [g[i][c] for i in range(r) if c < len(g[i])]
-            ch = " / ".join(x for x in above if x.strip() and number(x) is None)
+            ch = " / ".join(header_path(g, r, c))
             out.append({"row": r, "col": c, "value": v, "row_header": rh, "col_header": ch})
     return out
+
+
+def header_path(g: list[list[str]], row: int, col: int) -> list[str]:
+    """The column header components of a cell: non-empty, non-numeric cells above it, top down."""
+    return [g[i][col] for i in range(row) if col < len(g[i]) and g[i][col].strip() and number(g[i][col]) is None]
 
 
 def label(caption_md) -> str | None:

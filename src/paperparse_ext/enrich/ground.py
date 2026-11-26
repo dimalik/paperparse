@@ -13,19 +13,31 @@ from decimal import Decimal, InvalidOperation
 
 from .render import flow_text
 from .schema import META_LISTS, SUMMARY_PARTS, lang_norm, norm_term, profile_id
-from .tables import grid, number, numbers
+from .tables import grid, header_path, number, numbers
 
-__all__ = ["fold", "Source", "ground"]
+__all__ = ["fold", "strip_emphasis", "Source", "ground"]
 
 _FOLD_DASH = str.maketrans({"−": "-", "–": "-", "—": "-", "‐": "-", "‑": "-",
                             "­": None})
 _WS = re.compile(r"\s+")
+# Markdown emphasis: ** and __ anywhere; a single * or _ only at a word edge (``*x*``, ``_x_``), so
+# ``F_1``, ``snake_case`` and a spaced ``a * b`` are kept.
+_EMPH = re.compile(r"\*\*|__|(?<![\w*])[*_](?=[^\s*_])|(?<=[^\s*_])[*_](?![\w*])")
 FACT_TEXT_FIELDS = ("dataset", "metric", "system", "task", "language")
 
 
 def fold(s) -> str:
     s = unicodedata.normalize("NFKC", str(s or "")).translate(_FOLD_DASH)
     return _WS.sub(" ", s).strip()
+
+
+def strip_emphasis(s) -> str:
+    return _EMPH.sub("", str(s or ""))
+
+
+def _cmp(s) -> str:
+    """Comparison form for grounding: emphasis markers stripped, then ``fold``. Stored text is not changed."""
+    return fold(strip_emphasis(s))
 
 
 def _dec(v: str | None):
@@ -56,27 +68,32 @@ class Source:
             self._grids[table_id] = grid(t)
         return self._grids[table_id]
 
-    def _source(self, ev_id: str) -> str | None:
+    def _sources(self, ev_id: str) -> list[str]:
         if ev_id in self._folded:
             return self._folded[ev_id]
         kind, _, oid = (ev_id or "").partition(":")
-        out = None
+        out: list[str] = []
         if kind == "b" and oid in self.blocks:
-            out = fold(self.blocks[oid].get("md") or "")
+            out = [_cmp(self.blocks[oid].get("md") or "")]
         elif kind == "t" and oid in self.tables:
             cap = self.blocks.get(self.tables[oid].get("caption_id") or "")
-            cells = " ".join(c for row in self.grid(oid) for c in row)
-            out = fold((((cap.get("md") or "") if cap else "") + " " + cells).replace("|", ""))
+            cap_md = (cap.get("md") or "") if cap else ""
+            # the stored grid, and the grid with header colspans filled in (what render shows)
+            for g in (grid(self.tables[oid], raw=True), self.grid(oid)):
+                cells = " ".join(c for row in g for c in row)
+                v = _cmp((cap_md + " " + cells).replace("|", ""))
+                if v not in out:
+                    out.append(v)
         self._folded[ev_id] = out
         return out
 
     def found(self, ev_id: str, quote) -> bool:
-        src = self._source(ev_id)
-        if src is None or not isinstance(quote, str):
+        srcs = self._sources(ev_id)
+        if not srcs or not isinstance(quote, str):
             return False
         q = quote.replace("|", "") if ev_id.startswith("t:") else quote
-        q = fold(q)
-        return len(q) >= 3 and q in src
+        q = _cmp(q)
+        return len(q) >= 3 and any(q in s for s in srcs)
 
     def page(self, oid: str | None, table: bool) -> int | None:
         obj = (self.tables if table else self.blocks).get(oid or "")
@@ -93,17 +110,23 @@ def _evidence(src: Source, ev) -> bool:
     return any_found
 
 
-def _headers_found(g: list[list[str]], row: int, col: int, rh, ch) -> bool:
+def _headers_found(g: list[list[str]], row: int, col: int, rh, ch) -> tuple[bool, str | None]:
+    """``(ok, col_match)``. Row header: its norm is a substring of a cell of the row. Column header:
+    its norm equals the norm of the full path above the cell ("Dev / P") or of one component;
+    ``col_match`` is ``"path"`` or ``"component"`` (None when no column header is stated)."""
     if rh:
         n = norm_term(rh)
         if not any(n in norm_term(c) for c in g[row]):
-            return False
-    if ch:
-        n = norm_term(ch)
-        above = [g[i][col] for i in range(row) if col < len(g[i])]
-        if not any(n in norm_term(c) for c in above):
-            return False
-    return True
+            return False, None
+    if not ch:
+        return True, None
+    n = norm_term(ch)
+    comps = header_path(g, row, col)
+    if n and n == norm_term(" / ".join(comps)):
+        return True, "path"
+    if n and any(n == norm_term(c) for c in comps):
+        return True, "component"
+    return False, None
 
 
 def _fact(src: Source, f: dict, i: int) -> None:
@@ -126,11 +149,13 @@ def _fact(src: Source, f: dict, i: int) -> None:
         inside = isinstance(r, int) and isinstance(c, int) and 0 <= r < len(g) and 0 <= c < len(g[r])
         cell = number(g[r][c]) if inside else None
         checks["cell_match"] = bool(inside and cell is not None and vdec is not None and _dec(cell) == vdec)
-        checks["headers_found"] = bool(inside and _headers_found(g, r, c, loc.get("row_header"),
-                                                                 loc.get("col_header")))
+        ok, how = _headers_found(g, r, c, loc.get("row_header"), loc.get("col_header")) if inside else (False, None)
+        checks["headers_found"] = ok
+        checks["col_header_match"] = how
     else:
         checks["cell_match"] = None
         checks["headers_found"] = None
+        checks["col_header_match"] = None
     checks["fields_in_text"] = {
         k: (None if not f.get(k) else (bool(norm_term(f[k])) and norm_term(f[k]) in src.flow_norm))
         for k in FACT_TEXT_FIELDS}

@@ -22,9 +22,11 @@ RESULTS_HTML = (
     "<tr><th>P</th><th>F0.5</th><th>P</th><th>F0.5</th></tr>"
     "<tr><td>Baseline</td><td>50.1</td><td>48.0</td><td>51.3</td><td>49.9</td></tr>"
     "<tr><td>Ours</td><td><b>61.2</b></td><td>60.4</td><td>62.0</td><td>1,234.5</td></tr></table>")
-# the grid table_grid gives for RESULTS_HTML (span copies are '')
-RESULTS_GRID = [["System", "Dev", "", "Test", ""], ["", "P", "F0.5", "P", "F0.5"],
-                ["Baseline", "50.1", "48.0", "51.3", "49.9"], ["Ours", "**61.2**", "60.4", "62.0", "1,234.5"]]
+# the grid table_grid gives for RESULTS_HTML (span copies are '') = tables.grid(raw=True)
+RESULTS_GRID_RAW = [["System", "Dev", "", "Test", ""], ["", "P", "F0.5", "P", "F0.5"],
+                    ["Baseline", "50.1", "48.0", "51.3", "49.9"], ["Ours", "**61.2**", "60.4", "62.0", "1,234.5"]]
+# tables.grid: in header rows a colspan header fills every column it covers
+RESULTS_GRID = [["System", "Dev", "Dev", "Test", "Test"]] + RESULTS_GRID_RAW[1:]
 PARA_T2 = "As Table 2 shows, Ours reaches 61.2 F0.5 on the Italian WidgetSet test set."
 PARA_DASH = "The score rose from 50.1 to 61.2 – a gain of 11.1 points on grammatical error correction."
 PARA_T1 = "Table 1 lists the widgets we measured."

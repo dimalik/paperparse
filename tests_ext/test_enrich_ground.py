@@ -3,7 +3,7 @@ import copy
 import pytest
 from enrich_helpers import PARA_DASH, RESULTS, example_record, make_enrich_doc
 
-from paperparse_ext.enrich.ground import Source, fold, ground
+from paperparse_ext.enrich.ground import Source, fold, ground, strip_emphasis
 
 
 @pytest.fixture(scope="module")
@@ -76,6 +76,42 @@ def test_cell_match_right_cell_not_neighbour(doc):
     assert [f["grounded"] for f in r["facts"]] == [True, False, False]
     assert r["facts"][0]["page"] == 2 and r["facts"][0]["value_num"] == 61.2
     assert [f["id"] for f in r["facts"]] == ["f001", "f002", "f003"]
+
+
+def test_header_path_and_component(doc):
+    def loc(row, col, ch):
+        return _fact(value="60.4" if col == 2 else "61.2", quote="**61.2** | 60.4",
+                     locator={"object_id": RESULTS, "row": row, "col": col, "col_header": ch})
+    r = _g(doc, loc(3, 2, "Dev / F0.5"), loc(3, 2, "dev/f0.5"), loc(3, 2, "F0.5"), loc(3, 2, "Dev"),
+           loc(3, 1, "Dev / P"), loc(3, 2, "Test"), loc(3, 2, "Dev / P"), loc(3, 2, "De"), loc(3, 2, None))
+    got = [(f["checks"]["headers_found"], f["checks"]["col_header_match"]) for f in r["facts"]]
+    assert got == [(True, "path"), (True, "path"), (True, "component"), (True, "component"), (True, "path"),
+                   (False, None), (False, None), (False, None), (True, None)]
+    assert [f["grounded"] for f in r["facts"]] == [ok for ok, _ in got]
+
+
+def test_table_quote_raw_or_filled_header_row(src):
+    assert src.found(f"t:{RESULTS}", "System | Dev | Test")       # as stored (span copies empty)
+    assert src.found(f"t:{RESULTS}", "System | Dev | Dev | Test")  # as rendered (header colspans filled)
+
+
+def test_emphasis_folded_for_comparison_only():
+    d = make_enrich_doc()
+    b = next(x for x in d["blocks"] if x["id"] == "p001-b013")
+    b["md"] = "We reach **61.2** F0.5 with *our* model_x and __big__ gains, 2 * 3."
+    stored = b["md"]
+    s = Source(d)
+    for q in ("We reach 61.2 F0.5 with our model_x", "We reach **61.2** F0.5 with *our* model_x",
+              "reach *61.2* F0.5", "big gains, 2 * 3"):
+        assert s.found("b:p001-b013", q), q
+    assert not s.found("b:p001-b013", "with our modelx")
+    assert b["md"] == stored
+    assert strip_emphasis("**a** _b_ F_1 a * b") == "a b F_1 a * b"
+    r = example_record()
+    r["facts"] = [_fact(quote="Ours | 61.2"), _fact(quote="Ours | **61.2**"), _fact(quote="Ours | 61.3")]
+    g = ground(r, d, "sha")
+    assert [f["checks"]["quote_found"] for f in g["facts"]] == [True, True, False]
+    assert [f["grounded"] for f in g["facts"]] == [True, True, False]
 
 
 def test_headers_found(doc):

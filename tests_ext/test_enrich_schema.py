@@ -90,3 +90,13 @@ def test_lang_norm_and_profile_id():
     assert lang_norm("Italian") == "italian"
     assert slug("Hosted:OpenRouter:Qwen/Qwen3.5 27B") == "hosted-openrouter-qwen-qwen3.5-27b"
     assert profile_id({"prompt": "enrich/v1", "model": "hosted:openrouter:x/y"}) == "enrich-v1__hosted-openrouter-x-y"
+
+
+def test_usage_seconds_optional():
+    r = example_record()
+    r["usage"]["seconds"] = 12.5
+    assert validate(r) == []
+    r["usage"]["seconds"] = "slow"
+    assert "usage.seconds: must be a number or null" in validate(r)
+    r["usage"]["latency"] = 1
+    assert "usage.latency: unknown key" in validate(r)
