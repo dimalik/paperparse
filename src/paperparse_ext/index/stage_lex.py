@@ -19,7 +19,9 @@ the target's counts as the target, since no title query can tell them apart); pl
 planned list against the unplanned one ≥ 0.90 and the source passage found at most 1 point less
 often); latency of the 1 300 queries, single thread, after one warm-up pass: p50 ≤ 300 ms,
 p95 ≤ 1 500 ms (planner ``auto``); the unplanned p50 / p95 over at most 100 queries, each with a
-30 s timeout, are reported for comparison.
+30 s timeout, are reported for comparison. Counts, coverage and the empty vector table block the
+gate; the known-item, planner and latency checks are measurements and carry ``advisory = True``
+(addendum Part C: with the PKG-171 framework they warn instead of blocking; without it they block).
 
 ``run lex --variant NAME`` builds ``corpus.<NAME>.sqlite`` with the tokenizer given in
 ``index.json: lex_variants = {NAME: {"tokenizer": …}}`` (own manifest ``state/lex.<NAME>.json``).
@@ -391,16 +393,20 @@ class LexStage(Stage):
         ki = n.get("known_item") or {}
         pl = n.get("planner_loss") or {}
         lat = (n.get("latency_ms") or {}).get("planned") or {}
-        return [Check("counts_mismatched_tables", len(n["counts_mismatched"]), 0, "=="),
-                Check("coverage_missing", n["coverage_missing"], g("coverage_missing", 0), "=="),
-                Check("vector_rows", n["vector_rows"], 0, "=="),
-                Check("known_item_hit_at_1", ki.get("hit_at_1"), g("known_item_hit_at_1", MIN_HIT1), ">="),
-                Check("known_item_hit_at_10", ki.get("hit_at_10"), g("known_item_hit_at_10", MIN_HIT10), ">="),
-                Check("planner_recall_at_50", pl.get("recall_at_50_mean"),
-                      g("planner_recall_at_50", MIN_PLANNER_RECALL), ">="),
-                Check("planner_source_loss", pl.get("source_loss"), g("planner_source_loss", MAX_SOURCE_LOSS), "<="),
-                Check("latency_p50_ms", lat.get("p50"), g("latency_p50_ms", MAX_P50_MS), "<="),
-                Check("latency_p95_ms", lat.get("p95"), g("latency_p95_ms", MAX_P95_MS), "<=")]
+        blocking = [Check("counts_mismatched_tables", len(n["counts_mismatched"]), 0, "=="),
+                    Check("coverage_missing", n["coverage_missing"], g("coverage_missing", 0), "=="),
+                    Check("vector_rows", n["vector_rows"], 0, "==")]
+        measured = [Check("known_item_hit_at_1", ki.get("hit_at_1"), g("known_item_hit_at_1", MIN_HIT1), ">="),
+                    Check("known_item_hit_at_10", ki.get("hit_at_10"), g("known_item_hit_at_10", MIN_HIT10), ">="),
+                    Check("planner_recall_at_50", pl.get("recall_at_50_mean"),
+                          g("planner_recall_at_50", MIN_PLANNER_RECALL), ">="),
+                    Check("planner_source_loss", pl.get("source_loss"), g("planner_source_loss", MAX_SOURCE_LOSS),
+                          "<="),
+                    Check("latency_p50_ms", lat.get("p50"), g("latency_p50_ms", MAX_P50_MS), "<="),
+                    Check("latency_p95_ms", lat.get("p95"), g("latency_p95_ms", MAX_P95_MS), "<=")]
+        for c in measured:  # measurement proxies (addendum Part C): advisory where the framework has it
+            c.advisory = True
+        return blocking + measured
 
 
 STAGE = LexStage()

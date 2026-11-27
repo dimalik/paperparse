@@ -61,6 +61,13 @@ def test_lex_builds_corpus_and_computes_every_check(tmp_path):
     assert rc == 0, (out, err)
     assert [c["name"] for c in out["checks"]] == CHECKS and all(c["ok"] for c in out["checks"])
     assert all(c["value"] is not None for c in out["checks"])
+    from paperparse_ext.index import stage_lex
+    from paperparse_ext.index.stages import Context
+
+    ctx = Context(layout.Layout(idx), json.loads((idx / "index.json").read_text()), stage_lex.STAGE, {})
+    ctx.result = type("R", (), {"numbers": out["numbers"]})()
+    adv = {c.name: getattr(c, "advisory", False) for c in stage_lex.STAGE.checks(ctx)}
+    assert [k for k, v in adv.items() if not v] == CHECKS[:3]  # correctness checks block; measurements advise
     n = out["numbers"]
     assert n["counts"] == n["census"] and n["counts"]["paper"] == N and n["paper_attr_rows"] == N
     assert n["known_item"]["n"] == N and not n["known_item"]["weak"] and n["known_item"]["hit_at_1"] >= 0.95
