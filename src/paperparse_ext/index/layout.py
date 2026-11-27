@@ -1,7 +1,8 @@
 """Paths under the index directory, atomic file writes, and ``index.json`` (``paperparse-index/1``).
 
-``index.json`` is written by ``init`` and never edited by a stage. Every tunable of the build is a
-key here with today's value as its default, so a sweep can vary it without a code change.
+``index.json`` is written by ``init`` and never edited by a stage. The build parameters of these
+stages (roots, sample, seed, shard size, workers, gate thresholds under ``gates``) are keys here with
+today's values as defaults; later packages add their own keys.
 """
 
 from __future__ import annotations
@@ -12,15 +13,17 @@ import subprocess
 import time
 from pathlib import Path
 
-__all__ = ["INDEX_SCHEMA", "DEFAULT_SEED", "DEFAULT_SHARD_PAPERS", "INIT_KEYS", "Layout", "tmp_path",
+__all__ = ["INDEX_SCHEMA", "DEFAULT_SEED", "DEFAULT_SHARD_PAPERS", "INIT_KEYS", "UPDATABLE_KEYS", "Layout", "tmp_path",
            "write_bytes_atomic", "write_text_atomic", "write_json_atomic", "dumps_line", "new_config",
            "read_config", "config_diff", "git_commit", "repo_root"]
 
 INDEX_SCHEMA = "paperparse-index/1"
 DEFAULT_SEED = 20261127
 DEFAULT_SHARD_PAPERS = 1000
-# Keys set from the command line by ``init``; a second ``init`` must give the same values.
-INIT_KEYS = ("parsed_roots", "expected_papers", "sample", "seed", "shard_papers", "workers")
+# Keys set from the command line by ``init`` that change output bytes; a second ``init`` must give the
+# same values. ``UPDATABLE_KEYS`` change no output byte: a second ``init`` that gives them updates them.
+INIT_KEYS = ("parsed_roots", "sample", "seed", "shard_papers")
+UPDATABLE_KEYS = ("workers", "expected_papers")
 
 
 class Layout:
@@ -151,6 +154,7 @@ def new_config(*, parsed_roots: list[str | Path], expected_papers: int | None = 
         "equation_dense": "all",
         "models": {},
         "vllm_version": "",
+        "gates": {},
     }
 
 

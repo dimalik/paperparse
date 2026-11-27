@@ -23,9 +23,10 @@ def test_chunk_equals_chunk_paper_and_census(tmp_path):
     idx = tmp_path / "idx"
     res = build(idx, root)
     out = res["chunk"]
-    assert out["gate"] == "pass" and [c["ok"] for c in out["checks"]] == [True] * 4
+    assert out["gate"] == "pass" and [c["ok"] for c in out["checks"]] == [True] * 5
     assert [c["name"] for c in out["checks"]] == ["error_share", "zero_passage_share", "empty_title_share",
-                                                  "empty_abstract_share"]
+                                                  "empty_abstract_share", "coverage_missing"]
+    assert out["params"]["equation_dense"] == {"value": "all", "status": "unused"}
     lines = _shard_lines(idx)
     inv = [json.loads(x) for x in (idx / "inventory.jsonl").read_text().splitlines()]
     assert len(lines) == 4

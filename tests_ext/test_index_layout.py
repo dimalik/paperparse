@@ -61,7 +61,9 @@ def test_preflight_passes_then_names_missing_root_and_low_disk(tmp_path, monkeyp
     assert rc == 0 and out["ok"] and out["failed"] == [], err
     names = {c["name"] for c in out["checks"]}
     assert {"python", "sqlite", "fts5", "numpy", "index_writable", "free_space", "cpu_count", "ram", "gpus"} <= names
-    assert any(n.startswith("same_filesystem") for n in names)
+    probe = next(c for c in out["checks"] if c["name"].startswith("link_mode"))
+    assert probe["mode"] == "hard" and "hard links" in probe["detail"]
+    assert not [p for p in idx.iterdir() if ".tmp-" in p.name]  # probes cleaned up
     assert (idx / "reports" / "preflight.json").is_file()
 
     monkeypatch.setattr(shutil, "disk_usage", lambda p: Usage(10**12, 0, 29 * 10**9))

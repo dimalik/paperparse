@@ -1,12 +1,19 @@
 """Stage framework: registry, manifests, the build lock, temporary-file cleanup, reports, exit codes.
 
-A stage is a module ``paperparse_ext.index.stage_<name>`` exposing ``STAGE`` (usually a ``Stage``
-subclass instance) with ``name``, ``order``, ``needs``, ``run(ctx) -> StageResult`` and
-``checks(ctx) -> [Check]`` (``ctx.result`` holds what ``run`` returned). ``run_stage`` wraps it:
+A stage is a module ``paperparse_ext.index.stage_<name>`` that declares, as plain literals at module
+level, ``NAME = "<name>"``, ``ORDER = <int>`` and ``NEEDS = [<stage names>]``, and exposes ``STAGE``
+(usually a ``Stage`` subclass instance) with ``run(ctx) -> StageResult`` and ``checks(ctx) -> [Check]``
+(``ctx.result`` holds what ``run`` returned). The registry reads the three literals from the source
+without importing the module, so a stage with heavy imports cannot break ``status`` or ``gate``;
+the module is imported only when it is run, verified or hashed.
 
-1. take ``$PP_INDEX/.lock`` (a live holder → exit 4; a dead holder's lock is taken over);
+``run_stage`` wraps a stage:
+
+1. take ``$PP_INDEX/.lock`` (``flock``, held for the whole run; a live holder → exit 4; a dead
+   holder's lock is released by the kernel, so it is taken over);
 2. remove temporary files (``.<name>.tmp-<pid>``) left by dead runs;
-3. refuse (exit 2) when a stage in ``needs`` has no passing manifest, unless ``force``;
+3. every stage it needs, transitively, must have a passing manifest **that is current** (its inputs
+   and code hashes recomputed now equal the recorded ones); otherwise exit 2, unless ``force``;
 4. hash the inputs (named ``index.json`` keys + the shards of the input manifests) and the code;
    a finished manifest with other hashes stops the stage with "inputs changed; run with --redo";
    ``redo`` deletes the stage's outputs and manifest first;
@@ -16,32 +23,47 @@ subclass instance) with ``name``, ``order``, ``needs``, ``run(ctx) -> StageResul
 
 from __future__ import annotations
 
+import ast
+import errno
 import hashlib
 import importlib
 import json
 import os
 import pkgutil
 import re
+import shlex
 import shutil
+import socket
 import sys
+import threading
 import time
 import traceback
 from concurrent.futures import ProcessPoolExecutor, as_completed
+from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .layout import Layout, dumps_line, read_config, write_json_atomic, write_text_atomic
+from .layout import Layout, dumps_line, git_commit, read_config, write_json_atomic, write_text_atomic
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - not Linux / macOS
+    fcntl = None
 
 __all__ = ["EXIT_OK", "EXIT_GATE", "EXIT_USAGE", "EXIT_NOT_FOUND", "EXIT_LOCKED", "EXIT_SERVICE", "Check",
-           "StageResult", "StageError", "Locked", "Lock", "Context", "Stage", "registry", "run_stage",
-           "load_manifest", "manifest_passes", "cleanup_tmp", "file_sha256", "code_sha256", "verify_stage",
-           "parallel", "percentiles", "now"]
+           "StageResult", "StageError", "Locked", "Lock", "Context", "Stage", "StageInfo", "registry",
+           "get_stage", "run_stage", "load_config", "load_manifest", "manifest_passes", "stage_current",
+           "lock_holder", "cleanup_tmp", "file_sha256", "code_sha256", "verify_stage", "parallel", "WorkerDied",
+           "percentiles", "now"]
 
 EXIT_OK, EXIT_GATE, EXIT_USAGE, EXIT_NOT_FOUND, EXIT_LOCKED, EXIT_SERVICE = 0, 1, 2, 3, 4, 5
 REDO_MESSAGE = "inputs changed; run with --redo"
+WORKER_DIED_MESSAGE = "a worker died, probably out of memory; lower --workers"
 _OPS = {">=": "≥", "<=": "≤", "==": "="}
 _TMP_RE = re.compile(r"^\..+\.tmp-(\d+)$")
 MD_EXAMPLES = 50
+_HERE = Path(__file__).resolve().parent
+FRAMEWORK_FILES = (_HERE / "layout.py", _HERE / "stages.py")
 
 
 def now() -> str:
@@ -128,10 +150,25 @@ class Locked(StageError):
                          lock=info)
 
 
+class WorkerDied(RuntimeError):
+    pass
+
+
 def _fmt(v) -> str:
     if isinstance(v, float):
         return f"{v:.4f}".rstrip("0").rstrip(".") if v == v else "nan"
     return "—" if v is None else str(v)
+
+
+def load_config(layout: Layout) -> dict:
+    """``index.json``; missing → StageError exit 3, unreadable or foreign → exit 2."""
+    try:
+        return read_config(layout.root)
+    except FileNotFoundError:
+        raise StageError("not_found", f"no index.json in {layout.root}; run init first", EXIT_NOT_FOUND)
+    except (ValueError, OSError) as e:
+        raise StageError("bad_config", f"{layout.config} is unreadable or corrupt ({type(e).__name__}: {e}); "
+                                       f"restore it or start a new index directory", EXIT_USAGE)
 
 
 # --- lock and temporary files -------------------------------------------------------------------
@@ -151,41 +188,53 @@ def pid_alive(pid) -> bool:
         return False
     except PermissionError:
         return True
+    try:  # a zombie is dead for our purposes
+        with open(f"/proc/{pid}/stat", encoding="ascii", errors="replace") as f:
+            if f.read().rsplit(")", 1)[-1].split()[0] == "Z":
+                return False
+    except (OSError, IndexError):
+        pass
     return True
 
 
 class Lock:
-    """``$PP_INDEX/.lock`` created with O_CREAT|O_EXCL; content ``{pid, stage, since}``."""
+    """``$PP_INDEX/.lock``: an exclusive ``flock`` on an open descriptor, held for the whole run and
+    released by the kernel when the process dies. The JSON content ``{pid, host, stage, since}`` is
+    information only."""
 
     def __init__(self, layout: Layout, stage: str):
         self.path = layout.lock
         self.stage = stage
-        self.held = False
+        self.fd: int | None = None
+
+    @property
+    def held(self) -> bool:
+        return self.fd is not None
 
     def acquire(self) -> None:
+        if fcntl is None:  # pragma: no cover
+            raise StageError("usage", "file locking (fcntl) is not available on this system", EXIT_USAGE)
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        for _ in range(5):
+        for _ in range(20):
+            fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o644)
             try:
-                fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
-            except FileExistsError:
-                info = self.read()
-                if info is None:  # being written right now, or garbage
-                    try:
-                        age = time.time() - self.path.stat().st_mtime
-                    except FileNotFoundError:
-                        continue
-                    if age < 5:
-                        raise Locked({"pid": None, "stage": None, "since": None}, self.path)
-                elif pid_alive(info.get("pid")):
-                    raise Locked(info, self.path)
-                try:  # stale: its process is gone
-                    self.path.unlink()
-                except FileNotFoundError:
-                    pass
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError as e:
+                os.close(fd)
+                if e.errno in (errno.EAGAIN, errno.EACCES, errno.EWOULDBLOCK):
+                    raise Locked(self.read() or {}, self.path)
+                raise
+            try:  # the file we locked must still be the one at the path (a releaser may have unlinked it)
+                same = os.fstat(fd).st_ino == os.stat(self.path).st_ino
+            except FileNotFoundError:
+                same = False
+            if not same:
+                os.close(fd)
                 continue
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                f.write(json.dumps({"pid": os.getpid(), "stage": self.stage, "since": now()}, sort_keys=True))
-            self.held = True
+            info = {"pid": os.getpid(), "host": socket.gethostname(), "stage": self.stage, "since": now()}
+            os.ftruncate(fd, 0)
+            os.pwrite(fd, json.dumps(info, sort_keys=True).encode(), 0)
+            self.fd = fd
             return
         raise Locked(self.read() or {}, self.path)
 
@@ -197,15 +246,14 @@ class Lock:
         return d if isinstance(d, dict) else None
 
     def release(self) -> None:
-        if not self.held:
+        if self.fd is None:
             return
-        info = self.read()
-        if info is not None and info.get("pid") == os.getpid():
-            try:
-                self.path.unlink()
-            except FileNotFoundError:
-                pass
-        self.held = False
+        try:
+            self.path.unlink()  # while still holding the lock; acquirers re-check the inode
+        except FileNotFoundError:
+            pass
+        os.close(self.fd)
+        self.fd = None
 
     def __enter__(self):
         self.acquire()
@@ -213,6 +261,20 @@ class Lock:
 
     def __exit__(self, *exc):
         self.release()
+
+
+def lock_holder(layout: Layout) -> dict | None:
+    """The lock's information when a live process on this host holds it, else None (no probing
+    ``flock``, so asking never disturbs a run that is starting)."""
+    try:
+        info = json.loads(layout.lock.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(info, dict):
+        return None
+    if info.get("host") not in (None, socket.gethostname()):
+        return info  # another host: cannot tell, assume live
+    return info if pid_alive(info.get("pid")) else None
 
 
 def cleanup_tmp(layout: Layout) -> int:
@@ -257,17 +319,24 @@ def manifest_passes(man: dict | None) -> bool:
 # --- context and stage base ---------------------------------------------------------------------
 
 class Context:
-    def __init__(self, layout: Layout, cfg: dict, stage: "Stage", manifest: dict):
+    def __init__(self, layout: Layout, cfg: dict, stage: "Stage", manifest: dict, *, workers: int | None = None,
+                 previous: dict | None = None):
         self.layout = layout
         self.cfg = cfg
         self.stage = stage
         self.manifest = manifest
+        self.previous = previous  # the manifest found at start (None after --redo or for a fresh stage)
         self.result: StageResult | None = None
-        self.workers = max(1, int(cfg.get("workers") or 1))
+        self.workers = max(1, int(workers or cfg.get("workers") or 1))
 
     @property
     def root(self) -> Path:
         return self.layout.root
+
+    def gate(self, name: str, default: float | int) -> float | int:
+        """A check threshold: ``index.json: gates.<name>`` when set, else the stage's default."""
+        v = (self.cfg.get("gates") or {}).get(name)
+        return v if isinstance(v, (int, float)) and not isinstance(v, bool) else default
 
     def log(self, msg: str) -> None:
         line = f"{now()} [{self.stage.name}] {msg}"
@@ -293,15 +362,16 @@ class Context:
 
 
 class Stage:
-    """Base class; a stage module sets ``STAGE = MyStage()``."""
+    """Base class; a stage module sets ``NAME``, ``ORDER``, ``NEEDS`` and ``STAGE = MyStage()``."""
 
     name = ""
     order = 0
     needs: list[str] = []
     config_keys: tuple[str, ...] = ()  # index.json keys that change this stage's output
+    extra_code: tuple[Path, ...] = ()  # other modules that determine this stage's output bytes
 
     def code_files(self) -> list[Path]:
-        return [Path(sys.modules[type(self).__module__].__file__)]
+        return [Path(sys.modules[type(self).__module__].__file__), *FRAMEWORK_FILES, *self.extra_code]
 
     def outputs(self, ctx: Context) -> list[Path]:
         """Files and directories ``--redo`` deletes (the manifest and report are added by the framework)."""
@@ -319,6 +389,9 @@ class Stage:
         p = ctx.root / name
         return file_sha256(p) if p.is_file() else None
 
+    def shard_sha256_all(self, ctx: Context, names: list[str]) -> dict[str, str | None]:
+        return {n: self.shard_sha256(ctx, n) for n in names}
+
     def run(self, ctx: Context) -> StageResult:  # pragma: no cover - abstract
         raise NotImplementedError
 
@@ -326,44 +399,126 @@ class Stage:
         return []
 
     def next_text(self, ctx: Context, gate: str) -> str:
+        idx = shlex.quote(str(ctx.root))
         if gate != "pass":
-            return "stop and send the report: scripts/paperparse-index report --tar --index DIR"
+            return f"stop and send the report: scripts/paperparse-index report --tar --index {idx}"
         later = [s.name for s in registry() if s.order > self.order]
-        return f"continue: scripts/paperparse-index run {later[0]} --index DIR" if later else "all stages done"
+        return f"continue: scripts/paperparse-index run {later[0]} --index {idx}" if later else "all stages done"
+
+
+# --- registry (lazy) ----------------------------------------------------------------------------
+
+@dataclass
+class StageInfo:
+    name: str
+    order: int
+    needs: list
+    module: str
+
+    def load(self) -> Stage:
+        mod = importlib.import_module(f"{__package__}.{self.module}")
+        return mod.STAGE
+
+
+def _literal(tree: ast.Module, name: str):
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == name for t in node.targets):
+            return ast.literal_eval(node.value)
+        if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.target.id == name:
+            return ast.literal_eval(node.value)
+    raise KeyError(name)
 
 
 _REGISTRY: list | None = None
 
 
-def registry(reload: bool = False) -> list:
-    """Every ``STAGE`` of the ``stage_*`` modules of this package, sorted by ``order``."""
+def registry(reload: bool = False) -> list[StageInfo]:
+    """Every ``stage_*`` module of this package that declares ``NAME``/``ORDER``/``NEEDS``, sorted by
+    ``ORDER``. Read from the sources; nothing is imported."""
     global _REGISTRY
     if _REGISTRY is not None and not reload:
         return _REGISTRY
     pkg = sys.modules[__package__]
     out = []
     for m in sorted(pkgutil.iter_modules(pkg.__path__), key=lambda m: m.name):
-        if m.name.startswith("stage_"):
-            mod = importlib.import_module(f"{__package__}.{m.name}")
-            st = getattr(mod, "STAGE", None)
-            if st is not None:
-                out.append(st)
+        if not m.name.startswith("stage_"):
+            continue
+        path = Path(m.module_finder.path) / f"{m.name}.py"
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            out.append(StageInfo(str(_literal(tree, "NAME")), int(_literal(tree, "ORDER")),
+                                 list(_literal(tree, "NEEDS")), m.name))
+        except (OSError, SyntaxError, KeyError, ValueError, TypeError):
+            continue
     _REGISTRY = sorted(out, key=lambda s: (s.order, s.name))
     return _REGISTRY
 
 
-def get_stage(name: str):
+def get_info(name: str) -> StageInfo:
     for s in registry():
         if s.name == name:
             return s
     raise StageError("usage", f"unknown stage {name!r}; known: {[s.name for s in registry()]}", EXIT_USAGE)
 
 
-# --- running ------------------------------------------------------------------------------------
+def get_stage(name: str) -> Stage:
+    return get_info(name).load()
+
+
+def ancestors(name: str) -> list[str]:
+    """Every stage ``name`` needs, transitively, in build order."""
+    seen: set[str] = set()
+
+    def walk(n):
+        for p in get_info(n).needs:
+            if p not in seen:
+                seen.add(p)
+                walk(p)
+
+    walk(name)
+    return [s.name for s in registry() if s.name in seen]
+
+
+# --- currency -----------------------------------------------------------------------------------
 
 def _hash(obj) -> str:
     return hashlib.sha256(dumps_line(obj).encode("utf-8")).hexdigest()
 
+
+def stage_hashes(layout: Layout, cfg: dict, stage: Stage) -> tuple[str, str]:
+    ctx = Context(layout, cfg, stage, {})
+    return _hash(stage.inputs(ctx)), code_sha256(stage.code_files())
+
+
+def stage_current(layout: Layout, cfg: dict, name: str) -> tuple[bool, str]:
+    """``(ok, why)``: the stage's manifest passes and its recorded hashes equal those computed now."""
+    man = load_manifest(layout, name)
+    if not manifest_passes(man):
+        st = (man or {}).get("status", "not run")
+        return False, f"{name} has not passed (status {st}, gate {(man or {}).get('gate')})"
+    stage = get_stage(name)
+    ins, code = stage_hashes(layout, cfg, stage)
+    if man.get("code_sha256") != code:
+        return False, f"{name} is out of date with its code; run {name} --redo first"
+    if man.get("inputs_sha256") != ins:
+        src = ", ".join(stage.needs) if stage.needs else "index.json"
+        return False, f"{name} is out of date with {src}; run {name} first"
+    return True, ""
+
+
+def _check_upstream(layout: Layout, cfg: dict, stage: Stage) -> None:
+    up = ancestors(stage.name)
+    missing = [n for n in up if not manifest_passes(load_manifest(layout, n))]
+    if missing:
+        raise StageError("needs", f"stage {stage.name} needs a passing {', '.join(missing)} first (or --force)",
+                         EXIT_USAGE, missing=missing)
+    for n in up:
+        ok, why = stage_current(layout, cfg, n)
+        if not ok:
+            raise StageError("stale", why, EXIT_USAGE, stale=n)
+
+
+# --- running ------------------------------------------------------------------------------------
 
 def _remove(p: Path) -> None:
     if p.is_symlink() or p.is_file():
@@ -372,31 +527,24 @@ def _remove(p: Path) -> None:
         shutil.rmtree(p)
 
 
-def run_stage(layout: Layout, name: str, *, redo: bool = False, force: bool = False) -> tuple[int, dict]:
-    """Run one stage under the lock. Returns ``(exit code, report or error object)``."""
+def run_stage(layout: Layout, name: str, *, redo: bool = False, force: bool = False,
+              workers: int | None = None) -> tuple[int, dict]:
+    """Run one stage under the lock. Returns ``(exit code, report)``; raises StageError."""
     stage = get_stage(name)
-    try:
-        cfg = read_config(layout.root)
-    except FileNotFoundError:
-        raise StageError("not_found", f"no index.json in {layout.root}; run init first", EXIT_NOT_FOUND)
+    cfg = load_config(layout)
     lock = Lock(layout, stage.name)
     lock.acquire()
     t0 = time.monotonic()
-    ctx = None
     try:
         layout.ensure()
         cleanup_tmp(layout)
-        missing = [n for n in stage.needs if not manifest_passes(load_manifest(layout, n))]
-        if missing and not force:
-            raise StageError("needs", f"stage {stage.name} needs a passing {', '.join(missing)} first "
-                                      f"(or --force)", EXIT_USAGE, missing=missing)
-        ctx = Context(layout, cfg, stage, {})
-        inputs_sha = _hash(stage.inputs(ctx))
-        code_sha = code_sha256(stage.code_files())
+        if not force:
+            _check_upstream(layout, cfg, stage)
+        inputs_sha, code_sha = stage_hashes(layout, cfg, stage)
         old = load_manifest(layout, stage.name)
         if redo:
-            for p in stage.outputs(ctx) + [layout.manifest(stage.name), layout.report_json(stage.name),
-                                           layout.report_md(stage.name)]:
+            for p in stage.outputs(Context(layout, cfg, stage, {})) + [
+                    layout.manifest(stage.name), layout.report_json(stage.name), layout.report_md(stage.name)]:
                 _remove(p)
             old = None
         elif old and (old.get("inputs_sha256") != inputs_sha or old.get("code_sha256") != code_sha):
@@ -406,13 +554,13 @@ def run_stage(layout: Layout, name: str, *, redo: bool = False, force: bool = Fa
                 raise StageError("inputs_changed", REDO_MESSAGE, EXIT_USAGE, changed=which)
             old = None
         man = {"stage": stage.name, "inputs_sha256": inputs_sha, "code_sha256": code_sha, "started": now(),
-               "ended": None, "status": "running", "shards": dict((old or {}).get("shards") or {}),
-               "errors_file": (old or {}).get("errors_file")}
+               "ended": None, "status": "running", "git_commit": git_commit(),
+               "shards": dict((old or {}).get("shards") or {}), "errors_file": (old or {}).get("errors_file")}
         if old and "shards_total" in old:
             man["shards_total"] = old["shards_total"]
-        ctx.manifest = man
+        ctx = Context(layout, cfg, stage, man, workers=workers, previous=old)
         ctx.save()
-        ctx.log(f"start (git {cfg.get('git_commit') or '-'}, workers {ctx.workers})")
+        ctx.log(f"start (git {man['git_commit'] or '-'}, workers {ctx.workers})")
         try:
             ctx.result = stage.run(ctx) or StageResult()
             checks = stage.checks(ctx)
@@ -483,16 +631,18 @@ def write_report(layout: Layout, report: dict, checks: list[Check], result: Stag
 # --- verify -------------------------------------------------------------------------------------
 
 def verify_stage(layout: Layout, name: str) -> dict:
+    cfg = load_config(layout)
     stage = get_stage(name)
     man = load_manifest(layout, name)
     if man is None:
         raise StageError("not_found", f"no manifest for stage {name}", EXIT_NOT_FOUND)
-    ctx = Context(layout, read_config(layout.root), stage, man)
+    ctx = Context(layout, cfg, stage, man)
+    shards = sorted((man.get("shards") or {}).items())
+    got = stage.shard_sha256_all(ctx, [s for s, _ in shards])
     bad, ok = [], 0
-    for shard, info in sorted((man.get("shards") or {}).items()):
-        got = stage.shard_sha256(ctx, shard)
-        if got != info.get("sha256"):
-            bad.append({"shard": shard, "expected": info.get("sha256"), "found": got})
+    for shard, info in shards:
+        if got.get(shard) != info.get("sha256"):
+            bad.append({"shard": shard, "expected": info.get("sha256"), "found": got.get(shard)})
         else:
             ok += 1
     return {"stage": name, "shards_ok": ok, "shards_bad": bad, "status": man.get("status")}
@@ -500,20 +650,48 @@ def verify_stage(layout: Layout, name: str) -> dict:
 
 # --- process pool -------------------------------------------------------------------------------
 
+PARENT_POLL_SECONDS = 1.0
+
+
+def _worker_init(parent: int) -> None:
+    """Make a worker exit when the run that started it dies (no orphan keeps writing)."""
+    if sys.platform.startswith("linux"):
+        try:
+            import ctypes
+            import signal
+            ctypes.CDLL(None, use_errno=True).prctl(1, int(signal.SIGKILL))  # PR_SET_PDEATHSIG
+        except (OSError, AttributeError):
+            pass
+
+    def watch():
+        while True:
+            if not pid_alive(parent):
+                os._exit(1)
+            time.sleep(PARENT_POLL_SECONDS)
+
+    if not pid_alive(parent):
+        os._exit(1)
+    threading.Thread(target=watch, daemon=True, name="parent-watch").start()
+
+
 def parallel(fn, items: list, workers: int):
     """Yield ``(item, result)`` as each finishes. ``workers <= 1`` runs in this process in order
     (deterministic, and what tests use). An exception in ``fn`` propagates after the running
-    tasks are allowed to finish (their results are yielded first)."""
+    tasks finish (their results are yielded first); a worker that dies raises ``WorkerDied``."""
     if workers <= 1 or len(items) <= 1:
         for it in items:
             yield it, fn(it)
         return
     err = None
-    with ProcessPoolExecutor(max_workers=min(workers, len(items))) as ex:
+    ex = ProcessPoolExecutor(max_workers=min(workers, len(items)), initializer=_worker_init,
+                             initargs=(os.getpid(),))
+    try:
         futs = {ex.submit(fn, it): it for it in items}
         for f in as_completed(futs):
             try:
                 r = f.result()
+            except BrokenProcessPool as e:
+                raise WorkerDied(WORKER_DIED_MESSAGE) from e
             except Exception as e:  # noqa: BLE001 - re-raised below
                 if err is None:
                     err = e
@@ -521,5 +699,7 @@ def parallel(fn, items: list, workers: int):
                         g.cancel()
                 continue
             yield futs[f], r
+    finally:
+        ex.shutdown(wait=True, cancel_futures=True)
     if err is not None:
         raise err

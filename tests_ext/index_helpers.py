@@ -80,3 +80,12 @@ def build(index: Path, roots, *extra, stages=("inventory", "bundle", "chunk")) -
         assert rc == 0, (s, out, err)
         res[s] = out
     return res
+
+
+def die_in_worker(x):
+    """For the process pool test: a worker that dies like an out-of-memory kill."""
+    import os
+
+    if x == 1:
+        os._exit(9)
+    return x

@@ -38,7 +38,8 @@ def test_bundle_hard_links_and_corpus_compatibility(tmp_path):
         assert "base_url" not in man["pipeline"] and man["pipeline"]["version"] == "1.0.0"
         assert sorted(man["files"]) == ["paper.json", "paper.md"]
         assert man["files"]["paper.json"]["sha256"] == file_sha256(b / "paper.json")
-        assert {"schema", "paper_id", "source_sha256", "title", "n_pages", "pipeline", "files", "created"} <= set(man)
+        assert {"schema", "paper_id", "source_sha256", "title", "n_pages", "pipeline", "files"} <= set(man)
+        assert "created" not in man  # no wall-clock value in a hashed file
     assert [d.name for d in bundle_dirs(idx)] == sorted(r["paper_id"] for r in rows)
     res = rebuild(idx)
     assert res["errors"] == [] and res["indexed"] == 4 and res["counts"]["paper"] == 4

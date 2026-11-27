@@ -2,13 +2,14 @@
 
 Commands: ``init``, ``preflight``, ``run <stage>``, ``status``, ``gate pilot``, ``report [--tar]``,
 ``verify --stage NAME``. Each prints one JSON object on stdout; human-readable lines go to stderr
-(and, for stages, to ``logs/<stage>.log``).
+(and, for stages, to ``logs/<stage>.log``). An unexpected error prints one JSON error object; its
+traceback goes to ``logs/cli.log`` only.
 
 Exit codes: 0 pass, 1 a check failed (or a stage crashed), 2 usage / preflight / changed inputs /
-missing prerequisite stage, 3 not found, 4 locked (another run is active), 5 a model server is not
-answering (later stages).
+missing or out-of-date prerequisite stage / corrupt ``index.json``, 3 not found, 4 locked (another
+run is active), 5 a model server is not answering (later stages).
 
-Stages are discovered: every module ``paperparse_ext.index.stage_*`` with a ``STAGE`` object.
+Stages are discovered from the ``paperparse_ext.index.stage_*`` sources (see ``stages``).
 """
 
 from __future__ import annotations
@@ -24,12 +25,13 @@ import subprocess
 import sys
 import tarfile
 import time
+import traceback
 from pathlib import Path
 
-from .layout import (DEFAULT_SEED, DEFAULT_SHARD_PAPERS, Layout, config_diff, new_config, read_config,
+from .layout import (DEFAULT_SEED, DEFAULT_SHARD_PAPERS, UPDATABLE_KEYS, Layout, config_diff, new_config,
                      write_bytes_atomic, write_json_atomic)
-from .stages import (Check, EXIT_GATE, EXIT_NOT_FOUND, EXIT_OK, EXIT_USAGE, StageError, load_manifest, manifest_passes,
-                     registry, run_stage, verify_stage)
+from .stages import (EXIT_GATE, EXIT_OK, EXIT_USAGE, Check, StageError, load_config, load_manifest, lock_holder,
+                     manifest_passes, now, registry, run_stage, stage_current, verify_stage)
 
 __all__ = ["main", "preflight"]
 
@@ -38,6 +40,10 @@ MIN_SQLITE = (3, 38, 0)
 MIN_FREE_GB_FULL = 300.0
 MIN_FREE_GB_SAMPLE = 30.0
 LOG_TAIL_LINES = 200
+# Inodes one bundle uses: its directory, figures/ and manifest.json; with symbolic links also one
+# per linked file (paper.json, paper.md and the figures: an estimate of 15 per paper).
+INODES_PER_PAPER = {"hard": 3, "symlink": 3 + 2 + 15}
+INODES_SLACK = 10_000  # chunks, state, reports, temporary files
 
 
 def _print(obj) -> None:
@@ -82,7 +88,7 @@ def _build() -> argparse.ArgumentParser:
         p.add_argument("--index", required=True, help="the index (build) directory")
         return p
 
-    p = cmd("init", "create the index directory and index.json")
+    p = cmd("init", "create the index directory and index.json (again: --workers / --expected update it)")
     p.add_argument("--parsed", action="append", required=True, metavar="ROOT",
                    help="a root containing <stem>.chandra directories at depth ≤ 3 (repeatable)")
     p.add_argument("--expected", type=_positive, help="number of papers believed parsed (count check)")
@@ -90,15 +96,16 @@ def _build() -> argparse.ArgumentParser:
     p.add_argument("--seed", type=int, default=DEFAULT_SEED)
     p.add_argument("--workers", type=_positive, help="worker processes (default: CPU count)")
     p.add_argument("--shard-papers", type=_positive, default=DEFAULT_SHARD_PAPERS, help="papers per shard")
-    p = cmd("preflight", "check tools, versions, disk, filesystem; exit 2 when a required check fails")
+    p = cmd("preflight", "check tools, versions, disk, inodes, links; exit 2 when a required check fails")
     p.add_argument("--min-free-gb", type=float, help=f"default {MIN_FREE_GB_FULL:g} (full) or "
                                                      f"{MIN_FREE_GB_SAMPLE:g} (sample)")
     p = cmd("run", "run one stage (resumable; --redo starts it over)")
     p.add_argument("stage")
     p.add_argument("--redo", action="store_true", help="delete this stage's outputs and manifest first")
-    p.add_argument("--force", action="store_true", help="run although a needed stage has not passed")
+    p.add_argument("--force", action="store_true", help="run although a needed stage has not passed or is stale")
+    p.add_argument("--workers", type=_positive, help="worker processes for this run (no effect on the output)")
     cmd("status", "every stage: status, gate, shard progress, seconds")
-    p = cmd("gate", "GO when every registered stage passed, else NO-GO (exit 1)")
+    p = cmd("gate", "GO when every registered stage passed and is current, else NO-GO (exit 1)")
     p.add_argument("which", choices=["pilot"])
     p = cmd("report", "all stage reports as one JSON object; --tar writes reports-<build_id>.tar.gz")
     p.add_argument("--tar", action="store_true")
@@ -114,23 +121,30 @@ def _init(a) -> int:
     cfg = new_config(parsed_roots=a.parsed, expected_papers=a.expected, sample=a.sample, seed=a.seed,
                      shard_papers=a.shard_papers, workers=a.workers)
     if L.config.exists():
-        try:
-            old = read_config(L.root)
-        except ValueError as e:
-            return _fail("usage", str(e), EXIT_USAGE)
+        old = load_config(L)
         diff = config_diff(old, cfg)
         if diff:
             for k, v in diff.items():
                 _say(f"differs: {k}: existing {json.dumps(v['existing'])}, given {json.dumps(v['given'])}")
             return _fail("config_differs", f"{L.config} exists with other values; use a new --index directory",
                          EXIT_USAGE, diff=diff)
+        given = {"workers": a.workers, "expected_papers": a.expected}
+        updated = {k: {"from": old.get(k), "to": v} for k, v in given.items()
+                   if k in UPDATABLE_KEYS and v is not None and old.get(k) != v}
+        if updated:
+            new = {**old, **{k: v["to"] for k, v in updated.items()}}
+            write_json_atomic(L.config, new)
+            for k, v in updated.items():
+                _say(f"updated: {k}: {json.dumps(v['from'])} -> {json.dumps(v['to'])} (no output changes)")
+            _print({"index": str(L.root), "created": False, "updated": updated, "config": new})
+            return EXIT_OK
         _say(f"ok: {L.config} exists with the same values (nothing changed)")
-        _print({"index": str(L.root), "created": False, "config": old})
+        _print({"index": str(L.root), "created": False, "updated": {}, "config": old})
         return EXIT_OK
     L.ensure()
     write_json_atomic(L.config, cfg)
     _say(f"ok: wrote {L.config} (build {cfg['build_id']})")
-    _print({"index": str(L.root), "created": True, "config": cfg})
+    _print({"index": str(L.root), "created": True, "updated": {}, "config": cfg})
     return EXIT_OK
 
 
@@ -154,12 +168,39 @@ def _gpu_count() -> int | None:
     return sum(1 for x in r.stdout.splitlines() if x.startswith("GPU ")) if r.returncode == 0 else None
 
 
+def _first_parse_file(root: Path) -> Path | None:
+    from .stage_inventory import iter_chandra_dirs  # light: standard library and the corpus/lit helpers
+
+    for d in iter_chandra_dirs(root):
+        try:
+            files = sorted(p for p in d.iterdir() if p.is_file() and not p.is_symlink())
+        except OSError:
+            continue
+        if files:
+            return files[0]
+    return None
+
+
+def link_probe(root: Path, parsed: Path) -> tuple[str, str]:
+    """``(mode, detail)``: try a hard link from a file of the parse tree into the index directory."""
+    src = _first_parse_file(parsed)
+    if src is None:
+        return "unknown", "no *.chandra directory with a file found to probe"
+    dst = root / f".link-probe.tmp-{os.getpid()}"
+    try:
+        os.link(src, dst)
+    except OSError as e:
+        return "symlink", f"hard link refused ({e.strerror or e}): bundles will use symbolic links"
+    dst.unlink(missing_ok=True)
+    return "hard", "hard link works: bundles will use hard links"
+
+
 def preflight(root: Path, cfg: dict, min_free_gb: float | None = None) -> list[dict]:
     """``[{name, ok, required, detail}]``; informational checks have ``required: False``."""
     out: list[dict] = []
 
-    def add(name, ok, detail, required=True):
-        out.append({"name": name, "ok": bool(ok), "required": required, "detail": detail})
+    def add(name, ok, detail, required=True, **extra):
+        out.append({"name": name, "ok": bool(ok), "required": required, "detail": detail, **extra})
 
     add("python", sys.version_info[:2] >= MIN_PYTHON,
         f"{sys.version.split()[0]} (need ≥ {'.'.join(map(str, MIN_PYTHON))})")
@@ -177,32 +218,44 @@ def preflight(root: Path, cfg: dict, min_free_gb: float | None = None) -> list[d
         add("numpy", True, np.__version__)
     except ImportError as e:
         add("numpy", False, f"not importable: {e}")
-    idx_dev = None
-    try:
-        idx_dev = os.stat(root).st_dev
-    except OSError:
-        pass
-    for r in cfg.get("parsed_roots") or []:
-        p = Path(r)
-        ok = p.is_dir() and os.access(p, os.R_OK | os.X_OK)
-        add(f"parsed_root {r}", ok, "exists, readable" if ok else "missing or not readable")
-        if ok and idx_dev is not None:
-            same = os.stat(p).st_dev == idx_dev
-            add(f"same_filesystem {r}", True, "yes: bundles use hard links" if same else
-                "no: bundles use symbolic links (the parse output must stay where it is)", required=False)
     try:
         probe = root / f".preflight.tmp-{os.getpid()}"
         probe.write_bytes(b"x")
         probe.unlink()
         add("index_writable", True, str(root))
+        writable = True
     except OSError as e:
         add("index_writable", False, f"{root}: {e}")
+        writable = False
+    modes = []
+    for r in cfg.get("parsed_roots") or []:
+        p = Path(r)
+        ok = p.is_dir() and os.access(p, os.R_OK | os.X_OK)
+        add(f"parsed_root {r}", ok, "exists, readable" if ok else "missing or not readable")
+        if ok and writable:
+            mode, detail = link_probe(root, p)
+            modes.append(mode)
+            add(f"link_mode {r}", True, detail, required=False, mode=mode)
+    mode = "symlink" if "symlink" in modes else "hard"
     need = min_free_gb if min_free_gb is not None else (MIN_FREE_GB_SAMPLE if cfg.get("sample") else MIN_FREE_GB_FULL)
     try:
         free = shutil.disk_usage(root).free / 1e9
         add("free_space", free >= need, f"{free:.1f} GB free under the index (need ≥ {need:g} GB)")
     except OSError as e:
         add("free_space", False, f"cannot read: {e}")
+    papers = cfg.get("sample") or cfg.get("expected_papers")
+    try:
+        st = os.statvfs(root)
+        if st.f_files == 0:
+            add("free_inodes", True, "the filesystem does not limit inodes", required=False)
+        elif papers:
+            est = papers * INODES_PER_PAPER[mode] + INODES_SLACK
+            add("free_inodes", st.f_favail >= est,
+                f"{st.f_favail} free (need ≈ {est} for {papers} papers with {mode} links)")
+        else:
+            add("free_inodes", True, f"{st.f_favail} free (no --expected or --sample: no estimate)", required=False)
+    except (OSError, AttributeError) as e:
+        add("free_inodes", True, f"cannot read: {e}", required=False)
     add("cpu_count", True, str(os.cpu_count()), required=False)
     ram = _ram_bytes()
     add("ram", True, f"{ram / 2**30:.1f} GiB" if ram else "unknown", required=False)
@@ -213,10 +266,7 @@ def preflight(root: Path, cfg: dict, min_free_gb: float | None = None) -> list[d
 
 def _preflight(a) -> int:
     L = Layout(a.index)
-    try:
-        cfg = read_config(L.root)
-    except FileNotFoundError:
-        return _fail("not_found", f"no index.json in {L.root}; run init first", EXIT_NOT_FOUND)
+    cfg = load_config(L)
     res = preflight(L.root, cfg, a.min_free_gb)
     for c in res:
         _say(f"{'ok' if c['ok'] else 'FAIL':4} {c['name']}: {c['detail']}")
@@ -234,7 +284,7 @@ def _preflight(a) -> int:
 # --- run / status / gate / report / verify --------------------------------------------------------
 
 def _run(a) -> int:
-    code, report = run_stage(Layout(a.index), a.stage, redo=a.redo, force=a.force)
+    code, report = run_stage(Layout(a.index), a.stage, redo=a.redo, force=a.force, workers=a.workers)
     _print(report)
     _say(f"gate: {report['gate']}")
     for c in report["checks"]:
@@ -245,53 +295,56 @@ def _run(a) -> int:
 
 def _status(a) -> int:
     L = Layout(a.index)
-    try:
-        cfg = read_config(L.root)
-    except FileNotFoundError:
-        return _fail("not_found", f"no index.json in {L.root}", EXIT_NOT_FOUND)
+    cfg = load_config(L)
+    holder = lock_holder(L)
     rows = []
-    for s in registry():
+    for s in registry():  # metadata only: no stage module is imported
         man = load_manifest(L, s.name)
         shards = (man or {}).get("shards") or {}
         done = sum(1 for v in shards.values() if v.get("status") == "done")
-        row = {"stage": s.name, "order": s.order, "needs": list(s.needs),
-               "status": (man or {}).get("status", "not run"), "gate": (man or {}).get("gate"),
-               "shards_done": done, "shards_total": (man or {}).get("shards_total"),
+        status = (man or {}).get("status", "not run")
+        if status == "running" and not (holder and holder.get("stage") == s.name):
+            status = "interrupted"
+        row = {"stage": s.name, "order": s.order, "needs": list(s.needs), "status": status,
+               "gate": (man or {}).get("gate"), "shards_done": done, "shards_total": (man or {}).get("shards_total"),
                "seconds": (man or {}).get("seconds"), "ended": (man or {}).get("ended")}
         rows.append(row)
-        _say(f"{s.name:12} {row['status']:8} gate {row['gate'] or '-':5} shards {done}/{row['shards_total'] or '?'} "
+        _say(f"{s.name:12} {row['status']:11} gate {row['gate'] or '-':5} shards {done}/{row['shards_total'] or '?'} "
              f"seconds {row['seconds'] if row['seconds'] is not None else '-'}")
-    lock = None
-    try:
-        lock = json.loads(L.lock.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        pass
-    _print({"index": str(L.root), "build_id": cfg.get("build_id"), "lock": lock, "stages": rows})
+    if any(r["status"] == "interrupted" for r in rows):
+        _say("interrupted: a run stopped without finishing; run the same command again to resume")
+    _print({"index": str(L.root), "build_id": cfg.get("build_id"), "lock": holder, "stages": rows})
     return EXIT_OK
 
 
 def _gate(a) -> int:
     L = Layout(a.index)
-    try:
-        cfg = read_config(L.root)
-    except FileNotFoundError:
-        return _fail("not_found", f"no index.json in {L.root}", EXIT_NOT_FOUND)
+    cfg = load_config(L)
     failing = []
     for s in registry():
         man = load_manifest(L, s.name)
-        if manifest_passes(man):
-            continue
         item = {"stage": s.name, "status": (man or {}).get("status", "not run"), "gate": (man or {}).get("gate")}
-        try:
-            rep = json.loads(L.report_json(s.name).read_text(encoding="utf-8"))
-            item["failed_checks"] = [c for c in rep.get("checks") or [] if not c.get("ok")]
-        except (OSError, ValueError):
-            item["failed_checks"] = []
+        if manifest_passes(man):
+            try:
+                ok, why = stage_current(L, cfg, s.name)
+            except Exception as e:  # noqa: BLE001 - a stage that cannot even be imported is NO-GO
+                ok, why = False, f"{s.name} cannot be loaded: {type(e).__name__}: {e}"
+            if ok:
+                continue
+            item.update(reason=why, failed_checks=[])
+        else:
+            item["reason"] = f"{s.name} has not passed"
+            try:
+                rep = json.loads(L.report_json(s.name).read_text(encoding="utf-8"))
+                item["failed_checks"] = [c for c in rep.get("checks") or [] if not c.get("ok")]
+            except (OSError, ValueError):
+                item["failed_checks"] = []
         failing.append(item)
     decision = "NO-GO" if failing else "GO"
     for f in failing:
-        _say(f"{f['stage']}: {f['status']}, gate {f['gate']}; "
-             + "; ".join(Check(c["name"], c["value"], c["threshold"], c["op"]).line() for c in f["failed_checks"]))
+        _say(f"{f['stage']}: {f['status']}, gate {f['gate']}; {f['reason']}"
+             + "".join("; " + Check(c["name"], c["value"], c["threshold"], c["op"]).line()
+                       for c in f["failed_checks"]))
     _say(decision)
     _print({"gate": a.which, "decision": decision, "build_id": cfg.get("build_id"),
             "stages": [s.name for s in registry()], "failing": failing})
@@ -316,10 +369,7 @@ def _add_bytes(tar: tarfile.TarFile, name: str, data: bytes) -> None:
 
 def _report(a) -> int:
     L = Layout(a.index)
-    try:
-        cfg = read_config(L.root)
-    except FileNotFoundError:
-        return _fail("not_found", f"no index.json in {L.root}", EXIT_NOT_FOUND)
+    cfg = load_config(L)
     if not a.tar:
         reps = {}
         for s in registry():
@@ -357,6 +407,22 @@ def _verify(a) -> int:
     return EXIT_OK if not res["shards_bad"] else EXIT_GATE
 
 
+def _log_crash(index: str | None, argv) -> str:
+    """Write the traceback to ``<index>/logs/cli.log`` when possible; returns where it went."""
+    tb = traceback.format_exc()
+    if index:
+        try:
+            logs = Layout(index).logs
+            if Layout(index).root.is_dir():
+                logs.mkdir(parents=True, exist_ok=True)
+                with open(logs / "cli.log", "a", encoding="utf-8") as f:
+                    f.write(f"{now()} paperparse-index {' '.join(map(str, argv or sys.argv[1:]))}\n{tb}\n")
+                return str(logs / "cli.log")
+        except OSError:
+            pass
+    return "nowhere (no index directory)"
+
+
 def main(argv: list[str] | None = None) -> int:
     try:
         a = _build().parse_args(argv)
@@ -378,5 +444,6 @@ def main(argv: list[str] | None = None) -> int:
         return _verify(a)
     except StageError as e:
         return _fail(e.code, str(e), e.exit_code, **e.extra)
-    except (OSError, ValueError) as e:
-        return _fail("error", f"{type(e).__name__}: {e}", EXIT_GATE)
+    except Exception as e:  # noqa: BLE001 - one JSON object, traceback only in the log
+        where = _log_crash(getattr(a, "index", None), argv)
+        return _fail("error", f"{type(e).__name__}: {e} (traceback in {where})", EXIT_GATE)

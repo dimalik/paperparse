@@ -23,10 +23,15 @@ from pathlib import Path
 
 from ..corpus import chunker
 from .layout import Layout, dumps_line, tmp_path, write_json_atomic, write_text_atomic
+from . import stage_inventory as _stage_inventory
 from .stage_inventory import id_line, kept_rows, sample_key
 from .stages import Check, Context, Stage, StageResult, file_sha256, parallel, percentiles
 
 __all__ = ["STAGE", "CHUNKER_PATH", "chunk_shard", "census", "SAMPLE_PAPERS"]
+
+NAME = "chunk"
+ORDER = 60
+NEEDS = ["bundle"]
 
 CHUNKER_PATH = Path(chunker.__file__)
 SAMPLE_PAPERS = 50
@@ -182,13 +187,13 @@ def _shards(rows: list[dict], size: int) -> list[tuple[str, list[tuple[str, str]
 
 
 class ChunkStage(Stage):
-    name = "chunk"
-    order = 60
-    needs = ["bundle"]
+    name = NAME
+    order = ORDER
+    needs = NEEDS
     config_keys = ("shard_papers", "seed")
 
     def code_files(self):
-        return [Path(__file__), CHUNKER_PATH]
+        return super().code_files() + [Path(_stage_inventory.__file__), CHUNKER_PATH]
 
     def outputs(self, ctx):
         return [ctx.layout.chunks, ctx.layout.reports / "sample-papers.tsv"]
@@ -229,15 +234,21 @@ class ChunkStage(Stage):
                    f"{nums['tokens_total']}; equation share {nums['equation_share']}; errors {nums['errors']}")
         return StageResult(numbers=nums, examples=errors, summary=summary, errors_file="chunks/errors.jsonl",
                            params={"shard_papers": ctx.cfg.get("shard_papers"), "seed": seed,
-                                   "workers": ctx.workers, "equation_dense": ctx.cfg.get("equation_dense"),
+                                   "workers": ctx.workers,
+                                   "equation_dense": {"value": ctx.cfg.get("equation_dense"), "status": "unused"},
                                    "chunker_sha256": file_sha256(CHUNKER_PATH)})
 
     def checks(self, ctx: Context) -> list[Check]:
         n = ctx.result.numbers
-        return [Check("error_share", n["error_share"], MAX_ERROR_SHARE, "<="),
-                Check("zero_passage_share", n["zero_passage_share"], MAX_ZERO_PASSAGE_SHARE, "<="),
-                Check("empty_title_share", n["empty_title_share"], MAX_EMPTY_TITLE_SHARE, "<="),
-                Check("empty_abstract_share", n["empty_abstract_share"], MAX_EMPTY_ABSTRACT_SHARE, "<=")]
+        g = ctx.gate
+        return [Check("error_share", n["error_share"], g("error_share", MAX_ERROR_SHARE), "<="),
+                Check("zero_passage_share", n["zero_passage_share"], g("zero_passage_share", MAX_ZERO_PASSAGE_SHARE),
+                      "<="),
+                Check("empty_title_share", n["empty_title_share"], g("empty_title_share", MAX_EMPTY_TITLE_SHARE), "<="),
+                Check("empty_abstract_share", n["empty_abstract_share"],
+                      g("empty_abstract_share", MAX_EMPTY_ABSTRACT_SHARE), "<="),
+                # every kept paper is either chunked or listed as an error
+                Check("coverage_missing", n["kept_rows"] - n["papers"] - n["errors"], g("coverage_missing", 0), "==")]
 
 
 STAGE = ChunkStage()

@@ -2,9 +2,10 @@
 
 ``paper.json``, ``paper.md`` and every file under ``figures/`` are hard links to the parse output
 when the parse output and the index directory are on one filesystem (``st_dev``), else symbolic
-links (also when the kernel refuses a hard link, e.g. protected hard links to another user's files). ``manifest.json`` carries the keys of ``corpus.bundle._manifest`` (``files`` lists only
-``paper.json`` and ``paper.md``) plus ``link``, ``arxiv_id`` and ``version``; ``created`` is the
-build's ``index.json`` creation time, so a rebuilt bundle is byte-identical. A bundle that exists
+links (also when the kernel refuses a hard link, e.g. protected hard links to another user's
+files). ``manifest.json`` carries the keys of ``corpus.bundle._manifest`` except the wall-clock
+``created`` (``files`` lists only ``paper.json`` and ``paper.md``) plus ``link``, ``arxiv_id`` and
+``version``, so a rebuilt bundle is byte-identical. A bundle that exists
 with the same ``source_sha256`` is skipped. Because of the hard links the parse output must not be
 edited in place afterwards.
 
@@ -21,12 +22,18 @@ import os
 import shutil
 from pathlib import Path
 
+from ..corpus import bundle as _corpus_bundle
 from ..corpus.bundle import BUNDLE_SCHEMA, file_sha256
+from . import stage_inventory as _stage_inventory
 from .layout import Layout, tmp_path
 from .stage_inventory import kept_rows
 from .stages import Check, Context, Stage, StageResult, parallel
 
 __all__ = ["STAGE", "make_bundle", "link_mode", "group_digest"]
+
+NAME = "bundle"
+ORDER = 20
+NEEDS = ["inventory"]
 
 
 def link_mode(src: Path, dest_dir: Path) -> str:
@@ -54,9 +61,13 @@ def _populate(tmp: Path, src_json: Path, src_md: Path, mode: str) -> None:
 
 def _title(doc: dict) -> str:
     """The text of the first flow block with role ``title`` (the rule of ``corpus.chunker``)."""
-    flow = sorted((b for b in doc.get("blocks") or [] if isinstance(b, dict) and b.get("order") is not None
-                   and not b.get("merged_into")), key=lambda b: b["order"])
-    return next((b.get("text") or "" for b in flow if b.get("role") == "title"), "")
+    try:
+        flow = sorted((b for b in doc.get("blocks") or [] if isinstance(b, dict) and b.get("order") is not None
+                       and not b.get("merged_into")), key=lambda b: b["order"])
+        t = next((b.get("text") or "" for b in flow if b.get("role") == "title"), "")
+    except (TypeError, AttributeError):  # a malformed JSON: the chunk stage reports it
+        return ""
+    return t if isinstance(t, str) else ""
 
 
 def _read_manifest(bundle: Path) -> dict | None:
@@ -67,7 +78,7 @@ def _read_manifest(bundle: Path) -> dict | None:
     return d if isinstance(d, dict) else None
 
 
-def make_bundle(papers: Path, row: dict, created: str) -> str:
+def make_bundle(papers: Path, row: dict) -> str:
     """Create or confirm ``papers/<paper_id>``. Returns ``"made" | "kept"``."""
     pid = row["paper_id"]
     dest = papers / pid
@@ -92,15 +103,13 @@ def make_bundle(papers: Path, row: dict, created: str) -> str:
             _populate(tmp, src_json, src_md, mode)
         with open(src_json, encoding="utf-8") as f:
             doc = json.load(f)
-        src = doc.get("source") or {}
-        pages = doc.get("pages")
         files = {n: {"sha256": file_sha256(tmp / n), "bytes": (tmp / n).stat().st_size}
                  for n in ("paper.json", "paper.md")}
-        pipeline = {k: v for k, v in (doc.get("pipeline") or {}).items() if k != "base_url"}
+        pipe = doc.get("pipeline") if isinstance(doc, dict) else None
+        pipeline = {k: v for k, v in pipe.items() if k != "base_url"} if isinstance(pipe, dict) else {}
         manifest = {"schema": BUNDLE_SCHEMA, "paper_id": pid, "source_sha256": row["source_sha256"],
-                    "title": _title(doc),
-                    "n_pages": src.get("page_count") or (len(pages) if isinstance(pages, list) else pages),
-                    "pipeline": pipeline, "files": files, "created": created, "link": mode,
+                    "title": _title(doc) if isinstance(doc, dict) else "", "n_pages": row.get("n_pages"),
+                    "pipeline": pipeline, "files": files, "link": mode,
                     "arxiv_id": row["arxiv_id"], "version": row["version"]}
         (tmp / "manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=1, sort_keys=True) + "\n",
                                            encoding="utf-8")
@@ -126,11 +135,11 @@ def group_digest(papers: Path, pids: list[str]) -> str:
 
 
 def _do_group(args) -> dict:
-    name, papers, rows, created = args
+    name, papers, rows = args
     papers = Path(papers)
     out = {"name": name, "made": 0, "kept": 0}
     for r in rows:
-        out[make_bundle(papers, r, created)] += 1
+        out[make_bundle(papers, r)] += 1
     return out
 
 
@@ -139,20 +148,22 @@ def _groups(rows: list[dict], size: int) -> list[tuple[str, list[dict]]]:
 
 
 class BundleStage(Stage):
-    name = "bundle"
-    order = 20
-    needs = ["inventory"]
-    config_keys = ("shard_papers", "created")
+    name = NAME
+    order = ORDER
+    needs = NEEDS
+    config_keys = ("shard_papers",)
+    extra_code = (Path(_corpus_bundle.__file__), Path(_stage_inventory.__file__))
 
     def outputs(self, ctx):
         return [ctx.layout.papers]
 
     def shard_sha256(self, ctx, name):
-        rows = kept_rows(ctx)
-        for g, grp in _groups(rows, int(ctx.cfg.get("shard_papers") or 1000)):
-            if g == name:
-                return group_digest(ctx.layout.papers, [r["paper_id"] for r in grp])
-        return None
+        return self.shard_sha256_all(ctx, [name])[name]
+
+    def shard_sha256_all(self, ctx, names):
+        groups = dict(_groups(kept_rows(ctx), int(ctx.cfg.get("shard_papers") or 1000)))  # inventory read once
+        return {n: group_digest(ctx.layout.papers, [r["paper_id"] for r in groups[n]]) if n in groups else None
+                for n in names}
 
     def run(self, ctx: Context) -> StageResult:
         L: Layout = ctx.layout
@@ -164,7 +175,7 @@ class BundleStage(Stage):
         ctx.log(f"{len(rows)} kept rows; {len(groups)} groups; {len(todo)} to do")
         made = kept = 0
         by_name = dict(todo)
-        args = [(g, str(L.papers), grp, ctx.cfg.get("created") or "") for g, grp in todo]
+        args = [(g, str(L.papers), grp) for g, grp in todo]
         for _, res in parallel(_do_group, args, ctx.workers):
             g = res["name"]
             made += res["made"]
@@ -191,7 +202,7 @@ class BundleStage(Stage):
 
     def checks(self, ctx: Context) -> list[Check]:
         n = ctx.result.numbers
-        return [Check("bundles_missing", n["kept_rows"] - n["bundles"], 0, "==")]
+        return [Check("bundles_missing", n["kept_rows"] - n["bundles"], ctx.gate("bundles_missing", 0), "<=")]
 
 
 STAGE = BundleStage()

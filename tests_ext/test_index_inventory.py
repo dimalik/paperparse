@@ -54,7 +54,7 @@ def test_inventory_statuses_ids_and_valid_share(tmp_path):
     assert out["numbers"]["directories"] == 8 and out["numbers"]["by_status"]["ok"] == 4
     assert out["gate"] == "fail" and "stop" in out["next"]
     md = (idx / "reports" / "inventory.md").read_text()
-    assert "valid_share ≥ 0.99: FAIL" in md and "count: directories 8; ok 4" in md
+    assert "valid_share ≥ 0.99: FAIL" in md and "count: directories 8; unique papers 4; ok 4" in md
 
 
 def test_stamp_mismatch_kept_and_bad_stem_excluded(tmp_path):
