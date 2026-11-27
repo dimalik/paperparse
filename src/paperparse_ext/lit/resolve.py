@@ -22,10 +22,11 @@ from . import events
 from .catalog import Catalog, now_iso
 from .ids import STRONG_SCHEMES, norm_ids, surname, title_key
 
-__all__ = ["MIN_TITLE_KEY", "Upsert", "upsert", "upsert_record", "new_work_id", "merge_fields", "year_of",
+__all__ = ["MIN_TITLE_KEY", "WorkIdExhausted", "Upsert", "upsert", "upsert_record", "new_work_id", "merge_fields", "year_of",
            "author_names"]
 
 MIN_TITLE_KEY = 25
+WORK_ID_MIN_HEX, WORK_ID_MAX_HEX = 12, 20  # lit.ids.WORK_ID_RE: w[0-9a-f]{12,20}
 
 
 @dataclass(frozen=True)
@@ -73,17 +74,23 @@ def _oa(v, default_source: str | None) -> list[dict]:
     return out
 
 
+class WorkIdExhausted(ValueError):
+    """Every work id ``WORK_ID_RE`` allows for this seed (12, 14, …, 20 hex) is taken."""
+
+
 def new_work_id(catalog: Catalog, ids: dict, tkey: str, year) -> str:
     """``w`` + 12 hex of sha256 of the first strong identifier (``scheme:value``) or of
-    ``title:<key>:<year>``; extended by 2 hex while the id is taken."""
+    ``title:<key>:<year>``; extended by 2 hex while the id is taken, at most to 20 hex (the
+    ``WORK_ID_RE`` limit); when all five are taken → ``WorkIdExhausted``."""
     seed = next((f"{s}:{ids[s]}" for s in STRONG_SCHEMES if ids.get(s)), None)
     if seed is None:
         seed = f"title:{tkey}:{'' if year is None else year}"
     h = hashlib.sha256(seed.encode("utf-8")).hexdigest()
-    n = 12
-    while catalog.has_work_id(f"w{h[:n]}"):
-        n += 2
-    return f"w{h[:n]}"
+    for n in range(WORK_ID_MIN_HEX, WORK_ID_MAX_HEX + 1, 2):
+        if not catalog.has_work_id(f"w{h[:n]}"):
+            return f"w{h[:n]}"
+    raise WorkIdExhausted(f"no free work id for {seed!r}: w{h[:WORK_ID_MIN_HEX]}… taken at every length up to "
+                          f"{WORK_ID_MAX_HEX} hex (too many works with this title and year?)")
 
 
 def merge_fields(work: dict, rec: dict, source: str | None, abstract_source: str | None = None) -> dict:

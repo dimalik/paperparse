@@ -10,7 +10,8 @@ title_rule, authors_head, style}``
 - ``doi``: ``10.<digits>/…`` (also in ``doi.org/`` links), cut at Markdown link syntax and trailing
   punctuation, normalised by ``lit.ids.norm_doi``. A DOI cut by a break (the raw match ends in
   ``-``/``/``/``_`` and whitespace plus a letter or digit follows, or in ``.`` and whitespace plus a
-  digit follows) is dropped (``doi_truncated``).
+  DOI-like continuation such as ``2019.116189`` — or anything alphanumeric when the suffix has no
+  digit — follows) is dropped (``doi_truncated``).
 - ``arxiv_all``: every distinct arXiv id of the entry (explicit, or from an arXiv DOI — the id
   inside ``10.48550/arXiv.<id>`` is that DOI's, not a second one); ``id_conflict``: more than one
   arXiv id or more than one DOI — then ``arxiv`` and ``doi`` are both none and the entry is never
@@ -107,13 +108,20 @@ def _clean_doi(raw: str) -> str:
 
 def _truncated(text: str, end: int) -> bool:
     """A DOI cut by a line or column break: the raw match ends in ``-``, ``/`` or ``_`` and whitespace
-    plus a letter or digit follows, or it ends in ``.`` and whitespace plus a digit follows
-    (``10.1016/j.neuroimage. 2019.116189``). A ``.`` followed by a letter ends a sentence after a
+    plus a letter or digit follows, or it ends in ``.`` and whitespace plus a DOI-like continuation
+    follows (digits, a separator, more: ``10.1016/j.neuroimage. 2019.116189``; a year, a page or a
+    back-reference list ``1, 2, 5`` is not one), or any letter or digit when the suffix holds no digit
+    at all (``10.1016/j.cell. Epub 2019``). A ``.`` followed by a letter ends a sentence after a
     complete DOI (``10.1137/0330046. URL …`` on the open folds) and is not a cut."""
     tail = text[end:]
     if text[end - 1] in "-/_":
         return bool(re.match(r"\s+[^\W_]", tail))
-    return text[end - 1] == "." and bool(re.match(r"\s+\d", tail))
+    if text[end - 1] != ".":
+        return False
+    suffix = text[:end].split("/", 1)[-1]
+    if not any(c.isdigit() for c in suffix):  # "10.1016/j.cell. Epub": a journal prefix only
+        return bool(re.match(r"\s+[^\W_]", tail))
+    return bool(re.match(r"\s+\d+[.\-/_][^\W_]", tail))  # "2019.116189", not "2019." or "1, 2, 5"
 
 
 def _ids(text: str) -> dict:

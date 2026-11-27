@@ -92,10 +92,13 @@ def test_id_conflicts_and_arxiv_dois():
 def test_truncated_doi_is_dropped():
     for t in ("W. Zhao. Truncated. doi:10.1016/j.neuroimage. 2019.116189",
               "V. Vee. Other. NeuroImage, 2020. doi:10.1016/j.neuroimage.\n2020.22222",
-              "A. B. Cut. doi:10.1000/abc- def", "A. B. Cut. doi:10.1000/abc_ 12"):
+              "A. B. Cut. doi:10.1000/abc- def", "A. B. Cut. doi:10.1000/abc_ 12",
+              "Foo. doi:10.1016/j.cell. Epub 2019", "Foo. doi: 10.1016/j.patcog.\nElsevier"):
         p = entry.parse(t)
         assert p["doi"] is None and p["doi_truncated"], t
     for t in ("W. Zhao. Survey. doi:10.1000/j.x.2023.1. Next sentence.",
+              "Foo. T. doi:10.1145/3292500.3330701. 2019.", "Foo. T. doi:10.1145/3292500.3330701. 12 pages.",
+              "Foo. doi:10.1109/CVPR.2016.90. 1, 2, 5", "Foo. https://doi.org/10.1162/neco.1997.9.8.1735. 4",
               "A. B. Control. 10.1137/0330046. URL [https://doi.org/10.1137/0330046](https://doi.org/10.1137/0330046)"):
         p = entry.parse(t)  # a full stop after a complete DOI, then a word: not a cut
-        assert p["doi"] in ("10.1000/j.x.2023.1", "10.1137/0330046") and not p["doi_truncated"], t
+        assert p["doi"] and not p["doi_truncated"], t

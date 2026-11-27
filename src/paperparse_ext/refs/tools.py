@@ -14,6 +14,7 @@ from pathlib import Path
 
 __all__ = ["COMMANDS", "run_graph", "describe"]
 
+BUSY_TIMEOUT_S = 30  # a build writing the catalog holds its lock for one transaction at a time
 COMMANDS = ("related", "path", "co-cited", "coupled", "ppr", "expand", "stats")
 
 
@@ -45,7 +46,8 @@ def open_readonly(path: Path):
     cat = SqliteCatalog.__new__(SqliteCatalog)
     cat.path = Path(path)
     cat.corpus = cat.path.parent
-    cat.conn = sqlite3.connect(f"{cat.path.resolve().as_uri()}?mode=ro", uri=True, isolation_level=None)
+    cat.conn = sqlite3.connect(f"{cat.path.resolve().as_uri()}?mode=ro", uri=True, isolation_level=None,
+                               timeout=BUSY_TIMEOUT_S)
     cat.conn.row_factory = sqlite3.Row
     cat._depth = 0
     return cat
@@ -53,7 +55,20 @@ def open_readonly(path: Path):
 
 def run_graph(a, corpus: Path) -> dict:
     """Run one ``graph`` subcommand (``a.graph_cmd``) against ``corpus``. Raises ``RefError``
-    (unknown work, no catalog) and ``ValueError`` (a parameter out of bounds)."""
+    (unknown work, no catalog: exit 3; the catalog locked past ``BUSY_TIMEOUT_S`` or unreadable:
+    ``catalog_error``, exit 1) and ``ValueError`` (a parameter out of bounds)."""
+    import sqlite3
+
+    from ..lit.cli import RefError
+
+    try:
+        return _run_graph(a, corpus)
+    except sqlite3.OperationalError as e:
+        raise RefError("catalog_error", f"catalog not readable now ({e}); retry when the build's write is done",
+                       1) from None
+
+
+def _run_graph(a, corpus: Path) -> dict:
     from ..lit.cli import RefError, resolve_ref
     from ..lit.config import catalog_path
     from . import graph as G

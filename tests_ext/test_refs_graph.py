@@ -247,3 +247,21 @@ def test_graph_commands_do_not_write_the_catalog(tmp_path):
     finally:
         db.chmod(0o644)
     assert db.read_bytes() == before
+
+
+def test_locked_catalog_gives_a_clean_json_error(tmp_path, monkeypatch):
+    import sqlite3
+
+    from paperparse_ext.refs import tools
+
+    corpus, wid = _corpus(tmp_path)
+    monkeypatch.setattr(tools, "BUSY_TIMEOUT_S", 0.1)
+    holder = sqlite3.connect(corpus / "catalog.sqlite", isolation_level=None)
+    holder.execute("BEGIN EXCLUSIVE")
+    try:
+        rc, o = _cli("graph", "stats", "--corpus", corpus)
+        assert rc == 1 and o["error"]["code"] == "catalog_error" and "locked" in o["error"]["message"]
+    finally:
+        holder.execute("ROLLBACK")
+        holder.close()
+    assert _cli("graph", "stats", "--corpus", corpus)[0] == 0

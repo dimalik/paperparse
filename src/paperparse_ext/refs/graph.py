@@ -6,7 +6,7 @@ Graph scores never enter search ranking: these functions return candidates for a
 edge per ordered pair, ``n_mentions`` = the largest recorded) as CSR arrays (numpy). ``load(cat)``
 reads the catalog's ``edge`` table on first use and caches ``graph.npz`` beside the catalog; the
 cache is keyed by the table's content (row count + an order-independent CRC-32 sum over every row's
-``src, dst, source, meta``), so any insert, update, delete or merge rebuilds it. Which works hold a
+``src, dst, source, meta``, an exact integer ``sum``), so any insert, update, delete or merge rebuilds it. Which works hold a
 corpus bundle (a version with a ``paper_id``) is read fresh each time.
 
 Algorithms (``w`` = a work id; ties are broken by work id, so every order is deterministic):
@@ -42,7 +42,7 @@ from pathlib import Path
 __all__ = ["Graph", "load", "corpus_works", "CACHE_NAME", "LIMITS", "check_params", "hub_threshold"]
 
 CACHE_NAME = "graph.npz"
-CACHE_FORMAT = 2  # 2: content-digest key
+CACHE_FORMAT = 3  # 2: content-digest key; 3: integer sum
 PPR_ITERATIONS = 50
 # Bounds of every user-supplied size (refused outside them: ValueError).
 LIMITS = {"limit": (1, 10_000), "k": (1, 10_000), "per_seed": (1, 10_000), "max_hops": (1, 6),
@@ -370,8 +370,8 @@ def _edge_key(cat) -> str:
     """Content digest of the ``edge`` table: row count + an order-independent sum of a CRC-32 per row
     over ``src>dst|source|meta`` (registered as an SQL function on the connection)."""
     cat.conn.create_function("pp_crc32", 1, _crc32, deterministic=True)
-    r = cat.conn.execute("SELECT count(*), total(pp_crc32(src_work || '>' || dst_work || '|' || source || '|' || "
-                         "coalesce(meta, ''))) FROM edge").fetchone()
+    r = cat.conn.execute("SELECT count(*), coalesce(sum(pp_crc32(src_work || '>' || dst_work || '|' || source || '|' || "
+                         "coalesce(meta, ''))), 0) FROM edge").fetchone()
     return json.dumps([CACHE_FORMAT, int(r[0]), int(r[1])])
 
 

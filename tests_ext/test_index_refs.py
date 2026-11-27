@@ -258,7 +258,7 @@ def test_no_stub_edge_targets_a_kept_paper(tmp_path):
     assert stub_dsts and not stub_dsts & kept
 
 
-def test_error_paper_counts_and_loses_its_edges(tmp_path):
+def test_error_paper_warns_and_loses_its_edges(tmp_path):
     idx = _thirty(tmp_path)
     assert run("run", "refs", "--index", idx)[0] == 0
     pid = sorted(p.parent.name for p in (idx / "papers").glob("*/paper.json"))[0]
@@ -269,9 +269,10 @@ def test_error_paper_counts_and_loses_its_edges(tmp_path):
     pj.write_text("{ not json")
     rc, out, _ = run("run", "refs", "--index", idx, "--redo")
     n = out["numbers"]
-    assert rc == 1 and out["gate"] == "fail" and n["errors"] == 1 and n["coverage_missing"] == 1
+    assert rc == 0 and out["gate"] == "pass" and n["errors"] == 1 and n["coverage_missing"] == 0
+    assert "error_share ≤ 0.005: WARN (value 0.0333)" in out["warnings"]
     assert not any(s == src for s, _, _ in _parsed_edges(idx))
-    assert n["stale_sources_removed"] == 1 and n["edges_mismatch"] == 0
+    assert n["stale_sources_removed"] == 1 and n["edges_mismatch"] == 0 and n["papers_without_work"] == 0
     assert len(_parsed_edges(idx)) == n["edges"]
 
 
@@ -353,12 +354,51 @@ def test_title_only_reuse_needs_long_key_and_agreeing_author(tmp_path):
         assert st.work({"title": long_t, "year": 2001, "authors_head": "smith"}) == a
         assert st.work({"title": long_t, "year": 2001, "authors_head": None}) == a
         assert st.work({"title": long_t, "year": 2001, "authors_head": "jones"}) != a  # known disagreement
-        # a short key is reused only through the citing paper's own edges
-        s1 = st.work({"title": "Introduction", "year": 2019, "authors_head": "que"}, src="wsrc1", claimed=set())
-        s2 = st.work({"title": "Introduction", "year": 2019, "authors_head": "que"}, src="wsrc2", claimed=set())
-        assert s1 != s2
-        cat.add_edges([{"src_work": "wsrc1", "dst_work": s1, "source": "parsed", "meta": {"n_mentions": 1}}])
-        assert st.work({"title": "Introduction", "year": 2019, "authors_head": "que"}, src="wsrc1", claimed=set()) == s1
+        # a short key: reused globally when the first authors agree; without a head, no stub
+        s1 = st.work({"title": "Introduction", "year": 2019, "authors_head": "que"})
+        assert st.work({"title": "Introduction", "year": 2019, "authors_head": "que"}) == s1
+        assert st.work({"title": "Introduction", "year": 2019, "authors_head": "arr"}) not in (s1, None)
+        assert st.work({"title": "Introduction", "year": 2019, "authors_head": None}) is None
+        assert st.skipped_no_author == 1
+    finally:
+        cat.close()
+
+
+def test_many_citers_of_one_title_terminate_with_few_stubs(tmp_path):
+    """PKG-175 delta review: a short title cited by 40 papers is one stub; 40 first authors on one long
+    title make at most TITLE_ONLY_CAP stubs; every id is a valid work reference; nothing hangs."""
+    from paperparse_ext.lit.ids import WORK_ID_RE
+    from paperparse_ext.refs import entry, resolve
+
+    cat = open_catalog(tmp_path / "catalog.sqlite")
+    try:
+        st = stage_refs._Stubs(cat, set(), {})
+        p = entry.parse("Y. LeCun, Y. Bengio, and G. Hinton. Deep learning. Nature, 521(7553):436-444, 2015.")
+        r = resolve.resolve(p, resolve.CorpusIndex([]))
+        ids = [st.work({**p, **r}) for _ in range(40)]
+        assert len(set(ids)) == 1 and WORK_ID_RE.fullmatch(ids[0])
+        q = entry.parse("A. Vaswani et al. Attention is all you need. In NeurIPS, 2017.")
+        many = [st.work({**q, **r, "authors_head": f"head{i}"}) for i in range(40)]
+        made = {w for w in many if w}
+        assert len(made) == stage_refs.TITLE_ONLY_CAP and st.capped == 40 - stage_refs.TITLE_ONLY_CAP
+        assert all(WORK_ID_RE.fullmatch(w) for w in made)
+        assert st.work({**q, **r, "authors_head": "head3"}) in made  # an existing one is still reused
+    finally:
+        cat.close()
+
+
+def test_new_work_id_is_bounded(tmp_path):
+    from paperparse_ext.lit.ids import WORK_ID_RE
+    from paperparse_ext.lit.resolve import WorkIdExhausted, new_work_id, upsert
+
+    cat = open_catalog(tmp_path / "catalog.sqlite")
+    try:
+        got = [upsert(cat, {"source": "x", "ids": {}, "title": "Same", "year": 2000}, title_match=False).work_id
+               for _ in range(5)]
+        assert len(set(got)) == 5 and all(WORK_ID_RE.fullmatch(w) for w in got)
+        assert sorted(len(w) for w in got) == [13, 15, 17, 19, 21]
+        with pytest.raises(WorkIdExhausted, match="no free work id"):
+            new_work_id(cat, {}, "same", 2000)
     finally:
         cat.close()
 

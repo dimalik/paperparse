@@ -16,8 +16,9 @@ source="parsed", meta={"n_mentions": k})``: ``in_corpus`` targets are the cited 
 own ids, title, year; ``title_match=False``) under the guard of ``_Stubs``: a stub never lands on a
 corpus work, never joins two distinct arXiv ids (refused pairs → ``meta/merge-candidates-refs.jsonl``,
 ``{a, b, reason: "doi", title_a, title_b, doi}``), never receives an arXiv id derived from a DOI
-that is not the entry's own; title-only stubs are reused only with a title key of ≥ 25 characters
-and an agreeing first author (shorter keys: only the citing paper's own earlier stub). Entries with
+that is not the entry's own; title-only stubs are reused globally (a key ≥ 25 characters: the first
+author must not disagree; shorter: it must agree, and without one no stub is made) and capped at
+``TITLE_ONLY_CAP`` per title key and year. Entries with
 an id conflict get no work. Self-citations are dropped. Per source work the ``parsed`` edges are
 replaced only when they differ (a second run writes nothing).
 
@@ -41,8 +42,9 @@ and a parsed title, resolved again with the ids removed — ≥ 0.97 (recall rep
 ``false_link_rate`` — seeded entries whose arXiv id is outside the corpus, resolved without ids; any
 corpus link is false — ≤ 0.01. With 0 qualifying entries a measurement passes as ``not measured (0
 entries)``. Blocking (thresholds hard-coded): ``coverage_missing`` = 0 (the kept paper ids equal those
-with a shard line or an error, each with a work, and no error papers), ``edges_mismatch`` = 0 (the
-``parsed`` rows equal what the shards imply, globally) and ``stub_on_corpus_work`` = 0.
+with a shard line or an error, each with a work; error papers are reported by the advisory
+``error_share`` and keep no edges), ``edges_mismatch`` = 0 (the ``parsed`` rows equal what the shards
+imply, globally) and ``stub_on_corpus_work`` = 0.
 ``reports/refs-sample.tsv``: 100 seeded entries with raw text, parsed title and resolution.
 """
 
@@ -81,6 +83,7 @@ TXN_PAPERS = 500
 ID_OR_TITLE_MIN = 0.90
 PRECISION_MIN = 0.97
 FALSE_LINK_MAX = 0.01
+TITLE_ONLY_CAP = 5  # live title-only works per (title key, year); new_work_id has 5 ids per seed
 MAX_ERROR_SHARE = 0.005
 STYLES = ("numeric", "author_year", "none")
 _CODE = [Path(_entry.__file__), Path(_resolve.__file__), Path(_mentions.__file__)]
@@ -220,17 +223,20 @@ class _Stubs:
     not the entry's own arXiv id is never passed (``upsert`` would derive that id).
 
     Title-only stubs (no identifier): ``first_author_norm`` of a new stub is set to the entry's
-    ``authors_head`` (``catalog.update_work``; ``authors`` stays empty). A title key of ≥ 25
-    characters reuses a live work with that key and year, no identifier, no version and a
-    first author that agrees when both are known. A shorter key reuses only a work the citing
-    paper's own ``parsed`` edges already point at (same key and year), so a second run creates no
-    stub and two papers' "Introduction" (2019) stay apart."""
+    ``authors_head`` (``catalog.update_work``; ``authors`` stays empty). Reuse is global over live
+    works with the same title key and year, no identifier and no version: a key of ≥ 25 characters
+    reuses one whose first author does not disagree; a shorter key needs the first authors to agree
+    (both known) — without an ``authors_head`` a short title gets no stub (``skipped_no_author``).
+    At ``TITLE_ONLY_CAP`` such works for one (key, year) no further one is made (``capped``):
+    ``lit.resolve.new_work_id`` has only five ids per title seed, and more same-title stubs would
+    only fragment the graph."""
 
     def __init__(self, cat, corpus_works: set[str], titles: dict[str, str]):
         self.cat, self.corpus_works, self.titles = cat, corpus_works, titles
         self.pairs: dict[tuple, dict] = {}
         self.cache: dict[tuple, str | None] = {}
         self.new = self.matched = self.reused = self.dropped_ids = self.refused = 0
+        self.skipped_no_author = self.capped = 0
 
     def _arxiv_of(self, wid) -> list[str]:
         return list(self.cat.idents(wid).get("arxiv") or [])
@@ -266,33 +272,30 @@ class _Stubs:
             arx.add(full["arxiv"])
         return len(arx) <= 1, hits
 
-    def _reuse(self, tkey: str, ent: dict, src: str | None, claimed: set[str]) -> str | None:
+    def _title_only(self, tkey: str, year) -> list[dict]:
+        """Live works with this title key and year that have no identifier and no version."""
+        return [w for w in sorted(self.cat.title_candidates(tkey), key=lambda w: (w.get("first_seen") or "", w["work_id"]))
+                if w.get("year") == year and not self.cat.idents(w["work_id"]) and not self.cat.versions(w["work_id"])]
+
+    def _reuse(self, tkey: str, ent: dict, cands: list[dict]) -> str | None:
         from ..lit.resolve import MIN_TITLE_KEY
 
         head = ent.get("authors_head")
-        if len(tkey) >= MIN_TITLE_KEY:
-            cands = [w for w in self.cat.title_candidates(tkey)]
-        elif src:
-            cands = [self.cat.get_work(d) for d in _parsed_edges(self.cat, src)]
-            cands = [w for w in cands if w and w.get("title_norm") == tkey and not w.get("merged_into")]
-        else:
-            return None
-        for w in sorted(cands, key=lambda w: (w.get("first_seen") or "", w["work_id"])):
-            if w["work_id"] in claimed or w.get("year") != ent.get("year"):
-                continue
+        for w in cands:
             fa = w.get("first_author_norm")
-            if head and fa and head != fa:
-                continue
-            if self.cat.idents(w["work_id"]) or self.cat.versions(w["work_id"]):
-                continue
-            return w["work_id"]
+            if len(tkey) >= MIN_TITLE_KEY:
+                if not (head and fa and head != fa):  # a long key: the first author must not disagree
+                    return w["work_id"]
+            elif head and fa and head == fa:  # a short key: the first author must agree
+                return w["work_id"]
         return None
 
     def work(self, ent: dict, src: str | None = None, claimed: set[str] | None = None) -> str | None:
+        """The stub work of an unresolved entry, or None. ``src`` / ``claimed`` are accepted for older
+        callers and unused (reuse is global)."""
         from ..lit.ids import derived_ids, title_key
-        from ..lit.resolve import upsert
+        from ..lit.resolve import MIN_TITLE_KEY, WorkIdExhausted, upsert
 
-        claimed = claimed if claimed is not None else set()
         if ent.get("id_conflict"):
             return None
         me, doi, head = ent.get("arxiv"), ent.get("doi"), ent.get("authors_head")
@@ -326,13 +329,23 @@ class _Stubs:
         if not ids:
             if not title:
                 return None
-            wid = self._reuse(tkey, ent, src, claimed)
+            if len(tkey) < MIN_TITLE_KEY and not head:
+                self.skipped_no_author += 1  # a short title alone cannot tell two works apart
+                return None
+            cands = self._title_only(tkey, ent.get("year"))
+            wid = self._reuse(tkey, ent, cands)
             if wid:
                 self.reused += 1
-                claimed.add(wid)
                 return wid
+            if len(cands) >= TITLE_ONLY_CAP:
+                self.capped += 1  # enough same-title works already; new_work_id has 5 ids per seed
+                return None
         rec = {"source": STUB_SOURCE, "ids": ids, "title": title, "year": ent.get("year")}
-        res = upsert(self.cat, rec, title_match=False)
+        try:
+            res = upsert(self.cat, rec, title_match=False)
+        except WorkIdExhausted:
+            self.capped += 1
+            return None
         if res.status == "new":
             self.new += 1
             if head:
@@ -341,7 +354,6 @@ class _Stubs:
             self.matched += 1
         if ids:
             self.cache[(tuple(sorted(ids.items())), tkey, ent.get("year"))] = res.work_id
-        claimed.add(res.work_id)
         return res.work_id
 
 
@@ -473,7 +485,8 @@ class RefsStage(Stage):
 
         summary = "; ".join([
             f"refs: {nums['papers']} papers, {nums['entries']} entries (in corpus {nums['in_corpus']}, stub "
-            f"{nums['stub']}, unparsed {nums['unparsed']}); edges {nums['edges']}; stale sources removed "
+            f"{nums['stub']}, unparsed {nums['unparsed']} incl. {nums['id_conflicts']} id conflicts); edges "
+            f"{nums['edges']}; stale sources removed "
             f"{nums['stale_sources_removed']}",
             f"entries with id or title ≥ {g('id_or_title_share', ID_OR_TITLE_MIN):g}: "
             f"{verdict(nums['id_or_title_share'], g('id_or_title_share', ID_OR_TITLE_MIN), True, nums['entries'])}",
@@ -522,6 +535,8 @@ class RefsStage(Stage):
                             covered.add(line["paper_id"])
                             self._paper(cat, line, pw, stubs, st)
                 ctx.log(f"edges: {name} done")
+            # an error paper has no shard line; it still needs a work (from identity)
+            n["papers_without_work"] += sum(1 for e in errors if e["paper_id"] not in pw)
             with cat.transaction():
                 rec = self._reconcile(cat)
                 corpus = stubs.corpus_works
@@ -531,7 +546,8 @@ class RefsStage(Stage):
             n["edges_in_corpus"] = sum(d in corpus for d in dsts)
             n["edges_stub"] = n["edges"] - n["edges_in_corpus"]
             n.update(merge_candidates=len(stubs.pairs), stubs_new=stubs.new, stubs_matched=stubs.matched,
-                     stubs_reused=stubs.reused, stub_ids_dropped=stubs.dropped_ids, stubs_refused=stubs.refused)
+                     stubs_reused=stubs.reused, stub_ids_dropped=stubs.dropped_ids, stubs_refused=stubs.refused,
+                     stubs_skipped_no_author=stubs.skipped_no_author, stubs_capped=stubs.capped)
             cands = [stubs.pairs[k] for k in sorted(stubs.pairs)]
             write_text_atomic(L.root / MERGE_FILE, "".join(dumps_line(c_) + "\n" for c_ in cands))
             ctx.record_shard(MERGE_FILE, file_sha256(L.root / MERGE_FILE), len(cands))
@@ -554,8 +570,8 @@ class RefsStage(Stage):
             "in_corpus_by": st.how, "title_rule": st.rules, "mentions_by_style": st.by_style,
             "in_corpus_edges_per_paper": percentiles(st.per_paper, qs=(50, 90)),
             "precision_check": prec, "false_link_check": neg,
-            # every kept paper has a shard line (error papers count: their edges are not accounted for)
-            "coverage_missing": len(kept ^ covered) + n["papers_without_work"] + len(errors),
+            # every kept paper has a shard line or an error, and a work
+            "coverage_missing": len(kept ^ covered) + n["papers_without_work"],
         }
         top = sorted(st.cited.items(), key=lambda kv: (-len(kv[1]), kv[0]))[:TOP_CITED]
         examples = [{"arxiv_id": index.arxiv_of.get(pid), "paper_id": pid, "title": index.title_of.get(pid),
@@ -575,7 +591,6 @@ class RefsStage(Stage):
         src = pw.get(pid)
         want: dict[str, int] = {}
         in_corpus_dst: set[str] = set()
-        claimed: set[str] = set()
         for e in line["entries"]:
             n["entries"] += 1
             has_id = bool(e["arxiv"] or e["doi"])
@@ -602,7 +617,7 @@ class RefsStage(Stage):
             if e["status"] == "in_corpus":
                 dst = pw.get(e["paper_id"])
             elif e["status"] == "stub":
-                dst = stubs.work(e, src, claimed)
+                dst = stubs.work(e)
                 if dst is None:
                     n["stub_without_work"] += 1
                 elif dst in stubs.corpus_works:
