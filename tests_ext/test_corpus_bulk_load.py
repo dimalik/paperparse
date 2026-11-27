@@ -175,12 +175,12 @@ def test_fast_ranking_equals_the_exact_query_with_ties(tmp_path):
     from paperparse_ext.corpus.search import fts_query
     calls = []
     real = s._execute
-    s._execute = lambda sql, args: calls.append("kind IN" in sql) or real(sql, args)
+    s._execute = lambda sql, args: calls.append("WHERE b = ?" in sql) or real(sql, args)
     fast = {}
     for q in QUERIES:
         for limit in (1, 2, 3, 5, 8, 25, 50):
             fast[q, limit] = s.bm25_chunks(fts_query(q), kinds=list(KINDS), paper_id=None, limit=limit)
-    assert False in calls and True in calls  # the fast path ran, and ties at the cut used the exact one
+    assert True in calls  # ties at the cut were resolved by the tie query
     with s.conn:
         s.conn.execute("DELETE FROM meta WHERE key = 'kinds'")  # forces the exact query
     for (q, limit), got in fast.items():

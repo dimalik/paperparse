@@ -445,6 +445,18 @@ class SqliteStore:
                                 "ORDER BY bm25 LIMIT ?", [*wargs, *wa, limit + 1])
             if len(got) <= limit or got[limit - 1][1] != got[limit][1]:
                 top = [(r[0], r[1]) for r in got[:limit]]
+            else:  # a tie at the cut: every row with the cut score, then the smallest chunk ids of them
+                cut = got[limit - 1][1]
+                head = [(r[0], r[1]) for r in got if r[1] < cut]
+                tied = [r[0] for r in self._execute(
+                    f"SELECT rid FROM (SELECT chunk_fts.rowid AS rid, {rank} AS b FROM chunk_fts WHERE {where}) "
+                    "WHERE b = ?", [*wargs, *wa, cut])]
+                ids = []
+                for i in range(0, len(tied), 500):
+                    part = tied[i:i + 500]
+                    ids += self._execute(f"SELECT chunk_id, rowid FROM chunk_fts WHERE rowid IN "
+                                         f"({','.join('?' * len(part))})", part)
+                top = head + [(rid, cut) for _, rid in sorted((r[0], r[1]) for r in ids)[:limit - len(head)]]
         if top is None:
             top = [(r[0], r[1]) for r in self._execute(
                 f"SELECT chunk_fts.rowid, {rank} AS bm25, chunk_fts.chunk_id AS cid FROM chunk_fts WHERE {where} "
