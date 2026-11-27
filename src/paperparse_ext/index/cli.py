@@ -106,6 +106,8 @@ def _build() -> argparse.ArgumentParser:
     p.add_argument("--workers", type=_positive, help="worker processes for this run (no effect on the output)")
     p.add_argument("--snapshot", metavar="FILE", help="meta: read the arXiv metadata snapshot (JSON lines), no network")
     p.add_argument("--adopt", action="store_true", help="meta: validate an existing meta/arxiv-meta.jsonl, no network")
+    p.add_argument("--refetch-missing", action="store_true",
+                   help="meta: ask again for ids whose cached single-id answer did not contain them")
     cmd("status", "every stage: status, gate, shard progress, seconds")
     p = cmd("gate", "GO when every registered stage passed and is current, else NO-GO (exit 1)")
     p.add_argument("which", choices=["pilot"])
@@ -287,8 +289,11 @@ def _preflight(a) -> int:
 
 def _run(a) -> int:
     code, report = run_stage(Layout(a.index), a.stage, redo=a.redo, force=a.force, workers=a.workers,
-                             options={"snapshot": a.snapshot, "adopt": a.adopt})
+                             options={"snapshot": a.snapshot, "adopt": a.adopt,
+                                      "refetch_missing": a.refetch_missing})
     _print(report)
+    for w in report.get("warnings") or []:
+        _say(f"WARN {w}")
     _say(f"gate: {report['gate']}")
     for c in report["checks"]:
         _say(f"  {Check(c['name'], c['value'], c['threshold'], c['op']).line()}")
@@ -310,10 +315,14 @@ def _status(a) -> int:
             status = "interrupted"
         row = {"stage": s.name, "order": s.order, "needs": list(s.needs), "status": status,
                "gate": (man or {}).get("gate"), "shards_done": done, "shards_total": (man or {}).get("shards_total"),
-               "seconds": (man or {}).get("seconds"), "ended": (man or {}).get("ended")}
+               "seconds": (man or {}).get("seconds"), "ended": (man or {}).get("ended"),
+               "warnings": list((man or {}).get("warnings") or [])}
         rows.append(row)
         _say(f"{s.name:12} {row['status']:11} gate {row['gate'] or '-':5} shards {done}/{row['shards_total'] or '?'} "
-             f"seconds {row['seconds'] if row['seconds'] is not None else '-'}")
+             f"seconds {row['seconds'] if row['seconds'] is not None else '-'}"
+             + (f" warnings {len(row['warnings'])}" if row["warnings"] else ""))
+        for w in row["warnings"]:
+            _say(f"  WARN {w}")
     if any(r["status"] == "interrupted" for r in rows):
         _say("interrupted: a run stopped without finishing; run the same command again to resume")
     _print({"index": str(L.root), "build_id": cfg.get("build_id"), "lock": holder, "stages": rows,
@@ -326,8 +335,11 @@ def _gate(a) -> int:
     cfg = load_config(L)
     failing = [{"stage": e["module"], "status": "unreadable", "gate": None, "failed_checks": [],
                 "reason": f"cannot read {e['module']}.py: {e['error']}"} for e in registry_errors()]
+    warnings = []
     for s in registry():
         man = load_manifest(L, s.name)
+        if manifest_passes(man) and man.get("warnings"):
+            warnings.append({"stage": s.name, "warnings": list(man["warnings"])})
         item = {"stage": s.name, "status": (man or {}).get("status", "not run"), "gate": (man or {}).get("gate")}
         if manifest_passes(man):
             try:
@@ -341,18 +353,22 @@ def _gate(a) -> int:
             item["reason"] = f"{s.name} has not passed"
             try:
                 rep = json.loads(L.report_json(s.name).read_text(encoding="utf-8"))
-                item["failed_checks"] = [c for c in rep.get("checks") or [] if not c.get("ok")]
+                item["failed_checks"] = [c for c in rep.get("checks") or []
+                                         if not c.get("ok") and not c.get("advisory")]
             except (OSError, ValueError):
                 item["failed_checks"] = []
         failing.append(item)
     decision = "NO-GO" if failing else "GO"
+    for w in warnings:  # advisory: printed first, never block the pilot gate
+        for line in w["warnings"]:
+            _say(f"WARN {w['stage']}: {line}")
     for f in failing:
         _say(f"{f['stage']}: {f['status']}, gate {f['gate']}; {f['reason']}"
              + "".join("; " + Check(c["name"], c["value"], c["threshold"], c["op"]).line()
                        for c in f["failed_checks"]))
     _say(decision)
     _print({"gate": a.which, "decision": decision, "build_id": cfg.get("build_id"),
-            "stages": [s.name for s in registry()], "failing": failing})
+            "stages": [s.name for s in registry()], "failing": failing, "warnings": warnings})
     return EXIT_OK if not failing else EXIT_GATE
 
 

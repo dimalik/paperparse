@@ -19,6 +19,8 @@ the module is imported only when it is run, verified or hashed.
    ``redo`` deletes the stage's outputs and manifest first;
 5. run (the stage records each finished shard; a second run does only what is missing);
 6. evaluate the checks, write ``reports/<stage>.{json,md}`` and the manifest; exit 0 pass, 1 fail.
+   The gate is computed over blocking checks; a failed ``advisory`` check is a warning (``WARN``,
+   ``warnings`` in the manifest and report): gate pass, exit 0, and later stages may run.
 """
 
 from __future__ import annotations
@@ -102,11 +104,14 @@ def percentiles(values: list[int | float], qs=(50, 90, 99)) -> dict:
 
 @dataclass
 class Check:
+    """One check. An ``advisory`` check is reported (``WARN`` when it fails) but does not decide the
+    gate: the gate is computed over blocking checks only."""
     name: str
     value: float | int | None
     threshold: float | int
     op: str  # ">=", "<=", "=="
     ok: bool = False
+    advisory: bool = False
 
     def __post_init__(self):
         if self.op not in _OPS:
@@ -122,11 +127,15 @@ class Check:
             self.ok = v == self.threshold
 
     def as_dict(self) -> dict:
-        return {"name": self.name, "value": self.value, "threshold": self.threshold, "op": self.op, "ok": self.ok}
+        return {"name": self.name, "value": self.value, "threshold": self.threshold, "op": self.op, "ok": self.ok,
+                "advisory": self.advisory}
+
+    @property
+    def verdict(self) -> str:
+        return "ok" if self.ok else ("WARN" if self.advisory else "FAIL")
 
     def line(self) -> str:
-        return f"{self.name} {_OPS[self.op]} {_fmt(self.threshold)}: {'ok' if self.ok else 'FAIL'} " \
-               f"(value {_fmt(self.value)})"
+        return f"{self.name} {_OPS[self.op]} {_fmt(self.threshold)}: {self.verdict} (value {_fmt(self.value)})"
 
 
 @dataclass
@@ -375,6 +384,10 @@ class Stage:
     # Names of the stage-specific ``run`` options it accepts (e.g. ``snapshot``); others are refused.
     options: tuple[str, ...] = ()
 
+    def validate_options(self, options: dict, cfg: dict) -> None:
+        """Raise ``StageError`` for option values this stage refuses; called before the lock is taken
+        and before the manifest is set to ``running``."""
+
     def code_files(self) -> list[Path]:
         """Files hashed whole: the stage's own module (stages may add e.g. ``corpus/chunker.py``)."""
         return [Path(sys.modules[type(self).__module__].__file__)]
@@ -564,6 +577,7 @@ def run_stage(layout: Layout, name: str, *, redo: bool = False, force: bool = Fa
         raise StageError("usage", f"stage {stage.name} does not take {', '.join('--' + u for u in unknown)}",
                          EXIT_USAGE)
     cfg = load_config(layout)
+    stage.validate_options(options, cfg)
     lock = Lock(layout, stage.name)
     lock.acquire()
     t0 = time.monotonic()
@@ -611,11 +625,15 @@ def run_stage(layout: Layout, name: str, *, redo: bool = False, force: bool = Fa
             ctx.log("failed: " + "".join(traceback.format_exception(e)).rstrip())
             raise StageError("stage_failed", f"stage {stage.name} failed: {type(e).__name__}: {e}; "
                                              f"fix the cause and rerun the same command", EXIT_GATE) from e
-        gate = "pass" if all(c.ok for c in checks) else "fail"
+        gate = "pass" if all(c.ok for c in checks if not c.advisory) else "fail"
+        warnings = [c.line() for c in checks if c.advisory and not c.ok]
         seconds = round(time.monotonic() - t0, 3)
-        man.update(status="done", gate=gate, ended=now(), seconds=seconds, errors_file=ctx.result.errors_file)
+        man.update(status="done", gate=gate, ended=now(), seconds=seconds, errors_file=ctx.result.errors_file,
+                   warnings=warnings)
         ctx.save()
-        report = {"stage": stage.name, "build_id": cfg.get("build_id"), "gate": gate,
+        for w in warnings:
+            ctx.log(f"warning (advisory, does not block): {w}")
+        report = {"stage": stage.name, "build_id": cfg.get("build_id"), "gate": gate, "warnings": warnings,
                   "checks": [c.as_dict() for c in checks], "numbers": ctx.result.numbers,
                   "params": ctx.result.params, "seconds": seconds, "next": stage.next_text(ctx, gate)}
         write_report(layout, report, checks, ctx.result)
@@ -647,11 +665,14 @@ def write_report(layout: Layout, report: dict, checks: list[Check], result: Stag
              f"gate: {report['gate']}", ""]
     if result.summary:
         lines += [result.summary, ""]
+    if report.get("warnings"):
+        lines += ["## Warnings (advisory checks; they do not block)", ""]
+        lines += [f"- WARN {w}" for w in report["warnings"]] + [""]
     lines += ["## Checks", ""]
-    lines += [f"- {c.line()}" for c in checks] or ["- (no checks)"]
-    lines += ["", "| check | op | threshold | value | ok |", "|---|---|---|---|---|"]
-    lines += [f"| {c.name} | {_OPS[c.op]} | {_fmt(c.threshold)} | {_fmt(c.value)} | {'ok' if c.ok else 'FAIL'} |"
-              for c in checks]
+    lines += [f"- {c.line()}" + (" (advisory)" if c.advisory else "") for c in checks] or ["- (no checks)"]
+    lines += ["", "| check | op | threshold | value | ok | advisory |", "|---|---|---|---|---|---|"]
+    lines += [f"| {c.name} | {_OPS[c.op]} | {_fmt(c.threshold)} | {_fmt(c.value)} | {c.verdict} | "
+              f"{'yes' if c.advisory else 'no'} |" for c in checks]
     lines += ["", "## Numbers", "", "| name | value |", "|---|---|"]
     lines += [f"| {k} | {_cell(v)} |" for k, v in _flatten(report["numbers"])]
     if report.get("params"):

@@ -12,16 +12,24 @@ collapsed to single spaces; nothing else is rewritten. Dates are ``YYYY-MM-DDTHH
 ``year`` is taken from ``published``.
 
 The API (``GET <api_url>?id_list=<ids>&max_results=<n>``, Atom XML) is asked through an injected
-*transport* ``(url, headers, timeout) -> (status, body)`` that raises ``OSError`` on a network
-error, so tests never open a socket. ``Client`` spaces requests at least ``min_interval_s`` from
-the end of the previous response (``clock``, injectable) and retries 429 / 5xx / network errors /
-unreadable bodies after each of ``retry_waits_s``; then the request counts as failed.
+*transport* ``(url, headers, timeout) -> (status, body, response headers)`` that raises ``OSError``
+on a network error (also a truncated body), so tests never open a socket. ``Client`` spaces
+requests at least ``min_interval_s`` from the end of the previous response (``clock``, injectable)
+and retries 429 / 5xx / network errors / unreadable bodies / a multi-id feed that answers none of
+its ids after each of ``retry_waits_s`` (or ``Retry-After`` when longer, at most
+``RETRY_AFTER_MAX_S``); then the request counts as ``failed``. Another 4xx is ``rejected`` (arXiv
+answers a batch holding one malformed id with 400): not retried.
+
+``Cache`` is indexed by id, not by position: each response is ``resp-<sha256(ids)[:16]>.xml`` with
+``.ids`` (the ids it was asked for); a cache directory can be copied between index directories.
 
 The output bytes depend on this module: bump ``layout.ARXIV_META_FORMAT`` when they change.
 """
 
 from __future__ import annotations
 
+import hashlib
+import http.client
 import json
 import re
 import time
@@ -35,8 +43,8 @@ from pathlib import Path
 from ..lit.ids import norm_arxiv
 
 __all__ = ["API_URL", "USER_AGENT", "DEFAULTS", "RECORD_KEYS", "AtomError", "parse_atom", "make_record",
-           "snapshot_fields", "read_snapshot", "urllib_transport", "Client", "api_params", "cache_name",
-           "read_cache", "write_cache", "read_records"]
+           "snapshot_fields", "read_snapshot", "urllib_transport", "Client", "Fetch", "api_params", "cache_name",
+           "Cache", "retry_after", "read_records", "RETRY_AFTER_MAX_S", "NEGATIVE_BODY"]
 
 API_URL = "https://export.arxiv.org/api/query"
 USER_AGENT = "paperparse-index/1 (personal research tool)"
@@ -95,7 +103,10 @@ def _text(el) -> str | None:
 def parse_atom(body: bytes) -> dict[str, dict]:
     """``{arxiv_id: fields}`` for every entry of an Atom feed whose ``id`` is an arXiv abstract URL
     (error entries, whose id is an ``api/errors`` URL, are skipped). Raises ``AtomError`` when the
-    body is not an Atom feed. The first entry of an id wins."""
+    body is not an Atom feed. The first entry of an id wins.
+
+    Keyed by the id *without* version: this relies on a request never asking for two versions of one
+    id (the inventory keeps one row per arXiv id; ``stage_meta`` asserts it per request)."""
     try:
         root = ET.fromstring(body)
     except ET.ParseError as e:
@@ -203,6 +214,12 @@ def read_snapshot(path: str | Path, wanted: set[str]) -> dict[str, dict]:
 
 # --- API client ---------------------------------------------------------------------------------
 
+RETRY_AFTER_MAX_S = 600.0
+# Cached for a single id that the API refused (4xx): an empty feed, i.e. "asked, not answered".
+NEGATIVE_BODY = (b'<?xml version="1.0" encoding="UTF-8"?>\n<!-- paperparse-index: the arXiv API refused this '
+                 b'id (HTTP 4xx); no entry -->\n<feed xmlns="http://www.w3.org/2005/Atom"></feed>\n')
+
+
 def api_params(cfg: dict) -> dict:
     """``DEFAULTS`` overlaid with ``index.json: arxiv_api`` (unknown keys ignored)."""
     given = cfg.get("arxiv_api") if isinstance(cfg.get("arxiv_api"), dict) else {}
@@ -216,25 +233,56 @@ def api_params(cfg: dict) -> dict:
     return p
 
 
-def urllib_transport(url: str, headers: dict, timeout: float) -> tuple[int, bytes]:
-    """One GET (one connection, closed after the response). HTTP errors return their status."""
+def urllib_transport(url: str, headers: dict, timeout: float) -> tuple[int, bytes, dict]:
+    """One GET (one connection, closed after the response). HTTP errors return their status; a
+    network error or a truncated body (``http.client.HTTPException``) raises ``OSError``."""
     req = urllib.request.Request(url, headers=headers, method="GET")
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310 - fixed https URL
-            return r.status, r.read()
+            return r.status, r.read(), dict(r.headers.items())
     except urllib.error.HTTPError as e:
         try:
             body = e.read()
-        except OSError:
+        except (OSError, http.client.HTTPException):
             body = b""
-        return e.code, body
+        return e.code, body, dict(e.headers.items()) if e.headers else {}
+    except http.client.HTTPException as e:
+        raise OSError(f"{type(e).__name__}: {e}") from e
+
+
+def retry_after(headers: dict | None, wall: float) -> float | None:
+    """Seconds asked by a ``Retry-After`` header (delta seconds or an HTTP-date), else None."""
+    v = next((val for k, val in (headers or {}).items() if str(k).lower() == "retry-after"), None)
+    if not isinstance(v, str) or not v.strip():
+        return None
+    v = v.strip()
+    if v.isdigit():
+        return float(v)
+    try:
+        d = parsedate_to_datetime(v)
+    except (TypeError, ValueError, IndexError):
+        return None
+    if d is None or d.tzinfo is None:
+        return None
+    return max(0.0, d.timestamp() - wall)
+
+
+class Fetch(tuple):
+    """``(body, error, kind)``; kind ``ok`` | ``rejected`` (4xx, not retried) | ``failed``."""
+
+    def __new__(cls, body, error, kind):
+        return super().__new__(cls, (body, error, kind))
+
+    body = property(lambda self: self[0])
+    error = property(lambda self: self[1])
+    kind = property(lambda self: self[2])
 
 
 class Client:
-    def __init__(self, transport=urllib_transport, *, clock=time.monotonic, sleep=time.sleep,
+    def __init__(self, transport=urllib_transport, *, clock=time.monotonic, sleep=time.sleep, wall=time.time,
                  api_url: str = API_URL, min_interval_s: float = 3.0, retry_waits_s=(30.0, 60.0, 120.0),
                  timeout_s: float = 60.0, log=None):
-        self.transport, self.clock, self.sleep = transport, clock, sleep
+        self.transport, self.clock, self.sleep, self.wall = transport, clock, sleep, wall
         self.api_url, self.min_interval_s = api_url, float(min_interval_s)
         self.retry_waits_s, self.timeout_s = [float(w) for w in retry_waits_s], float(timeout_s)
         self.log = log or (lambda _m: None)
@@ -252,61 +300,106 @@ class Client:
         if wait > 0:
             self.sleep(wait)
 
-    def fetch(self, ids: list[str], max_results: int) -> tuple[bytes | None, str | None]:
-        """``(body, None)`` for an Atom feed, else ``(None, last error)`` after the retries."""
+    def fetch(self, ids: list[str], max_results: int) -> Fetch:
         url = self.url(ids, max_results)
         headers = {"User-Agent": USER_AGENT, "Accept": "application/atom+xml"}
+        bases = {norm_arxiv(i)[0] for i in ids}
         err = None
         for wait in [*self.retry_waits_s, None]:
             self._pace()
-            retry = True
+            resp_headers: dict = {}
             try:
-                status, body = self.transport(url, headers, self.timeout_s)
+                res = self.transport(url, headers, self.timeout_s)
+                status, body = res[0], res[1]
+                resp_headers = res[2] if len(res) > 2 and isinstance(res[2], dict) else {}
             except OSError as e:
                 status, body, err = None, b"", f"{type(e).__name__}: {e}"
             finally:
                 self._last_end = self.clock()
                 self.requests += 1
-            if status is not None:
-                if status == 200:
-                    try:
-                        parse_atom(body)
-                        return body, None
-                    except AtomError as e:
-                        err = f"HTTP 200 but {e}"
+            if status == 200:
+                try:
+                    entries = parse_atom(body)
+                except AtomError as e:
+                    err = f"HTTP 200 but {e}"
                 else:
-                    err = f"HTTP {status}"
-                    retry = status == 429 or status >= 500
-            if not retry or wait is None:
+                    if len(ids) > 1 and not bases & set(entries):
+                        err = f"HTTP 200 but none of the {len(ids)} ids answered"
+                    else:
+                        return Fetch(body, None, "ok")
+            elif status is not None:
+                err = f"HTTP {status}"
+                if status != 429 and 400 <= status < 500:
+                    return Fetch(None, err, "rejected")
+                if status < 400:  # a redirect or other non-200 success: treat as a failure to retry
+                    err = f"HTTP {status} (expected 200)"
+            if wait is None:
                 break
+            ra = retry_after(resp_headers, self.wall())
+            if ra is not None:
+                wait = max(wait, min(ra, RETRY_AFTER_MAX_S))
             self.log(f"{err}; waiting {wait:g} s")
             self.sleep(wait)
-        return None, err
+        return Fetch(None, err, "failed")
 
 
 # --- cache --------------------------------------------------------------------------------------
 
-def cache_name(kind: str, key) -> str:
-    """``batch-NNNNN`` or ``single-<id with unsafe characters as _>``."""
-    return f"batch-{int(key):05d}" if kind == "batch" else f"single-{_SAFE.sub('_', str(key))}"
+def cache_name(ids: list[str]) -> str:
+    """``resp-<first 16 hex of sha256 over the comma-joined ids>``."""
+    return "resp-" + hashlib.sha256(",".join(ids).encode("utf-8")).hexdigest()[:16]
 
 
-def read_cache(cache: Path, name: str, ids: list[str]) -> bytes | None:
-    """The cached response when ``<name>.xml`` exists and ``<name>.ids`` lists exactly ``ids``."""
-    x, i = cache / f"{name}.xml", cache / f"{name}.ids"
-    try:
-        if i.read_text(encoding="utf-8") != "".join(s + "\n" for s in ids):
-            return None
-        return x.read_bytes()
-    except OSError:
-        return None
+class Cache:
+    """Raw responses under ``meta/cache``, indexed by the ids they were asked for.
 
+    - ``answered``: ``{id: fields}`` — a response asked for ``id`` holds its entry (first response in
+      name order wins);
+    - ``asked``: every id some response was asked for;
+    - ``negative``: ids asked alone whose single-id response does not hold them (and no response answers).
+    """
 
-def write_cache(cache: Path, name: str, ids: list[str], body: bytes) -> None:
-    from .layout import write_bytes_atomic, write_text_atomic
+    def __init__(self, path: Path):
+        self.path = Path(path)
+        self.answered: dict[str, dict] = {}
+        self.asked: set[str] = set()
+        self._neg: set[str] = set()
+        self.files = 0
+        if self.path.is_dir():
+            for f in sorted(self.path.glob("resp-*.ids")):
+                try:
+                    ids = [x for x in f.read_text(encoding="utf-8").splitlines() if x]
+                    body = f.with_suffix(".xml").read_bytes()
+                    entries = parse_atom(body)
+                except (OSError, AtomError):
+                    continue
+                self.files += 1
+                self._index(ids, entries)
 
-    write_bytes_atomic(cache / f"{name}.xml", body)
-    write_text_atomic(cache / f"{name}.ids", "".join(s + "\n" for s in ids))
+    @property
+    def negative(self) -> set[str]:
+        return self._neg - set(self.answered)
+
+    def _index(self, ids: list[str], entries: dict) -> None:
+        for i in ids:
+            self.asked.add(i)
+            base = norm_arxiv(i)[0]
+            if base in entries:
+                self.answered.setdefault(i, entries[base])
+            elif len(ids) == 1:
+                self._neg.add(i)
+
+    def add(self, ids: list[str], body: bytes) -> None:
+        """Store a response (``.xml`` first, ``.ids`` last: the ``.ids`` file marks it complete)."""
+        from .layout import write_bytes_atomic, write_text_atomic
+
+        name = cache_name(ids)
+        entries = parse_atom(body)
+        write_bytes_atomic(self.path / f"{name}.xml", body)
+        write_text_atomic(self.path / f"{name}.ids", "".join(i + "\n" for i in ids))
+        if len(ids) == 1:  # a fresh single answer replaces an old negative one (--refetch-missing)
+            self._neg.discard(ids[0])
+        self._index(ids, entries)
 
 
 def read_records(path: str | Path) -> list[dict]:

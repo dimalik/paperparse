@@ -118,7 +118,7 @@ def test_report_files_and_manifest_fields(tmp_path):
     rep = json.loads((idx / "reports" / "inventory.json").read_text())
     assert set(rep) >= {"stage", "build_id", "gate", "checks", "numbers", "seconds", "next"}
     assert rep == out and rep["next"].startswith("continue: scripts/paperparse-index run bundle")
-    assert set(rep["checks"][0]) == {"name", "value", "threshold", "op", "ok"}
+    assert set(rep["checks"][0]) == {"name", "value", "threshold", "op", "ok", "advisory"}
     assert rep["params"]["seed"] == 20261127
     md = (idx / "reports" / "inventory.md").read_text()
     assert "gate: pass" in md and "valid_share ≥ 0.99: ok" in md and "count_vs_expected ≤ 0.01: ok" in md

@@ -1,7 +1,9 @@
 """Parse-quality proxy: parsed title / abstract against arXiv's. Deterministic, no model, no I/O.
 
-- ``fold``: NFKC; TeX accents (``\\"u``) → the letter; other LaTeX commands and ``$`` removed;
-  diacritics folded; lower case; non-alphanumerics → spaces; collapsed (``lit.ids.title_key`` style).
+- ``fold``: NFKC; TeX accents (``\\"u``) → the letter; Greek letters, as LaTeX commands
+  (``\\alpha``, ``\\varepsilon``, ``\\Omega``) or as characters (``α``, ``ϵ``, ``Ω``), → their names
+  (``alpha``, ``epsilon``, ``omega``); other LaTeX commands and ``$`` removed; diacritics folded; lower
+  case; non-alphanumerics → spaces; collapsed (``lit.ids.title_key`` style).
 - ``title_sim``: ``difflib.SequenceMatcher`` ratio of the two folded titles (0 when either is empty).
 - ``abstract_f1``: token F1 over the folded word tokens as multisets (0 when either is empty).
 - ``parsed_title_abstract``: the parsed ``paper.title`` / ``paper.abstract`` by the rule of
@@ -18,18 +20,41 @@ import unicodedata
 from collections import Counter
 from difflib import SequenceMatcher
 
-__all__ = ["fold", "tokens", "title_sim", "abstract_f1", "parsed_title_abstract", "DIGITS"]
+__all__ = ["fold", "tokens", "title_sim", "abstract_f1", "parsed_title_abstract", "DIGITS", "GREEK"]
 
 DIGITS = 4  # rounding of both scores
 _TEX_ACCENT = re.compile(r"\\[\"'`^~=.]\s*\{?\s*([A-Za-z])\s*\}?")
 _TEX_CMD = re.compile(r"\\[A-Za-z]+\*?|\\.")
+GREEK = ("alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta", "iota", "kappa", "lambda", "mu",
+         "nu", "xi", "omicron", "pi", "rho", "sigma", "tau", "upsilon", "phi", "chi", "psi", "omega")
+_TEX_GREEK = re.compile(r"\\(?:var)?(" + "|".join(GREEK) + r")(?![A-Za-z])", re.I)
+
+
+def _greek_name(c: str) -> str | None:
+    if not ("\u0370" <= c <= "\u03ff" or "\u1f00" <= c <= "\u1fff"):
+        return None
+    words = unicodedata.name(c, "").lower().split()
+    if "greek" not in words:
+        return None
+    # e.g. GREEK SMALL LETTER FINAL SIGMA, GREEK LUNATE EPSILON SYMBOL, GREEK THETA SYMBOL
+    return next((w for w in words if w in GREEK), None)
+
+
+def _greek_chars(s: str) -> str:
+    out = []
+    for c in s:
+        g = _greek_name(c)
+        out.append(f" {g} " if g else c)
+    return "".join(out)
 _ABSTRACT_HEAD = re.compile(r"^\s*abstract\s*$", re.I)  # = corpus.chunker._ABSTRACT_HEAD
 
 
 def fold(text) -> str:
     s = unicodedata.normalize("NFKC", text if isinstance(text, str) else "")
     s = _TEX_ACCENT.sub(r"\1", s)
+    s = _TEX_GREEK.sub(lambda m: f" {m.group(1).lower()} ", s)
     s = _TEX_CMD.sub(" ", s).replace("$", " ")
+    s = _greek_chars(s)
     s = "".join(c for c in unicodedata.normalize("NFKD", s) if not unicodedata.combining(c)).lower()
     return " ".join("".join(c if c.isalnum() else " " for c in s).split())
 

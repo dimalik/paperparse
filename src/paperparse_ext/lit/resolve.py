@@ -136,9 +136,10 @@ def _title_match(catalog: Catalog, tkey: str, year, sname) -> dict | None:
     return None
 
 
-def upsert(catalog: Catalog, record: dict, *, session: str | None = None) -> Upsert:
+def upsert(catalog: Catalog, record: dict, *, session: str | None = None, title_match: bool = True) -> Upsert:
     """Resolve ``record`` (the normalised provider record) to a work, create or update it, attach
-    its identifiers. Atomic."""
+    its identifiers. Atomic. ``title_match=False`` (opt-in) skips rule 2: without a strong match the
+    record always gets a new work."""
     source = record.get("source")
     ids, version = norm_ids(record.get("ids"))
     if record.get("arxiv_version"):
@@ -169,7 +170,7 @@ def upsert(catalog: Catalog, record: dict, *, session: str | None = None) -> Ups
                                    "ids": ids}, session=session)
             work, status = keep, ("merged" if merged else "matched")
         else:
-            work = _title_match(catalog, tkey, year, sname)
+            work = _title_match(catalog, tkey, year, sname) if title_match else None
             status = "matched"
             if work is None:
                 now = now_iso()

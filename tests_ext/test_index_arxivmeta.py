@@ -1,13 +1,18 @@
-"""PKG-20261127-171: S3 meta — Atom parser, snapshot reader, paced / cached / retried client, gate, adopt,
+"""PKG-20261127-171: S3 meta — Atom parser (on a live capture), snapshot reader, paced / id-indexed cache /
+retried client (400 batches, empty feeds, truncated bodies, Retry-After), version fallback, gate, adopt,
 determinism and golden bytes. No test opens a socket (``_no_socket``)."""
 
 from __future__ import annotations
 
+import email.utils
 import hashlib
+import http.client
 import json
+import shutil
 import socket
 import types
 import urllib.parse
+import urllib.request
 from pathlib import Path
 
 import pytest
@@ -18,17 +23,18 @@ from paperparse_ext.index import layout, stage_meta
 from paperparse_ext.index.stages import StageError
 
 FIX = Path(__file__).parent / "index_fixtures"
+# A live capture (2026-11-27) of id_list=1706.03762,1810.04805v2,hep-th/9901001&max_results=3.
 API_XML = (FIX / "arxiv-api-sample.xml").read_bytes()
 SNAPSHOT = FIX / "arxiv-snapshot-sample.jsonl"
 # The three fixture papers: (directory stem, sha letter).
-FIXTURE_PAPERS = (("hep-th_9711200", "1"), ("1512.03385v1", "2"), ("1207.7214", "3"))
+FIXTURE_PAPERS = (("1706.03762", "1"), ("1810.04805v2", "2"), ("hep-th_9901001", "3"))
 
 # Golden bytes of meta/arxiv-meta.jsonl for the fixture index. A change means the output bytes changed:
 # bump ARXIV_META_FORMAT (shared code: index/arxivmeta.py, lit/ids.py) or it was stage_meta.py's own code
 # (hashed whole); then put the new sha256 here.
 GOLDEN = {"ARXIV_META_FORMAT": 1,
-          "api": "ae6398094976441818116ec0df2bb87fc4ff6ee2a33318d0d9b4c02396cf4aef",
-          "snapshot": "eb5e754bdc368e48e14c8c303f7d5b044043081868c633e910218c8a0231ee12"}
+          "api": "c90f7afd62a540c94003db91599e9e4f9758136236f46ea8bae2a9a55132b8f0",
+          "snapshot": "0a148fa9f68de69cc2aa2d93c0641e40d48225627d8be826c232cc8088b8d44a"}
 
 
 @pytest.fixture(autouse=True)
@@ -72,11 +78,19 @@ ERROR_FEED = feed(["<entry><id>http://arxiv.org/api/errors#incorrect_id_format_f
                    "<title>Error</title><summary>incorrect id format for 1234.5678</summary></entry>"])
 
 
-class FakeTransport:
-    """Answers every requested id (or a scripted status / exception sequence first)."""
+def _split(ident: str) -> tuple[str, str | None]:
+    head, _, tail = ident.rpartition("v")
+    return (head, "v" + tail) if head and tail.isdigit() and (head[-1].isdigit()) else (ident, None)
 
-    def __init__(self, clock: FakeClock, *, script=(), drop=(), latency=0.5, body=None):
-        self.clock, self.script, self.drop, self.latency, self.body = clock, list(script), set(drop), latency, body
+
+class FakeTransport:
+    """Answers every requested id like arXiv: a missing version (``v99``) is silently omitted, an id in
+    ``bad`` makes the whole request a 400, ids in ``drop`` are omitted. ``script`` steps come first:
+    a status, an exception, or ``(status, headers)``."""
+
+    def __init__(self, clock: FakeClock, *, script=(), drop=(), bad=(), latency=0.5, body=None):
+        self.clock, self.script, self.drop, self.bad = clock, list(script), set(drop), set(bad)
+        self.latency, self.body = latency, body
         self.calls: list[dict] = []
 
     def __call__(self, url, headers, timeout):
@@ -89,21 +103,27 @@ class FakeTransport:
             step = self.script.pop(0)
             if isinstance(step, Exception):
                 raise step
+            if isinstance(step, tuple):
+                return step[0], b"busy", step[1]
+            if isinstance(step, bytes):
+                return 200, step, {}
             if step != 200:
-                return step, b"busy"
+                return step, b"busy", {}
+        if self.bad & set(ids):
+            return 400, b"<html>Bad Request</html>", {}
         if self.body is not None:
-            return 200, self.body
+            return 200, self.body, {}
         out = []
         for i in ids:
-            aid, ver = (i[:-2], i[-2:]) if i[-2] == "v" else (i, "v1")
-            if aid not in self.drop:
-                out.append(entry_xml(aid, ver))
-        return 200, feed(out)
+            aid, ver = _split(i)
+            if aid not in self.drop and ver != "v99":
+                out.append(entry_xml(aid, ver or "v1"))
+        return 200, feed(out), {"Content-Type": "application/atom+xml"}
 
 
-def use_fake(monkeypatch, transport, clock):
+def use_fake(monkeypatch, transport, clock, wall=lambda: 1_700_000_000.0):
     def make(params, log):
-        return am.Client(transport, clock=clock, sleep=clock.sleep, api_url=params["api_url"],
+        return am.Client(transport, clock=clock, sleep=clock.sleep, wall=wall, api_url=params["api_url"],
                          min_interval_s=params["min_interval_s"], retry_waits_s=params["retry_waits_s"],
                          timeout_s=params["timeout_s"], log=log)
 
@@ -123,8 +143,8 @@ def fake_ctx(tmp_path):
     return types.SimpleNamespace(root=tmp_path, log=lambda m: None)
 
 
-def rows(n: int) -> list[dict]:
-    return [{"paper_id": f"{i:016x}", "arxiv_id": f"2401.{i:05d}", "version": None} for i in range(n)]
+def rows(n: int, start: int = 0) -> list[dict]:
+    return [{"paper_id": f"{i:016x}", "arxiv_id": f"2401.{i:05d}", "version": None} for i in range(start, start + n)]
 
 
 def fixture_index(tmp_path: Path, name: str = "idx", *, papers=FIXTURE_PAPERS, gates: dict | None = None,
@@ -148,45 +168,60 @@ def records(idx: Path) -> list[dict]:
     return [json.loads(x) for x in (idx / "meta" / "arxiv-meta.jsonl").read_text().splitlines()]
 
 
+def cache_files(d: Path) -> list[str]:
+    return sorted(p.name for p in d.iterdir()) if d.is_dir() else []
+
+
 # --- parser -------------------------------------------------------------------------------------
 
 EXPECTED = {
-    "hep-th/9711200": {
-        "version_returned": "v3", "title": "The Large N Limit of Superconformal field theories and supergravity",
-        "abstract": "We show that the large N limit of certain conformal field theories in various dimensions "
-                    "include in their Hilbert space a sector describing supergravity on the product of "
-                    "Anti-deSitter spacetimes, spheres and other compact manifolds.",
-        "authors": ["Juan M. Maldacena"], "primary_category": "hep-th", "categories": ["hep-th"],
-        "published": "1997-11-27T19:34:02Z", "updated": "1998-01-22T23:03:19Z", "doi": None,
-        "journal_ref": "Adv.Theor.Math.Phys.2:231-252,1998",
-        "comment": "20 pages, harvmac, v2: section on AdS_2 corrected, references added, v3: More references and "
-                   "a sign in eqns 2.8 and 2.9 corrected"},
-    "1512.03385": {
-        "version_returned": "v1", "title": "Deep Residual Learning for Image Recognition",
-        "abstract": "Deeper neural networks are more difficult to train. We present a residual learning framework "
-                    "to ease the training of networks that are substantially deeper than those used previously.",
-        "authors": ["Kaiming He", "Xiangyu Zhang", "Shaoqing Ren", "Jian Sun"], "primary_category": "cs.CV",
-        "categories": ["cs.CV"], "published": "2015-12-10T19:51:55Z", "updated": "2015-12-10T19:51:55Z",
-        "doi": None, "journal_ref": None, "comment": "Tech report"},
-    "1207.7214": {
+    "1706.03762": {
+        "version_returned": "v7", "title": "Attention Is All You Need",
+        "authors": ["Ashish Vaswani", "Noam Shazeer", "Niki Parmar", "Jakob Uszkoreit", "Llion Jones",
+                    "Aidan N. Gomez", "Lukasz Kaiser", "Illia Polosukhin"],
+        "primary_category": "cs.CL", "categories": ["cs.CL", "cs.LG"], "published": "2017-06-12T17:57:34Z",
+        "updated": "2023-08-02T00:41:18Z", "doi": None, "journal_ref": None, "comment": "15 pages, 5 figures"},
+    "1810.04805": {
         "version_returned": "v2",
-        "title": "Observation of a new particle in the search for the Standard Model Higgs boson with the ATLAS "
-                 "detector at the LHC",
-        "abstract": "A search for the Standard Model Higgs boson in proton-proton collisions with the ATLAS detector "
-                    "at the LHC is presented.",
-        "authors": ["The ATLAS Collaboration"], "primary_category": "hep-ex", "categories": ["hep-ex"],
-        "published": "2012-07-31T17:59:03Z", "updated": "2012-08-31T13:27:41Z",
-        "doi": "10.1016/j.physletb.2012.08.020", "journal_ref": "Phys.Lett. B716 (2012) 1-29",
-        "comment": "24 pages plus author list (38 pages total), 12 figures, 7 tables"},
+        "title": "BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding",
+        "authors": ["Jacob Devlin", "Ming-Wei Chang", "Kenton Lee", "Kristina Toutanova"],
+        "primary_category": "cs.CL", "categories": ["cs.CL"], "published": "2018-10-11T00:50:01Z",
+        "updated": "2019-05-24T20:37:26Z", "doi": None, "journal_ref": None, "comment": None},
+    "hep-th/9901001": {
+        "version_returned": "v3", "title": "String Junctions and Their Duals in Heterotic String Theory",
+        "authors": ["Yosuke Imamura"], "primary_category": "hep-th", "categories": ["hep-th"],
+        "published": "1999-01-01T01:01:10Z", "updated": "1999-05-10T04:45:54Z", "doi": "10.1143/PTP.101.1155",
+        "journal_ref": "Prog.Theor.Phys.101:1155-1164,1999",
+        "comment": "13 pages + 4 eps figures, PTPTeX, typographical errors corrected"},
+}
+# (start, end, length) of each abstract after whitespace collapsing
+ABSTRACTS = {
+    "1706.03762": ("The dominant sequence transduction models are based on compl",
+                   "parsing both with large and limited training data.", 1136),
+    "1810.04805": ("We introduce a new language representation model called BERT",
+                   "Test F1 to 83.1 (5.1 point absolute improvement).", 1022),
+    "hep-th/9901001": ("We explicitly give the correspondence between spectra of het",
+                       "string junctions in type IIB theory compactified on $S^2$.", 165),
 }
 
 
-def test_atom_fixture_gives_the_three_records():
+def _check_fields(got: dict) -> None:
+    assert set(got) == set(EXPECTED)
+    for aid, want in EXPECTED.items():
+        assert {k: got[aid][k] for k in want} == want, aid
+        start, end, n = ABSTRACTS[aid]
+        a = got[aid]["abstract"]
+        assert a.startswith(start) and a.endswith(end) and len(a) == n and "  " not in a and "\n" not in a
+
+
+def test_live_atom_capture_gives_the_three_records():
     got = am.parse_atom(API_XML)
-    assert got == EXPECTED
-    rec = am.make_record("p" * 16, "1512.03385", "v1", got["1512.03385"], "api")
-    assert tuple(rec) == am.RECORD_KEYS and rec["found"] is True and rec["year"] == 2015
-    assert rec["version_requested"] == rec["version_returned"] == "v1"
+    _check_fields(got)
+    # BERT's abstract has a paragraph break in the feed: collapsed to one space
+    assert "modifications. BERT is conceptually simple" in got["1810.04805"]["abstract"]
+    rec = am.make_record("p" * 16, "1810.04805", "v2", got["1810.04805"], "api")
+    assert tuple(rec) == am.RECORD_KEYS and rec["found"] is True and rec["year"] == 2018
+    assert rec["version_requested"] == rec["version_returned"] == "v2"
 
 
 def test_error_feeds_give_not_found_not_an_exception():
@@ -200,10 +235,10 @@ def test_error_feeds_give_not_found_not_an_exception():
         am.parse_atom(b"not xml at all")
 
 
-def test_snapshot_reader_equals_the_api_fixture_for_shared_ids():
+def test_snapshot_reader_equals_the_api_capture_for_shared_ids():
     want = set(EXPECTED) | {"9999.99999"}
     got = am.read_snapshot(SNAPSHOT, want)
-    assert got == EXPECTED  # 0704.0001 and 1706.03762 are not wanted; 9999.99999 is absent
+    assert got == am.parse_atom(API_XML)  # 0704.0001 and 1512.03385 are not wanted; 9999.99999 is absent
     row = {"id": "x", "authors": "A. One, B. Two and C. Three", "categories": "cs.CL cs.LG",
            "versions": [{"version": "v1", "created": "Mon, 12 Jun 2017 17:57:34 GMT"},
                         {"version": "v5", "created": "Wed, 06 Dec 2017 03:30:32 GMT"}]}
@@ -227,38 +262,100 @@ def test_250_ids_three_paced_requests_then_cache(tmp_path, monkeypatch):
     assert all(c["headers"]["User-Agent"] == "paperparse-index/1 (personal research tool)" for c in tr.calls)
     for a, b in zip(tr.calls, tr.calls[1:]):
         assert b["start"] - (a["start"] + tr.latency) >= 3.0  # from the end of the previous response
-    assert sorted(p.name for p in (tmp_path / "meta" / "cache").iterdir()) == [
-        f"batch-0000{i}.{x}" for i in range(3) for x in ("ids", "xml")]
+    names = cache_files(tmp_path / "meta" / "cache")
+    assert len(names) == 6 and all(x.startswith("resp-") and x.endswith((".ids", ".xml")) for x in names)
+    assert f"{am.cache_name([r['arxiv_id'] for r in rows(250)[:100]])}.xml" in names
     found2, n2 = stage_meta.fetch_api(fake_ctx(tmp_path), rows(250), params)
-    assert len(tr.calls) == 3 and n2["requests"] == 0 and n2["batches_cached"] == 3 and found2 == found
-    # another id set under the same batch number is not served from the cache
+    assert len(tr.calls) == 3 and n2["requests"] == 0 and n2["answered_from_cache"] == 250 and found2 == found
+    # one changed id: only that id is asked (the cache is indexed by id, not by batch position)
     other = rows(250)
     other[0] = {**other[0], "arxiv_id": "2402.00001"}
     stage_meta.fetch_api(fake_ctx(tmp_path), other, params)
-    assert len(tr.calls) == 4 and tr.calls[-1]["ids"][0] == "2402.00001"
+    assert len(tr.calls) == 4 and tr.calls[-1]["ids"] == ["2402.00001"]
 
 
 def test_retries_wait_30_then_60_then_succeed():
     clock = FakeClock()
     tr = FakeTransport(clock, script=[503, ConnectionResetError("reset")])
     c = am.Client(tr, clock=clock, sleep=clock.sleep)
-    body, err = c.fetch(["2401.00001"], 100)
-    assert err is None and "2401.00001" in am.parse_atom(body)
+    res = c.fetch(["2401.00001"], 100)
+    assert res.kind == "ok" and "2401.00001" in am.parse_atom(res.body)
     assert clock.sleeps == [30.0, 60.0] and len(tr.calls) == 3
     # 4 failures: 30, 60, 120, then the request counts as failed
     clock = FakeClock()
     tr = FakeTransport(clock, script=[429, 500, OSError("down"), 502])
     c = am.Client(tr, clock=clock, sleep=clock.sleep)
-    assert c.fetch(["2401.00001"], 100) == (None, "HTTP 502")
+    assert tuple(c.fetch(["2401.00001"], 100)) == (None, "HTTP 502", "failed")
     assert clock.sleeps == [30.0, 60.0, 120.0]
-    # a 400 is not retried; an HTML body with 200 is
+    # another 4xx is rejected at once; an HTML body with 200 is retried
     clock = FakeClock()
     tr = FakeTransport(clock, script=[400])
-    assert am.Client(tr, clock=clock, sleep=clock.sleep).fetch(["x"], 1) == (None, "HTTP 400") and not clock.sleeps
+    assert tuple(am.Client(tr, clock=clock, sleep=clock.sleep).fetch(["x"], 1)) == (None, "HTTP 400", "rejected")
+    assert not clock.sleeps
     clock = FakeClock()
     tr = FakeTransport(clock, body=b"<html/>")
-    body, err = am.Client(tr, clock=clock, sleep=clock.sleep).fetch(["x"], 1)
-    assert body is None and err.startswith("HTTP 200 but") and len(tr.calls) == 4
+    res = am.Client(tr, clock=clock, sleep=clock.sleep).fetch(["x"], 1)
+    assert res.kind == "failed" and res.error.startswith("HTTP 200 but") and len(tr.calls) == 4
+
+
+def test_retry_after_seconds_date_absent_malformed_and_cap():
+    wall = 1_700_000_000.0
+    date = email.utils.formatdate(wall + 200, usegmt=True)
+    for headers, want in (({"Retry-After": "90"}, 90.0), ({"retry-after": date}, 200.0), ({}, 30.0),
+                          ({"Retry-After": "soon"}, 30.0), ({"Retry-After": "5"}, 30.0),
+                          ({"Retry-After": "9999"}, 600.0)):
+        clock = FakeClock()
+        tr = FakeTransport(clock, script=[(503, headers)])
+        res = am.Client(tr, clock=clock, sleep=clock.sleep, wall=lambda: wall).fetch(["2401.00001"], 1)
+        assert res.kind == "ok" and clock.sleeps == [want], headers
+    assert am.retry_after({"Retry-After": "Wed, 99 Foo 2024"}, wall) is None
+    assert am.retry_after(None, wall) is None
+
+
+def test_truncated_body_is_a_network_error_then_success(monkeypatch):
+    def urlopen(req, timeout):
+        raise http.client.IncompleteRead(b"<feed", 1000)
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    with pytest.raises(OSError, match="IncompleteRead"):
+        am.urllib_transport("https://example.invalid/", {}, 1.0)
+    clock = FakeClock()
+    tr = FakeTransport(clock, script=[OSError("IncompleteRead(5 bytes read, 1000 more expected)")])
+    res = am.Client(tr, clock=clock, sleep=clock.sleep).fetch(["2401.00001"], 1)
+    assert res.kind == "ok" and clock.sleeps == [30.0] and len(tr.calls) == 2
+
+
+def test_rejected_batch_goes_to_singles_and_is_not_a_failure(tmp_path, monkeypatch):
+    clock = FakeClock()
+    tr = FakeTransport(clock, bad={"foo/0301001"})
+    use_fake(monkeypatch, tr, clock)
+    rs = rows(5) + [{"paper_id": "f" * 16, "arxiv_id": "foo/0301001", "version": None}]
+    params = {**am.api_params({}), "max_failed_in_a_row": 1}  # one counted failure would stop the stage
+    found, n = stage_meta.fetch_api(fake_ctx(tmp_path), rs, params)
+    assert n["batches_rejected"] == 1 and n["failed_requests"] == 0 and n["singles"] == 6
+    assert len(tr.calls) == 7 and [c["ids"] for c in tr.calls[1:]] == [[r["arxiv_id"]] for r in rs]
+    assert len(found) == 5 and "f" * 16 not in found
+    assert all(s <= 3.0 for s in clock.sleeps)  # pacing only, no retry waits
+    # the refused single is cached as a negative answer: a rerun asks nothing
+    stage_meta.fetch_api(fake_ctx(tmp_path), rs, params)
+    assert len(tr.calls) == 7
+
+
+def test_multi_id_feed_answering_none_is_retried_and_not_cached(tmp_path, monkeypatch):
+    clock = FakeClock()
+    tr = FakeTransport(clock, script=[feed([])])
+    use_fake(monkeypatch, tr, clock)
+    found, n = stage_meta.fetch_api(fake_ctx(tmp_path), rows(3), am.api_params({}))
+    assert len(found) == 3 and clock.sleeps[0] == 30.0 and len(tr.calls) == 2
+    assert len(cache_files(tmp_path / "meta" / "cache")) == 2  # only the good answer
+    # persistently empty: failed after the retries, nothing cached
+    clock = FakeClock()
+    tr = FakeTransport(clock, body=feed([]))
+    use_fake(monkeypatch, tr, clock)
+    d = tmp_path / "other"
+    found, n = stage_meta.fetch_api(fake_ctx(d), rows(3), am.api_params({}))
+    assert found == {} and n["failed_requests"] == 1 and cache_files(d / "meta" / "cache") == []
+    assert n["failed"][0]["error"] == "HTTP 200 but none of the 3 ids answered"
 
 
 def test_missing_ids_retried_singly_once_at_the_end(tmp_path, monkeypatch):
@@ -269,9 +366,44 @@ def test_missing_ids_retried_singly_once_at_the_end(tmp_path, monkeypatch):
     assert len(tr.calls) == 2 and tr.calls[1]["ids"] == ["2401.00003"] and tr.calls[1]["max_results"] == 1
     assert tr.calls[1]["start"] - tr.calls[0]["start"] - tr.latency >= 3.0
     assert len(found) == 4 and n["singles"] == 1
-    assert (tmp_path / "meta" / "cache" / "single-2401.00003.xml").is_file()
+    assert (tmp_path / "meta" / "cache" / f"{am.cache_name(['2401.00003'])}.xml").is_file()
     stage_meta.fetch_api(fake_ctx(tmp_path), rows(5), am.api_params({}))
-    assert len(tr.calls) == 2  # the single answer is cached too
+    assert len(tr.calls) == 2  # the negative single answer is cached too
+    stage_meta.fetch_api(fake_ctx(tmp_path), rows(5), am.api_params({}), refetch_missing=True)
+    assert len(tr.calls) == 3 and tr.calls[-1]["ids"] == ["2401.00003"]
+
+
+def test_nonexistent_version_falls_back_to_the_unversioned_id(tmp_path, monkeypatch):
+    idx = fixture_index(tmp_path, papers=[("2401.00001", "1"), ("2401.00002v99", "2")])
+    clock = FakeClock()
+    tr = FakeTransport(clock)
+    use_fake(monkeypatch, tr, clock)
+    rc, out, _ = run("run", "meta", "--index", idx)
+    assert rc == 0 and [c["ids"] for c in tr.calls] == [["2401.00001", "2401.00002v99"], ["2401.00002v99"],
+                                                       ["2401.00002"]]
+    by = {r["arxiv_id"]: r for r in records(idx)}
+    assert by["2401.00002"]["found"] and by["2401.00002"]["version_requested"] == "v99"
+    assert by["2401.00002"]["version_returned"] == "v1"
+    assert out["numbers"]["version_mismatches"] == 1 and out["numbers"]["fallbacks"] == 1
+    assert out["numbers"]["version_mismatch_ids"] == ["2401.00002 v99→v1"]
+    before = (idx / "meta" / "arxiv-meta.jsonl").read_bytes()
+    rc, out, _ = run("run", "meta", "--index", idx)  # from the cache alone: same bytes, no request
+    assert rc == 0 and len(tr.calls) == 3 and (idx / "meta" / "arxiv-meta.jsonl").read_bytes() == before
+
+
+def test_refetch_missing_option(tmp_path, monkeypatch):
+    idx = fixture_index(tmp_path, papers=[("2401.00001", "1"), ("2401.00002", "2")], gates={"found_share": 0.5})
+    clock = FakeClock()
+    use_fake(monkeypatch, FakeTransport(clock, drop={"2401.00002"}), clock)
+    rc, out, _ = run("run", "meta", "--index", idx)
+    assert rc == 0 and out["numbers"]["found"] == 1 and out["numbers"]["requests"] == 2
+    tr = FakeTransport(clock)  # arXiv has it now
+    use_fake(monkeypatch, tr, clock)
+    rc, out, _ = run("run", "meta", "--index", idx)
+    assert rc == 0 and out["numbers"]["requests"] == 0 and out["numbers"]["found"] == 1
+    rc, out, _ = run("run", "meta", "--index", idx, "--refetch-missing")
+    assert rc == 0 and out["numbers"]["requests"] == 1 and out["numbers"]["found"] == 2
+    assert out["params"]["refetch_missing"] is True and tr.calls[0]["ids"] == ["2401.00002"]
 
 
 def test_five_failed_batches_in_a_row_exit_5(tmp_path, monkeypatch):
@@ -290,6 +422,28 @@ def test_five_failed_batches_in_a_row_exit_5(tmp_path, monkeypatch):
     use_fake(monkeypatch, FakeTransport(clock), clock)
     rc, out, _ = run("run", "meta", "--index", idx)
     assert rc == 0 and out["numbers"]["found"] == 6 and out["numbers"]["requests"] == 6
+
+
+def test_one_added_paper_costs_one_request_and_the_cache_is_portable(tmp_path, monkeypatch):
+    papers = [(f"2401.{i:05d}", "0123456789"[i]) for i in range(1, 8)]
+    idx = fixture_index(tmp_path, papers=papers)
+    clock = FakeClock()
+    tr = FakeTransport(clock)
+    use_fake(monkeypatch, tr, clock)
+    assert run("run", "meta", "--index", idx)[0] == 0 and len(tr.calls) == 1
+    # a paper that sorts first (paper_id 0…) shifts every batch position: still one request
+    chandra(tmp_path / "idx-parsed", "2402.00001", sha_=sha("0"))
+    assert run("run", "inventory", "--index", idx, "--redo")[0] == 0
+    rc, out, _ = run("run", "meta", "--index", idx, "--redo")
+    assert rc == 0 and out["numbers"]["requests"] == 1 and tr.calls[-1]["ids"] == ["2402.00001"]
+    assert out["numbers"]["found"] == 8
+    # another index directory with the copied cache asks nothing and writes the same bytes
+    other = fixture_index(tmp_path, "other", papers=[*papers, ("2402.00001", "0")])
+    shutil.copytree(idx / "meta" / "cache", other / "meta" / "cache")
+    raising_client(monkeypatch)
+    rc, out, _ = run("run", "meta", "--index", other)
+    assert rc == 0 and out["numbers"]["requests"] == 0
+    assert (other / "meta" / "arxiv-meta.jsonl").read_bytes() == (idx / "meta" / "arxiv-meta.jsonl").read_bytes()
 
 
 def test_batch_size_knob_changes_the_request_count(tmp_path, monkeypatch):
@@ -321,14 +475,13 @@ def test_api_stage_records_and_report(tmp_path, monkeypatch):
     recs = records(idx)
     assert [r["paper_id"] for r in recs] == sorted(r["paper_id"] for r in recs)
     by = {r["arxiv_id"]: r for r in recs}
-    assert set(by) == set(EXPECTED)
-    for aid, fields in EXPECTED.items():
-        assert {k: by[aid][k] for k in fields} == fields and by[aid]["source"] == "api" and by[aid]["found"]
-    assert by["1512.03385"]["version_requested"] == "v1" and by["hep-th/9711200"]["version_requested"] is None
+    _check_fields({k: {f: v for f, v in r.items()} for k, r in by.items()})
+    assert all(r["source"] == "api" and r["found"] for r in recs)
+    assert by["1810.04805"]["version_requested"] == "v2" and by["hep-th/9901001"]["version_requested"] is None
     n = out["numbers"]
     assert n["found"] == 3 and n["found_share"] == 1.0 and n["coverage_missing"] == 0
-    assert n["by_year"] == {"1997": 1, "2012": 1, "2015": 1} and n["version_mismatches"] == 0
-    assert n["by_primary_category"] == {"cs.CV": 1, "hep-ex": 1, "hep-th": 1}
+    assert n["by_year"] == {"1999": 1, "2017": 1, "2018": 1} and n["version_mismatches"] == 0
+    assert n["by_primary_category"] == {"cs.CL": 2, "hep-th": 1}
     md = (idx / "reports" / "meta.md").read_text()
     assert "found_share ≥ 0.995: ok" in md and "coverage_missing = 0: ok" in md
     assert out["next"].startswith("continue: scripts/paperparse-index run identity")
@@ -365,14 +518,16 @@ def test_found_share_below_gate_fails_and_lists_missing(tmp_path, monkeypatch):
     assert {r["arxiv_id"]: r["found"] for r in records(idx)}["2401.00009"] is False
 
 
-def test_unknown_option_and_conflicting_options(tmp_path):
+def test_options_are_validated_before_the_manifest_is_touched(tmp_path):
     idx = fixture_index(tmp_path)
+    for args, rc_want, text in ((("--snapshot", SNAPSHOT, "--adopt"), 2, "exclude each other"),
+                                (("--snapshot", tmp_path / "nope.jsonl"), 3, "no file"),
+                                (("--adopt", "--refetch-missing"), 2, "API only")):
+        rc, out, _ = run("run", "meta", "--index", idx, *args)
+        assert rc == rc_want and text in out["error"]["message"], args
+        assert not (idx / "state" / "meta.json").exists() and not (idx / "logs" / "meta.log").exists()
     rc, out, _ = run("run", "inventory", "--index", idx, "--snapshot", SNAPSHOT)
     assert rc == 2 and "does not take --snapshot" in out["error"]["message"]
-    rc, out, _ = run("run", "meta", "--index", idx, "--snapshot", SNAPSHOT, "--adopt")
-    assert rc == 2 and "exclude each other" in out["error"]["message"]
-    rc, out, _ = run("run", "meta", "--index", idx, "--snapshot", tmp_path / "nope.jsonl")
-    assert rc == 3 and out["error"]["code"] == "not_found"
 
 
 def test_adopt_validates_a_file_from_elsewhere(tmp_path, monkeypatch):
@@ -385,19 +540,29 @@ def test_adopt_validates_a_file_from_elsewhere(tmp_path, monkeypatch):
     (b / "meta").mkdir()
     good = (a / "meta" / "arxiv-meta.jsonl").read_bytes()
     lines = good.decode().splitlines()
-    (b / "meta" / "arxiv-meta.jsonl").write_text("\n".join(lines[:2]) + "\n")
+    target = b / "meta" / "arxiv-meta.jsonl"
+    target.write_text("\n".join(lines[:2]) + "\n")
     rc, out, _ = run("run", "meta", "--index", b, "--adopt")
     assert rc == 2 and out["error"]["code"] == "adopt_invalid" and "2 lines for 3" in out["error"]["problems"][0]
     tampered = json.loads(lines[0])
     tampered["arxiv_id"] = "2401.99999"
-    (b / "meta" / "arxiv-meta.jsonl").write_text(json.dumps(tampered) + "\n" + "\n".join(lines[1:]) + "\n")
+    target.write_text(json.dumps(tampered) + "\n" + "\n".join(lines[1:]) + "\n")
     rc, out, _ = run("run", "meta", "--index", b, "--adopt")
     assert rc == 2 and any("inventory" in p for p in out["error"]["problems"])
     assert any("canonical" in p for p in out["error"]["problems"])
-    (b / "meta" / "arxiv-meta.jsonl").write_bytes(good)
+    from paperparse_ext.index.layout import dumps_line
+    for key, bad, msg in (("authors", "Ada", "authors is not a list of strings"), ("year", "2017", "year"),
+                          ("found", 1, "found is not a boolean"), ("title", 5, "title is not a string"),
+                          ("source", "web", "source")):
+        rec = json.loads(lines[0])
+        rec[key] = bad
+        target.write_text(dumps_line(rec) + "\n" + "\n".join(lines[1:]) + "\n")
+        rc, out, _ = run("run", "meta", "--index", b, "--adopt")
+        assert rc == 2 and any(msg in p for p in out["error"]["problems"]), key
+    target.write_bytes(good)
     rc, out, _ = run("run", "meta", "--index", b, "--adopt")
     assert rc == 0 and out["params"] == {"source": "adopt"} and out["numbers"]["found"] == 3
-    assert (b / "meta" / "arxiv-meta.jsonl").read_bytes() == good
+    assert target.read_bytes() == good
 
 
 def test_two_runs_byte_identical_and_golden(tmp_path, monkeypatch):
@@ -422,7 +587,7 @@ def test_two_runs_byte_identical_and_golden(tmp_path, monkeypatch):
 def test_stage_error_keeps_its_exit_code_through_run_stage(tmp_path, monkeypatch):
     idx = fixture_index(tmp_path)
 
-    def boom(ctx, rows, params):
+    def boom(ctx, rows, params, **kw):
         raise StageError("service_unreachable", "x", 5, next="y")
 
     monkeypatch.setattr(stage_meta, "fetch_api", boom)

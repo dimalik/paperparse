@@ -25,9 +25,9 @@ SNAPSHOT = FIX / "arxiv-snapshot-sample.jsonl"
 # Golden bytes of meta/quality.jsonl and of the catalog shard digest for ``_five``'s index. A change means
 # the output bytes changed: bump QUALITY_FORMAT (index/textmatch.py) / CATALOG_FORMAT (lit catalog rules)
 # or it was stage_identity.py's own code (hashed whole); then put the new sha256 here.
-GOLDEN = {"QUALITY_FORMAT": 1, "CATALOG_FORMAT": 1,
+GOLDEN = {"QUALITY_FORMAT": 2, "CATALOG_FORMAT": 1,
           "quality": "f118c2904818da3f3d5053574728d9d31d9f4d4ab99bd2e6daa387a694f81a8b",
-          "catalog": "9c0b2f379aa35e202072aa693212162d0f82bac6e473f9f42ecb114384607a61"}
+          "catalog": "de54433d2aab3f31457473e51682473d8d616cd5d3dffd0005dab009b3d9ae49"}
 
 
 @pytest.fixture(autouse=True)
@@ -123,6 +123,12 @@ def test_title_sim_and_abstract_f1():
     assert tm.abstract_f1("We study widgets.", "We study widgets.") == 1.0
     # parsed: a a b c (4), reference: a b b d e (5); common = a, b = 2 → P 0.5, R 0.4, F1 = 0.4444
     assert tm.abstract_f1("a a b c", "a b b d e") == 0.4444
+    # Greek letters keep their meaning (QUALITY_FORMAT 2): LaTeX commands and characters fold alike
+    assert (tm.fold("The $\\alpha$-model and $\\varepsilon$-nets, $\\Omega(n)$")
+            == "the alpha model and epsilon nets omega n")
+    assert tm.title_sim("The $\\alpha$-model", "The α-model") == 1.0
+    assert tm.title_sim("$\\beta$ decay", "$\\gamma$ decay") < 1.0  # deleting them made these equal
+    assert tm.fold("µ-meson ς ϑ") == "mu meson sigma theta" and tm.fold("\\alphabet") == ""
 
 
 def test_parsed_title_abstract_equals_chunk_paper():
@@ -176,7 +182,7 @@ def test_identity_creates_works_and_versions_idempotently(tmp_path):
     assert shown["work"]["ids"]["arxiv"] == ["hep-th/9901001"]
     assert shown["versions"][0]["paper_id"] == sha("3")[:16]
     rc, v, _ = run("verify", "--stage", "identity", "--index", idx)
-    assert rc == 0 and v["shards_ok"] == 2
+    assert rc == 0 and v["shards_ok"] == 3
 
 
 def test_quality_proxy_values_and_report(tmp_path):
@@ -197,7 +203,7 @@ def test_quality_proxy_values_and_report(tmp_path):
     assert out["params"]["title_sim_min"] == 0.9 and out["params"]["abstract_f1_min"] == 0.8
 
 
-def test_bad_titles_fail_the_gate_and_are_listed(tmp_path):
+def test_bad_titles_warn_and_are_listed(tmp_path):
     def wrong(rows):
         for r in rows:
             if r["id"] in ("2401.00001", "2401.00005"):
@@ -210,15 +216,21 @@ def test_bad_titles_fail_the_gate_and_are_listed(tmp_path):
     inv = {json.loads(x)["arxiv_id"]: json.loads(x) for x in (idx / "inventory.jsonl").read_text().splitlines()}
     assert inv["2401.00005"]["status"] == "stamp_mismatch"
     rc, out, _ = run("run", "identity", "--index", idx)
-    assert rc == 1 and out["gate"] == "fail"
+    assert rc == 0 and out["gate"] == "pass"  # the quality checks are advisory
     n = out["numbers"]
     assert n["title_sim_share"] == 0.6 and n["abstract_f1_share"] == 0.6 and n["stamp_mismatch_low_title"] == 1
+    assert out["warnings"] == ["title_sim_share ≥ 0.97: WARN (value 0.6)",
+                               "abstract_f1_share ≥ 0.9: WARN (value 0.6)"]
+    c = {c["name"]: c for c in out["checks"]}
+    assert c["title_sim_share"]["advisory"] and not c["title_sim_share"]["ok"]
+    assert not c["coverage_missing"]["advisory"] and c["coverage_missing"]["ok"]
     md = (idx / "reports" / "identity.md").read_text()
-    assert "title_sim ≥ 0.9 share ≥ 0.97: FAIL" in md and "A Completely Unrelated Paper About Oceans" in md
+    assert "title_sim ≥ 0.9 share ≥ 0.97: WARN" in md and "A Completely Unrelated Paper About Oceans" in md
+    assert "## Warnings" in md and "- WARN title_sim_share ≥ 0.97: WARN (value 0.6)" in md
     assert md.index("Widgets at Scale") < md.index("Strings and Things")  # worst first
-    assert "does not stop the build" in out["next"] and "continue with scripts/paperparse-index run" in out["next"]
-    assert ("--force" in out["next"]) == ("identity" in stages.ancestors(out["next"].split(" run ")[-1].split()[0]))
-    assert n["coverage_missing"] == 0
+    assert out["next"].startswith("continue: ") and "--force" not in out["next"]
+    man = json.loads((idx / "state" / "identity.json").read_text())
+    assert man["gate"] == "pass" and man["warnings"] == out["warnings"]
 
 
 def test_title_sim_min_knob_moves_the_share(tmp_path):
@@ -235,7 +247,7 @@ def test_title_sim_min_knob_moves_the_share(tmp_path):
     out_a = json.loads((a / "reports" / "identity.json").read_text())
     rc, out_b, _ = run("run", "identity", "--index", b)
     assert out_a["numbers"]["title_sim_share"] == 1.0 and out_b["numbers"]["title_sim_share"] == 0.8
-    assert out_b["params"]["title_sim_min"] == 0.99 and rc == 1
+    assert out_b["params"]["title_sim_min"] == 0.99 and rc == 0 and out_b["warnings"]
 
 
 def test_not_found_papers_get_a_work_from_the_parsed_title(tmp_path):
@@ -293,8 +305,8 @@ def test_fixture_snapshot_through_both_stages(tmp_path):
     """The three public fixture papers end to end: --snapshot, then identity (titles parsed = arXiv's)."""
     root = tmp_path / "parsed"
     snap = {json.loads(x)["id"]: json.loads(x) for x in SNAPSHOT.read_text().splitlines()}
-    for stem, c, aid in (("hep-th_9711200", "1", "hep-th/9711200"), ("1512.03385v1", "2", "1512.03385"),
-                         ("1207.7214", "3", "1207.7214")):
+    for stem, c, aid in (("1706.03762", "1", "1706.03762"), ("1810.04805v2", "2", "1810.04805"),
+                         ("hep-th_9901001", "3", "hep-th/9901001")):
         chandra(root, stem, sha_=sha(c), doc=_doc(snap[aid]["title"], snap[aid]["abstract"]))
     idx = tmp_path / "idx"
     init(idx, root)
@@ -303,5 +315,182 @@ def test_fixture_snapshot_through_both_stages(tmp_path):
     assert run("run", "meta", "--index", idx, "--snapshot", SNAPSHOT)[0] == 0
     rc, out, _ = run("run", "identity", "--index", idx)
     assert rc == 0 and out["numbers"]["title_sim_share"] == 1.0
-    rc, shown = _lit("show", "doi:10.1016/j.physletb.2012.08.020", "--corpus", idx)
-    assert rc == 0 and shown["work"]["venue"] == "Phys.Lett. B716 (2012) 1-29"
+    rc, shown = _lit("show", "doi:10.1143/PTP.101.1155", "--corpus", idx)
+    assert rc == 0 and shown["work"]["venue"] == "Prog.Theor.Phys.101:1155-1164,1999"
+    assert shown["work"]["ids"]["arxiv"] == ["hep-th/9901001"] and shown["versions"][0]["label"] is None
+    rc, shown = _lit("show", "arxiv:1810.04805", "--corpus", idx)
+    assert rc == 0 and shown["versions"][0]["label"] == "v2" and shown["work"]["year"] == 2018
+
+
+# --- merge guard --------------------------------------------------------------------------------
+
+def _cands(idx: Path) -> list[dict]:
+    return [json.loads(x) for x in (idx / "meta" / "merge-candidates.jsonl").read_text().splitlines()]
+
+
+def test_shared_doi_pair_is_a_candidate_not_a_merge(tmp_path):
+    def same_doi(rows):
+        for r in rows:
+            if r["id"] in ("2401.00001", "2401.00005"):
+                r["doi"] = "10.5555/Shared.1"
+        return rows
+
+    idx = _five(tmp_path, snap_edit=same_doi)
+    rc, out, _ = run("run", "identity", "--index", idx)
+    assert rc == 0 and _counts(idx)["work"] == 5
+    assert _cands(idx) == [{"a": "2401.00001", "b": "2401.00005", "reason": "doi", "doi": "10.5555/shared.1",
+                            "title_a": "WIDGETS AT SCALE.", "title_b": "COGS IN THE MACHINE."}]
+    n = out["numbers"]
+    assert n["merge_candidates"] == 1 and n["merge_candidates_by_reason"] == {"doi": 1, "title": 0}
+    assert n["merge_candidate_groups_first"] == [{"ids": ["2401.00001", "2401.00005"], "reasons": ["doi"],
+                                                  "titles": {"2401.00001": "WIDGETS AT SCALE.",
+                                                             "2401.00005": "COGS IN THE MACHINE."}}]
+    cat = open_catalog(idx / "catalog.sqlite")
+    try:
+        w1, w5 = (cat.find_ident("arxiv", a) for a in ("2401.00001", "2401.00005"))
+        assert w1 != w5 and cat.find_ident("doi", "10.5555/shared.1") == w1
+        assert "doi" not in cat.idents(w5)
+    finally:
+        cat.close()
+    before = (idx / "meta" / "merge-candidates.jsonl").read_bytes()
+    assert run("run", "identity", "--index", idx)[0] == 0
+    assert (idx / "meta" / "merge-candidates.jsonl").read_bytes() == before and _counts(idx)["work"] == 5
+
+
+def test_same_title_pair_is_a_candidate_not_a_merge(tmp_path):
+    long_title = "A Long Shared Title About Widgets and Gadgets"
+
+    def same_title(rows):
+        for r in rows:
+            if r["id"] in ("2401.00001", "2401.00004"):
+                r["title"] = long_title
+        return rows
+
+    idx = _five(tmp_path, snap_edit=same_title)
+    rc, out, _ = run("run", "identity", "--index", idx)
+    assert rc == 0 and _counts(idx)["work"] == 5 and out["numbers"]["works_new"] == 5
+    assert _cands(idx) == [{"a": "2401.00001", "b": "2401.00004", "reason": "title", "doi": None,
+                            "title_a": long_title, "title_b": long_title}]
+    assert "merge candidates (distinct arXiv ids kept apart): 1 pairs in 1 groups" in \
+        (idx / "reports" / "identity.md").read_text()
+    before = (idx / "meta" / "merge-candidates.jsonl").read_bytes()
+    assert run("run", "identity", "--index", idx)[0] == 0  # found from both sides now: the same one pair
+    assert (idx / "meta" / "merge-candidates.jsonl").read_bytes() == before
+    # lit's default is unchanged: the title rule still matches outside the index guard
+    from paperparse_ext.lit.resolve import upsert
+    cat = open_catalog(":memory:")
+    rec = {"source": "x", "title": long_title, "year": 2024, "authors": ["Ada Lovelace"]}
+    a = upsert(cat, {**rec, "ids": {"arxiv": "2401.00001"}})
+    assert upsert(cat, {**rec, "ids": {"arxiv": "2401.00004"}}).work_id == a.work_id
+    assert upsert(cat, {**rec, "ids": {"arxiv": "2401.00009"}}, title_match=False).work_id != a.work_id
+    cat.close()
+
+
+def test_merge_groups_are_connected_components():
+    pairs = [{"a": "1", "b": "2", "reason": "doi", "title_a": "A", "title_b": "B"},
+             {"a": "2", "b": "3", "reason": "title", "title_a": "B", "title_b": "C"},
+             {"a": "7", "b": "8", "reason": "title", "title_a": "G", "title_b": "H"}]
+    assert stage_identity.merge_groups(pairs) == [
+        {"ids": ["1", "2", "3"], "titles": {"1": "A", "2": "B", "3": "C"}, "reasons": ["doi", "title"]},
+        {"ids": ["7", "8"], "titles": {"7": "G", "8": "H"}, "reasons": ["title"]}]
+
+
+def test_catalog_digest_hashes_resolution_not_work_ids(tmp_path):
+    a, b = _five(tmp_path, "a"), _five(tmp_path, "b")
+    assert run("run", "identity", "--index", a)[0] == 0
+    # b's catalog holds an unrelated work first: other work ids can arise, the digest must not care
+    cat = open_catalog(b / "catalog.sqlite")
+    cat.insert_work({"work_id": "w" + "0" * 12, "title": "other", "authors": [], "oa": []})
+    cat.close()
+    assert run("run", "identity", "--index", b)[0] == 0
+    da, db = (json.loads((x / "state" / "identity.json").read_text())["shards"]["catalog.sqlite"]["sha256"]
+              for x in (a, b))
+    assert da == db
+    cat = open_catalog(a / "catalog.sqlite")  # the arXiv id now names another work: seen
+    try:
+        wid = cat.find_ident("arxiv", "2401.00001")
+        cat.conn.execute("UPDATE work_ident SET work_id = ? WHERE scheme = 'arxiv' AND value = '2401.00001'",
+                         (cat.find_ident("arxiv", "2401.00004"),))
+        assert wid != cat.find_ident("arxiv", "2401.00001")
+    finally:
+        cat.close()
+    rc, v, _ = run("verify", "--stage", "identity", "--index", a)
+    assert rc == 1 and [x["shard"] for x in v["shards_bad"]] == ["catalog.sqlite"]
+
+
+# --- framework: advisory checks, kept_rows ----------------------------------------------------------
+
+def test_advisory_failure_lets_the_next_stage_run_and_the_pilot_gate_go(tmp_path, monkeypatch):
+    import sys
+    import textwrap
+
+    import paperparse_ext.index as pkg
+
+    extra = tmp_path / "pkgext"
+    extra.mkdir()
+    (extra / "stage_after.py").write_text(textwrap.dedent("""
+        from paperparse_ext.index.stages import Check, Stage, StageResult
+        NAME = "after"
+        ORDER = 45
+        NEEDS = ["identity"]
+
+        class After(Stage):
+            name, order, needs = NAME, ORDER, NEEDS
+
+            def run(self, ctx):
+                return StageResult(numbers={"n": 1})
+
+            def checks(self, ctx):
+                return [Check("n", ctx.result.numbers["n"], 1, "==")]
+
+        STAGE = After()
+    """))
+    monkeypatch.setattr(pkg, "__path__", [*pkg.__path__, str(extra)])
+    try:
+        stages.registry(reload=True)
+
+        def wrong(rows):
+            rows[0]["title"] = "Something Else Entirely"
+            return rows
+
+        idx = _five(tmp_path, snap_edit=wrong)
+        rc, out, _ = run("run", "identity", "--index", idx)
+        assert rc == 0 and out["gate"] == "pass" and out["warnings"]
+        assert out["next"] == f"continue: scripts/paperparse-index run after --index {idx}"
+        rc, out, err = run("run", "after", "--index", idx)  # no --force
+        assert rc == 0, (out, err)
+        assert run("run", "chunk", "--index", idx)[0] == 0
+        rc, out, err = run("gate", "pilot", "--index", idx)
+        assert rc == 0 and out["decision"] == "GO" and out["failing"] == []
+        assert out["warnings"] == [{"stage": "identity", "warnings": ["title_sim_share ≥ 0.97: WARN (value 0.8)"]}]
+        lines = err.strip().splitlines()
+        assert lines[0].startswith("WARN identity: title_sim_share") and lines[-1] == "GO"
+        rc, out, err = run("status", "--index", idx)
+        st = {s["stage"]: s for s in out["stages"]}
+        assert st["identity"]["warnings"] and st["meta"]["warnings"] == [] and "WARN title_sim_share" in err
+    finally:
+        monkeypatch.undo()
+        sys.modules.pop("paperparse_ext.index.stage_after", None)
+        stages.registry(reload=True)
+
+
+def test_check_advisory_fields():
+    from paperparse_ext.index.stages import Check
+
+    c = Check("x", 0.5, 0.9, ">=", advisory=True)
+    assert not c.ok and c.as_dict()["advisory"] is True and c.line() == "x ≥ 0.9: WARN (value 0.5)"
+    assert Check("x", 0.5, 0.9, ">=").line() == "x ≥ 0.9: FAIL (value 0.5)"
+    assert Check("x", 0.5, 0.9, ">=").as_dict()["advisory"] is False
+
+
+def test_kept_rows_accepts_path_str_layout_and_context(tmp_path):
+    from paperparse_ext.index.layout import Layout
+    from paperparse_ext.index.stage_inventory import kept_rows
+    from paperparse_ext.index.stages import Context
+
+    idx = _five(tmp_path)
+    want = [json.loads(x) for x in (idx / "inventory.jsonl").read_text().splitlines()]
+    want = [r for r in want if r["keep"]]
+    ctx = Context(Layout(idx), {}, stage_identity.STAGE, {})
+    for x in (idx, str(idx), Layout(idx), ctx):
+        assert kept_rows(x) == want and len(want) == 5, type(x)

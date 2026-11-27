@@ -2,12 +2,19 @@
 
 Three sources, one record shape (``index.arxivmeta``), one line per kept row sorted by ``paper_id``:
 
-- default: the public arXiv API. Batches of ``batch_size`` ids (``arxiv_id`` + parsed version) in
-  inventory order; requests spaced ≥ ``min_interval_s`` from the end of the previous response; each
-  raw response is kept as ``meta/cache/batch-NNNNN.xml`` (+ ``.ids``, the ids it answers) and never
-  requested again; 429 / 5xx / network errors are retried after ``retry_waits_s``, then the batch
-  counts as failed and the stage goes on; ``max_failed_in_a_row`` failures in a row stop it with
-  exit 5. Ids missing from a response are asked once more singly at the end (also cached).
+- default: the public arXiv API, through the id-indexed cache ``meta/cache`` (``arxivmeta.Cache``):
+  1. every kept id (``arxiv_id`` + parsed version) that no cached response was asked for is asked in
+     batches of ``batch_size`` (inventory order), spaced ≥ ``min_interval_s`` from the end of the
+     previous response; one added paper costs one request;
+  2. a batch the API *rejects* (4xx: one malformed id makes arXiv refuse the whole batch) sends its
+     ids to the singles pass and does not count as a failure; a *failed* batch (429 / 5xx / network
+     after ``retry_waits_s``) does, and ``max_failed_in_a_row`` failures in a row stop the stage
+     with exit 5;
+  3. singles: every id asked but not answered is asked alone (a refused single is cached as a
+     negative answer); a versioned id that is still unanswered (arXiv silently omits a version that
+     does not exist) falls back to the unversioned id, which shows as a version mismatch.
+     Negative single answers are final unless ``--refetch-missing``.
+  The records are then resolved from the cache alone, so a rerun writes the same bytes.
 - ``--snapshot FILE``: the arXiv metadata snapshot (JSON lines), streamed once; no request.
 - ``--adopt``: an ``arxiv-meta.jsonl`` produced elsewhere is validated against the inventory; no request.
 
@@ -29,25 +36,28 @@ from .stage_inventory import id_line, kept_rows
 from .stages import (EXIT_NOT_FOUND, EXIT_SERVICE, EXIT_USAGE, Check, Context, Stage, StageError, StageResult,
                      file_sha256)
 
-__all__ = ["STAGE", "META_FILE", "make_client", "UNREACHABLE"]
+__all__ = ["STAGE", "META_FILE", "CACHE_DIR", "make_client", "UNREACHABLE", "fetch_api", "resolve", "adopt"]
 
 NAME = "meta"
 ORDER = 30
 NEEDS = ["inventory"]
 
 META_FILE = "meta/arxiv-meta.jsonl"
+CACHE_DIR = "meta/cache"
 FOUND_SHARE_MIN = 0.995
 LIST_MAX = 50  # missing / mismatched ids listed in the report
 TOP_CATEGORIES = 30
-UNREACHABLE = ("arXiv API not reachable; rerun the same command later (answered batches are cached), "
+UNREACHABLE = ("arXiv API not reachable; rerun the same command later (answered requests are cached), "
                "or run this stage on a machine that reaches it and bring the file with --adopt (see runbook)")
+_STR_OR_NONE = ("version_requested", "version_returned", "title", "abstract", "primary_category", "published",
+                "updated", "doi", "journal_ref", "comment")
 
 
 def make_client(params: dict, log) -> am.Client:
     """The API client (tests replace this to inject a transport and a clock)."""
-    return am.Client(am.urllib_transport, clock=time.monotonic, sleep=time.sleep, api_url=params["api_url"],
-                     min_interval_s=params["min_interval_s"], retry_waits_s=params["retry_waits_s"],
-                     timeout_s=params["timeout_s"], log=log)
+    return am.Client(am.urllib_transport, clock=time.monotonic, sleep=time.sleep, wall=time.time,
+                     api_url=params["api_url"], min_interval_s=params["min_interval_s"],
+                     retry_waits_s=params["retry_waits_s"], timeout_s=params["timeout_s"], log=log)
 
 
 def _wanted(rows: list[dict]) -> list[tuple[str, str, str | None]]:
@@ -61,71 +71,101 @@ class _Fails:
     def ok(self) -> None:
         self.in_a_row = 0
 
-    def fail(self, what: str, ids: list[str], err: str | None) -> None:
-        self.items.append({"request": what, "n_ids": len(ids), "first_id": ids[0], "error": err})
+    def fail(self, ids: list[str], err: str | None) -> None:
+        self.items.append({"n_ids": len(ids), "first_id": ids[0], "error": err})
         self.in_a_row += 1
         if self.in_a_row >= self.limit:
             raise StageError("service_unreachable", f"{self.in_a_row} arXiv API requests failed in a row "
                              f"(last: {err})", EXIT_SERVICE, next=UNREACHABLE, failed=self.items[-self.limit:])
 
 
-def fetch_api(ctx: Context, rows: list[dict], params: dict) -> tuple[dict, dict]:
+def resolve(cache: am.Cache, r: dict) -> dict | None:
+    """The fields for a kept row from the cache alone (what a fresh run and a rerun both write)."""
+    ident = id_line(r)
+    if ident in cache.answered:
+        return cache.answered[ident]
+    if r.get("version") and ident in cache.negative:  # the version does not exist: the unversioned answer
+        return cache.answered.get(r["arxiv_id"])
+    return None
+
+
+def fetch_api(ctx: Context, rows: list[dict], params: dict, *, refetch_missing: bool = False) -> tuple[dict, dict]:
     """``({paper_id: fields}, numbers)`` from the cache and the API."""
-    cache = ctx.root / "meta" / "cache"
-    cache.mkdir(parents=True, exist_ok=True)
+    cache = am.Cache(ctx.root / CACHE_DIR)
     client = make_client(params, ctx.log)
     fails = _Fails(params["max_failed_in_a_row"])
     size = max(1, params["batch_size"])
-    found: dict[str, dict] = {}
-    missing: list[dict] = []
-    n = {"batches": 0, "batches_cached": 0, "batches_fetched": 0, "singles": 0, "singles_cached": 0}
-    batches = [rows[i:i + size] for i in range(0, len(rows), size)]
-    for bi, batch in enumerate(batches):
-        ids = [id_line(r) for r in batch]
-        name = am.cache_name("batch", bi)
+    n = {"cache_files": cache.files, "answered_from_cache": sum(1 for r in rows if resolve(cache, r) is not None),
+         "batches": 0, "batches_rejected": 0, "singles": 0, "fallbacks": 0}
+    idents = [id_line(r) for r in rows]
+    # parse_atom keys entries by id without version: one version per id per request
+    assert len({r["arxiv_id"] for r in rows}) == len(rows), "kept rows must be unique per arXiv id"
+    todo = [i for i in idents if i not in cache.answered and i not in cache.asked]
+    rejected: set[str] = set()
+    for k in range(0, len(todo), size):
+        ids = todo[k:k + size]
         n["batches"] += 1
-        body = am.read_cache(cache, name, ids)
-        if body is None:
-            body, err = client.fetch(ids, size)
-            if body is None:
-                fails.fail(name, ids, err)
-                ctx.log(f"{name}: failed ({err})")
-                continue
-            am.write_cache(cache, name, ids, body)
-            n["batches_fetched"] += 1
-        else:
-            n["batches_cached"] += 1
-        fails.ok()
-        entries = am.parse_atom(body)
-        for r in batch:
-            if r["arxiv_id"] in entries:
-                found[r["paper_id"]] = entries[r["arxiv_id"]]
-            else:
-                missing.append(r)
-        if (bi + 1) % 50 == 0:
-            ctx.log(f"{bi + 1} / {len(batches)} batches; {client.requests} requests")
-    if params["single_retry"]:
-        for r in missing:
-            ident = id_line(r)
-            name = am.cache_name("single", ident)
-            n["singles"] += 1
-            body = am.read_cache(cache, name, [ident])
-            if body is None:
-                body, err = client.fetch([ident], 1)
-                if body is None:
-                    fails.fail(name, [ident], err)
-                    continue
-                am.write_cache(cache, name, [ident], body)
-            else:
-                n["singles_cached"] += 1
+        res = client.fetch(ids, size)
+        if res.kind == "ok":
+            cache.add(ids, res.body)
             fails.ok()
-            e = am.parse_atom(body).get(r["arxiv_id"])
-            if e is not None:
-                found[r["paper_id"]] = e
+        elif res.kind == "rejected":
+            n["batches_rejected"] += 1
+            rejected.update(ids)
+            ctx.log(f"batch of {len(ids)} ids from {ids[0]} refused ({res.error}); asking them singly")
+        else:
+            fails.fail(ids, res.error)
+            ctx.log(f"batch of {len(ids)} ids from {ids[0]} failed ({res.error})")
+        if n["batches"] % 50 == 0:
+            ctx.log(f"{k + len(ids)} / {len(todo)} ids asked; {client.requests} requests")
+    if params["single_retry"]:
+        done: set[str] = set()
+
+        def single(ident: str) -> None:
+            done.add(ident)
+            n["singles"] += 1
+            res = client.fetch([ident], 1)
+            if res.kind == "failed":
+                fails.fail([ident], res.error)
+                return
+            cache.add([ident], res.body if res.kind == "ok" else am.NEGATIVE_BODY)
+            fails.ok()
+
+        for r, ident in zip(rows, idents):
+            if ident in cache.answered:
+                continue
+            asked = ident in cache.asked or ident in rejected
+            if asked and (ident not in cache.negative or refetch_missing) and ident not in done:
+                single(ident)
+            base = r["arxiv_id"]
+            if (r.get("version") and ident in cache.negative and base not in cache.answered
+                    and (base not in cache.negative or refetch_missing) and base not in done):
+                n["fallbacks"] += 1
+                single(base)
+    found = {r["paper_id"]: f for r in rows if (f := resolve(cache, r)) is not None}
     n["requests"] = client.requests
     n["failed_requests"] = len(fails.items)
     n["failed"] = fails.items[:LIST_MAX]
     return found, n
+
+
+def _type_problem(rec: dict) -> str | None:
+    for k in ("paper_id", "arxiv_id"):
+        if not isinstance(rec[k], str):
+            return f"{k} is not a string"
+    for k in _STR_OR_NONE:
+        if rec[k] is not None and not isinstance(rec[k], str):
+            return f"{k} is not a string or null"
+    for k in ("authors", "categories"):
+        if not isinstance(rec[k], list) or not all(isinstance(x, str) for x in rec[k]):
+            return f"{k} is not a list of strings"
+    if rec["year"] is not None and (isinstance(rec["year"], bool) or not isinstance(rec["year"], int)):
+        return "year is not an integer or null"
+    if rec["source"] not in ("api", "snapshot"):
+        return "source is not api / snapshot"
+    if not isinstance(rec["found"], bool):
+        return "found is not a boolean"
+    return None
 
 
 def adopt(ctx: Context, rows: list[dict]) -> dict:
@@ -149,11 +189,12 @@ def adopt(ctx: Context, rows: list[dict]) -> dict:
             continue
         if dumps_line(rec) != line:
             problems.append(f"line {i}: not canonical JSON (written by another program?)")
-        if (rec["paper_id"], rec["arxiv_id"], rec["version_requested"]) != (pid, aid, ver):
+        bad = _type_problem(rec)
+        if bad:
+            problems.append(f"line {i}: {bad}")
+        elif (rec["paper_id"], rec["arxiv_id"], rec["version_requested"]) != (pid, aid, ver):
             problems.append(f"line {i}: {rec['paper_id']} {rec['arxiv_id']} {rec['version_requested']} "
                             f"≠ inventory {pid} {aid} {ver}")
-        if rec["source"] not in ("api", "snapshot") or not isinstance(rec["found"], bool):
-            problems.append(f"line {i}: bad source / found")
         if len(problems) >= 20:
             break
     if problems:
@@ -187,17 +228,26 @@ class MetaStage(Stage):
     order = ORDER
     needs = NEEDS
     formats = ("SHARD_FORMAT", "INVENTORY_FORMAT", "IDS_FORMAT", "ARXIV_META_FORMAT")
-    options = ("snapshot", "adopt")
+    options = ("snapshot", "adopt", "refetch_missing")
+
+    def validate_options(self, options: dict, cfg: dict) -> None:
+        modes = [k for k in ("snapshot", "adopt") if options.get(k)]
+        if len(modes) > 1:
+            raise StageError("usage", "--snapshot and --adopt exclude each other", EXIT_USAGE)
+        if modes and options.get("refetch_missing"):
+            raise StageError("usage", f"--refetch-missing applies to the API only, not --{modes[0]}", EXIT_USAGE)
+        snap = options.get("snapshot")
+        if snap and not Path(snap).is_file():
+            raise StageError("not_found", f"--snapshot: no file {os.path.abspath(snap)}", EXIT_NOT_FOUND)
 
     def outputs(self, ctx):
-        return [ctx.root / META_FILE]  # meta/cache survives --redo: it is validated per batch
+        return [ctx.root / META_FILE]  # meta/cache survives --redo: it is indexed by id
 
     def run(self, ctx: Context) -> StageResult:
         rows = kept_rows(ctx)
         params = am.api_params(ctx.cfg)
         snap, adopting = ctx.options.get("snapshot"), bool(ctx.options.get("adopt"))
-        if snap and adopting:
-            raise StageError("usage", "--snapshot and --adopt exclude each other", EXIT_USAGE)
+        refetch = bool(ctx.options.get("refetch_missing"))
         ctx.set_shards_total(1)
         nums: dict = {}
         if adopting:
@@ -207,14 +257,12 @@ class MetaStage(Stage):
             if snap:
                 mode = "snapshot"
                 snap = os.path.abspath(snap)
-                if not Path(snap).is_file():
-                    raise StageError("not_found", f"--snapshot: no file {snap}", EXIT_NOT_FOUND)
                 ctx.log(f"reading the snapshot {snap}")
                 by_id = am.read_snapshot(snap, {r["arxiv_id"] for r in rows})
                 fields = {r["paper_id"]: by_id[r["arxiv_id"]] for r in rows if r["arxiv_id"] in by_id}
             else:
                 mode = "api"
-                fields, nums = fetch_api(ctx, rows, params)
+                fields, nums = fetch_api(ctx, rows, params, refetch_missing=refetch)
             source = "snapshot" if snap else "api"
             recs = [am.make_record(pid, aid, ver, fields.get(pid), source) for pid, aid, ver in _wanted(rows)]
             write_text_atomic(ctx.root / META_FILE, "".join(dumps_line(r) + "\n" for r in recs))
@@ -233,7 +281,8 @@ class MetaStage(Stage):
         summary = (f"meta ({mode}): {out['found']} of {out['records']} found (share {out['found_share']}); "
                    f"missing {out['missing']}; version mismatches {out['version_mismatches']}"
                    + (f"; requests {nums['requests']}; failed {nums['failed_requests']}" if nums else ""))
-        p = {"source": mode, **({"snapshot": snap} if snap else {}), **({"arxiv_api": params} if mode == "api" else {})}
+        p = {"source": mode, **({"snapshot": snap} if snap else {}),
+             **({"arxiv_api": params, "refetch_missing": refetch} if mode == "api" else {})}
         return StageResult(numbers=out, examples=examples, summary=summary, params=p)
 
     def checks(self, ctx: Context) -> list[Check]:
@@ -246,7 +295,7 @@ class MetaStage(Stage):
         if gate != "pass" and failed:
             idx = shlex.quote(str(ctx.root))
             return (f"rerun: scripts/paperparse-index run meta --index {idx} ({failed} requests failed; "
-                    f"answered batches are cached and not asked again)")
+                    f"answered requests are cached and not asked again)")
         return super().next_text(ctx, gate)
 
 

@@ -1,83 +1,89 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<!-- Hand-built in the shape of an arXiv API (export.arxiv.org/api/query) Atom response for
-     id_list=hep-th/9711200,1512.03385v1,1207.7214; NOT a live capture (no request was made while
-     writing it). Abstracts are shortened. Three cases: an old-style id, a versioned id, an entry
-     with a DOI and a journal reference. -->
-<feed xmlns="http://www.w3.org/2005/Atom">
-  <link href="http://arxiv.org/api/query?search_query%3D%26id_list%3Dhep-th%2F9711200%2C1512.03385v1%2C1207.7214%26start%3D0%26max_results%3D100" rel="self" type="application/atom+xml"/>
-  <title type="html">ArXiv Query: search_query=&amp;id_list=hep-th/9711200,1512.03385v1,1207.7214&amp;start=0&amp;max_results=100</title>
-  <id>http://arxiv.org/api/0Hq8bWOgM5h7Ti6GgA1a3dQ5mK0</id>
-  <updated>2026-11-27T00:00:00-05:00</updated>
-  <opensearch:totalResults xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/">3</opensearch:totalResults>
-  <opensearch:startIndex xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/">0</opensearch:startIndex>
-  <opensearch:itemsPerPage xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/">100</opensearch:itemsPerPage>
+<?xml version='1.0' encoding='UTF-8'?>
+<feed xmlns:opensearch="http://a9.com/-/spec/opensearch/1.1/" xmlns:arxiv="http://arxiv.org/schemas/atom" xmlns="http://www.w3.org/2005/Atom">
+  <id>https://arxiv.org/api/nwb/7mvRTm+7gV1Fh8bj48LQrCk</id>
+  <title>arXiv Query: search_query=&amp;id_list=1706.03762,1810.04805v2,hep-th/9901001&amp;start=0&amp;max_results=3</title>
+  <updated>2026-11-27T18:24:34Z</updated>
+  <link href="https://arxiv.org/api/query?search_query=&amp;start=0&amp;max_results=3&amp;id_list=1706.03762,1810.04805v2,hep-th/9901001" type="application/atom+xml"/>
+  <opensearch:itemsPerPage>3</opensearch:itemsPerPage>
+  <opensearch:totalResults>3</opensearch:totalResults>
+  <opensearch:startIndex>0</opensearch:startIndex>
   <entry>
-    <id>http://arxiv.org/abs/hep-th/9711200v3</id>
-    <updated>1998-01-22T23:03:19Z</updated>
-    <published>1997-11-27T19:34:02Z</published>
-    <title>The Large N Limit of Superconformal field theories and supergravity</title>
-    <summary>  We show that the large N limit of certain conformal field theories in
-various dimensions include in their Hilbert space a sector describing
-supergravity on the product of Anti-deSitter spacetimes, spheres and other
-compact manifolds.
-</summary>
+    <id>http://arxiv.org/abs/1706.03762v7</id>
+    <title>Attention Is All You Need</title>
+    <updated>2023-08-02T00:41:18Z</updated>
+    <link href="https://arxiv.org/abs/1706.03762v7" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/1706.03762v7" rel="related" type="application/pdf" title="pdf"/>
+    <summary>The dominant sequence transduction models are based on complex recurrent or convolutional neural networks in an encoder-decoder configuration. The best performing models also connect the encoder and decoder through an attention mechanism. We propose a new simple network architecture, the Transformer, based solely on attention mechanisms, dispensing with recurrence and convolutions entirely. Experiments on two machine translation tasks show these models to be superior in quality while being more parallelizable and requiring significantly less time to train. Our model achieves 28.4 BLEU on the WMT 2014 English-to-German translation task, improving over the existing best results, including ensembles by over 2 BLEU. On the WMT 2014 English-to-French translation task, our model establishes a new single-model state-of-the-art BLEU score of 41.8 after training for 3.5 days on eight GPUs, a small fraction of the training costs of the best models from the literature. We show that the Transformer generalizes well to other tasks by applying it successfully to English constituency parsing both with large and limited training data.</summary>
+    <category term="cs.CL" scheme="http://arxiv.org/schemas/atom"/>
+    <category term="cs.LG" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2017-06-12T17:57:34Z</published>
+    <arxiv:comment>15 pages, 5 figures</arxiv:comment>
+    <arxiv:primary_category term="cs.CL"/>
     <author>
-      <name>Juan M. Maldacena</name>
+      <name>Ashish Vaswani</name>
     </author>
-    <arxiv:comment xmlns:arxiv="http://arxiv.org/schemas/atom">20 pages, harvmac, v2: section on AdS_2 corrected,
-references added, v3: More references and a sign in eqns 2.8 and 2.9 corrected</arxiv:comment>
-    <arxiv:journal_ref xmlns:arxiv="http://arxiv.org/schemas/atom">Adv.Theor.Math.Phys.2:231-252,1998</arxiv:journal_ref>
-    <link href="http://arxiv.org/abs/hep-th/9711200v3" rel="alternate" type="text/html"/>
-    <link title="pdf" href="http://arxiv.org/pdf/hep-th/9711200v3" rel="related" type="application/pdf"/>
-    <arxiv:primary_category xmlns:arxiv="http://arxiv.org/schemas/atom" term="hep-th" scheme="http://arxiv.org/schemas/atom"/>
+    <author>
+      <name>Noam Shazeer</name>
+    </author>
+    <author>
+      <name>Niki Parmar</name>
+    </author>
+    <author>
+      <name>Jakob Uszkoreit</name>
+    </author>
+    <author>
+      <name>Llion Jones</name>
+    </author>
+    <author>
+      <name>Aidan N. Gomez</name>
+    </author>
+    <author>
+      <name>Lukasz Kaiser</name>
+    </author>
+    <author>
+      <name>Illia Polosukhin</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/1810.04805v2</id>
+    <title>BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding</title>
+    <updated>2019-05-24T20:37:26Z</updated>
+    <link href="https://arxiv.org/abs/1810.04805v2" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/1810.04805v2" rel="related" type="application/pdf" title="pdf"/>
+    <summary>We introduce a new language representation model called BERT, which stands for Bidirectional Encoder Representations from Transformers. Unlike recent language representation models, BERT is designed to pre-train deep bidirectional representations from unlabeled text by jointly conditioning on both left and right context in all layers. As a result, the pre-trained BERT model can be fine-tuned with just one additional output layer to create state-of-the-art models for a wide range of tasks, such as question answering and language inference, without substantial task-specific architecture modifications.
+  BERT is conceptually simple and empirically powerful. It obtains new state-of-the-art results on eleven natural language processing tasks, including pushing the GLUE score to 80.5% (7.7% point absolute improvement), MultiNLI accuracy to 86.7% (4.6% absolute improvement), SQuAD v1.1 question answering Test F1 to 93.2 (1.5 point absolute improvement) and SQuAD v2.0 Test F1 to 83.1 (5.1 point absolute improvement).</summary>
+    <category term="cs.CL" scheme="http://arxiv.org/schemas/atom"/>
+    <published>2018-10-11T00:50:01Z</published>
+    <arxiv:primary_category term="cs.CL"/>
+    <author>
+      <name>Jacob Devlin</name>
+    </author>
+    <author>
+      <name>Ming-Wei Chang</name>
+    </author>
+    <author>
+      <name>Kenton Lee</name>
+    </author>
+    <author>
+      <name>Kristina Toutanova</name>
+    </author>
+  </entry>
+  <entry>
+    <id>http://arxiv.org/abs/hep-th/9901001v3</id>
+    <title>String Junctions and Their Duals in Heterotic String Theory</title>
+    <updated>1999-05-10T04:45:54Z</updated>
+    <link href="https://arxiv.org/abs/hep-th/9901001v3" rel="alternate" type="text/html"/>
+    <link href="https://arxiv.org/pdf/hep-th/9901001v3" rel="related" type="application/pdf" title="pdf"/>
+    <summary>  We explicitly give the correspondence between spectra of heterotic string theory compactified on $T^2$ and string junctions in type IIB theory compactified on $S^2$.</summary>
     <category term="hep-th" scheme="http://arxiv.org/schemas/atom"/>
-  </entry>
-  <entry>
-    <id>http://arxiv.org/abs/1512.03385v1</id>
-    <updated>2015-12-10T19:51:55Z</updated>
-    <published>2015-12-10T19:51:55Z</published>
-    <title>Deep Residual Learning for Image Recognition</title>
-    <summary>  Deeper neural networks are more difficult to train. We present a residual
-learning framework to ease the training of networks that are substantially
-deeper than those used previously.
-</summary>
+    <published>1999-01-01T01:01:10Z</published>
+    <arxiv:comment>13 pages + 4 eps figures, PTPTeX, typographical errors corrected</arxiv:comment>
+    <arxiv:primary_category term="hep-th"/>
+    <arxiv:journal_ref>Prog.Theor.Phys.101:1155-1164,1999</arxiv:journal_ref>
     <author>
-      <name>Kaiming He</name>
+      <name>Yosuke Imamura</name>
     </author>
-    <author>
-      <name>Xiangyu Zhang</name>
-    </author>
-    <author>
-      <name>Shaoqing Ren</name>
-    </author>
-    <author>
-      <name>Jian Sun</name>
-    </author>
-    <arxiv:comment xmlns:arxiv="http://arxiv.org/schemas/atom">Tech report</arxiv:comment>
-    <link href="http://arxiv.org/abs/1512.03385v1" rel="alternate" type="text/html"/>
-    <link title="pdf" href="http://arxiv.org/pdf/1512.03385v1" rel="related" type="application/pdf"/>
-    <arxiv:primary_category xmlns:arxiv="http://arxiv.org/schemas/atom" term="cs.CV" scheme="http://arxiv.org/schemas/atom"/>
-    <category term="cs.CV" scheme="http://arxiv.org/schemas/atom"/>
-  </entry>
-  <entry>
-    <id>http://arxiv.org/abs/1207.7214v2</id>
-    <updated>2012-08-31T13:27:41Z</updated>
-    <published>2012-07-31T17:59:03Z</published>
-    <title>Observation of a new particle in the search for the Standard Model Higgs
-  boson with the ATLAS detector at the LHC</title>
-    <summary>  A search for the Standard Model Higgs boson in proton-proton collisions with
-the ATLAS detector at the LHC is presented.
-</summary>
-    <author>
-      <name>The ATLAS Collaboration</name>
-    </author>
-    <arxiv:doi xmlns:arxiv="http://arxiv.org/schemas/atom">10.1016/j.physletb.2012.08.020</arxiv:doi>
-    <link title="doi" href="http://dx.doi.org/10.1016/j.physletb.2012.08.020" rel="related"/>
-    <arxiv:comment xmlns:arxiv="http://arxiv.org/schemas/atom">24 pages plus author list (38 pages total), 12 figures, 7 tables</arxiv:comment>
-    <arxiv:journal_ref xmlns:arxiv="http://arxiv.org/schemas/atom">Phys.Lett. B716 (2012) 1-29</arxiv:journal_ref>
-    <link href="http://arxiv.org/abs/1207.7214v2" rel="alternate" type="text/html"/>
-    <link title="pdf" href="http://arxiv.org/pdf/1207.7214v2" rel="related" type="application/pdf"/>
-    <arxiv:primary_category xmlns:arxiv="http://arxiv.org/schemas/atom" term="hep-ex" scheme="http://arxiv.org/schemas/atom"/>
-    <category term="hep-ex" scheme="http://arxiv.org/schemas/atom"/>
+    <arxiv:doi>10.1143/PTP.101.1155</arxiv:doi>
+    <link rel="related" href="https://doi.org/10.1143/PTP.101.1155" title="doi"/>
   </entry>
 </feed>

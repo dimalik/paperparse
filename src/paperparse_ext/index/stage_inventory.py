@@ -210,8 +210,10 @@ def read_inventory(path: Path) -> list[dict]:
 
 
 def kept_rows(ctx_or_root) -> list[dict]:
-    """The rows later stages use, in inventory order (sorted by ``paper_id``)."""
-    root = ctx_or_root.root if hasattr(ctx_or_root, "root") else Path(ctx_or_root)
+    """The rows later stages use, in inventory order (sorted by ``paper_id``). Accepts a path (``str``
+    or ``os.PathLike``), a ``Layout`` or a ``Context``. (A ``Path`` has a ``.root`` too — ``"/"`` — so
+    paths are recognised first.)"""
+    root = Path(ctx_or_root) if isinstance(ctx_or_root, (str, os.PathLike)) else Path(ctx_or_root.root)
     return [r for r in read_inventory(root / "inventory.jsonl") if r.get("keep")]
 
 

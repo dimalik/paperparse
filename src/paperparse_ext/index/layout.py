@@ -49,7 +49,8 @@ BUNDLE_FORMAT = 1
 ARXIV_META_FORMAT = 1
 # Bumping QUALITY_FORMAT invalidates identity: ``index/textmatch.py`` — title folding, ``title_sim``,
 # ``abstract_f1``, the rounding, the parsed title / abstract rule, and the ``meta/quality.jsonl`` fields.
-QUALITY_FORMAT = 1
+# 2: Greek letters (LaTeX commands and characters) fold to their names instead of being deleted.
+QUALITY_FORMAT = 2
 # Bumping CATALOG_FORMAT invalidates identity: the catalog rows it writes through ``lit.resolve.upsert``
 # and ``lit.catalog.add_version`` (work-id derivation, identifier normalisation, version matching).
 CATALOG_FORMAT = 1
