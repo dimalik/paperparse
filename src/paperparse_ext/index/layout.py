@@ -17,7 +17,7 @@ __all__ = ["INDEX_SCHEMA", "DEFAULT_SEED", "DEFAULT_SHARD_PAPERS", "INIT_KEYS", 
            "write_bytes_atomic", "write_text_atomic", "write_json_atomic", "dumps_line", "new_config",
            "read_config", "config_diff", "git_commit", "repo_root", "SHARD_FORMAT", "INVENTORY_FORMAT",
            "IDS_FORMAT", "BUNDLE_FORMAT", "ARXIV_META_FORMAT", "QUALITY_FORMAT", "CATALOG_FORMAT", "CORPUS_FORMAT",
-           "VECTORS_FORMAT", "EMBED_FORMAT", "FORMAT_NAMES"]
+           "VECTORS_FORMAT", "EMBED_FORMAT", "REFS_FORMAT", "FORMAT_NAMES"]
 
 INDEX_SCHEMA = "paperparse-index/1"
 DEFAULT_SEED = 20261127
@@ -66,8 +66,13 @@ VECTORS_FORMAT = 1
 # (request body for local / hosted endpoints, truncation, width fitting, L2 normalisation, float16)
 # and the registry's document templates (``corpus/models.py``; the model's own fields are hashed as inputs).
 EMBED_FORMAT = 1
+# Bumping REFS_FORMAT invalidates refs (PKG-175): the shared code its shards and edges depend on —
+# ``corpus.chunker.split_sentences`` (mention ``sentence_index``), ``lit.ids`` (``norm_arxiv``,
+# ``norm_doi``, ``title_key``, ``surname``) and the catalog API it writes edges and stubs through.
+REFS_FORMAT = 1
 FORMAT_NAMES = ("SHARD_FORMAT", "INVENTORY_FORMAT", "IDS_FORMAT", "BUNDLE_FORMAT", "ARXIV_META_FORMAT",
-                "QUALITY_FORMAT", "CATALOG_FORMAT", "CORPUS_FORMAT", "VECTORS_FORMAT", "EMBED_FORMAT")
+                "QUALITY_FORMAT", "CATALOG_FORMAT", "CORPUS_FORMAT", "VECTORS_FORMAT", "EMBED_FORMAT",
+                "REFS_FORMAT")
 # Keys set from the command line by ``init`` that change output bytes; a second ``init`` must give the
 # same values. ``UPDATABLE_KEYS`` change no output byte: a second ``init`` that gives them updates them.
 INIT_KEYS = ("parsed_roots", "sample", "seed", "shard_papers")

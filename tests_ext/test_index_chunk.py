@@ -183,12 +183,12 @@ def test_gate_pilot_and_report_tar(tmp_path):
     idx = tmp_path / "idx"
     init(idx, root, "--sample", 3)
     rc, out, _ = run("gate", "pilot", "--index", idx)
-    assert rc == 1 and out["decision"] == "NO-GO" and len(out["failing"]) == 7
+    assert rc == 1 and out["decision"] == "NO-GO" and len(out["failing"]) == 8
     for s in ("inventory", "bundle"):
         assert run("run", s, "--index", idx)[0] == 0
     rc, out, _ = run("gate", "pilot", "--index", idx)
-    assert rc == 1 and [f["stage"] for f in out["failing"]] == ["meta", "identity", "chunk", "lex", "embed"]
-    for s in ("meta", "identity", "chunk", "lex", "embed"):
+    assert rc == 1 and [f["stage"] for f in out["failing"]] == ["meta", "identity", "refs", "chunk", "lex", "embed"]
+    for s in ("meta", "identity", "refs", "chunk", "lex", "embed"):
         assert run_stage_offline(idx, s)[0] == 0
     rc, out, err = run("gate", "pilot", "--index", idx)
     assert rc == 0 and out["decision"] == "GO" and err.strip().endswith("GO")

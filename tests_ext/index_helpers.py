@@ -94,7 +94,7 @@ def write_snapshot(index: Path, path: Path | None = None) -> Path:
     return path
 
 
-ALL_STAGES = ("inventory", "bundle", "meta", "identity", "chunk", "lex", "embed")
+ALL_STAGES = ("inventory", "bundle", "meta", "identity", "refs", "chunk", "lex", "embed")
 FAKE_EMBED_URL = "http://fake-embed/v1"
 
 

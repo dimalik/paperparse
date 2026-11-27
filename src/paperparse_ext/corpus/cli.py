@@ -2,6 +2,7 @@
 
 Maintenance: add, rebuild, index (PKG-148, explicit ``--db``), embed, spend.
 Reads: list, search, get-paper, get-section, get-object, get-chunk.
+Citation graph (PKG-175): graph related | path | co-cited | coupled | ppr | expand | stats (``refs.tools``).
 Paid calls (embed, query embedding, rerank) share hard caps: $0.50 per command, $2 per month.
 Exit codes: 0 ok, 1 partial failure (add, rebuild, index), 2 usage, 3 not found.
 Corpus directory: ``--corpus DIR``, else ``$PAPERPARSE_CORPUS``, else ``~/.local/share/paperparse/corpus``.
@@ -45,6 +46,7 @@ def _fail(code: str, message: str, exit_code: int, **extra) -> int:
 
 def _build() -> argparse.ArgumentParser:
     ap = _Parser(prog="paperparse-corpus", description="Parsed-paper corpus: bundles, BM25 index, reads.")
+    ap.add_argument("--corpus", dest="corpus_top", help=argparse.SUPPRESS)  # also accepted before the command
     sub = ap.add_subparsers(dest="cmd", required=True, parser_class=_Parser)
 
     def cmd(name, help_):
@@ -108,7 +110,61 @@ def _build() -> argparse.ArgumentParser:
     p.add_argument("object_id")
     p = cmd("get-chunk", "one indexed record in full, with neighbouring passage ids")
     p.add_argument("chunk_id")
+    _graph_parsers(cmd("graph", "citation graph tools (candidates for an agent to judge; never a ranking)"))
     return ap
+
+
+def _graph_parsers(gp) -> None:
+    gsub = gp.add_subparsers(dest="graph_cmd", required=True, parser_class=_Parser)
+
+    def g(name, help_, *, works="one"):
+        p = gsub.add_parser(name, help=help_)
+        p.add_argument("--corpus", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
+        if works == "one":
+            p.add_argument("works", nargs=1, metavar="WORK")
+        elif works == "two":
+            p.add_argument("works", nargs=2, metavar="WORK")
+        elif works == "many":
+            p.add_argument("works", nargs="+", metavar="WORK")
+        return p
+
+    p = g("related", "works WORK cites, or that cite it")
+    p.add_argument("--direction", choices=["cites", "cited-by"], default="cites")
+    p.add_argument("--limit", type=int, default=40)
+    p.add_argument("--in-corpus", action="store_true", help="only works with a corpus bundle")
+    p = g("path", "shortest citation paths between two works (undirected; hubs not traversed)", works="two")
+    p.add_argument("--max-hops", type=int, default=3)
+    p.add_argument("--limit", dest="path_limit", type=int, default=5)
+    p.add_argument("--through-hubs", action="store_true")
+    p.add_argument("--hub-percentile", type=float, default=99.9)
+    for name, help_ in (("co-cited", "works cited together with WORK"), ("coupled", "works sharing references")):
+        p = g(name, help_)
+        p.add_argument("-k", type=int, default=20)
+    p = g("ppr", "personalised PageRank from the seeds (seeds excluded)", works="many")
+    p.add_argument("-k", type=int, default=20)
+    p.add_argument("--alpha", type=float, default=0.15)
+    p = g("expand", "damped one-hop (or two-hop) expansion from the seeds", works="many")
+    p.add_argument("-k", type=int, default=30)
+    p.add_argument("--per-seed", type=int, default=50)
+    p.add_argument("--hops", type=int, default=1)
+    p.add_argument("--damping", type=float, default=1.0)
+    p.add_argument("--hub-percentile", type=float, default=99.9)
+    p = g("stats", "nodes, edges, in-corpus share, degree percentiles", works="none")
+    p.add_argument("--hub-percentile", type=float, default=99.9)
+
+
+def _graph(a, corpus: Path) -> int:
+    from ..lit.cli import RefError
+    from ..refs.tools import run_graph
+
+    try:
+        res = run_graph(a, corpus)
+    except RefError as e:
+        return _fail(e.code, str(e), e.exit_code, **e.extra)
+    except ValueError as e:
+        return _fail("usage", str(e), 2)
+    _print(res)
+    return 0
 
 
 def _index(a, corpus: Path) -> int:
@@ -283,8 +339,10 @@ def main(argv: list[str] | None = None) -> int:
         a = _build().parse_args(argv)
     except _UsageError as e:
         return _fail("usage", str(e), 2)
-    corpus = corpus_dir(a.corpus)
+    corpus = corpus_dir(getattr(a, "corpus", None) or a.corpus_top)
     try:
+        if a.cmd == "graph":
+            return _graph(a, corpus)
         if a.cmd == "add":
             return _add(a, corpus)
         if a.cmd == "rebuild":

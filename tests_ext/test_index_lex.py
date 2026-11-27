@@ -111,7 +111,8 @@ def test_metadata_change_makes_lex_stale(tmp_path):
     assert run("run", "lex", "--index", idx)[0] == 0
     write_meta(idx / "meta" / "arxiv-meta.jsonl", docs, skip=3)
     rc, out, _ = run("gate", "pilot", "--index", idx)
-    assert rc == 1 and [f["stage"] for f in out["failing"] if f["stage"] not in ("meta", "identity", "embed")] == ["lex"]
+    assert rc == 1 and [f["stage"] for f in out["failing"] if f["stage"] not in ("meta", "identity", "refs",
+                                                                      "embed")] == ["lex"]
     rc, out, _ = run("run", "lex", "--index", idx)
     assert rc == 2 and out["error"]["changed"] == ["inputs"]
 
