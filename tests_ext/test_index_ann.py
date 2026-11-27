@@ -303,3 +303,33 @@ def test_status_and_gate_without_faiss(tmp_path):
     r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env, timeout=300)
     assert r.returncode == 0, r.stderr
     assert json.loads(r.stdout.strip().splitlines()[-1]) == [0, 0, 2, "no_faiss", False]
+
+
+def test_rowmap_from_rich_chunk_shards_with_cite_contexts(tmp_path):
+    """PKG-176 rich records: with cite_context in dense_kinds the vector set has a cite-shard part; the row
+    map built from the chunk shards (cite shards included) knows every row, cite rows under the cited paper."""
+    from index_helpers import run_stage_offline
+    from test_index_chunk import _cfg, _rich_index, _shard_lines
+    from paperparse_ext.corpus.db import open_db
+    from paperparse_ext.corpus.vecstore import VecStore
+    idx = _rich_index(tmp_path, stages=("inventory", "bundle", "meta", "identity", "refs", "chunk", "lex"))
+    _cfg(idx, dense_kinds=["paper", "passage", "cite_context"])
+    rc, out, err = run_stage_offline(idx, "embed")
+    assert rc == 0, err
+    vs = VecStore(idx / "vectors" / MODEL)
+    assert [p["name"] for p in vs.parts()] == ["cite-shard-0000", "shard-0000"]
+    rc, out, err = run_stage_offline(idx, "ann")
+    assert rc == 0 and out["gate"] == "pass", (out, err)
+    assert {c["name"]: c["value"] for c in out["checks"]}["rowmap_unknown_records"] == 0
+    rm = vindex.RowMap.load(vs.dir / "rowmap.npz")
+    cites = {c["chunk_id"]: c["paper_id"] for line in _shard_lines(idx, "cite-shard-0000") for c in line["chunks"]}
+    rows = [r for r in range(rm.n) if rm.chunk_id(r) in cites]
+    assert len(rows) == 2 and {rm.kinds[rm.kind[r]] for r in rows} == {"cite_context"}
+    assert {rm.papers[rm.paper[r]] for r in rows} == set(cites.values())  # the cited paper, not the citing one
+    s = open_db(idx / "corpus.sqlite")
+    q = vindex.ShardSet(vs).gather(np.array(rows[:1]))[0]
+    info = {}
+    got = s.dense_search(MODEL, q, kinds=["cite_context"], limit=5, info=info)
+    assert [c for c, _ in got][0] == rm.chunk_id(rows[0]) and {c for c, _ in got} == set(cites)
+    assert info["stale_dropped"] == 0
+    s.close()
