@@ -430,7 +430,9 @@ def table_row_info(table: dict, caption: str, limit: int) -> dict:
     decides (rows before the first row with a numeric cell, at least one; ``inferred``). A body row
     whose only non-empty cell spans the full width is a group label: it prefixes the following rows
     (``group › row header``) and never enters a column label; a header row of that shape is a title
-    and is skipped too. With a structural header a row with any non-empty value cell is data; with
+    and is skipped too. A body row with only its first cell filled is a group label as well (the next
+    group label replaces it). A value cell spanning several columns carries the labels of all of
+    them (``18-layer / 34-layer = 7×7, 64, stride 2``). With a structural header a row with any non-empty value cell is data; with
     an inferred one it also needs a numeric cell. Precision first: a nested table, ``<thead>`` rows
     that are not leading, a header cell spanning into the body, a header-only row inside the body,
     or no labelled value column makes the table ``ambiguous`` and gives no rows."""
@@ -510,16 +512,27 @@ def table_row_info(table: dict, caption: str, limit: int) -> dict:
         if full_width(r):
             group = at(r, 0)
             continue
-        if how == "inferred" and not numeric[r]:
-            continue
         head = at(r, 0)
         vals = []
         for c in range(1, width):
             o = org(r, c)
-            v = at(r, c) if o[1] == c else ""  # a row span copy carries its value down; a column span copy is empty
-            if v:
-                vals.append(f"{labels[c]} = {v}" if labels[c] else v)
+            if o[1] != c:  # a column span copy: its value is given once, at the spanning cell
+                continue
+            v = at(r, c)  # a row span copy carries its value down
+            if not v:
+                continue
+            spanned = [c2 for c2 in range(c, width) if org(r, c2) == o]  # colspan > 1: every spanned label
+            labs: list[str] = []
+            for c2 in spanned:
+                if labels[c2] and labels[c2] not in labs:
+                    labs.append(labels[c2])
+            lab = " / ".join(labs)
+            vals.append(f"{lab} = {v}" if lab else v)
         if not vals:
+            if head:  # only the first cell: a group label, until the next one
+                group = head
+            continue
+        if how == "inferred" and not numeric[r]:
             continue
         rowhead = f"{group} › {head}" if group and head else (group or head)
         out["rows"].append((r, " | ".join(x for x in (cap, rowhead, "; ".join(vals)) if x)))

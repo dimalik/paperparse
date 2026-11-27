@@ -342,3 +342,30 @@ def test_text_forms_on_every_record():
     assert all("text_forms" not in c for c in chunk_paper(make_doc(), rich=RichConfig(text_forms=False))["chunks"])
     assert {c["kind"] for c in res["chunks"]} >= set(BASE_KINDS) | {"section", "table_row"}
     assert split_sentences("A. B.") == ["A.", "B."]  # the shared sentence rule (REFS_FORMAT) is untouched
+
+
+RESNET_HTML = """<table><thead><tr><th>layer name</th><th>18-layer</th><th>34-layer</th><th>50-layer</th></tr></thead>
+<tbody><tr><td>conv1</td><td colspan="3">7×7, 64, stride 2</td></tr>
+<tr><td>conv2_x</td><td>[3×3, 64]×2</td><td>[3×3, 64]×3</td><td>[1×1, 64]×3</td></tr></tbody></table>"""
+TRANSFORMER_HTML = """<table><thead><tr><th></th><th>N</th><th>d_model</th><th>d_ff</th><th>PPL</th><th>BLEU</th></tr></thead>
+<tbody><tr><td>base</td><td>6</td><td>512</td><td>2048</td><td>4.92</td><td>25.8</td></tr>
+<tr><td>(E)</td><td colspan="3">positional embedding instead of sinusoids</td><td>4.92</td><td>25.7</td></tr></tbody></table>"""
+MIXED_GROUPS_HTML = """<table><thead><tr><th>Method</th><th>Acc</th></tr></thead><tbody>
+<tr><td colspan="2">Supervised</td></tr><tr><td>a</td><td>1.0</td></tr>
+<tr><td>Self-supervised</td><td></td></tr><tr><td>b</td><td>2.0</td></tr>
+<tr><td colspan="2">Semi-supervised</td></tr><tr><td>c</td><td>3.0</td></tr></tbody></table>"""
+
+
+def test_spanning_value_cells_carry_every_spanned_label():
+    rows = table_rows({"html": RESNET_HTML}, "", 200)
+    assert rows[0] == (1, "conv1 | 18-layer / 34-layer / 50-layer = 7×7, 64, stride 2")
+    assert rows[1][1] == "conv2_x | 18-layer = [3×3, 64]×2; 34-layer = [3×3, 64]×3; 50-layer = [1×1, 64]×3"
+    rows = table_rows({"html": TRANSFORMER_HTML}, "", 200)
+    assert rows[1] == (2, "(E) | N / d_model / d_ff = positional embedding instead of sinusoids; PPL = 4.92; BLEU = 25.7")
+
+
+def test_both_group_row_shapes_in_one_table():
+    assert [t for _, t in table_rows({"html": MIXED_GROUPS_HTML}, "", 200)] == [
+        "Supervised › a | Acc = 1.0", "Self-supervised › b | Acc = 2.0", "Semi-supervised › c | Acc = 3.0"]
+    pipe = "| Method | Acc |\n|---|---|\n| Group A | |\n| a | 1.0 |\n| Group B | |\n| b | 2.0 |"
+    assert [t for _, t in table_rows({"md": pipe}, "", 200)] == ["Group A › a | Acc = 1.0", "Group B › b | Acc = 2.0"]
