@@ -1,7 +1,8 @@
 """``paperparse-index`` / ``python -m paperparse_ext.index`` — staged build of a large corpus index.
 
 Commands: ``init``, ``preflight``, ``run <stage>``, ``status``, ``gate pilot``, ``report [--tar]``,
-``verify --stage NAME``. Each prints one JSON object on stdout; human-readable lines go to stderr
+``verify --stage NAME``, ``refvec make --model ID --endpoint URL`` (laptop: reference vectors for
+the embed smoke, written to ``serve/refvec/<slug>.json``). Each prints one JSON object on stdout; human-readable lines go to stderr
 (and, for stages, to ``logs/<stage>.log``). An unexpected error prints one JSON error object; its
 traceback goes to ``logs/cli.log`` only.
 
@@ -30,9 +31,9 @@ from pathlib import Path
 
 from .layout import (DEFAULT_SEED, DEFAULT_SHARD_PAPERS, UPDATABLE_KEYS, Layout, config_diff, new_config,
                      write_bytes_atomic, write_json_atomic)
-from .stages import (EXIT_GATE, EXIT_OK, EXIT_USAGE, Check, StageError, load_config, load_manifest, lock_holder,
-                     manifest_passes, now, registry, registry_errors, run_stage, stage_current, variant_names,
-                     verify_stage)
+from .stages import (EXIT_GATE, EXIT_OK, EXIT_USAGE, Check, StageError, instance_names, load_config, load_manifest,
+                     lock_holder, manifest_passes, now, registry, registry_errors, run_stage, stage_current,
+                     stage_passes, variant_names, verify_stage)
 
 __all__ = ["main", "preflight"]
 
@@ -109,7 +110,12 @@ def _build() -> argparse.ArgumentParser:
     p.add_argument("--adopt", action="store_true", help="meta: validate an existing meta/arxiv-meta.jsonl, no network")
     p.add_argument("--refetch-missing", action="store_true",
                    help="meta: ask again for ids whose cached single-id answer did not contain them")
-    p.add_argument("--variant", metavar="NAME", help="build a variant named in index.json (e.g. lex_variants)")
+    p.add_argument("--model", metavar="ID", help="embed: the model id (corpus/models.py), e.g. qwen3-embedding-0.6b")
+    p.add_argument("--text-form", metavar="FORM", help="embed: the text form (default hdr = text_embed)")
+    p.add_argument("--endpoint", action="append", metavar="URL",
+                   help="embed: an OpenAI-compatible base URL (repeatable; default: serve-model.sh <profile> status)")
+    p.add_argument("--max-usd", type=float, metavar="X", help="embed: the cap for a hosted comparison arm (required)")
+    p.add_argument("--variant", metavar="NAME", help="build a variant named in index.json (lex_variants); embed: the chunk set chunks.<NAME>/")
     cmd("status", "every stage: status, gate, shard progress, seconds")
     p = cmd("gate", "GO when every registered stage passed and is current, else NO-GO (exit 1)")
     p.add_argument("which", choices=["pilot"])
@@ -117,6 +123,12 @@ def _build() -> argparse.ArgumentParser:
     p.add_argument("--tar", action="store_true")
     p = cmd("verify", "re-hash a stage's shards against its manifest")
     p.add_argument("--stage", required=True)
+    p = sub.add_parser("refvec", help="reference vectors for the embed smoke (laptop)")
+    p.add_argument("action", choices=["make"])
+    p.add_argument("--model", required=True, metavar="ID")
+    p.add_argument("--endpoint", required=True, metavar="URL", help="a local OpenAI-compatible base URL")
+    p.add_argument("--out", metavar="FILE", help="default serve/refvec/<slug>.json in this checkout")
+    p.add_argument("--backend", default="vllm", choices=["vllm", "llama.cpp"], help="what serves the endpoint")
     return ap
 
 
@@ -267,7 +279,26 @@ def preflight(root: Path, cfg: dict, min_free_gb: float | None = None) -> list[d
     add("ram", True, f"{ram / 2**30:.1f} GiB" if ram else "unknown", required=False)
     g = _gpu_count()
     add("gpus", True, "nvidia-smi not found" if g is None else f"{g} (nvidia-smi -L)", required=False)
+    add(*_vllm_check())
     return out
+
+
+def _vllm_check() -> tuple:
+    """``$PP_VLLM/bin/vllm --version`` against ``serve/vllm.lock`` (required when PP_VLLM is set)."""
+    from .stage_embed import lock_version
+
+    want = lock_version()
+    venv = os.environ.get("PP_VLLM")
+    if not venv:
+        return ("vllm", True, f"PP_VLLM not set (model servers need vLLM {want} there)", False)
+    exe = Path(venv) / "bin" / "vllm"
+    try:
+        r = subprocess.run([str(exe), "--version"], capture_output=True, text=True, timeout=300)
+        have = (r.stdout.strip().splitlines() or [""])[-1].strip() if r.returncode == 0 else ""
+    except (OSError, subprocess.SubprocessError):
+        have = ""
+    return ("vllm", bool(want) and have == want,
+            f"$PP_VLLM has vLLM {have or 'none'}; serve/vllm.lock pins {want}", True)
 
 
 def _preflight(a) -> int:
@@ -292,8 +323,9 @@ def _preflight(a) -> int:
 def _run(a) -> int:
     code, report = run_stage(Layout(a.index), a.stage, redo=a.redo, force=a.force, workers=a.workers,
                              options={"snapshot": a.snapshot, "adopt": a.adopt,
-                                      "refetch_missing": a.refetch_missing},
-                             variant=a.variant)
+                                      "refetch_missing": a.refetch_missing,
+                                      "model": a.model, "text_form": a.text_form, "endpoint": a.endpoint,
+                                      "max_usd": a.max_usd, "variant": a.variant})
     _print(report)
     for w in report.get("warnings") or []:
         _say(f"WARN {w}")
@@ -309,23 +341,40 @@ def _status(a) -> int:
     cfg = load_config(L)
     holder = lock_holder(L)
     rows = []
-    for s in registry():  # metadata only: no stage module is imported
-        man = load_manifest(L, s.name)
+
+    def row_for(name: str, s) -> dict:
+        man = load_manifest(L, name)
         shards = (man or {}).get("shards") or {}
         done = sum(1 for v in shards.values() if v.get("status") == "done")
         status = (man or {}).get("status", "not run")
-        if status == "running" and not (holder and holder.get("stage") == s.name):
+        if status == "running" and not (holder and holder.get("stage") == name):
             status = "interrupted"
-        row = {"stage": s.name, "order": s.order, "needs": list(s.needs), "status": status,
+        row = {"stage": name, "order": s.order, "needs": list(s.needs), "status": status,
                "gate": (man or {}).get("gate"), "shards_done": done, "shards_total": (man or {}).get("shards_total"),
                "seconds": (man or {}).get("seconds"), "ended": (man or {}).get("ended"),
                "warnings": list((man or {}).get("warnings") or [])}
-        rows.append(row)
-        _say(f"{s.name:12} {row['status']:11} gate {row['gate'] or '-':5} shards {done}/{row['shards_total'] or '?'} "
+        if name != s.name:
+            row["instance_of"] = s.name
+        _say(f"{name:12} {row['status']:11} gate {row['gate'] or '-':5} shards {done}/{row['shards_total'] or '?'} "
              f"seconds {row['seconds'] if row['seconds'] is not None else '-'}"
              + (f" warnings {len(row['warnings'])}" if row["warnings"] else ""))
         for w in row["warnings"]:
             _say(f"  WARN {w}")
+        return row
+
+    for s in registry():  # metadata only: no stage module is imported
+        if s.instances:  # one row per instance; the stage's own row summarises them
+            names = instance_names(L, s.name)
+            ok = stage_passes(L, s.name)
+            row = {"stage": s.name, "order": s.order, "needs": list(s.needs),
+                   "status": "done" if ok else ("not run" if not names else "incomplete"),
+                   "gate": "pass" if ok else None, "instances": names, "shards_done": None, "shards_total": None,
+                   "seconds": None, "ended": None, "warnings": []}
+            _say(f"{s.name:12} {row['status']:11} {len(names)} instance(s)")
+            rows.append(row)
+            rows += [row_for(n, s) for n in names]
+            continue
+        rows.append(row_for(s.name, s))
         for v in variant_names(L, s.name):  # variants (run <stage> --variant NAME): own manifest, own currency
             vman = load_manifest(L, v) or {}
             ok, why = _variant_current(L, cfg, v)
@@ -356,6 +405,20 @@ def _gate(a) -> int:
                 "reason": f"cannot read {e['module']}.py: {e['error']}"} for e in registry_errors()]
     warnings = []
     for s in registry():
+        if s.instances:
+            names = instance_names(L, s.name)
+            for n in names:
+                m = load_manifest(L, n)
+                if manifest_passes(m) and m.get("warnings"):
+                    warnings.append({"stage": n, "warnings": list(m["warnings"])})
+            try:
+                ok, why = stage_current(L, cfg, s.name)
+            except Exception as e:  # noqa: BLE001 - a stage that cannot even be imported is NO-GO
+                ok, why = False, f"{s.name} cannot be loaded: {type(e).__name__}: {e}"
+            if not ok:
+                failing.append({"stage": s.name, "status": "done" if stage_passes(L, s.name) else "incomplete",
+                                "gate": None, "reason": why, "failed_checks": [], "instances": names})
+            continue
         man = load_manifest(L, s.name)
         if manifest_passes(man) and man.get("warnings"):
             warnings.append({"stage": s.name, "warnings": list(man["warnings"])})
@@ -445,10 +508,19 @@ def _report(a) -> int:
 
 
 def _verify(a) -> int:
-    res = verify_stage(Layout(a.index), a.stage)
+    res = verify_stage(Layout(a.index), a.stage)  # an instance: --stage embed.<key>
     _say(f"{a.stage}: {res['shards_ok']} shards ok, {len(res['shards_bad'])} differ")
     _print(res)
     return EXIT_OK if not res["shards_bad"] else EXIT_GATE
+
+
+def _refvec(a) -> int:
+    from .refvec import make_refvec
+
+    out = make_refvec(a.model, a.endpoint, out=Path(a.out) if a.out else None, backend=a.backend)
+    _say(f"wrote {out['file']} ({out['n_texts']} texts, {out['n_queries']} queries, dim {out['dim']})")
+    _print(out)
+    return EXIT_OK
 
 
 def _log_crash(index: str | None, argv) -> str:
@@ -485,6 +557,8 @@ def main(argv: list[str] | None = None) -> int:
             return _gate(a)
         if a.cmd == "report":
             return _report(a)
+        if a.cmd == "refvec":
+            return _refvec(a)
         return _verify(a)
     except StageError as e:
         return _fail(e.code, str(e), e.exit_code, **e.extra)

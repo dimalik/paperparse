@@ -7,6 +7,13 @@ level, ``NAME = "<name>"``, ``ORDER = <int>`` and ``NEEDS = [<stage names>]``, a
 without importing the module, so a stage with heavy imports cannot break ``status`` or ``gate``;
 the module is imported only when it is run, verified or hashed.
 
+A stage that is run once per configuration (``embed``: per model, text form and chunk variant)
+also declares ``INSTANCES = True``: it has no manifest of its own; ``Stage.instance(options, cfg)``
+returns the copy for one configuration, named ``<stage>.<key>`` (``state/<stage>.<key>.json``,
+which records the options under ``instance``). Such a stage passes (for ``gate``, ``status`` and
+the stages that need it) when it has at least one instance, every instance passes and is current,
+and every instance ``index.json`` requires (``Stage.required_instances``) exists.
+
 ``run_stage`` wraps a stage:
 
 1. take ``$PP_INDEX/.lock`` (``flock``, held for the whole run; a live holder → exit 4; a dead
@@ -57,7 +64,7 @@ __all__ = ["EXIT_OK", "EXIT_GATE", "EXIT_USAGE", "EXIT_NOT_FOUND", "EXIT_LOCKED"
            "StageResult", "StageError", "Locked", "Lock", "Context", "Stage", "StageInfo", "registry",
            "get_stage", "variant_names", "run_stage", "load_config", "load_manifest", "manifest_passes", "stage_current",
            "lock_holder", "cleanup_tmp", "file_sha256", "code_sha256", "stage_code_sha256", "verify_stage",
-           "parallel", "WorkerDied", "registry_errors",
+           "parallel", "WorkerDied", "registry_errors", "instance_names", "stage_passes", "load_stage",
            "percentiles", "now"]
 
 EXIT_OK, EXIT_GATE, EXIT_USAGE, EXIT_NOT_FOUND, EXIT_LOCKED, EXIT_SERVICE = 0, 1, 2, 3, 4, 5
@@ -390,6 +397,17 @@ class Stage:
 
     variant_of: str | None = None  # the registered stage a variant instance belongs to
 
+    instance_options: dict | None = None  # an instance's identifying options (recorded in its manifest)
+
+    def instance(self, options: dict, cfg: dict) -> "Stage":
+        """The copy of this stage that ``run`` with these options builds (``INSTANCES`` stages:
+        named ``<stage>.<key>``, ``variant_of`` = this stage). Default: the stage itself."""
+        return self
+
+    def required_instances(self, cfg: dict) -> list[str]:
+        """Instance names ``index.json`` requires (``INSTANCES`` stages; e.g. ``embedders``)."""
+        return []
+
     def with_variant(self, variant: str, cfg: dict) -> "Stage":
         """``run <stage> --variant NAME``: a copy of this stage that builds the variant, named
         ``<stage>.<NAME>`` (own manifest, report, log; ``variant_of`` = this stage). Stages without
@@ -444,6 +462,7 @@ class StageInfo:
     order: int
     needs: list
     module: str
+    instances: bool = False  # ``INSTANCES = True``: run per configuration, no manifest of its own
 
     def load(self) -> Stage:
         mod = importlib.import_module(f"{__package__}.{self.module}")
@@ -457,6 +476,13 @@ def _literal(tree: ast.Module, name: str):
         if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.target.id == name:
             return ast.literal_eval(node.value)
     raise KeyError(name)
+
+
+def _optional_literal(tree: ast.Module, name: str, default):
+    try:
+        return _literal(tree, name)
+    except KeyError:
+        return default
 
 
 _REGISTRY: list | None = None
@@ -484,7 +510,8 @@ def registry(reload: bool = False) -> list[StageInfo]:
         try:
             tree = ast.parse(path.read_text(encoding="utf-8"))
             out.append(StageInfo(str(_literal(tree, "NAME")), int(_literal(tree, "ORDER")),
-                                 list(_literal(tree, "NEEDS")), m.name))
+                                 list(_literal(tree, "NEEDS")), m.name,
+                                 bool(_optional_literal(tree, "INSTANCES", False))))
         except (OSError, SyntaxError, KeyError, ValueError, TypeError) as e:
             what = f"missing {e.args[0]}" if isinstance(e, KeyError) else f"{type(e).__name__}: {e}"
             errors.append({"module": m.name, "error": what})
@@ -514,6 +541,35 @@ def variant_names(layout: Layout, stage: str) -> list[str]:
     """``<stage>.<NAME>`` of every variant of ``stage`` that has a manifest, sorted."""
     return sorted(p.name[:-len(".json")] for p in layout.state.glob(f"{stage}.*.json")
                   if not p.name.startswith("."))
+
+
+def _base_name(name: str) -> str:
+    return name.split(".", 1)[0]
+
+
+def instance_names(layout: Layout, name: str) -> list[str]:
+    """``<name>.<key>`` for every instance manifest of stage ``name`` (sorted)."""
+    if not layout.state.is_dir():
+        return []
+    pre = name + "."
+    return sorted(p.name[:-5] for p in layout.state.iterdir()
+                  if p.name.startswith(pre) and p.name.endswith(".json") and not p.name.startswith("."))
+
+
+def load_stage(layout: Layout, cfg: dict, name: str) -> Stage:
+    """A registered stage, or an instance ``<stage>.<key>`` rebuilt from the options its manifest
+    recorded."""
+    if any(s.name == name for s in registry()):
+        return get_stage(name)
+    base = _base_name(name)
+    info = get_info(base)
+    man = load_manifest(layout, name)
+    if man is None or not isinstance(man.get("instance"), dict):
+        raise StageError("not_found", f"no manifest for stage {name}", EXIT_NOT_FOUND)
+    st = info.load().instance(dict(man["instance"]), cfg)
+    if st.name != name:
+        raise StageError("bad_manifest", f"{layout.manifest(name)} describes {st.name}, not {name}", EXIT_USAGE)
+    return st
 
 
 def ancestors(name: str) -> list[str]:
@@ -546,13 +602,41 @@ def stage_hashes(layout: Layout, cfg: dict, stage: Stage) -> tuple[str, str]:
     return _hash(stage.inputs(ctx)), stage_code_sha256(stage)
 
 
+def _instances_current(layout: Layout, cfg: dict, name: str) -> tuple[bool, str]:
+    names = instance_names(layout, name)
+    stage = get_stage(name)
+    missing = [n for n in stage.required_instances(cfg) if n not in names]
+    if missing:
+        return False, f"{name}: index.json requires {', '.join(missing)}, not run yet"
+    if not names:
+        return False, f"{name} has not run for any configuration"
+    for n in names:
+        ok, why = stage_current(layout, cfg, n)
+        if not ok:
+            return False, why
+    return True, ""
+
+
+def stage_passes(layout: Layout, name: str) -> bool:
+    """The manifest passes; for an ``INSTANCES`` stage: it has instances and every one passes."""
+    info = next((s for s in registry() if s.name == name), None)
+    if info is not None and info.instances:
+        names = instance_names(layout, name)
+        return bool(names) and all(manifest_passes(load_manifest(layout, n)) for n in names)
+    return manifest_passes(load_manifest(layout, name))
+
+
 def stage_current(layout: Layout, cfg: dict, name: str) -> tuple[bool, str]:
-    """``(ok, why)``: the stage's manifest passes and its recorded hashes equal those computed now."""
+    """``(ok, why)``: the stage's manifest passes and its recorded hashes equal those computed now
+    (an ``INSTANCES`` stage: every instance, see the module notes)."""
+    info = next((s for s in registry() if s.name == name), None)
+    if info is not None and info.instances:
+        return _instances_current(layout, cfg, name)
     man = load_manifest(layout, name)
     if not manifest_passes(man):
         st = (man or {}).get("status", "not run")
         return False, f"{name} has not passed (status {st}, gate {(man or {}).get('gate')})"
-    stage = get_stage(name, cfg)
+    stage = load_stage(layout, cfg, name)
     ins, code = stage_hashes(layout, cfg, stage)
     if man.get("code_sha256") != code:
         return False, f"{name} is out of date with its code; run {name} --redo first"
@@ -564,7 +648,7 @@ def stage_current(layout: Layout, cfg: dict, name: str) -> tuple[bool, str]:
 
 def _check_upstream(layout: Layout, cfg: dict, stage: Stage) -> None:
     up = ancestors(stage.variant_of or stage.name)
-    missing = [n for n in up if not manifest_passes(load_manifest(layout, n))]
+    missing = [n for n in up if not stage_passes(layout, n)]
     if missing:
         raise StageError("needs", f"stage {stage.name} needs a passing {', '.join(missing)} first (or --force)",
                          EXIT_USAGE, missing=missing)
@@ -600,6 +684,7 @@ def run_stage(layout: Layout, name: str, *, redo: bool = False, force: bool = Fa
     if variant is not None:
         stage = stage.with_variant(variant, cfg)
     stage.validate_options(options, cfg)
+    stage = stage.instance(options, cfg)
     lock = Lock(layout, stage.name)
     lock.acquire()
     t0 = time.monotonic()
@@ -626,6 +711,8 @@ def run_stage(layout: Layout, name: str, *, redo: bool = False, force: bool = Fa
                "shards": dict((old or {}).get("shards") or {}), "errors_file": (old or {}).get("errors_file")}
         if old and "shards_total" in old:
             man["shards_total"] = old["shards_total"]
+        if stage.instance_options is not None:
+            man["instance"] = dict(stage.instance_options)
         ctx = Context(layout, cfg, stage, man, workers=workers, previous=old, options=options)
         ctx.save()
         ctx.log(f"start (git {man['git_commit'] or '-'}, workers {ctx.workers})")
@@ -714,10 +801,10 @@ def write_report(layout: Layout, report: dict, checks: list[Check], result: Stag
 
 def verify_stage(layout: Layout, name: str) -> dict:
     cfg = load_config(layout)
-    stage = get_stage(name, cfg)
     man = load_manifest(layout, name)
     if man is None:
         raise StageError("not_found", f"no manifest for stage {name}", EXIT_NOT_FOUND)
+    stage = load_stage(layout, cfg, name)
     ctx = Context(layout, cfg, stage, man)
     shards = sorted((man.get("shards") or {}).items())
     got = stage.shard_sha256_all(ctx, [s for s, _ in shards])

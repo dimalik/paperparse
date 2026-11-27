@@ -94,13 +94,22 @@ def write_snapshot(index: Path, path: Path | None = None) -> Path:
     return path
 
 
-ALL_STAGES = ("inventory", "bundle", "meta", "identity", "chunk", "lex")
+ALL_STAGES = ("inventory", "bundle", "meta", "identity", "chunk", "lex", "embed")
+FAKE_EMBED_URL = "http://fake-embed/v1"
 
 
 def run_stage_offline(index: Path, stage: str, *extra) -> tuple[int, dict, str]:
-    """``run <stage>``; ``meta`` reads a snapshot written from the inventory (no network)."""
+    """``run <stage>``; ``meta`` reads a snapshot written from the inventory (no network); ``embed``
+    uses the 0.6B arm against a fake endpoint (``embed_helpers``)."""
     if stage == "meta" and "--snapshot" not in extra and "--adopt" not in extra:
         extra = (*extra, "--snapshot", write_snapshot(index))
+    if stage == "embed":
+        from embed_helpers import FakeEndpoint, fake_embed_env
+
+        if "--model" not in extra:
+            extra = (*extra, "--model", "qwen3-embedding-0.6b", "--endpoint", FAKE_EMBED_URL)
+        with fake_embed_env(FakeEndpoint(), Path(index).parent / "refvec-fake"):
+            return run("run", stage, "--index", index, *extra)
     return run("run", stage, "--index", index, *extra)
 
 

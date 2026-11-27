@@ -17,7 +17,7 @@ __all__ = ["INDEX_SCHEMA", "DEFAULT_SEED", "DEFAULT_SHARD_PAPERS", "INIT_KEYS", 
            "write_bytes_atomic", "write_text_atomic", "write_json_atomic", "dumps_line", "new_config",
            "read_config", "config_diff", "git_commit", "repo_root", "SHARD_FORMAT", "INVENTORY_FORMAT",
            "IDS_FORMAT", "BUNDLE_FORMAT", "ARXIV_META_FORMAT", "QUALITY_FORMAT", "CATALOG_FORMAT", "CORPUS_FORMAT",
-           "FORMAT_NAMES"]
+           "VECTORS_FORMAT", "EMBED_FORMAT", "FORMAT_NAMES"]
 
 INDEX_SCHEMA = "paperparse-index/1"
 DEFAULT_SEED = 20261127
@@ -59,8 +59,15 @@ CATALOG_FORMAT = 1
 # ``corpus/db.py`` (DDL, the rows ``bulk_load`` / ``set_attrs`` insert, the header split into FTS
 # columns, ``meta`` keys, ``chunk_df`` and its ``DF_MIN_DOC``) and ``corpus/chunker.index_text``.
 CORPUS_FORMAT = 2  # 2: chunk_len removed (exact re-scoring reads chunk_fts_docsize), chunk_df only doc >= 1000
+# Bumping VECTORS_FORMAT invalidates embed (PKG-173): the vector shard files of ``corpus/vecstore.py``
+# (``.f16.npy`` / ``.ids.npy`` layout, id dtype, the ``meta.json`` keys).
+VECTORS_FORMAT = 1
+# Bumping EMBED_FORMAT invalidates embed: how ``corpus/embed.py`` turns a response into a stored vector
+# (request body for local / hosted endpoints, truncation, width fitting, L2 normalisation, float16)
+# and the registry's document templates (``corpus/models.py``; the model's own fields are hashed as inputs).
+EMBED_FORMAT = 1
 FORMAT_NAMES = ("SHARD_FORMAT", "INVENTORY_FORMAT", "IDS_FORMAT", "BUNDLE_FORMAT", "ARXIV_META_FORMAT",
-                "QUALITY_FORMAT", "CATALOG_FORMAT", "CORPUS_FORMAT")
+                "QUALITY_FORMAT", "CATALOG_FORMAT", "CORPUS_FORMAT", "VECTORS_FORMAT", "EMBED_FORMAT")
 # Keys set from the command line by ``init`` that change output bytes; a second ``init`` must give the
 # same values. ``UPDATABLE_KEYS`` change no output byte: a second ``init`` that gives them updates them.
 INIT_KEYS = ("parsed_roots", "sample", "seed", "shard_papers")
@@ -104,6 +111,10 @@ class Layout:
     @property
     def chunks(self) -> Path:
         return self.root / "chunks"
+
+    @property
+    def vectors(self) -> Path:
+        return self.root / "vectors"
 
     @property
     def inventory(self) -> Path:

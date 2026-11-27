@@ -1,0 +1,52 @@
+{
+ "schema": "paperparse-serve-profiles/1",
+ "note": "Model servers started by scripts/serve-model.sh on the vLLM pinned in serve/vllm.lock. One server per GPU on port_base + GPU index, bound to 127.0.0.1. mem_fraction is the H100 value (one server per GPU); PP_MEM_FRACTION overrides it (laptop). Weights: $PP_MODELS/<dir>, downloaded at <revision>.",
+ "profiles": {
+  "embed-qwen3-0.6b": {
+   "role": "embed",
+   "model_id": "qwen3-embedding-0.6b",
+   "hf_id": "Qwen/Qwen3-Embedding-0.6B",
+   "revision": "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3",
+   "dir": "Qwen3-Embedding-0.6B",
+   "served_model_name": "Qwen/Qwen3-Embedding-0.6B",
+   "port_base": 8100,
+   "mem_fraction": 0.9,
+   "args": ["--runner", "pooling", "--max-model-len", "8192", "--dtype", "auto"],
+   "health": "/health"
+  },
+  "embed-qwen3-4b": {
+   "role": "embed",
+   "model_id": "qwen3-embedding-4b",
+   "hf_id": "Qwen/Qwen3-Embedding-4B",
+   "revision": "5cf2132abc99cad020ac570b19d031efec650f2b",
+   "dir": "Qwen3-Embedding-4B",
+   "served_model_name": "Qwen/Qwen3-Embedding-4B",
+   "port_base": 8200,
+   "mem_fraction": 0.9,
+   "args": ["--runner", "pooling", "--max-model-len", "8192", "--dtype", "auto"],
+   "health": "/health"
+  },
+  "embed-qwen3-8b": {
+   "role": "embed",
+   "model_id": "qwen3-embedding-8b",
+   "hf_id": "Qwen/Qwen3-Embedding-8B",
+   "revision": "1d8ad4ca9b3dd8059ad90a75d4983776a23d44af",
+   "dir": "Qwen3-Embedding-8B",
+   "served_model_name": "Qwen/Qwen3-Embedding-8B",
+   "port_base": 8300,
+   "mem_fraction": 0.9,
+   "args": ["--runner", "pooling", "--max-model-len", "8192", "--dtype", "auto"],
+   "health": "/health"
+  },
+  "query": {
+   "role": "composite",
+   "note": "the query-time models of an index: the embedder named in $PP_INDEX/release.json defaults.embedder, else the first of $PP_INDEX/index.json embedders (PKG-179 adds the reranker)",
+   "members_from": ["release.json:defaults.embedder", "index.json:embedders"],
+   "model_profiles": {
+    "qwen3-embedding-0.6b": "embed-qwen3-0.6b",
+    "qwen3-embedding-4b": "embed-qwen3-4b",
+    "qwen3-embedding-8b": "embed-qwen3-8b"
+   }
+  }
+ }
+}

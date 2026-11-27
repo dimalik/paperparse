@@ -1,0 +1,217 @@
+#!/usr/bin/env bash
+# Model servers for the index build and for query time, from serve/profiles.json, on the vLLM
+# version pinned in serve/vllm.lock (design §2.3, §4.3; PKG-173).
+#
+#   scripts/serve-model.sh <profile> start  [--gpus LIST] [--print-cmd]
+#   scripts/serve-model.sh <profile> stop   [--gpus LIST]
+#   scripts/serve-model.sh <profile> status [--gpus LIST]
+#
+# Environment (no path of any one machine is written here):
+#   PP_VLLM    the virtualenv with the pinned vLLM (start: $PP_VLLM/bin/vllm)
+#   PP_MODELS  the directory holding the weights (<dir> of the profile)
+#   PP_GPUS    GPU indices, comma-separated (or --gpus); one server per GPU on port_base + index
+#   PP_INDEX   the index: logs to $PP_INDEX/logs/, pid files to $PP_INDEX/run/
+#              (without an index, e.g. on the laptop: PAPERPARSE_SERVE_DIR instead)
+#   optional:  PP_MEM_FRACTION (overrides the profile's), PP_SERVE_TIMEOUT (seconds, default 900),
+#              PP_PYTHON (python3 used to read the JSON files)
+#
+# start: first compares `$PP_VLLM/bin/vllm --version` with serve/vllm.lock and refuses on a
+# mismatch; then starts `vllm serve $PP_MODELS/<dir>` per GPU (HF_HUB_OFFLINE=1, 127.0.0.1),
+# waits up to 15 minutes for the health URL and prints the endpoint URLs as a JSON list.
+# stop: kills the servers by pid file. status: a JSON list of {gpu, port, up, url, pid} for the
+# servers this script started (an empty list when none). The composite profile `query` acts on the
+# embedder of the index (release.json defaults.embedder, else index.json embedders[0]).
+# Exit: 0 ok, 1 failed (version mismatch, a server died or did not come up), 2 usage / unset variable.
+set -euo pipefail
+
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+REPO=$(cd "$HERE/.." && pwd)
+PROFILES=$REPO/serve/profiles.json
+LOCKFILE=$REPO/serve/vllm.lock
+PY=${PP_PYTHON:-python3}
+
+die() { echo "serve-model: $1" >&2; exit "${2:-1}"; }
+usage() { die "usage: serve-model.sh <profile> start|stop|status [--gpus LIST] [--print-cmd]" 2; }
+need() { [ -n "${!1:-}" ] || die "$1 is not set ($2)" 2; }
+
+[ $# -ge 2 ] || usage
+PROFILE=$1; ACTION=$2; shift 2
+GPUS=${PP_GPUS:-}; PRINT_CMD=0
+while [ $# -gt 0 ]; do
+  case $1 in
+    --gpus) [ $# -ge 2 ] || usage; GPUS=$2; shift 2 ;;
+    --print-cmd) PRINT_CMD=1; shift ;;
+    *) usage ;;
+  esac
+done
+case $ACTION in start|stop|status) ;; *) usage ;; esac
+[ -f "$PROFILES" ] || die "missing $PROFILES"
+
+# one field of the profile as text (lists and objects as JSON); empty when absent
+field() {
+  "$PY" - "$PROFILES" "$PROFILE" "$1" <<'PY'
+import json, sys
+p = json.load(open(sys.argv[1]))["profiles"].get(sys.argv[2])
+if p is None:
+    sys.exit(3)
+v = p.get(sys.argv[3])
+print("" if v is None else (json.dumps(v) if isinstance(v, (list, dict)) else v))
+PY
+}
+role=$(field role) || die "unknown profile $PROFILE (see $PROFILES)" 2
+
+# --- the run directory ---------------------------------------------------------------------------
+if [ -n "${PP_INDEX:-}" ]; then
+  RUN=$PP_INDEX/run; LOGS=$PP_INDEX/logs
+elif [ -n "${PAPERPARSE_SERVE_DIR:-}" ]; then
+  RUN=$PAPERPARSE_SERVE_DIR/run; LOGS=$PAPERPARSE_SERVE_DIR/logs
+else
+  die "PP_INDEX is not set (the index directory; without an index set PAPERPARSE_SERVE_DIR)" 2
+fi
+
+# --- composite profile: act on its members ------------------------------------------------------
+if [ "$role" = composite ]; then
+  members=$("$PY" - "$PROFILES" "$PROFILE" "${PP_INDEX:-}" <<'PY'
+import json, os, sys
+prof = json.load(open(sys.argv[1]))["profiles"][sys.argv[2]]
+idx = sys.argv[3]
+model = None
+if idx:
+    try:
+        model = (json.load(open(os.path.join(idx, "release.json"))).get("defaults") or {}).get("embedder")
+    except (OSError, ValueError):
+        model = None
+    if not model:
+        try:
+            em = json.load(open(os.path.join(idx, "index.json"))).get("embedders") or []
+            model = em[0] if em else None
+        except (OSError, ValueError):
+            model = None
+if not model:
+    sys.exit(4)
+m = prof["model_profiles"].get(model.split("@")[0])
+if not m:
+    sys.exit(5)
+print(m)
+PY
+) || die "profile $PROFILE: no embedder named in \$PP_INDEX/release.json defaults.embedder or index.json embedders (PP_INDEX must point at the index)" 2
+  args=(); [ -n "$GPUS" ] && args+=(--gpus "$GPUS"); [ "$PRINT_CMD" = 1 ] && args+=(--print-cmd)
+  out="["; sep=""
+  for m in $members; do
+    r=$(bash "$0" "$m" "$ACTION" "${args[@]}") || exit $?
+    if [ "$ACTION" = stop ] || [ "$PRINT_CMD" = 1 ]; then echo "$r"; continue; fi
+    inner=${r#[}; inner=${inner%]}
+    [ -n "$inner" ] && { out="$out$sep$inner"; sep=","; }
+  done
+  [ "$ACTION" = stop ] || [ "$PRINT_CMD" = 1 ] || echo "$out]"
+  exit 0
+fi
+
+port_base=$(field port_base)
+health=$(field health); health=${health:-/health}
+
+pidfile() { echo "$RUN/$PROFILE-gpu$1.pid"; }
+is_up() { curl -sf -m 3 "http://127.0.0.1:$1$health" >/dev/null 2>&1; }
+alive() { [ -n "${1:-}" ] && kill -0 "$1" 2>/dev/null; }
+
+# GPUs with a pid file of this profile
+known_gpus() {
+  local f g
+  for f in "$RUN/$PROFILE"-gpu*.pid; do
+    [ -e "$f" ] || continue
+    g=${f##*-gpu}; g=${g%.pid}
+    echo "$g"
+  done
+}
+
+status_json() {
+  local list g port pid up out sep
+  if [ -n "$GPUS" ]; then list=${GPUS//,/ }; else list=$(known_gpus); fi
+  out="["; sep=""
+  for g in $list; do
+    port=$((port_base + g)); pid=""
+    [ -f "$(pidfile "$g")" ] && pid=$(cat "$(pidfile "$g")")
+    up=false; is_up "$port" && up=true
+    if [ "$up" = false ] && ! alive "$pid"; then continue; fi
+    out="$out$sep{\"gpu\": $g, \"port\": $port, \"up\": $up, \"url\": \"http://127.0.0.1:$port/v1\", \"pid\": ${pid:-null}}"
+    sep=", "
+  done
+  echo "$out]"
+}
+
+case $ACTION in
+  status)
+    status_json
+    exit 0 ;;
+  stop)
+    stopped=()
+    for g in $(if [ -n "$GPUS" ]; then echo "${GPUS//,/ }"; else known_gpus; fi); do
+      f=$(pidfile "$g"); [ -f "$f" ] || continue
+      pid=$(cat "$f")
+      if alive "$pid"; then
+        kill "$pid" 2>/dev/null || true
+        for _ in $(seq 60); do alive "$pid" || break; sleep 0.5; done
+        alive "$pid" && kill -9 "$pid" 2>/dev/null || true
+      fi
+      rm -f "$f"; stopped+=("$g")
+    done
+    echo "{\"profile\": \"$PROFILE\", \"stopped_gpus\": [$(IFS=,; echo "${stopped[*]:-}")]}"
+    exit 0 ;;
+esac
+
+# --- start ----------------------------------------------------------------------------------------
+need PP_VLLM "the virtualenv with the vLLM version of serve/vllm.lock"
+[ -f "$LOCKFILE" ] || die "missing $LOCKFILE"
+want=$("$PY" -c 'import json,sys; print(json.load(open(sys.argv[1]))["vllm"])' "$LOCKFILE")
+[ -x "$PP_VLLM/bin/vllm" ] || die "no vllm executable in \$PP_VLLM/bin (PP_VLLM=$PP_VLLM)"
+have=$("$PP_VLLM/bin/vllm" --version 2>/dev/null | tail -n 1 | tr -d '[:space:]') || have=""
+[ "$have" = "$want" ] || die "vLLM version mismatch: installed ${have:-unknown} in \$PP_VLLM, serve/vllm.lock pins $want; install vllm==$want into \$PP_VLLM"
+need PP_MODELS "the directory with the model weights"
+[ -n "$GPUS" ] || die "PP_GPUS is not set (GPU indices, comma-separated, or --gpus LIST)" 2
+dir=$(field dir); served=$(field served_model_name)
+mem=${PP_MEM_FRACTION:-$(field mem_fraction)}
+mapfile -t extra < <("$PY" -c 'import json,sys; [print(a) for a in json.loads(sys.argv[1] or "[]")]' "$(field args)")
+model_path=$PP_MODELS/$dir
+
+cmd_for() {  # the serve command for GPU $1, one argument per line
+  local port=$((port_base + $1))
+  printf '%s\n' "$PP_VLLM/bin/vllm" serve "$model_path" --host 127.0.0.1 --port "$port" \
+    --served-model-name "$served" --gpu-memory-utilization "$mem" "${extra[@]}"
+}
+
+if [ "$PRINT_CMD" = 1 ]; then
+  for g in ${GPUS//,/ }; do
+    mapfile -t c < <(cmd_for "$g")
+    echo "CUDA_VISIBLE_DEVICES=$g HF_HUB_OFFLINE=1 ${c[*]}"
+  done
+  exit 0
+fi
+
+[ -f "$model_path/config.json" ] || die "no weights in \$PP_MODELS/$dir (download $(field hf_id) at revision $(field revision))"
+mkdir -p "$RUN" "$LOGS"
+for g in ${GPUS//,/ }; do
+  port=$((port_base + g)); f=$(pidfile "$g")
+  if is_up "$port"; then echo "serve-model: $PROFILE already up on GPU $g :$port" >&2; continue; fi
+  if [ -f "$f" ] && alive "$(cat "$f")"; then echo "serve-model: $PROFILE starting on GPU $g (pid $(cat "$f"))" >&2; continue; fi
+  mapfile -t c < <(cmd_for "$g")
+  log=$LOGS/$PROFILE-gpu$g.log
+  echo "=== serve-model $PROFILE gpu $g vllm $have: ${c[*]}" >> "$log"
+  CUDA_VISIBLE_DEVICES=$g HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 VLLM_NO_USAGE_STATS=1 DO_NOT_TRACK=1 \
+    setsid nohup "${c[@]}" >> "$log" 2>&1 < /dev/null &
+  echo $! > "$f"
+  echo "serve-model: started $PROFILE on GPU $g :$port (pid $!, log $log)" >&2
+done
+
+timeout=${PP_SERVE_TIMEOUT:-900}
+t0=$SECONDS
+for g in ${GPUS//,/ }; do
+  port=$((port_base + g)); f=$(pidfile "$g")
+  until is_up "$port"; do
+    alive "$(cat "$f" 2>/dev/null)" || die "the server on GPU $g exited; see $LOGS/$PROFILE-gpu$g.log (tail -50)"
+    [ $((SECONDS - t0)) -lt "$timeout" ] || die "the server on GPU $g did not answer $health within ${timeout} s; see $LOGS/$PROFILE-gpu$g.log"
+    sleep 2
+  done
+done
+out="["; sep=""
+for g in ${GPUS//,/ }; do out="$out$sep\"http://127.0.0.1:$((port_base + g))/v1\""; sep=", "; done
+echo "$out]"

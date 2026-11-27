@@ -322,7 +322,8 @@ def test_framework_code_is_hashed_and_manifests_record_git(tmp_path, monkeypatch
                 "meta": ({"stage_meta.py"}, ("ARXIV_META_FORMAT", "IDS_FORMAT", "INVENTORY_FORMAT", "SHARD_FORMAT")),
                 "identity": ({"stage_identity.py"},
                              ("CATALOG_FORMAT", "INVENTORY_FORMAT", "QUALITY_FORMAT", "SHARD_FORMAT")),
-                "lex": ({"stage_lex.py"}, ("CORPUS_FORMAT",))}
+                "lex": ({"stage_lex.py"}, ("CORPUS_FORMAT",)),
+                "embed": ({"stage_embed.py"}, ("EMBED_FORMAT", "VECTORS_FORMAT"))}
     for s in stages.registry(reload=True):
         st = s.load()
         files = {p.name for p in st.code_files()}
