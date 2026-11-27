@@ -1,6 +1,8 @@
 """``paperparse-corpus`` / ``python -m paperparse_ext.corpus`` — one JSON object on stdout.
 
-Maintenance: add, rebuild, index (PKG-148, explicit ``--db``), embed, spend.
+Maintenance: add, rebuild, index (PKG-148, explicit ``--db``), embed, spend. On a corpus with vector
+shards for the model (an index directory), ``embed`` writes the records that lack a current vector
+as a delta part of the shards, through the query-side embedder (a local endpoint first; PKG-174).
 Reads: list, search, get-paper, get-section, get-object, get-chunk.
 Citation graph (PKG-175): graph related | path | co-cited | coupled | ppr | expand | stats (``refs.tools``).
 Paid calls (embed, query embedding, rerank) share hard caps: $0.50 per command, $2 per month.
@@ -252,10 +254,85 @@ def _add(a, corpus: Path) -> int:
     return 1 if out["errors"] else 0
 
 
+def _vector_sets(corpus: Path) -> dict:
+    """``{model_id: directory}`` of the corpus's vector sets with shards (``vectors/<slug>/``, hdr form)."""
+    out = {}
+    root = corpus / "vectors"
+    if not root.is_dir():
+        return out
+    for m in sorted(root.glob("*/meta.json")):
+        try:
+            meta = json.loads(m.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(meta, dict) and meta.get("shards") and meta.get("model_id") and \
+                (meta.get("text_form") or "hdr") == "hdr" and not meta.get("variant"):
+            out[meta["model_id"]] = m.parent
+    return out
+
+
+def _embed_delta(a, corpus: Path, store, model_id: str, vdir: Path) -> int:
+    """PKG-174: a corpus with vector shards for the model gets new rows as a delta part
+    (``vectors/<slug>/delta-NNNN``), embedded through ``query_embedder`` (a local endpoint first)."""
+    import numpy as np
+
+    from . import vindex
+    from .db import EmbedCache
+    from .embed import _est_tokens, default_cache_path, query_embedder
+    from .vecstore import VecStore
+
+    vs = VecStore(vdir)
+    src = vindex.record_sources(corpus, vs, store)
+    rm = vindex.load_rowmap(vs, **src)
+    try:
+        cfg_idx = json.loads((corpus / "index.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        cfg_idx = {}
+    from ..index.stage_embed import DEFAULT_DENSE_KINDS
+    kinds = cfg_idx.get("dense_kinds") or list(DEFAULT_DENSE_KINDS)
+    eq = cfg_idx.get("equation_dense") or "all"
+    records = store.chunks_for_delta(paper_id=a.paper)
+    todo, dead = vindex.delta_plan(vs, rm, records, kinds=kinds, equation_dense=eq, paper_id=a.paper)
+    base = {"model_id": model_id, "vector_set": vdir.name, "missing": len(todo), "tombstone": int(dead.size)}
+    if a.dry_run:
+        tok = sum(_est_tokens(r["text_embed"]) for r in todo)
+        _print({**base, "dry_run": True, "est_tokens": tok, "note": "local endpoints cost nothing; cached texts neither"})
+        return 0
+    budget = Budget()
+    qe = query_embedder(model_id, budget=budget, cache=EmbedCache(default_cache_path()), index=str(corpus))
+    if todo and qe.embedder is None:
+        return _fail("no_embedder", f"no embedder for {model_id}: {qe.detail}", 1, **base)
+    vecs = np.zeros((0, int(vs.meta().get("dim") or 0)), dtype=np.float16)
+    stats = {}
+    if todo:
+        emb = qe.embedder
+        got = emb.embed([(r["text_sha256"], r["text_embed"]) for r in todo])
+        vecs = np.stack([np.asarray(got[r["text_sha256"]], dtype=np.float16) for r in todo])
+        dim = int(vs.meta().get("dim") or 0)
+        if vecs.shape[1] != dim:
+            return _fail("dimension", f"{model_id} answered width {vecs.shape[1]}; vectors/{vdir.name} holds {dim}",
+                         1, **base)
+        stats = {k: emb.stats[k] for k in ("embedded", "cached", "tokens")}
+    entry = vindex.append_delta(vs, todo, vecs, dead, **src)
+    res = {**base, "delta": {"name": entry["name"], "n": entry["n"]} if entry else None, "stored": len(todo),
+           "tombstoned": int(dead.size), "source": qe.source if todo else None, **stats,
+           "cost_usd": round(budget.spent, 8), "month_spent_usd": round(budget.month_total(), 6),
+           "rows": vs.rows_total(), "error": None}
+    _print(res)
+    return 0
+
+
 def _embed_cmd(a, corpus: Path) -> int:
     from .embed import _est_tokens
     store = open_index(corpus)
     try:
+        sets = _vector_sets(corpus)
+        if a.model is None and a.dimensions is None and not store.vector_models() and len(sets) == 1:
+            model_id = next(iter(sets))  # the corpus's only vector set
+        else:
+            model_id = _config(a, store).model_id
+        if model_id in sets:
+            return _embed_delta(a, corpus, store, model_id, sets[model_id])
         cfg = _config(a, store)
         todo = [r for r in store.chunks_for_embedding(cfg.model_id, paper_id=a.paper) if (r["text_embed"] or "").strip()]
         if a.dry_run:

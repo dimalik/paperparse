@@ -17,7 +17,7 @@ __all__ = ["INDEX_SCHEMA", "DEFAULT_SEED", "DEFAULT_SHARD_PAPERS", "INIT_KEYS", 
            "write_bytes_atomic", "write_text_atomic", "write_json_atomic", "dumps_line", "new_config",
            "read_config", "config_diff", "git_commit", "repo_root", "SHARD_FORMAT", "INVENTORY_FORMAT",
            "IDS_FORMAT", "BUNDLE_FORMAT", "ARXIV_META_FORMAT", "QUALITY_FORMAT", "CATALOG_FORMAT", "CORPUS_FORMAT",
-           "VECTORS_FORMAT", "EMBED_FORMAT", "REFS_FORMAT", "TABLE_GRID_FORMAT", "FORMAT_NAMES"]
+           "VECTORS_FORMAT", "EMBED_FORMAT", "REFS_FORMAT", "TABLE_GRID_FORMAT", "ANN_FORMAT", "FORMAT_NAMES"]
 
 INDEX_SCHEMA = "paperparse-index/1"
 DEFAULT_SEED = 20261127
@@ -74,9 +74,13 @@ REFS_FORMAT = 1
 # Bumping TABLE_GRID_FORMAT invalidates chunk (PKG-176): the shared code ``table_row`` records depend on —
 # ``chandra.htmlmd.table_grid`` / ``soup_of`` (cell text, span placement).
 TABLE_GRID_FORMAT = 1
+# Bumping ANN_FORMAT invalidates ann (PKG-174): what ``corpus/vindex.py`` and ``index/annrecall.py`` write
+# under ``ann/<set>/`` and ``vectors/<set>/rowmap.npz`` (index factories, training sample rule, binary
+# codes layout, build keys, meta keys, the row map arrays) and how the recall check measures and chooses.
+ANN_FORMAT = 1
 FORMAT_NAMES = ("SHARD_FORMAT", "INVENTORY_FORMAT", "IDS_FORMAT", "BUNDLE_FORMAT", "ARXIV_META_FORMAT",
                 "QUALITY_FORMAT", "CATALOG_FORMAT", "CORPUS_FORMAT", "VECTORS_FORMAT", "EMBED_FORMAT",
-                "REFS_FORMAT", "TABLE_GRID_FORMAT")
+                "REFS_FORMAT", "TABLE_GRID_FORMAT", "ANN_FORMAT")
 # Keys set from the command line by ``init`` that change output bytes; a second ``init`` must give the
 # same values. ``UPDATABLE_KEYS`` change no output byte: a second ``init`` that gives them updates them.
 INIT_KEYS = ("parsed_roots", "sample", "seed", "shard_papers")

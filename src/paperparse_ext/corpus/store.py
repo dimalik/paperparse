@@ -8,7 +8,12 @@ from __future__ import annotations
 
 from typing import Iterable, Protocol, Sequence
 
-__all__ = ["Store"]
+__all__ = ["Store", "DenseRefused"]
+
+
+class DenseRefused(ValueError):
+    """A dense-search request that cannot be served as asked (a first stage, build key or vector set
+    that does not exist): refused, never replaced by something else (PKG-174)."""
 
 
 class Store(Protocol):
@@ -84,6 +89,16 @@ class Store(Protocol):
         """Current vectors only (record text hash == vector text hash)."""
 
     def vector_models(self) -> dict: ...
+
+    # PKG-174: dense search over vector shards (``corpus/vindex.py``) or the vectors above.
+    def dense_search(self, model_id: str, qvec, *, kinds: Sequence[str], paper_id: str | None = None,
+                     filters: dict | None = None, limit: int = 50, params: dict | None = None,
+                     info: dict | None = None) -> list[tuple[str, float]]:
+        """``[(chunk_id, cosine)]`` best first. ``qvec``: the unit query vector or a callable returning
+        it (called only when there is something to search). With vector shards for the model the
+        search runs through ``vindex`` and applies ``filters`` itself (``info['filtered']``);
+        otherwise it is the exact search over ``load_vectors`` and ``filters`` are left to the caller.
+        ``info`` receives the effective parameters and, when dense is unavailable, ``unavailable``."""
 
     def get_chunks(self, chunk_ids: Sequence[str]) -> dict:
         """``{chunk_id: chunk fields + title}``."""

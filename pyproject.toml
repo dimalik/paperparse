@@ -22,7 +22,7 @@ dependencies = [
 dev = ["pytest"]
 baselines = ["pymupdf4llm"]
 store = ["psycopg[binary]>=3"]
-index = []
+index = ["faiss-cpu>=1.9"]
 
 [project.scripts]
 paperparse = "paperparse.cli:main"

@@ -1,7 +1,7 @@
 """``paperparse-index`` / ``python -m paperparse_ext.index`` — staged build of a large corpus index.
 
 Commands: ``init``, ``preflight``, ``run <stage>``, ``status``, ``gate pilot``, ``report [--tar]``,
-``verify --stage NAME``, ``refvec make --model ID --endpoint URL`` (laptop: reference vectors for
+``verify --stage NAME``, ``compact --model ID`` (fold a vector set's delta into it and its first stages), ``refvec make --model ID --endpoint URL`` (laptop: reference vectors for
 the embed smoke, written to ``serve/refvec/<slug>.json``). Each prints one JSON object on stdout; human-readable lines go to stderr
 (and, for stages, to ``logs/<stage>.log``). An unexpected error prints one JSON error object; its
 traceback goes to ``logs/cli.log`` only.
@@ -120,7 +120,12 @@ def _build() -> argparse.ArgumentParser:
                    help="embed: an OpenAI-compatible base URL (repeatable; default: serve-model.sh <profile> status)")
     p.add_argument("--max-usd", type=float, metavar="X", help="embed: the cap for a hosted comparison arm (required)")
     p.add_argument("--variant", metavar="NAME", help="build a variant named in index.json (lex_variants, chunk_variants); embed: the chunk set chunks.<NAME>/")
+    p.add_argument("--types", metavar="T,T", help="ann: first stages to build and measure (hnsw,binary,ivfpq)")
     cmd("status", "every stage: status, gate, shard progress, seconds")
+    p = cmd("compact", "fold the delta of a vector set into it and into its first-stage indexes (ann)")
+    p.add_argument("--model", required=True, metavar="ID")
+    p.add_argument("--text-form", metavar="FORM", default="hdr")
+    p.add_argument("--variant", metavar="NAME")
     p = cmd("gate", "GO when every registered stage passed and is current, else NO-GO (exit 1)")
     p.add_argument("which", choices=["pilot"])
     p = cmd("report", "all stage reports as one JSON object; --tar writes reports-<build_id>.tar.gz")
@@ -333,7 +338,7 @@ def _run(a) -> int:
                              options={"snapshot": a.snapshot, "adopt": a.adopt,
                                       "refetch_missing": a.refetch_missing,
                                       "model": a.model, "text_form": a.text_form, "endpoint": a.endpoint,
-                                      "max_usd": a.max_usd},
+                                      "max_usd": a.max_usd, "types": a.types},
                              variant=a.variant)
     _print(report)
     for w in report.get("warnings") or []:
@@ -564,6 +569,16 @@ def _refvec(a) -> int:
     return EXIT_OK
 
 
+def _compact(a) -> int:
+    from .stage_ann import compact
+
+    out = compact(a.index, a.model, text_form=a.text_form, variant=a.variant, log=_say)
+    _say(f"compact {out['vector_set']}: {out['folded_rows']} delta rows folded, {out['dropped_rows']} dropped; "
+         f"builds: {', '.join(b['type'] + '/' + b['key'] + ' ' + b['action'] for b in out['builds']) or 'none'}")
+    _print(out)
+    return EXIT_OK
+
+
 def _log_crash(index: str | None, argv) -> str:
     """Write the traceback to ``<index>/logs/cli.log`` when possible; returns where it went."""
     tb = traceback.format_exc()
@@ -600,6 +615,8 @@ def main(argv: list[str] | None = None) -> int:
             return _report(a)
         if a.cmd == "refvec":
             return _refvec(a)
+        if a.cmd == "compact":
+            return _compact(a)
         return _verify(a)
     except StageError as e:
         return _fail(e.code, str(e), e.exit_code, **e.extra)

@@ -150,6 +150,7 @@ class SqliteStore:
     def __init__(self, path: str | Path, *, tokenizer: str | None = None):
         if tokenizer is not None and tokenizer not in TOKENIZERS:
             raise ValueError(f"unknown tokenizer {tokenizer!r}; accepted: {list(TOKENIZERS)}")
+        self.path = None if str(path) == ":memory:" else Path(path)
         self.conn = sqlite3.connect(str(path))
         self.conn.row_factory = sqlite3.Row
         self.conn.executescript(_DDL)
@@ -903,6 +904,78 @@ class SqliteStore:
         """``{model_id: count}`` of stored vectors."""
         return {r[0]: r[1] for r in self.conn.execute(
             "SELECT model_id, count(*) FROM vector GROUP BY model_id ORDER BY model_id")}
+
+    # ------------------------------------------------------------------ dense search (PKG-174)
+    def dense_search(self, model_id: str, qvec, *, kinds: Sequence[str], paper_id: str | None = None,
+                     filters: dict | None = None, limit: int = 50, params: dict | None = None,
+                     info: dict | None = None) -> list[tuple[str, float]]:
+        """Vector shards ``<dir of this file>/vectors/<slug>/`` present: ``vindex`` (first stage or exact
+        shards, filters applied); else today's exact search over ``load_vectors`` (filters not applied:
+        ``info['filtered']`` is False). See ``Store.dense_search``."""
+        info = {} if info is None else info
+        p = params or {}
+        if self.path is not None:
+            from . import vindex  # NumPy only; FAISS is imported only for a first stage
+            di = vindex.open_index(self.path.parent, model_id, prefer=p.get("first_stage"), key=p.get("ann_key"),
+                                   vector_set=p.get("vector_set"), store=self)
+            if di is not None:
+                return vindex.dense_search(di, self, qvec, kinds=kinds, paper_id=paper_id, filters=filters,
+                                           limit=limit, params=p, info=info)
+        elif p.get("vector_set"):
+            from .store import DenseRefused
+            raise DenseRefused(f"no vector set {p['vector_set']} for an in-memory store")
+        if p.get("first_stage") not in (None, "auto", "flat") or p.get("ann_key"):
+            from .store import DenseRefused
+            raise DenseRefused(f"first stage {p.get('first_stage') or p.get('ann_key')} needs vector shards; "
+                               f"{model_id} has only stored vectors")
+        info.update(first_stage="table", exact=True, filtered=False, path="exact")
+        rows = self.load_vectors(model_id, kinds=kinds, paper_id=paper_id)
+        if not rows:
+            info["unavailable"] = f"no vectors for {model_id}"
+            return []
+        q = qvec() if callable(qvec) else qvec
+        from .vectors import dense_top
+        return dense_top(rows, q, limit)
+
+    def iter_chunk_info(self, batch: int = 100_000):
+        """``(chunk_ids, paper_ids, kinds, text_sha256s)`` lists over every record (the row map source)."""
+        cur = self.conn.execute("SELECT chunk_id, paper_id, kind, text_sha256 FROM chunk")
+        while True:
+            rows = cur.fetchmany(batch)
+            if not rows:
+                return
+            yield [r[0] for r in rows], [r[1] for r in rows], [r[2] for r in rows], [r[3] or "" for r in rows]
+
+    def chunk_shas(self, chunk_ids: Sequence[str]) -> dict:
+        """``{chunk_id: text_sha256}`` of the records that exist."""
+        out: dict = {}
+        ids = list(dict.fromkeys(chunk_ids))
+        for i in range(0, len(ids), 500):
+            part = ids[i:i + 500]
+            out.update({r[0]: r[1] for r in self.conn.execute(
+                f"SELECT chunk_id, text_sha256 FROM chunk WHERE chunk_id IN ({','.join('?' * len(part))})", part)})
+        return out
+
+    def papers_matching(self, filters: dict | None) -> list[str]:
+        """Every paper id whose attributes match ``filters`` (papers without ``paper_attr`` never match)."""
+        fsql, fargs = self._filter_sql(filters, "a.paper_id")
+        return [r[0] for r in self.conn.execute(f"SELECT a.paper_id FROM paper_attr a WHERE 1{fsql} "
+                                                "ORDER BY a.paper_id", fargs)]
+
+    def chunks_for_delta(self, *, paper_id: str | None = None) -> list[dict]:
+        """Records for a delta embed: ``chunk_id, paper_id, kind, text_embed, text_sha256, meta``."""
+        sql = "SELECT chunk_id, paper_id, kind, text_embed, text_sha256, meta FROM chunk"
+        args: list = []
+        if paper_id is not None:
+            sql += " WHERE paper_id = ?"
+            args.append(paper_id)
+        sql += " ORDER BY paper_id, kind, ordinal"
+        out = []
+        for r in self.conn.execute(sql, args):
+            d = dict(r)
+            d["meta"] = json.loads(d["meta"]) if d["meta"] else {}
+            out.append(d)
+        return out
 
     def get_chunks(self, chunk_ids: Sequence[str]) -> dict:
         """``{chunk_id: chunk + title}`` for the given ids (missing ids are absent)."""

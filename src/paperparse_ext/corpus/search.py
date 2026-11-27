@@ -9,11 +9,19 @@ PKG-20261127-172: every lexical tunable is a named parameter (``params``, defaul
 behaviour, ``PARAM_DEFAULTS``) and is echoed as ``params`` in the output when ``params`` is given;
 the query planner (``planner="auto"``: on from ``planner_min_records`` records) bounds the postings
 FTS5 scores and is reported as ``planner``; ``filters`` restrict hits by arXiv year and category.
+
+PKG-20261127-174: the dense list comes from ``store.dense_search``. A store with vector shards for the
+model searches them through ``vindex`` (exact shards or a first stage, always re-scored exactly;
+``filters`` applied inside, no post-filter); otherwise the stored vectors are searched exactly as
+before and the dense list is post-filtered. Dense knobs (``first_stage``, ``ann_key``, ``ef_search``,
+``nprobe``, ``rescore``, ``vector_set``) are ``params``; their effective values and the path taken are
+echoed under ``params`` (top-level keys and ``params.dense``) when ``params`` is given.
 """
 
 from __future__ import annotations
 
 import math
+import re
 import time
 from typing import Sequence
 
@@ -21,7 +29,7 @@ from . import ftsplan
 from .chunker import BASE_KINDS, KINDS, OWN_FTS_KINDS
 
 __all__ = ["search", "lexical", "fts_query", "rrf", "resolve_params", "check_filters", "DEFAULT_KINDS", "MODES",
-           "RRF_K", "PARAM_DEFAULTS", "FILTER_KEYS", "PLANNERS"]
+           "RRF_K", "PARAM_DEFAULTS", "FILTER_KEYS", "PLANNERS", "FIRST_STAGES", "DENSE_KEYS"]
 
 # PKG-176: the five base kinds + ``section``; ``cite_context`` and ``table_row`` have their own FTS
 # tables and are reached through ``store.context_search`` / ``store.row_search`` (fusion: PKG-178).
@@ -41,7 +49,17 @@ PARAM_DEFAULTS = {
     "planner_min_terms": ftsplan.DEFAULT_MIN_TERMS,
     "planner_min_records": ftsplan.PLANNER_MIN_RECORDS,
     "pool": None,  # None: the ``pool`` argument (50)
+    # PKG-174 dense first stage (None: the built index's tuned value / the type's default)
+    "first_stage": "auto",  # auto | flat (exact shards: the ground truth) | hnsw | binary | ivfpq
+    "ann_key": None,        # a build under ann/<set>/<type>/<key>/ (None: the type's default build)
+    "ef_search": None,      # hnsw efSearch
+    "nprobe": None,         # ivfpq nprobe
+    "rescore": None,        # exact-rescoring depth after the first stage
+    "vector_set": None,     # vectors/<name>/ (None: the model's slug; e.g. a derived <slug>@256 set)
 }
+FIRST_STAGES = ("auto", "flat", "hnsw", "binary", "ivfpq")  # = vindex.FIRST_STAGES (no NumPy import here)
+DENSE_KEYS = ("first_stage", "ann_key", "ef_search", "nprobe", "rescore", "vector_set")
+_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.=@+~-]{0,127}$")
 
 
 def fts_query(query: str, tokenizer: str | None = None) -> str:
@@ -93,6 +111,20 @@ def resolve_params(params: dict | None) -> dict:
         elif k == "planner_min_records":
             p[k] = _num(v, k, lo=0, integer=True)
         elif k == "pool":
+            p[k] = None if v is None else _num(v, k, lo=1, hi=MAX_ROWS, integer=True)
+        elif k == "first_stage":
+            if v not in FIRST_STAGES:
+                raise ValueError(f"params.first_stage must be one of {list(FIRST_STAGES)}, not {v!r}")
+            p[k] = v
+        elif k in ("ann_key", "vector_set"):
+            if v is not None and (not isinstance(v, str) or not _NAME_RE.match(v)):
+                raise ValueError(f"params.{k} must be a directory name, not {v!r}")
+            p[k] = v
+        elif k == "ef_search":
+            p[k] = None if v is None else _num(v, k, lo=1, hi=4096, integer=True)
+        elif k == "nprobe":
+            p[k] = None if v is None else _num(v, k, lo=1, hi=65_536, integer=True)
+        elif k == "rescore":
             p[k] = None if v is None else _num(v, k, lo=1, hi=MAX_ROWS, integer=True)
     return p
 
@@ -309,25 +341,55 @@ def search(store, query: str, *, k: int = 8, kinds: Sequence[str] | None = None,
     dense: list[str] = []
     cos: dict[str, float] = {}
     model_id = None
+    dense_info: dict = {}
+    dense_notes: list[str] = []
     if want_dense:
         n_before = len(degraded)  # notes from here on are about dense
         if embedder is None:
             degraded.append(f"dense unavailable: {embedder_error or 'no embedder'}")
         else:
             model_id = embedder.model_id
-            rows = store.load_vectors(model_id, kinds=kinds, paper_id=paper_id)
-            if not rows:
-                degraded.append(f"dense unavailable: no vectors for {model_id}")
-            else:
+            dlimit = pool if (wide or mode == "dense") else k
+            if hasattr(store, "dense_search"):
+                from .store import DenseRefused
+                qcache: dict = {}
+
+                def qvec():  # embedded only when the store has something to search
+                    if "v" not in qcache:
+                        qcache["v"] = embedder.embed_query(query)
+                    return qcache["v"]
+
+                dp = {key: rp[key] for key in DENSE_KEYS}
                 try:
-                    qv = embedder.embed_query(query)
-                    from .vectors import dense_top
-                    top = dense_top(rows, qv, pool if (wide or mode == "dense") else k)
-                    dense = [cid for cid, _ in top]
-                    cos = dict(top)
+                    top = store.dense_search(model_id, qvec, kinds=kinds, paper_id=paper_id, filters=filters,
+                                             limit=dlimit, params=dp, info=dense_info)
+                    if dense_info.get("unavailable"):
+                        degraded.append(f"dense unavailable: {dense_info['unavailable']}")
+                    else:
+                        dense = [cid for cid, _ in top]
+                        cos = dict(top)
+                except DenseRefused:
+                    raise
                 except Exception as e:  # EmbedError, CapExceeded, dimension mismatch: degrade, say why
                     degraded.append(f"dense unavailable: {type(e).__name__}: {e}")
-        if filters and dense:  # post-filter (PKG-174 replaces it); an emptied list is unavailable dense
+                dense_notes = list(dense_info.get("notes") or [])
+            else:  # a store without dense_search: the stored vectors, exactly (as before PKG-174)
+                rows = store.load_vectors(model_id, kinds=kinds, paper_id=paper_id)
+                if not rows:
+                    degraded.append(f"dense unavailable: no vectors for {model_id}")
+                else:
+                    try:
+                        qv = embedder.embed_query(query)
+                        from .vectors import dense_top
+                        top = dense_top(rows, qv, dlimit)
+                        dense = [cid for cid, _ in top]
+                        cos = dict(top)
+                    except Exception as e:  # EmbedError, CapExceeded, dimension mismatch: degrade, say why
+                        degraded.append(f"dense unavailable: {type(e).__name__}: {e}")
+        if filters and dense_info.get("filtered"):  # filtered inside dense_search (vector shards)
+            if not dense and len(degraded) == n_before:
+                degraded.append("dense unavailable: no dense hit matches the filters")
+        elif filters and dense:  # stored vectors: post-filter; an emptied list is unavailable dense
             missing = [cid for cid in dense if cid not in chunks]
             if missing:
                 chunks.update(store.get_chunks(missing))
@@ -342,6 +404,7 @@ def search(store, query: str, *, k: int = 8, kinds: Sequence[str] | None = None,
                 chunks[c["chunk_id"]] = c
                 lex.append(c["chunk_id"])
                 bm25_score[c["chunk_id"]] = -c["bm25"]
+        degraded.extend(n for n in dense_notes if n not in degraded)  # dense ran another way (e.g. exact)
 
     missing = [cid for cid in dense if cid not in chunks]
     if missing:
@@ -418,5 +481,9 @@ def search(store, query: str, *, k: int = 8, kinds: Sequence[str] | None = None,
             eff["bm25_k1"], eff["bm25_b"] = ftsplan.BM25_K1, ftsplan.BM25_B
         if hasattr(store, "column_weights"):
             eff["bm25_column_weights"] = store.column_weights(rp["bm25_weights"])
+        for key in DENSE_KEYS:  # what the dense list actually used (None: dense did not run)
+            eff[key] = dense_info.get(key) if dense_info else None
+        if dense_info:
+            eff["dense"] = {key: v for key, v in dense_info.items() if key not in DENSE_KEYS and key != "notes"}
         out["params"] = eff
     return out

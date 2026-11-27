@@ -463,6 +463,7 @@ def test_advisory_failure_lets_the_next_stage_run_and_the_pilot_gate_go(tmp_path
         assert run("run", "chunk", "--index", idx)[0] == 0
         assert run("run", "lex", "--index", idx)[0] == 0
         assert run_stage_offline(idx, "embed")[0] == 0
+        assert run_stage_offline(idx, "ann")[0] == 0
         rc, out, err = run("gate", "pilot", "--index", idx)
         assert rc == 0 and out["decision"] == "GO" and out["failing"] == []
         # lex's known-item warns too (same title); refs cannot measure title precision without corpus citations
