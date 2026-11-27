@@ -31,7 +31,8 @@ from pathlib import Path
 
 from .layout import (DEFAULT_SEED, DEFAULT_SHARD_PAPERS, UPDATABLE_KEYS, Layout, config_diff, new_config,
                      write_bytes_atomic, write_json_atomic)
-from .stages import (EXIT_GATE, EXIT_OK, EXIT_USAGE, Check, StageError, instance_names, load_config, load_manifest,
+from .stages import (EXIT_GATE, EXIT_OK, EXIT_USAGE, Check, StageError, instance_names, instance_warnings,
+                     load_config, load_manifest,
                      lock_holder, manifest_passes, now, registry, registry_errors, run_stage, stage_current,
                      stage_passes, variant_names, verify_stage)
 
@@ -126,9 +127,13 @@ def _build() -> argparse.ArgumentParser:
     p = sub.add_parser("refvec", help="reference vectors for the embed smoke (laptop)")
     p.add_argument("action", choices=["make"])
     p.add_argument("--model", required=True, metavar="ID")
-    p.add_argument("--endpoint", required=True, metavar="URL", help="a local OpenAI-compatible base URL")
+    p.add_argument("--backend", default="transformers", choices=["transformers", "vllm", "llama.cpp"],
+                   help="transformers (default): the model card's code on --weights, independent of any server; "
+                        "vllm / llama.cpp: a running --endpoint (diagnosis)")
+    p.add_argument("--weights", metavar="DIR", help="transformers: the weights at the profile's revision")
+    p.add_argument("--device", default="cpu", help="transformers: cpu (default) or cuda")
+    p.add_argument("--endpoint", metavar="URL", help="vllm / llama.cpp: a local OpenAI-compatible base URL")
     p.add_argument("--out", metavar="FILE", help="default serve/refvec/<slug>.json in this checkout")
-    p.add_argument("--backend", default="vllm", choices=["vllm", "llama.cpp"], help="what serves the endpoint")
     return ap
 
 
@@ -336,6 +341,23 @@ def _run(a) -> int:
     return code
 
 
+def provenance_changed(man: dict | None) -> list[str]:
+    """Files recorded under ``provenance`` in a manifest whose sha256 differs now."""
+    import hashlib
+
+    from .layout import repo_root
+    out = []
+    for f, sha in sorted(((man or {}).get("provenance") or {}).items()):
+        p = Path(f) if Path(f).is_absolute() else repo_root() / f
+        try:
+            now_sha = hashlib.sha256(p.read_bytes()).hexdigest()
+        except OSError:
+            now_sha = None
+        if now_sha != sha:
+            out.append(f)
+    return out
+
+
 def _status(a) -> int:
     L = Layout(a.index)
     cfg = load_config(L)
@@ -355,6 +377,10 @@ def _status(a) -> int:
                "warnings": list((man or {}).get("warnings") or [])}
         if name != s.name:
             row["instance_of"] = s.name
+            changed = provenance_changed(man)
+            if changed:
+                row["warnings"].append(f"provenance changed since the vectors were made ({', '.join(changed)}); "
+                                       f"rerun the same run command to re-smoke (no re-embed)")
         _say(f"{name:12} {row['status']:11} gate {row['gate'] or '-':5} shards {done}/{row['shards_total'] or '?'} "
              f"seconds {row['seconds'] if row['seconds'] is not None else '-'}"
              + (f" warnings {len(row['warnings'])}" if row["warnings"] else ""))
@@ -365,7 +391,7 @@ def _status(a) -> int:
     for s in registry():  # metadata only: no stage module is imported
         if s.instances:  # one row per instance; the stage's own row summarises them
             names = instance_names(L, s.name)
-            ok = stage_passes(L, s.name)
+            ok = stage_passes(L, s.name, cfg)
             row = {"stage": s.name, "order": s.order, "needs": list(s.needs),
                    "status": "done" if ok else ("not run" if not names else "incomplete"),
                    "gate": "pass" if ok else None, "instances": names, "shards_done": None, "shards_total": None,
@@ -413,10 +439,13 @@ def _gate(a) -> int:
                     warnings.append({"stage": n, "warnings": list(m["warnings"])})
             try:
                 ok, why = stage_current(L, cfg, s.name)
+                extra = instance_warnings(L, cfg, s.name)
             except Exception as e:  # noqa: BLE001 - a stage that cannot even be imported is NO-GO
-                ok, why = False, f"{s.name} cannot be loaded: {type(e).__name__}: {e}"
+                ok, why, extra = False, f"{s.name} cannot be loaded: {type(e).__name__}: {e}", []
+            if extra:
+                warnings.append({"stage": s.name, "warnings": extra})
             if not ok:
-                failing.append({"stage": s.name, "status": "done" if stage_passes(L, s.name) else "incomplete",
+                failing.append({"stage": s.name, "status": "done" if stage_passes(L, s.name, cfg) else "incomplete",
                                 "gate": None, "reason": why, "failed_checks": [], "instances": names})
             continue
         man = load_manifest(L, s.name)
@@ -515,9 +544,17 @@ def _verify(a) -> int:
 
 
 def _refvec(a) -> int:
-    from .refvec import make_refvec
+    from .refvec import make_refvec, make_refvec_transformers
 
-    out = make_refvec(a.model, a.endpoint, out=Path(a.out) if a.out else None, backend=a.backend)
+    dest = Path(a.out) if a.out else None
+    if a.backend == "transformers":
+        if not a.weights:
+            return _fail("usage", "refvec make --backend transformers needs --weights DIR", EXIT_USAGE)
+        out = make_refvec_transformers(a.model, Path(a.weights), out=dest, device=a.device)
+    else:
+        if not a.endpoint:
+            return _fail("usage", f"refvec make --backend {a.backend} needs --endpoint URL", EXIT_USAGE)
+        out = make_refvec(a.model, a.endpoint, out=dest, backend=a.backend)
     _say(f"wrote {out['file']} ({out['n_texts']} texts, {out['n_queries']} queries, dim {out['dim']})")
     _print(out)
     return EXIT_OK

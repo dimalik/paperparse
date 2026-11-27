@@ -49,6 +49,11 @@ def test_six_arms_and_default_resolve():
         models.spec("qwen3-embedding-0.6b@2048")  # above native
     with pytest.raises(ValueError):
         models.split_id("x@abc")
+    for bad in (0, -5):
+        with pytest.raises(ValueError):
+            models.spec("qwen3-embedding-4b", bad)
+    with pytest.raises(ValueError):
+        models.split_id("qwen3-embedding-4b@-5")
 
 
 def test_unknown_id_falls_back_to_todays_behaviour():
@@ -84,7 +89,8 @@ def test_qwen3_query_template_and_plain_documents(ledger):
     emb = _embedder(fake, EmbedConfig("qwen3-embedding-0.6b"), ledger, key=None)
     emb.embed_query("error threshold of the surface code")
     body = fake.embed_calls[-1][1]
-    assert body["input"] == ["Instruct: " + models.PAPER_TASK + "\nQuery: error threshold of the surface code"]
+    # the model card's form: no space after "Query:"
+    assert body["input"] == ["Instruct: " + models.PAPER_TASK + "\nQuery:error threshold of the surface code"]
     assert body["model"] == "Qwen/Qwen3-Embedding-0.6B" and body["truncate_prompt_tokens"] == 8192
     assert "dimensions" not in body
     emb.embed_texts(["A document stays as it is."])
@@ -103,7 +109,9 @@ def test_query_template_knob_changes_the_query_text(ledger):
     assert sent[2].startswith("Instruct: Given a research topic, retrieve academic papers")
     assert float(a @ b) < 0.99 and float(a @ c) < 0.99
     t = models.spec("qwen3-embedding-0.6b").query_text("q", "per_target", "table")
-    assert t == "Instruct: " + models.TARGET_TASKS["table"] + "\nQuery: q"
+    assert t == "Instruct: " + models.TARGET_TASKS["table"] + "\nQuery:q"
+    sp = models.spec("qwen3-embedding-0.6b")
+    assert sp.query_text("q", "paper_sp") == sp.query_text("q").replace("Query:q", "Query: q")
     with pytest.raises(ValueError):
         models.spec("openai/text-embedding-3-small@1024").query_text("q", "paper")
 
@@ -246,3 +254,104 @@ def test_bulk_budget_scope(ledger):
     with pytest.raises(CapExceeded, match="bulk ceiling"):
         big.reserve(BULK_CEILING - 2.0)  # 2.5 already booked
     assert Budget(ledger).month_total() == pytest.approx(0.10)
+
+
+def test_template_matches_the_model_card_config():
+    """Card facts (addendum C): the sentence-transformers query prompt equals our default template."""
+    cfg = {"query": "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:"}
+    sp = models.spec("qwen3-embedding-0.6b")
+    assert sp.query_text("x", "generic") == cfg["query"] + "x"
+
+
+# --- response validation ------------------------------------------------------------------------
+
+def _local(transport, model="qwen3-embedding-4b"):
+    return Embedder(EmbedConfig(model), EndpointClient("http://l/v1", None, transport), None)
+
+
+@pytest.mark.parametrize("resp", [
+    {"data": [{"index": 0}]},                                     # no embedding
+    {"data": [{"index": 1, "embedding": [1.0] * 2560}]},          # index not 0..n-1
+    {"data": [{"index": 0, "embedding": ["a"] * 2560}]},          # not numbers
+    {"data": [{"index": 0, "embedding": [float("nan")] * 2560}]},  # not finite
+    {"data": "x"}, {"nodata": 1}, [1, 2],
+])
+def test_malformed_200_is_an_embed_error(resp):
+    with pytest.raises(EmbedError):
+        _local(lambda u, b, k: (200, resp)).embed_texts(["x"])
+
+
+def test_indices_must_be_exactly_range_n():
+    two = {"data": [{"index": 0, "embedding": [1.0] * 2560}, {"index": 0, "embedding": [1.0] * 2560}]}
+    with pytest.raises(EmbedError, match="indices"):
+        _local(lambda u, b, k: (200, two)).embed_texts(["x", "y"])
+
+
+def test_width_must_be_native_before_cutting():
+    # an 8B (4 096) answering on the 4B's port must not be cut to 2 560
+    with pytest.raises(EmbedError, match="native dimension 2560"):
+        _local(FakeEndpoint(4096)).embed_texts(["x"])
+    with pytest.raises(EmbedError, match="native"):
+        _local(FakeEndpoint(4096), "qwen3-embedding-4b@1024").embed_texts(["x"])
+    assert _local(FakeEndpoint(2560), "qwen3-embedding-4b@1024").embed_texts(["x"]).shape == (1, 1024)
+
+
+def test_incomplete_read_is_an_embed_error(monkeypatch):
+    import http.client
+
+    def boom(*a, **k):
+        raise http.client.IncompleteRead(b"x")
+    monkeypatch.setattr("urllib.request.urlopen", boom)
+    with pytest.raises(EmbedError, match="IncompleteRead"):
+        Embedder(EmbedConfig("qwen3-embedding-0.6b"), EndpointClient("http://127.0.0.1:9/v1"), None).embed_texts(["x"])
+    with pytest.raises(OSError):
+        embed_mod._http_transport("http://127.0.0.1:9/v1/embeddings", {"input": []}, None)
+
+
+def test_retry_after_and_timeouts(monkeypatch):
+    import io
+    import urllib.error
+    hdr = {"Retry-After": "7"}
+
+    def r429(req, timeout):
+        assert timeout == embed_mod.LOCAL_TIMEOUT  # local: 600 s
+        raise urllib.error.HTTPError(req.full_url, 429, "slow down", hdr, io.BytesIO(b"{}"))
+    monkeypatch.setattr("urllib.request.urlopen", r429)
+    with pytest.raises(EmbedError) as ei:
+        Embedder(EmbedConfig("qwen3-embedding-0.6b"), EndpointClient("http://127.0.0.1:9/v1"), None).embed_texts(["x"])
+    assert ei.value.status == 429 and ei.value.retry_after == 7.0
+    hdr["Retry-After"] = "99999"
+    with pytest.raises(EmbedError) as ei:
+        Embedder(EmbedConfig("qwen3-embedding-0.6b"), EndpointClient("http://127.0.0.1:9/v1"), None).embed_texts(["x"])
+    assert ei.value.retry_after == 600.0
+    assert OpenRouterClient("k").timeout == embed_mod.HOSTED_TIMEOUT
+
+
+def test_hosted_malformed_200_books_the_worst_case(ledger):
+    emb = Embedder(EmbedConfig("openai/text-embedding-3-small", 1024),
+                   OpenRouterClient("k", transport=lambda u, b, k: (200, {"data": [{"index": 0}]})), Budget(ledger))
+    with pytest.raises(EmbedError):
+        emb.embed_texts(["x" * 300])
+    e = json.loads(ledger.read_text().splitlines()[0])
+    assert e["cost_usd"] > 0 and "worst case" in e["note"]
+
+
+def test_hosted_single_400_retries_once_with_half_the_cut(ledger):
+    sent = []
+
+    def tr(u, b, k):
+        sent.append(len(b["input"][0]))
+        if len(sent) == 1:
+            return 400, {"error": {"message": "too many tokens"}}
+        return FakeEndpoint(1536)(u, b, k)
+    emb = Embedder(EmbedConfig("openai/text-embedding-3-small", 1024), OpenRouterClient("k", transport=tr),
+                   Budget(ledger))
+    assert emb.embed_texts(["y" * 10_000]).shape == (1, 1024)
+    assert sent == [10_000, 5_000] and emb.stats["cut"] == 1
+    sent.clear()
+    always = lambda u, b, k: (sent.append(1), (400, {}))[1]  # noqa: E731
+    emb = Embedder(EmbedConfig("openai/text-embedding-3-small", 1024), OpenRouterClient("k", transport=always),
+                   Budget(ledger))
+    with pytest.raises(EmbedError) as ei:
+        emb.embed_texts(["y" * 100])
+    assert ei.value.status == 400 and len(sent) == 2

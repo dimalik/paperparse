@@ -17,11 +17,12 @@ from index_helpers import FAKE_EMBED_URL, chandra, init, run, run_stage_offline
 from paperparse_ext.corpus import models
 from paperparse_ext.corpus.spend import month_spent
 from paperparse_ext.corpus.vecstore import VecStore
-from paperparse_ext.index import stage_embed
+from paperparse_ext.index import refvec, stage_embed
 from paperparse_ext.index.layout import Layout
 
 MODEL = "qwen3-embedding-0.6b"
 VDIR = "qwen3-embedding-0.6b"
+SMOKE = len(refvec.TEXTS) + len(refvec.QUERIES)  # texts the smoke sends per endpoint
 
 
 def _doc(i: int) -> dict:
@@ -74,7 +75,7 @@ def test_shards_order_dedup_and_vectors(idx):
     names = sorted(json.loads((idx / "state" / "chunk.json").read_text())["shards"])
     assert [s["name"] for s in vs.shards()] == names == ["shard-0000", "shard-0001", "shard-0002"]
     requested = fake.texts()
-    smoke = 8 + 2
+    smoke = SMOKE
     for name in names:
         recs = _records(idx, name)
         ids, v = vs.open_shard(name)
@@ -93,11 +94,11 @@ def test_shards_order_dedup_and_vectors(idx):
     checks = {c["name"]: c for c in out["checks"]}
     assert all(c["ok"] for c in out["checks"]) and checks["duplicate_min_cosine"]["advisory"]
     assert set(checks) == {"coverage_id_mismatch", "shards_out_of_order", "max_norm_deviation", "nonfinite_vectors",
-                           "duplicate_min_cosine", "smoke_min_cosine", "vllm_version_equals_lock"}
+                           "duplicate_min_cosine", "smoke_min_cosine", "shards_vllm_version_not_lock", "provenance_current"}
     meta = vs.meta()
     assert meta["model_id"] == MODEL and meta["dim"] == 1024 and meta["vllm_version"] == n["lock_vllm_version"]
     md = (idx / "reports" / f"embed.{VDIR}.md").read_text()
-    assert "smoke_min_cosine ≥ 0.99: ok" in md and "vllm_version_equals_lock = 1: ok" in md
+    assert "smoke_min_cosine ≥ 0.99: ok" in md and "shards_vllm_version_not_lock = 0: ok" in md
     assert all(k is None for _, _, k in fake.calls)  # local: no key ever sent
 
 
@@ -115,7 +116,7 @@ def test_second_run_makes_no_request_and_a_removed_shard_is_redone(idx):
     rc, out, _ = _embed(idx, fake)
     assert rc == 0 and out["numbers"]["shards_done_now"] == 1
     ids1 = {c["chunk_id"] for c in _records(idx, "shard-0001")}
-    assert len(fake.texts()) == 10 + len({c["text_sha256"] for c in _records(idx, "shard-0001")})
+    assert len(fake.texts()) == SMOKE + len({c["text_sha256"] for c in _records(idx, "shard-0001")})
     assert {n: vs.vec_path(n).read_bytes() for n in before} == before  # same bytes again
     assert {i.decode() for i in vs.open_shard("shard-0001")[0]} == ids1
     rc, out, _ = run("verify", "--index", idx, "--stage", f"embed.{VDIR}")
@@ -135,9 +136,12 @@ def test_rotated_vectors_fail_the_smoke_before_any_shard(idx):
     assert man["status"] == "failed" and man["shards"] == {}
 
 
-def test_version_mismatch_fails_the_check(idx):
-    rc, out, _ = _embed(idx, FakeEndpoint(version="0.1.0"))
-    assert rc == 1 and {c["name"]: c["ok"] for c in out["checks"]}["vllm_version_equals_lock"] is False
+def test_version_lock_is_checked_before_the_first_shard(idx):
+    for v in ("0.1.0", None):  # another version, or no /version at all
+        fake = FakeEndpoint(version=v)
+        rc, out, _ = _embed(idx, fake)
+        assert rc == 5 and out["error"]["code"] == "version" and fake.embed_calls == []
+        assert VecStore(idx / "vectors" / VDIR).shards() == []
 
 
 def test_empty_texts_skipped_and_counted_with_a_text_form(idx):
@@ -156,13 +160,13 @@ def test_empty_texts_skipped_and_counted_with_a_text_form(idx):
     fake = FakeEndpoint()
     rc, out, err = _embed(idx, fake, "--text-form", "ctx")
     assert rc == 0, err
-    assert out["stage"] == f"embed.{VDIR}+ctx"
+    assert out["stage"] == f"embed.{VDIR}~ctx"
     n = out["numbers"]
     recs = [c for s in ("shard-0000", "shard-0001", "shard-0002") for c in _records(idx, s)]
     passages = [c for c in recs if c["kind"] == "passage"]
     assert n["vectors"] == len(passages) and n["empty_texts"] == len(recs) - len(passages)
-    assert all(t.startswith("context: ") for t in fake.texts()[10:])
-    assert (idx / "vectors" / f"{VDIR}+ctx" / "meta.json").is_file()
+    assert all(t.startswith("context: ") for t in fake.texts()[SMOKE:])
+    assert (idx / "vectors" / f"{VDIR}~ctx" / "meta.json").is_file()
 
 
 def test_dense_kinds_and_equation_dense_select_records(tmp_path):
@@ -195,7 +199,7 @@ def test_endpoint_dropped_after_three_failures_and_none_left_is_exit_5(idx):
     fake = FakeEndpoint()
     rc, out, _ = _embed(idx, fake)  # the server is back: only the rest is done
     assert rc == 0 and out["numbers"]["shards_done_now"] == 2
-    assert not any("Number 0" in t or "Number 5 " in t for t in fake.texts()[10:])
+    assert not any("Number 0" in t or "Number 5 " in t for t in fake.texts()[SMOKE:])
 
 
 def test_a_second_endpoint_takes_over(idx):
@@ -250,7 +254,7 @@ def test_missing_reference_vectors_is_exit_2(idx, tmp_path):
 
 def test_vector_dir_names():
     assert stage_embed.vector_dir_name("openai/text-embedding-3-small@1024") == "openai--text-embedding-3-small@1024"
-    assert stage_embed.vector_dir_name(MODEL, "hdr_llm") == f"{VDIR}+hdr_llm"
+    assert stage_embed.vector_dir_name(MODEL, "hdr_llm") == f"{VDIR}~hdr_llm"
     assert stage_embed.vector_dir_name(MODEL, "hdr", "small") == f"{VDIR}+small"
     from paperparse_ext.corpus.vectors import slug
     for m in models.ARMS:
@@ -395,3 +399,180 @@ def test_hosted_cap_stops_the_stage_and_keeps_finished_shards(sample_idx, monkey
     # the cap is enforced before each call with its worst-case estimate; a provider that bills more
     # than that can overshoot by the calls in flight (one here: workers 1)
     assert total <= 0.01 + 0.004 + 1e-9 and month_spent(ledger) == 0.0
+
+
+# --- review fixes (PKG-173 review) --------------------------------------------------------------
+
+def _pool_with(transport, n_threads=4):
+    from paperparse_ext.corpus.embed import EmbedConfig, Embedder, EndpointClient
+    ep = stage_embed._Endpoint("http://x/v1", Embedder(EmbedConfig(MODEL), EndpointClient("http://x/v1", None, transport),
+                                                       None))
+    batches = [[(f"s{i}", f"text {i}")] for i in range(6)] + [[("sb", "bad text")]]
+    res: dict = {}
+
+    def go():
+        try:
+            res["out"] = stage_embed._run_pool([ep], batches, n_threads, lambda m: None)
+        except BaseException as e:  # noqa: BLE001
+            res["err"] = e
+    import threading
+    t = threading.Thread(target=go, daemon=True)
+    t.start()
+    t.join(15)
+    assert not t.is_alive(), "the pool hangs"
+    return res, ep
+
+
+@pytest.mark.parametrize("kind", ["incomplete", "malformed", "raises"])
+def test_pool_never_hangs(kind, monkeypatch):
+    import http.client
+    monkeypatch.setattr(stage_embed, "_sleep", lambda s: None)
+    fake = FakeEndpoint()
+
+    def tr(url, body, key):
+        if body is not None and any("bad" in t for t in body["input"]):
+            if kind == "incomplete":
+                raise http.client.IncompleteRead(b"x")
+            if kind == "malformed":
+                return 200, {"data": [{"index": i} for i in range(len(body["input"]))]}
+            raise KeyboardInterrupt  # anything at all: recorded, the pool stops, re-raised here
+        return fake(url, body, key)
+    res, ep = _pool_with(tr)
+    if kind == "raises":
+        assert isinstance(res["err"], KeyboardInterrupt)
+    else:  # retried, the endpoint dropped after 3 failures: exit 5
+        assert getattr(res["err"], "exit_code", None) == 5 and ep.dropped
+
+
+def test_single_400_is_an_input_error_not_an_endpoint_failure(monkeypatch):
+    fake = FakeEndpoint()
+
+    def tr(url, body, key):
+        if body is not None and any("bad" in t for t in body["input"]):
+            return 400, {"error": {"message": "bad input"}}
+        return fake(url, body, key)
+    res, ep = _pool_with(tr)
+    assert isinstance(res["err"], stage_embed.InputRejected) and res["err"].sha == "sb"
+    assert ep.fails == 0 and not ep.dropped
+
+
+def test_input_rejected_names_the_chunk_and_is_not_exit_5(idx):
+    target = _records(idx, "shard-0001")[3]
+
+    class Refuse(FakeEndpoint):
+        def __call__(self, url, body, key):
+            if body is not None and target["text_embed"] in body["input"]:
+                return 400, {"error": {"message": "input rejected"}}
+            return super().__call__(url, body, key)
+    rc, out, _ = _embed(idx, Refuse())
+    assert rc == 1 and out["error"]["code"] == "input_rejected"
+    assert target["chunk_id"] in out["error"]["chunk_ids"] and out["error"]["shard"] == "shard-0001"
+    assert [s["name"] for s in VecStore(idx / "vectors" / VDIR).shards()] == ["shard-0000"]
+
+
+def test_429_honours_retry_after(idx, monkeypatch):
+    waits = []
+    monkeypatch.setattr(stage_embed, "_sleep", waits.append)
+    n = [0]
+
+    class Busy(FakeEndpoint):
+        def __call__(self, url, body, key):
+            if body is not None and url.endswith("/embeddings") and len(self.embed_calls) >= 2:  # after the 2 smoke requests
+                n[0] += 1
+                if n[0] <= 2:
+                    return 429, {"_retry_after": "7" if n[0] == 1 else "99999"}
+            return super().__call__(url, body, key)
+    rc, out, _ = _embed(idx, Busy())
+    assert rc == 0 and waits[:2] == [7.0, 600.0]
+
+
+def test_text_form_and_variant_dirs_never_collide():
+    assert stage_embed.vector_dir_name(MODEL, "ctx", None) != stage_embed.vector_dir_name(MODEL, "hdr", "ctx")
+    assert stage_embed.vector_dir_name(MODEL, "ctx", "small") == f"{VDIR}~ctx+small"
+
+
+def test_query_template_or_price_edit_keeps_the_instance_current(idx, monkeypatch):
+    rc, _, _ = _embed(idx, FakeEndpoint())
+    assert rc == 0
+    from dataclasses import replace
+    sp = models.MODELS[MODEL]
+    monkeypatch.setitem(models.MODELS, MODEL, replace(
+        sp, query_template="nemo", price_per_token=1e-6, serve_profile="other",
+        query_templates={**sp.query_templates, "paper": "changed {q}"}))
+    rc, out, _ = run("gate", "pilot", "--index", idx)
+    assert "embed" not in [f["stage"] for f in out["failing"]]
+    monkeypatch.setitem(models.MODELS, MODEL, replace(sp, max_tokens=4096))  # changes stored bytes
+    rc, out, _ = run("gate", "pilot", "--index", idx)
+    assert "out of date" in {f["stage"]: f for f in out["failing"]}["embed"]["reason"]
+
+
+def test_meta_records_query_time_information(idx):
+    rc, out, _ = _embed(idx, FakeEndpoint())
+    meta = VecStore(idx / "vectors" / VDIR).meta()
+    assert meta["query_templates"]["paper"].endswith("\nQuery:{q}") and meta["query_template"] == "paper"
+    assert meta["api_model"] == "Qwen/Qwen3-Embedding-0.6B" and meta["native_dim"] == 1024
+    assert meta["doc_template"] == "{d}" and "truncate_prompt_tokens" in meta["truncation"]
+    assert meta["weights_revision"] == "97b0c614be4d77ee51c0cef4e5f07c00f9eb65b3"
+    for s in meta["shards"]:
+        assert s["vllm_version"] == s["lock_version"] and s["smoke_min_cosine"] >= 0.99
+    assert out["params"]["threads_per_endpoint"] == 1 and "cut_inputs_estimated" in out["numbers"]
+
+
+def test_provenance_change_warns_and_resmokes_without_reembedding(idx, tmp_path):
+    rc, out, _ = _embed(idx, FakeEndpoint())
+    man = json.loads((idx / "state" / f"embed.{VDIR}.json").read_text())
+    ref = [f for f in man["provenance"] if f.endswith(f"{VDIR}.json")][0]
+    before = VecStore(idx / "vectors" / VDIR).vec_path("shard-0000").read_bytes()
+    p = Path(ref)
+    d = json.loads(p.read_text())
+    d["made_with"]["note"] = "remade"
+    p.write_text(json.dumps(d))
+    rc, out, err = run("status", "--index", idx)
+    row = {s["stage"]: s for s in out["stages"]}[f"embed.{VDIR}"]
+    assert any("provenance changed" in w for w in row["warnings"])
+    fake = FakeEndpoint()
+    rc, out, _ = _embed(idx, fake)
+    assert rc == 0 and out["numbers"]["resmoked"] and out["numbers"]["shards_done_now"] == 0
+    assert len(fake.texts()) == SMOKE  # the smoke only
+    assert VecStore(idx / "vectors" / VDIR).vec_path("shard-0000").read_bytes() == before
+    rc, out, _ = run("status", "--index", idx)
+    assert {s["stage"]: s for s in out["stages"]}[f"embed.{VDIR}"]["warnings"] == []
+
+
+def test_dense_kinds_must_be_known_and_non_empty(idx):
+    cfg = json.loads((idx / "index.json").read_text())
+    for bad in ([], ["passage", "nonsense"]):
+        cfg["dense_kinds"] = bad
+        (idx / "index.json").write_text(json.dumps(cfg))
+        rc, out, _ = _embed(idx, FakeEndpoint())
+        assert rc == 2 and "dense_kinds" in out["error"]["message"]
+
+
+def test_only_required_instances_decide_the_gate(idx):
+    assert _embed(idx, FakeEndpoint())[0] == 0
+    with fake_embed_env(FakeEndpoint(rotate=True), idx.parent / "refvec"):  # an extra form that fails
+        rc, _, _ = run("run", "embed", "--index", idx, "--model", MODEL, "--endpoint", FAKE_EMBED_URL,
+                       "--text-form", "ctx")
+    assert rc == 5
+    rc, out, _ = run("gate", "pilot", "--index", idx)
+    assert "embed" in [f["stage"] for f in out["failing"]]  # no embedders set: every instance decides
+    cfg = json.loads((idx / "index.json").read_text())
+    cfg["embedders"] = [MODEL]
+    (idx / "index.json").write_text(json.dumps(cfg))
+    rc, out, _ = run("gate", "pilot", "--index", idx)
+    assert "embed" not in [f["stage"] for f in out["failing"]]
+    w = {x["stage"]: x for x in out["warnings"]}["embed"]["warnings"]
+    assert any(f"embed.{VDIR}~ctx (not required" in x for x in w)
+
+
+def test_hosted_rerun_uses_the_cache_and_needs_a_positive_price(sample_idx, monkeypatch, tmp_path):
+    monkeypatch.setenv("PAPERPARSE_SPEND_LEDGER", str(tmp_path / "l.jsonl"))
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    rc, out, _ = _hosted(sample_idx, FakeEndpoint(1536, prices={"openai/text-embedding-3-small": "0"}),
+                         "--max-usd", "1")
+    assert rc == 2 and out["error"]["code"] == "price"
+    rc, out, _ = _hosted(sample_idx, FakeEndpoint(1536), "--max-usd", "1")
+    assert rc == 0
+    fake = FakeEndpoint(1536)
+    rc, out, _ = _hosted(sample_idx, fake, "--max-usd", "1", "--redo")
+    assert rc == 0 and fake.embed_calls == [] and out["numbers"]["endpoints"][0]["cached"] > 0

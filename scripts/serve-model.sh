@@ -45,6 +45,9 @@ while [ $# -gt 0 ]; do
   esac
 done
 case $ACTION in start|stop|status) ;; *) usage ;; esac
+if [ -n "$GPUS" ] && ! [[ $GPUS =~ ^[0-9]+(,[0-9]+)*$ ]]; then
+  die "bad GPU list '$GPUS' (--gpus / PP_GPUS: indices like 0,1,2)" 2
+fi
 [ -f "$PROFILES" ] || die "missing $PROFILES"
 
 # one field of the profile as text (lists and objects as JSON); empty when absent
@@ -59,6 +62,8 @@ print("" if v is None else (json.dumps(v) if isinstance(v, (list, dict)) else v)
 PY
 }
 role=$(field role) || die "unknown profile $PROFILE (see $PROFILES)" 2
+backend=$(field backend); backend=${backend:-vllm}
+[ "$backend" = vllm ] || [ "$role" = composite ] || die "profile $PROFILE has backend $backend; this script starts vLLM profiles only (llama.cpp: start llama-server --embedding --pooling last by hand)" 2
 
 # --- the run directory ---------------------------------------------------------------------------
 if [ -n "${PP_INDEX:-}" ]; then
@@ -113,6 +118,32 @@ health=$(field health); health=${health:-/health}
 pidfile() { echo "$RUN/$PROFILE-gpu$1.pid"; }
 is_up() { curl -sf -m 3 "http://127.0.0.1:$1$health" >/dev/null 2>&1; }
 alive() { [ -n "${1:-}" ] && kill -0 "$1" 2>/dev/null; }
+# the kernel's start time of a process (field 22 of /proc/<pid>/stat, after the command name)
+starttime() { local st; st=$(cat "/proc/$1/stat" 2>/dev/null) || return 1; st=${st##*) }; set -- $st; echo "${20}"; }
+# A pid file holds "<pid> <start time>". server_pid FILE PORT prints the pid only when that process
+# still is our server: same start time, a command line holding vllm and "--port PORT". Anything
+# else (a reused pid, a hand-edited file, a non-numeric pid) removes the file and signals nothing.
+server_pid() {
+  local f=$1 port=$2 pid st now cmd
+  [ -f "$f" ] || return 1
+  read -r pid st _ < "$f" || true
+  if ! [[ ${pid:-} =~ ^[0-9]+$ ]] || ! [[ ${st:-} =~ ^[0-9]+$ ]]; then
+    echo "serve-model: $f does not hold '<pid> <start time>'; removed, nothing signalled" >&2
+    rm -f "$f"; return 1
+  fi
+  now=$(starttime "$pid") || now=""
+  cmd=$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null) || cmd=""
+  if [ "$now" != "$st" ] || [[ $cmd != *vllm* ]] || [[ " $cmd " != *" --port $port "* ]]; then
+    rm -f "$f"; return 1  # not our server any more (it exited, or the pid was reused)
+  fi
+  echo "$pid"
+}
+# signal the server's process group (setsid makes the server its leader), else the process
+signal_server() {
+  local sig=$1 pid=$2 pgid
+  pgid=$(ps -o pgid= -p "$pid" 2>/dev/null | tr -d ' ')
+  if [ "$pgid" = "$pid" ]; then kill "-$sig" -- "-$pid" 2>/dev/null || true; else kill "-$sig" "$pid" 2>/dev/null || true; fi
+}
 
 # GPUs with a pid file of this profile
 known_gpus() {
@@ -129,10 +160,10 @@ status_json() {
   if [ -n "$GPUS" ]; then list=${GPUS//,/ }; else list=$(known_gpus); fi
   out="["; sep=""
   for g in $list; do
-    port=$((port_base + g)); pid=""
-    [ -f "$(pidfile "$g")" ] && pid=$(cat "$(pidfile "$g")")
+    port=$((port_base + g))
+    pid=$(server_pid "$(pidfile "$g")" "$port") || pid=""
     up=false; is_up "$port" && up=true
-    if [ "$up" = false ] && ! alive "$pid"; then continue; fi
+    if [ "$up" = false ] && [ -z "$pid" ]; then continue; fi
     out="$out$sep{\"gpu\": $g, \"port\": $port, \"up\": $up, \"url\": \"http://127.0.0.1:$port/v1\", \"pid\": ${pid:-null}}"
     sep=", "
   done
@@ -147,13 +178,13 @@ case $ACTION in
     stopped=()
     for g in $(if [ -n "$GPUS" ]; then echo "${GPUS//,/ }"; else known_gpus; fi); do
       f=$(pidfile "$g"); [ -f "$f" ] || continue
-      pid=$(cat "$f")
-      if alive "$pid"; then
-        kill "$pid" 2>/dev/null || true
+      if pid=$(server_pid "$f" "$((port_base + g))"); then
+        signal_server TERM "$pid"
         for _ in $(seq 60); do alive "$pid" || break; sleep 0.5; done
-        alive "$pid" && kill -9 "$pid" 2>/dev/null || true
+        alive "$pid" && signal_server KILL "$pid"
+        stopped+=("$g")
       fi
-      rm -f "$f"; stopped+=("$g")
+      rm -f "$f"
     done
     echo "{\"profile\": \"$PROFILE\", \"stopped_gpus\": [$(IFS=,; echo "${stopped[*]:-}")]}"
     exit 0 ;;
@@ -182,23 +213,29 @@ cmd_for() {  # the serve command for GPU $1, one argument per line
 if [ "$PRINT_CMD" = 1 ]; then
   for g in ${GPUS//,/ }; do
     mapfile -t c < <(cmd_for "$g")
-    echo "CUDA_VISIBLE_DEVICES=$g HF_HUB_OFFLINE=1 ${c[*]}"
+    printf 'CUDA_VISIBLE_DEVICES=%s HF_HUB_OFFLINE=1' "$g"; printf ' %q' "${c[@]}"; printf '\n'
   done
   exit 0
 fi
 
 [ -f "$model_path/config.json" ] || die "no weights in \$PP_MODELS/$dir (download $(field hf_id) at revision $(field revision))"
+rev=$(field revision)
+meta=$model_path/.cache/huggingface/download/config.json.metadata
+got=$(head -n 1 "$meta" 2>/dev/null || true)
+[ "$got" = "$rev" ] || echo "serve-model: WARNING weights in \$PP_MODELS/$dir are at revision ${got:-unknown}, the profile pins $rev" >&2
 mkdir -p "$RUN" "$LOGS"
 for g in ${GPUS//,/ }; do
   port=$((port_base + g)); f=$(pidfile "$g")
   if is_up "$port"; then echo "serve-model: $PROFILE already up on GPU $g :$port" >&2; continue; fi
-  if [ -f "$f" ] && alive "$(cat "$f")"; then echo "serve-model: $PROFILE starting on GPU $g (pid $(cat "$f"))" >&2; continue; fi
+  if pid=$(server_pid "$f" "$port"); then echo "serve-model: $PROFILE starting on GPU $g (pid $pid)" >&2; continue; fi
   mapfile -t c < <(cmd_for "$g")
   log=$LOGS/$PROFILE-gpu$g.log
   echo "=== serve-model $PROFILE gpu $g vllm $have: ${c[*]}" >> "$log"
   CUDA_VISIBLE_DEVICES=$g HF_HUB_OFFLINE=1 TRANSFORMERS_OFFLINE=1 VLLM_NO_USAGE_STATS=1 DO_NOT_TRACK=1 \
     setsid nohup "${c[@]}" >> "$log" 2>&1 < /dev/null &
-  echo $! > "$f"
+  pid=$!
+  st=""; for _ in 1 2 3 4 5; do st=$(starttime "$pid") && [ -n "$st" ] && break; sleep 0.1; done
+  echo "$pid ${st:-0}" > "$f"
   echo "serve-model: started $PROFILE on GPU $g :$port (pid $!, log $log)" >&2
 done
 
@@ -206,8 +243,9 @@ timeout=${PP_SERVE_TIMEOUT:-900}
 t0=$SECONDS
 for g in ${GPUS//,/ }; do
   port=$((port_base + g)); f=$(pidfile "$g")
+  spid=""; [ -f "$f" ] && { read -r spid _ < "$f" || spid=""; }
   until is_up "$port"; do
-    alive "$(cat "$f" 2>/dev/null)" || die "the server on GPU $g exited; see $LOGS/$PROFILE-gpu$g.log (tail -50)"
+    alive "$spid" || die "the server on GPU $g exited; see $LOGS/$PROFILE-gpu$g.log (tail -50)"
     [ $((SECONDS - t0)) -lt "$timeout" ] || die "the server on GPU $g did not answer $health within ${timeout} s; see $LOGS/$PROFILE-gpu$g.log"
     sleep 2
   done

@@ -94,7 +94,8 @@ def fake_embed_env(fake: FakeEndpoint, refvec_dir: Path | None = None, model: st
     os.environ[refvec.REFVEC_ENV] = str(d)
     try:
         if not refvec.refvec_path(model).exists():
-            maker = FakeEndpoint(getattr(fake, "dim", 1024))  # a clean (unrotated) fake is the known-good server
+            from paperparse_ext.corpus import models
+            maker = FakeEndpoint(models.spec(model).native_dim)  # a clean (unrotated) fake is the known-good server
             refvec.make_refvec(model, "http://fake-embed/v1", transport=maker)
         stage_embed.TRANSPORT = fake
         yield d

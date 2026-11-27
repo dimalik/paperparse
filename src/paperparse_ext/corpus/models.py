@@ -17,7 +17,8 @@ today's 16 000, as a character cut (hosted). ``send_dimensions``: the endpoint t
 asked (OpenAI); otherwise a wider response is cut and re-normalised here.
 
 Model facts were checked on the model cards on 2026-11-27 (Qwen3-Embedding: last-token pooling,
-MRL support, instruction-aware queries ``Instruct: {task}\\nQuery: {q}``, documents plain,
+MRL support, instruction-aware queries ``Instruct: {task}\\nQuery:{q}`` (no space, as the card's code
+and ``config_sentence_transformers.json``), documents plain, EOS appended by the tokenizer,
 widths 1024 / 2560 / 4096, 32k context; OpenAI text-embedding-3: ``dimensions``, 8 191 tokens;
 gemini-embedding-001: 2 048 tokens, 3072 / 1536 / 768).
 """
@@ -47,19 +48,21 @@ TARGET_TASKS = {
     "figure": "Given a question about scientific papers, retrieve the figures that show the answer",
     "equation": "Given a question about a formula, retrieve the equations of scientific papers that define it",
 }
-QUERY_TEMPLATE_NAMES = ("none", "paper", "generic", "nemo", "per_target")
+QUERY_TEMPLATE_NAMES = ("none", "paper", "paper_sp", "generic", "nemo", "per_target")
 
 
-def _instruct(task: str) -> str:
-    return "Instruct: " + task + "\nQuery: {q}"
+def _instruct(task: str, sep: str = "") -> str:
+    """The model card's form ``Instruct: {task}\\nQuery:{q}``; ``sep=" "`` only for the sweep variant."""
+    return "Instruct: " + task + "\nQuery:" + sep + "{q}"
 
 
 QWEN3_QUERY_TEMPLATES = {
     "none": "{q}",
     "paper": _instruct(PAPER_TASK),
+    "paper_sp": _instruct(PAPER_TASK, " "),  # sweep variant S-Q: a space after "Query:" (alexandria's form)
     "generic": _instruct(GENERIC_TASK),
     "nemo": _instruct(NEMO_TASK),
-    "per_target": "Instruct: {task}\nQuery: {q}",
+    "per_target": "Instruct: {task}\nQuery:{q}",
 }
 PLAIN_QUERY_TEMPLATES = {"none": "{q}"}
 
@@ -182,6 +185,8 @@ def spec(model_id: str, dimensions: int | None = None) -> ModelSpec:
     """The spec for ``model_id`` (``@dims`` or ``dimensions`` sets the stored width). Unknown bases
     get today's hosted behaviour."""
     base, d = split_id(model_id)
+    if dimensions is not None and dimensions <= 0:
+        raise ValueError(f"bad width {dimensions} for {model_id!r}: must be positive")
     d = dimensions or d
     s = MODELS.get(base)
     if s is None:

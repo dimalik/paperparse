@@ -64,7 +64,7 @@ __all__ = ["EXIT_OK", "EXIT_GATE", "EXIT_USAGE", "EXIT_NOT_FOUND", "EXIT_LOCKED"
            "StageResult", "StageError", "Locked", "Lock", "Context", "Stage", "StageInfo", "registry",
            "get_stage", "variant_names", "run_stage", "load_config", "load_manifest", "manifest_passes", "stage_current",
            "lock_holder", "cleanup_tmp", "file_sha256", "code_sha256", "stage_code_sha256", "verify_stage",
-           "parallel", "WorkerDied", "registry_errors", "instance_names", "stage_passes", "load_stage",
+           "parallel", "WorkerDied", "registry_errors", "instance_names", "stage_passes", "load_stage", "instance_warnings",
            "percentiles", "now"]
 
 EXIT_OK, EXIT_GATE, EXIT_USAGE, EXIT_NOT_FOUND, EXIT_LOCKED, EXIT_SERVICE = 0, 1, 2, 3, 4, 5
@@ -602,27 +602,52 @@ def stage_hashes(layout: Layout, cfg: dict, stage: Stage) -> tuple[str, str]:
     return _hash(stage.inputs(ctx)), stage_code_sha256(stage)
 
 
+def _deciding_instances(layout: Layout, cfg: dict | None, name: str) -> tuple[list[str], list[str]]:
+    """``(deciding, optional)``: with ``required_instances`` (e.g. ``index.json: embedders``) only
+    those decide and every other instance is optional (a failure warns); without, every instance."""
+    names = instance_names(layout, name)
+    req = get_stage(name).required_instances(cfg) if cfg is not None else []
+    if req:
+        return list(req), [n for n in names if n not in req]
+    return names, []
+
+
+def instance_warnings(layout: Layout, cfg: dict, name: str) -> list[str]:
+    """One line per optional instance that has not passed or is not current."""
+    out = []
+    for n in _deciding_instances(layout, cfg, name)[1]:
+        try:
+            ok, why = stage_current(layout, cfg, n)
+        except StageError as e:
+            ok, why = False, str(e)
+        if not ok:
+            out.append(f"{n} (not required by index.json): {why}")
+    return out
+
+
 def _instances_current(layout: Layout, cfg: dict, name: str) -> tuple[bool, str]:
     names = instance_names(layout, name)
-    stage = get_stage(name)
-    missing = [n for n in stage.required_instances(cfg) if n not in names]
+    deciding, _ = _deciding_instances(layout, cfg, name)
+    missing = [n for n in deciding if n not in names]
     if missing:
         return False, f"{name}: index.json requires {', '.join(missing)}, not run yet"
-    if not names:
+    if not deciding:
         return False, f"{name} has not run for any configuration"
-    for n in names:
+    for n in deciding:
         ok, why = stage_current(layout, cfg, n)
         if not ok:
             return False, why
     return True, ""
 
 
-def stage_passes(layout: Layout, name: str) -> bool:
-    """The manifest passes; for an ``INSTANCES`` stage: it has instances and every one passes."""
+def stage_passes(layout: Layout, name: str, cfg: dict | None = None) -> bool:
+    """The manifest passes; for an ``INSTANCES`` stage: every deciding instance (``cfg`` given: the
+    required ones when ``index.json`` names them) exists and passes."""
     info = next((s for s in registry() if s.name == name), None)
     if info is not None and info.instances:
-        names = instance_names(layout, name)
-        return bool(names) and all(manifest_passes(load_manifest(layout, n)) for n in names)
+        names = set(instance_names(layout, name))
+        deciding, _ = _deciding_instances(layout, cfg, name)
+        return bool(deciding) and all(n in names and manifest_passes(load_manifest(layout, n)) for n in deciding)
     return manifest_passes(load_manifest(layout, name))
 
 
@@ -648,7 +673,7 @@ def stage_current(layout: Layout, cfg: dict, name: str) -> tuple[bool, str]:
 
 def _check_upstream(layout: Layout, cfg: dict, stage: Stage) -> None:
     up = ancestors(stage.variant_of or stage.name)
-    missing = [n for n in up if not stage_passes(layout, n)]
+    missing = [n for n in up if not stage_passes(layout, n, cfg)]
     if missing:
         raise StageError("needs", f"stage {stage.name} needs a passing {', '.join(missing)} first (or --force)",
                          EXIT_USAGE, missing=missing)

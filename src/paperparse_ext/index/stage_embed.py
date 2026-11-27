@@ -4,42 +4,57 @@
 ``run embed --model ID [--text-form FORM] [--endpoint URL]… [--workers N] [--max-usd X] [--variant NAME]``
 
 One run per configuration (``INSTANCES``): the instance ``embed.<dir>`` writes ``vectors/<dir>/``
-with ``<dir>`` = ``slug(model_id)`` [``+<form>`` unless ``hdr``] [``+<variant>``], and has its own
+with ``<dir>`` = ``slug(model_id)`` [``~<form>`` unless ``hdr``] [``+<variant>``], and has its own
 manifest, report and log (``state/embed.<dir>.json``, ``reports/embed.<dir>.{json,md}``).
-``index.json: embedders`` (model ids) lists the instances ``gate pilot`` requires.
+``index.json: embedders`` (model ids) lists the instances ``gate pilot`` requires; when it is set,
+other instances only warn.
 
 Input: the shards the ``chunk`` manifest lists (``chunks/shard-NNNN.jsonl.gz``, one line per paper
 with its records; ``--variant NAME``: ``chunks.<NAME>/`` and manifest ``chunk.<NAME>``). Per record
 the text is ``text_embed`` (form ``hdr``) or ``text_forms.<form>``; kinds are ``index.json:
-dense_kinds`` (default every base kind) and, for equations, ``equation_dense`` (``all`` |
-``numbered`` | ``none``). Empty texts are skipped and counted. Within a shard texts are de-duplicated
-by sha256 and sorted by length into requests of ≤ 64 texts and ≤ 60 000 estimated tokens; vectors
-go back in record order: ``vectors/<dir>/shard-NNNN.{f16,ids}.npy`` (``corpus.vecstore``).
+dense_kinds`` (default every base kind; known kinds only, never empty) and, for equations,
+``equation_dense`` (``all`` | ``numbered`` | ``none``). Empty texts are skipped and counted. Within a
+shard texts are de-duplicated by sha256 and sorted by length into requests of ≤ 64 texts and ≤ 60 000
+estimated tokens; vectors go back in record order: ``vectors/<dir>/shard-NNNN.{f16,ids}.npy``.
 
 Endpoints: ``--endpoint`` URLs, else the running servers of the model's serve profile
 (``$PAPERPARSE_EMBED_ENDPOINT`` or ``scripts/serve-model.sh <profile> status``); ``workers`` threads
-per endpoint (local ≤ 32, hosted ≤ 4). An endpoint failing 3 requests in a row is dropped; none
-left → exit 5 (finished shards stay; rerun the same command). HTTP 429 waits and retries; HTTP 400
-on a batch splits it. Local endpoints get the registry's token limit as ``truncate_prompt_tokens``;
-hosted texts are cut by characters (limit × 3, ≤ 16 000).
+per endpoint, clamped (local ≤ 32, hosted ≤ 4; the effective value is echoed). An endpoint failing
+3 requests in a row is dropped; none left → exit 5 (finished shards stay; rerun the same command).
+HTTP 429 waits for ``Retry-After`` (≤ 600 s) or backs off exponentially; HTTP 400 on a batch splits
+it; a single input refused is an input error (exit 1, ``error.code`` ``input_rejected``, naming the
+chunk ids) — after one retry with half the character cut on hosted arms. Every worker catches
+everything, records it and stops the pool; the main thread re-raises it.
+
+Local endpoints get the registry's token limit as ``truncate_prompt_tokens`` (tokenizer-side, EOS
+kept; the cut count is an estimate); hosted texts are cut by characters (limit × 3, ≤ 16 000).
+
+Before the first shard (local, profile backend ``vllm``): every endpoint's ``/version`` must equal
+``serve/vllm.lock`` (a missing ``/version`` is a failure) and the reference-vector smoke
+(``serve/refvec/<slug>.json``, made by an independent transformers run) must reach a cosine of 0.99
+and the reference width, else exit 5 before any shard is written. Each shard records the vLLM
+version, the lock version and the smoke value it was made with; the checks cover all shards. The
+sha256 of the lock and the reference file are provenance in the manifest: when either changes, a
+rerun only re-smokes (``status`` warns), it never re-embeds.
 
 Hosted comparison arms (OpenAI 3-small / 3-large, gemini-embedding-001 — no other hosted model) run
 only with ``--max-usd`` (≤ the arm's approved cap), a key, and an ``index.json`` with ``sample`` set
-(no flag overrides this). The live price is read first; it must not exceed the registry price ×
-1.2, and the estimate must not exceed ``--max-usd`` (exit 2 otherwise). Spend books to
-``Budget(scope="bulk")``; a cap reached mid-run stops the stage (exit 2), finished shards kept.
-
-Smoke (local): before the first shard each endpoint embeds ``serve/refvec/<slug>.json``; the
-smallest cosine must be ≥ 0.99, else exit 5 before any shard is written. The vLLM version each
-endpoint reports must equal ``serve/vllm.lock``.
+(no flag overrides this). The live price is read first; it must be > 0 and not above the registry
+price × 1.2, and the estimate must not exceed ``--max-usd`` (exit 2 otherwise). Spend books to
+``Budget(scope="bulk")``; vectors go through the embedding cache, so a rerun after a stop does not
+pay twice; a cap reached mid-run stops the stage (exit 2), finished shards kept.
 
 Checks: vectors account for exactly the selected non-empty records (id sets and order per shard;
-blocking); norms within 1 ± 0.001; no NaN / inf; smoke ≥ 0.99 and the vLLM version = the lock
-(local; blocking); identical texts in different shards give (nearly) identical vectors (sampled;
-advisory). Numbers: texts and tokens per second per endpoint, cut inputs, seconds, versions, spend.
+blocking); norms within 1 ± 0.001; no NaN / inf; per shard smoke ≥ 0.99 and vLLM version = the lock
+it was made with (local; blocking); provenance current and identical texts in different shards with
+(nearly) identical vectors (advisory). Numbers: texts and tokens per second per endpoint, cut inputs,
+seconds, versions, spend.
 
-Heavy modules (NumPy, the embedding client) are imported inside functions. The code hash is this
-module plus ``VECTORS_FORMAT`` and ``EMBED_FORMAT``; the model's registry fields are inputs.
+The input hash covers only what changes stored bytes: the chunk shards, the selection keys, the text
+form and variant, and the model's ``provider, api_model, native_dim, dims, doc_template, max_tokens,
+send_dimensions``. Query templates, prices and serve profiles are written to ``meta.json`` as
+information. Heavy modules are imported inside functions. The code hash is this module plus
+``VECTORS_FORMAT`` and ``EMBED_FORMAT``.
 """
 
 from __future__ import annotations
@@ -52,15 +67,14 @@ import queue
 import re
 import threading
 import time
-from dataclasses import asdict
 from pathlib import Path
 
 from .layout import Layout, repo_root
-from .stages import (EXIT_SERVICE, EXIT_USAGE, Check, Context, Stage, StageError, StageResult, load_manifest,
-                     stage_current)
+from .stages import (EXIT_GATE, EXIT_SERVICE, EXIT_USAGE, Check, Context, Stage, StageError, StageResult,
+                     load_manifest, stage_current)
 
 __all__ = ["STAGE", "BATCH_TEXTS", "BATCH_TOKENS", "HOSTED_CAPS", "vector_dir_name", "iter_records",
-           "make_batches", "lock_version", "TRANSPORT"]
+           "make_batches", "lock_version", "TRANSPORT", "HASHED_SPEC_FIELDS", "KNOWN_KINDS", "InputRejected"]
 
 NAME = "embed"
 ORDER = 80
@@ -71,36 +85,71 @@ BATCH_TEXTS = 64
 BATCH_TOKENS = 60_000
 MAX_CONSECUTIVE_FAILURES = 3
 MAX_429_WAITS = 20
+MAX_RETRY_AFTER = 600.0
 LOCAL_THREADS_MAX = 32
 HOSTED_THREADS_MAX = 4
 PRICE_TOLERANCE = 1.2
+MIN_SMOKE = 0.99
 NORM_TOL = 0.001
 MIN_DUP_COSINE = 0.999
 DUP_SAMPLE = 1000
+DUP_KEEP_BYTES = 256 << 20   # memory for remembered first vectors in the duplicate check
+CHECK_BLOCK_ROWS = 8192
 DEFAULT_DENSE_KINDS = ("paper", "passage", "table", "equation", "figure")
+# base kinds (corpus/chunker.py) and the rich records PKG-176 / 178 add (design §4.2)
+KNOWN_KINDS = DEFAULT_DENSE_KINDS + ("section", "context", "cite_context", "table_row", "card0", "card1")
 EQUATION_MODES = ("all", "numbered", "none")
+HASHED_SPEC_FIELDS = ("provider", "api_model", "native_dim", "dims", "doc_template", "max_tokens", "send_dimensions")
 # Hosted comparison arms and their approved per-command caps (design §0.5, user decision U2).
 HOSTED_CAPS = {"openai/text-embedding-3-small": 4.0, "openai/text-embedding-3-large": 22.0,
                "google/gemini-embedding-001": 26.0}
 _NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 TRANSPORT = None  # tests: a fake ``(url, body | None, key | None) -> (status, json)``; None = HTTP
+_sleep = time.sleep  # tests replace it
 
 
 def vector_dir_name(model_id: str, text_form: str = "hdr", variant: str | None = None) -> str:
+    """``slug`` [``~<form>``] [``+<variant>``]: forms and variants can never collide."""
     from .refvec import slug
     d = slug(model_id)
     if text_form != "hdr":
-        d += f"+{text_form}"
+        d += f"~{text_form}"
     if variant:
         d += f"+{variant}"
     return d
 
 
+def _file_sha(p: Path) -> str | None:
+    try:
+        return hashlib.sha256(p.read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def _rel(p: Path) -> str:
+    try:
+        return Path(p).resolve().relative_to(repo_root()).as_posix()
+    except ValueError:
+        return str(p)
+
+
+def lock_path() -> Path:
+    return repo_root() / "serve" / "vllm.lock"
+
+
 def lock_version() -> str | None:
     try:
-        return json.loads((repo_root() / "serve" / "vllm.lock").read_text(encoding="utf-8")).get("vllm")
+        return json.loads(lock_path().read_text(encoding="utf-8")).get("vllm")
     except (OSError, ValueError):
         return None
+
+
+def profile(name: str | None) -> dict:
+    try:
+        return json.loads((repo_root() / "serve" / "profiles.json").read_text(encoding="utf-8"))["profiles"].get(
+            name or "", {})
+    except (OSError, ValueError, KeyError):
+        return {}
 
 
 def _text(c: dict, form: str) -> str:
@@ -148,6 +197,14 @@ def make_batches(items: list[tuple[str, str]], est, max_texts: int = BATCH_TEXTS
 
 # --- endpoint pool ------------------------------------------------------------------------------
 
+class InputRejected(Exception):
+    """One input the endpoint refuses (HTTP 400 for a single text)."""
+
+    def __init__(self, sha: str, message: str):
+        super().__init__(message)
+        self.sha = sha
+
+
 class _Endpoint:
     def __init__(self, url: str, embedder):
         self.url = url
@@ -155,21 +212,21 @@ class _Endpoint:
         self.fails = 0
         self.dropped = False
         self.texts = 0
-        self.tokens0 = 0
         self.busy = 0.0
         self.requests = 0
         self.last_error = ""
 
 
-class _Stop(Exception):
-    pass
+def _wait(e, waits: int) -> float:
+    ra = getattr(e, "retry_after", None)
+    return min(MAX_RETRY_AFTER, float(ra)) if ra is not None else min(60.0, 2.0 ** min(waits, 6)) / 4
 
 
 def _run_pool(endpoints: list[_Endpoint], batches: list[list[tuple[str, str]]], threads: int, log) -> dict:
-    """Embed every batch; ``{sha: float32 vector}``. Raises ``StageError`` (exit 5) when every endpoint
-    was dropped, re-raises ``CapExceeded``."""
+    """Embed every batch; ``{sha: float32 vector}``. Every worker catches everything, records it and
+    stops the pool; the first error is re-raised here (``CapExceeded``, ``InputRejected``, anything
+    unexpected). Every endpoint dropped → ``StageError`` exit 5."""
     from ..corpus.embed import EmbedError
-    from ..corpus.spend import CapExceeded
 
     work: queue.Queue = queue.Queue()
     for b in batches:
@@ -180,60 +237,68 @@ def _run_pool(endpoints: list[_Endpoint], batches: list[list[tuple[str, str]]], 
     errors: list[BaseException] = []
     stop = threading.Event()
 
+    def fail(e: BaseException):
+        with lock:
+            errors.append(e)
+        stop.set()
+
     def worker(ep: _Endpoint):
         waits = 0
-        while not stop.is_set():
-            if ep.dropped:
-                return
-            try:
-                b = work.get(timeout=0.05)
-            except queue.Empty:
-                with lock:
-                    if pending[0] == 0:
-                        return
-                continue
-            t0 = time.monotonic()
-            try:
-                m = ep.embedder.embed_texts([t for _, t in b])
-            except CapExceeded as e:
-                with lock:
-                    errors.append(e)
-                stop.set()
-                return
-            except EmbedError as e:
-                st = getattr(e, "status", None)
-                if st == 400 and len(b) > 1:  # one bad input: split, retry the halves
-                    h = len(b) // 2
+        try:
+            while not stop.is_set() and not ep.dropped:
+                try:
+                    b = work.get(timeout=0.05)
+                except queue.Empty:
                     with lock:
-                        pending[0] += 1
-                    work.put(b[:h])
-                    work.put(b[h:])
+                        if pending[0] == 0:
+                            return
                     continue
-                if st == 429 and waits < MAX_429_WAITS:
-                    waits += 1
+                t0 = time.monotonic()
+                try:
+                    m = ep.embedder.embed_items(b)
+                except EmbedError as e:
+                    st = e.status
+                    if st == 400:
+                        if len(b) > 1:  # one bad input: split, retry the halves
+                            h = len(b) // 2
+                            with lock:
+                                pending[0] += 1
+                            work.put(b[:h])
+                            work.put(b[h:])
+                            continue
+                        raise InputRejected(b[0][0], str(e)) from e  # never an endpoint failure
+                    if st == 429 and waits < MAX_429_WAITS:
+                        work.put(b)
+                        _sleep(_wait(e, waits))
+                        waits += 1
+                        continue
+                    with lock:
+                        ep.fails += 1
+                        ep.last_error = str(e)[:300]
+                        if ep.fails >= MAX_CONSECUTIVE_FAILURES and not ep.dropped:
+                            ep.dropped = True
+                            log(f"endpoint {ep.url} dropped after {ep.fails} failed requests in a row: "
+                                f"{ep.last_error}")
                     work.put(b)
-                    time.sleep(min(60.0, 2.0 ** min(waits, 6)) / 4)
+                    if st in (503, 429):
+                        _sleep(_wait(e, waits))
                     continue
-                with lock:
-                    ep.fails += 1
-                    ep.last_error = str(e)[:300]
-                    if ep.fails >= MAX_CONSECUTIVE_FAILURES and not ep.dropped:
-                        ep.dropped = True
-                        log(f"endpoint {ep.url} dropped after {ep.fails} failed requests in a row: {ep.last_error}")
-                work.put(b)
-                continue
-            dt = time.monotonic() - t0
-            with lock:
+                if getattr(m, "shape", (0,))[0] != len(b):
+                    raise RuntimeError(f"embedder returned {getattr(m, 'shape', None)} for {len(b)} texts")
+                dt = time.monotonic() - t0
                 waits = 0
-                ep.fails = 0
-                ep.requests += 1
-                ep.texts += len(b)
-                ep.busy += dt
-                for i, (sha, _) in enumerate(b):
-                    out[sha] = m[i]
-                pending[0] -= 1
-                if pending[0] == 0:
-                    stop.set()
+                with lock:
+                    ep.fails = 0
+                    ep.requests += 1
+                    ep.texts += len(b)
+                    ep.busy += dt
+                    for i, (sha, _) in enumerate(b):
+                        out[sha] = m[i]
+                    pending[0] -= 1
+                    if pending[0] == 0:
+                        stop.set()
+        except BaseException as e:  # noqa: BLE001 - recorded, re-raised by the main thread
+            fail(e)
 
     ths = [threading.Thread(target=worker, args=(ep,), daemon=True, name=f"embed-{i}-{j}")
            for i, ep in enumerate(endpoints) for j in range(threads)]
@@ -254,6 +319,27 @@ def _run_pool(endpoints: list[_Endpoint], batches: list[list[tuple[str, str]]], 
     return out
 
 
+class _LockedCache:
+    """The embedding cache (SQLite) shared by the worker threads."""
+
+    def __init__(self, path: Path):
+        import sqlite3
+
+        from ..corpus.db import EmbedCache
+        self._c = EmbedCache(path)
+        self._c.conn.close()
+        self._c.conn = sqlite3.connect(str(path), check_same_thread=False)
+        self._lock = threading.Lock()
+
+    def get_many(self, *a):
+        with self._lock:
+            return self._c.get_many(*a)
+
+    def put_many(self, *a):
+        with self._lock:
+            return self._c.put_many(*a)
+
+
 # --- the stage ----------------------------------------------------------------------------------
 
 class EmbedStage(Stage):
@@ -269,6 +355,7 @@ class EmbedStage(Stage):
     variant: str | None = None
     endpoints_opt: list | None = None
     max_usd: float | None = None
+    vecdir = ""
 
     # --- configuration ------------------------------------------------------------------------
 
@@ -293,18 +380,23 @@ class EmbedStage(Stage):
         if not _NAME_RE.match(form):
             raise StageError("usage", f"bad text form {form!r}", EXIT_USAGE)
         var = options.get("variant")
-        if var is not None and (not _NAME_RE.match(var) or var == "hdr"):
+        if var is not None and not _NAME_RE.match(var):
             raise StageError("usage", f"bad variant name {var!r} (lower case letters, digits, '-', '_')", EXIT_USAGE)
         kinds = cfg.get("dense_kinds")
-        if kinds is not None and (not isinstance(kinds, list) or not all(isinstance(k, str) for k in kinds)):
-            raise StageError("usage", "index.json dense_kinds must be a list of record kinds", EXIT_USAGE)
+        if kinds is not None:
+            if not isinstance(kinds, list) or not kinds or not all(isinstance(k, str) for k in kinds):
+                raise StageError("usage", "index.json dense_kinds must be a non-empty list of record kinds",
+                                 EXIT_USAGE)
+            bad = sorted(set(kinds) - set(KNOWN_KINDS))
+            if bad:
+                raise StageError("usage", f"index.json dense_kinds has unknown kinds {bad}; known: {list(KNOWN_KINDS)}",
+                                 EXIT_USAGE)
         if (cfg.get("equation_dense") or "all") not in EQUATION_MODES:
             raise StageError("usage", f"index.json equation_dense must be one of {list(EQUATION_MODES)}", EXIT_USAGE)
         if sp.local:
             if options.get("max_usd") is not None:
                 raise StageError("usage", f"{model} is local ($0); --max-usd is for hosted comparison arms", EXIT_USAGE)
             return
-        # hosted: a comparison arm on a sample index, an explicit cap within the approved one, a key
         cap = HOSTED_CAPS.get(sp.name)
         if cap is None:
             raise StageError("usage", f"{model} is not a hosted comparison arm; allowed: {sorted(HOSTED_CAPS)}",
@@ -370,9 +462,9 @@ class EmbedStage(Stage):
         ins["needs"][self.chunk_stage] = {k: {"sha256": v.get("sha256"), "n": v.get("n")}
                                           for k, v in sorted((man.get("shards") or {}).items())}
         if self.model_id:
-            sp = asdict(self.spec)
-            sp.pop("note", None)
-            ins["instance"] = {"model": sp, "text_form": self.text_form, "variant": self.variant}
+            sp = self.spec
+            ins["instance"] = {"model": {f: getattr(sp, f) for f in HASHED_SPEC_FIELDS},
+                               "text_form": self.text_form, "variant": self.variant}
         return ins
 
     def outputs(self, ctx):
@@ -380,14 +472,13 @@ class EmbedStage(Stage):
 
     def shard_sha256(self, ctx, name):
         from ..corpus.vecstore import VecStore
-        vs = VecStore(ctx.layout.vectors / self.vecdir)
-        s = vs.shard(name)
-        if s is None:
-            return None
         from .stages import file_sha256
+        vs = VecStore(ctx.layout.vectors / self.vecdir)
+        if vs.shard(name) is None:
+            return None
         return _pair_sha(file_sha256(vs.vec_path(name)), file_sha256(vs.ids_path(name)))
 
-    # --- run ----------------------------------------------------------------------------------
+    # --- run helpers --------------------------------------------------------------------------
 
     def _selection(self, cfg):
         return list(cfg.get("dense_kinds") or DEFAULT_DENSE_KINDS), cfg.get("equation_dense") or "all"
@@ -398,17 +489,28 @@ class EmbedStage(Stage):
             raise StageError("needs", f"no {self.chunk_stage} manifest; run it first", EXIT_USAGE)
         return sorted(k for k, v in (man.get("shards") or {}).items() if v.get("status") == "done")
 
-    def _make_embedders(self, ctx, budget):
-        from ..corpus.embed import API_BASE, EmbedConfig, Embedder, EndpointClient, OpenRouterClient, load_key, \
-            local_endpoints
+    @property
+    def backend(self) -> str:
+        return profile(self.spec.serve_profile).get("backend", "vllm") if self.spec.local else "hosted"
+
+    def provenance(self) -> dict:
+        """``{file: sha256}`` of the lock and the reference file (paths relative to the checkout when
+        inside it); ``status`` recomputes them to warn when they changed."""
+        from .refvec import refvec_path
+        files = [lock_path()] + ([refvec_path(self.model_id)] if self.spec.local else [])
+        return {_rel(f): _file_sha(f) for f in files}
+
+    def _make_embedders(self, budget):
         from ..corpus import models
+        from ..corpus.embed import (API_BASE, EmbedConfig, Embedder, EndpointClient, OpenRouterClient,
+                                    default_cache_path, load_key, local_endpoints)
         sp = self.spec
         base, dims = models.split_id(self.model_id)
         cfg = EmbedConfig(base, dims)
         if not sp.local:
             client = OpenRouterClient(load_key(), TRANSPORT)
-            return [_Endpoint(API_BASE, Embedder(cfg, client, budget))]
-        urls = self.endpoints_opt or local_endpoints(sp.serve_profile)
+            return [_Endpoint(API_BASE, Embedder(cfg, client, budget, _LockedCache(default_cache_path())))]
+        urls = self.endpoints_opt or local_endpoints(sp.serve_profile, index=str(self._root))
         if not urls:
             raise StageError("service", f"no endpoint for {self.model_id}: start one with "
                                         f"scripts/serve-model.sh {sp.serve_profile} start, or give --endpoint URL",
@@ -428,11 +530,66 @@ class EmbedStage(Stage):
             for m in resp.get("data") or []:
                 if isinstance(m, dict) and m.get("id") == sp.api_model:
                     try:
-                        return float((m.get("pricing") or {}).get("prompt"))
+                        price = float((m.get("pricing") or {}).get("prompt"))
                     except (TypeError, ValueError):
                         break
-        raise StageError("price", f"cannot read the live price of {sp.api_model} from OpenRouter; not starting",
-                         EXIT_USAGE)
+                    if price > 0:
+                        return price
+                    break
+        raise StageError("price", f"cannot read a positive live price of {sp.api_model} from OpenRouter; "
+                                  f"not starting", EXIT_USAGE)
+
+    def _preflight_local(self, ctx, eps) -> dict:
+        """Version lock and smoke on every endpoint, before any shard (exit 5 on failure)."""
+        from .refvec import RefvecMissing, load_refvec, server_version, smoke
+        lock = lock_version()
+        ver = None
+        if self.backend == "vllm":
+            for ep in eps:
+                v = server_version(ep.url, TRANSPORT)
+                if v is None or v != lock:
+                    raise StageError("version", f"{ep.url} reports vLLM {v or 'no /version'}; serve/vllm.lock pins "
+                                                f"{lock}. Start the servers with scripts/serve-model.sh (it refuses "
+                                                f"another version); no shard written", EXIT_SERVICE, found=v, lock=lock)
+            ver = lock
+        try:
+            ref = load_refvec(self.model_id)
+        except RefvecMissing as e:
+            raise StageError("no_refvec", str(e), EXIT_USAGE)
+        if int(ref.get("dim") or 0) != self.spec.out_dim:
+            raise StageError("no_refvec", f"reference width {ref.get('dim')} differs from {self.model_id}'s "
+                                          f"{self.spec.out_dim}; make the reference again", EXIT_USAGE)
+        vals = []
+        for ep in eps:
+            try:
+                v = smoke(ep.embedder, ref)
+            except Exception as e:  # noqa: BLE001 - any failure to answer the smoke is a service failure
+                raise StageError("service", f"smoke failed on {ep.url}: {type(e).__name__}: {e}", EXIT_SERVICE)
+            vals.append(v)
+            ctx.log(f"smoke {ep.url}: min cosine {v}")
+            if v < MIN_SMOKE:
+                raise StageError("smoke", f"smoke on {ep.url}: min cosine {v} < {MIN_SMOKE} against "
+                                          f"serve/refvec/{vector_dir_name(self.model_id)}.json (wrong model, "
+                                          f"pooling, template or truncation?); no shard written", EXIT_SERVICE,
+                                 smoke_min_cosine=v)
+        return {"vllm_version": ver, "lock_version": lock if self.backend == "vllm" else None,
+                "smoke_min_cosine": min(vals), "backend": self.backend}
+
+    def _meta_info(self) -> dict:
+        from ..corpus.embed import TRUNCATION_RULE
+        sp = self.spec
+        prof = profile(sp.serve_profile) if sp.local else {}
+        return {"model_id": self.model_id, "provider": sp.provider, "api_model": sp.api_model,
+                "native_dim": sp.native_dim, "dim": sp.out_dim, "doc_template": sp.doc_template,
+                "max_tokens": sp.max_tokens, "text_form": self.text_form, "variant": self.variant,
+                "truncation": TRUNCATION_RULE if sp.local else f"characters: first {sp.max_chars} (max_tokens × 3, "
+                                                                f"≤ 16 000)",
+                "weights_revision": prof.get("revision"), "serve_profile": sp.serve_profile,
+                # information only (query time; never part of the input hash)
+                "query_template": sp.query_template, "query_templates": dict(sp.query_templates),
+                "price_per_token": sp.price_per_token}
+
+    # --- run ----------------------------------------------------------------------------------
 
     def run(self, ctx: Context) -> StageResult:
         import numpy as np
@@ -440,7 +597,6 @@ class EmbedStage(Stage):
         from ..corpus.embed import _est_tokens
         from ..corpus.spend import Budget, CapExceeded
         from ..corpus.vecstore import VecStore
-        from .refvec import RefvecMissing, load_refvec, server_version, smoke
 
         L = ctx.layout
         sp = self.spec
@@ -454,19 +610,27 @@ class EmbedStage(Stage):
         cdir = self.chunk_dir(L)
         kinds, eq = self._selection(ctx.cfg)
         todo = [n for n in names if not (ctx.shard(n) and vs.shard(n))]
-        ctx.log(f"{self.model_id} ({sp.provider}), form {self.text_form}: {len(names)} shards, {len(todo)} to do")
+        prov = self.provenance()
+        old_prov = (ctx.previous or {}).get("provenance") or {}
+        resmoke = bool(names) and not todo and sp.local and bool(old_prov) and old_prov != prov
+        ctx.log(f"{self.model_id} ({sp.provider}), form {self.text_form}: {len(names)} shards, {len(todo)} to do"
+                + ("; provenance changed: re-smoke only" if resmoke else ""))
+        threads = max(1, min(ctx.workers, LOCAL_THREADS_MAX if sp.local else HOSTED_THREADS_MAX))
+        local_cut_key = "cut_inputs_estimated" if sp.local else "cut_inputs"
         numbers: dict = {"model_id": self.model_id, "provider": sp.provider, "text_form": self.text_form,
                          "variant": self.variant, "dim": sp.out_dim, "shards": len(names), "shards_done_now": 0,
-                         "requests": 0, "texts_embedded_now": 0, "cut_inputs_now": 0, "lock_vllm_version": lock_version()}
-        meta = vs.meta()
-        run_info = {"endpoints": [], "smoke_min_cosine": meta.get("smoke_min_cosine"),
-                    "vllm_versions": meta.get("vllm_versions") or []}
+                         "requests": 0, "texts_embedded_now": 0, f"{local_cut_key}_now": 0,
+                         "lock_vllm_version": lock_version(), "backend": self.backend, "resmoked": resmoke}
+        endpoints_info: list = []
         t_start = time.monotonic()
         budget = None
-        if todo:
+        vs.set_meta(**self._meta_info())
+        if todo or resmoke:
             if not sp.local:
                 budget = Budget(scope="bulk", command_cap=self.max_usd)
-            eps = self._make_embedders(ctx, budget)
+            self._root = L.root
+            eps = self._make_embedders(budget)
+            pre: dict = {}
             if not sp.local:
                 live = self._live_price(eps[0])
                 est_tok = 0
@@ -489,31 +653,13 @@ class EmbedStage(Stage):
                     raise StageError("estimate", f"estimate ${est:.4f} exceeds --max-usd {self.max_usd:g}; not starting",
                                      EXIT_USAGE, estimate_usd=est)
             else:
-                versions = [server_version(ep.url, TRANSPORT) for ep in eps]
-                run_info["vllm_versions"] = sorted({v for v in versions if v} | ({"none"} if None in versions else set()))
-                try:
-                    ref = load_refvec(self.model_id)
-                except RefvecMissing as e:
-                    raise StageError("no_refvec", str(e), EXIT_USAGE)
-                vals = []
-                for ep in eps:
-                    try:
-                        v = smoke(ep.embedder, ref)
-                    except Exception as e:  # noqa: BLE001 - any failure to answer the smoke is a service failure
-                        raise StageError("service", f"smoke failed on {ep.url}: {type(e).__name__}: {e}", EXIT_SERVICE)
-                    vals.append(v)
-                    ctx.log(f"smoke {ep.url}: min cosine {v}")
-                    if v < 0.99:
-                        raise StageError("smoke", f"smoke on {ep.url}: min cosine {v} < 0.99 against "
-                                                  f"serve/refvec/{vector_dir_name(self.model_id)}.json (wrong model, "
-                                                  f"pooling or template?); no shard written", EXIT_SERVICE,
-                                         smoke_min_cosine=v)
-                run_info["smoke_min_cosine"] = min(vals)
-            vs.set_meta(model_id=self.model_id, dim=sp.out_dim, text_form=self.text_form, variant=self.variant,
-                        vllm_version=",".join(run_info["vllm_versions"]) if sp.local else None,
-                        vllm_versions=run_info["vllm_versions"], smoke_min_cosine=run_info["smoke_min_cosine"],
-                        provider=sp.provider)
-            threads = max(1, min(ctx.workers, LOCAL_THREADS_MAX if sp.local else HOSTED_THREADS_MAX))
+                pre = self._preflight_local(ctx, eps)
+                vs.set_meta(vllm_version=pre["vllm_version"], backend=pre["backend"],
+                            smoke_min_cosine=pre["smoke_min_cosine"])
+            ctx.manifest["provenance"] = prov
+            ctx.save()
+            shard_info = {"vllm_version": pre.get("vllm_version"), "lock_version": pre.get("lock_version"),
+                          "smoke_min_cosine": pre.get("smoke_min_cosine")} if sp.local else {}
             try:
                 for n in todo:
                     recs = list(iter_records(cdir / f"{n}.jsonl.gz", kinds, eq, self.text_form))
@@ -524,51 +670,66 @@ class EmbedStage(Stage):
                     items = sorted(uniq.items(), key=lambda kv: (len(kv[1]), kv[0]))
                     batches = make_batches(items, lambda t: _est_tokens(t[:sp.max_chars]))
                     cut0 = sum(ep.embedder.stats["cut"] for ep in eps)
-                    vec = _run_pool(eps, batches, threads, ctx.log) if batches else {}
+                    try:
+                        vec = _run_pool(eps, batches, threads, ctx.log) if batches else {}
+                    except InputRejected as e:
+                        ids = [cid for cid, sha, _ in keep if sha == e.sha]
+                        raise StageError("input_rejected", f"{n}: the endpoint refuses the text of chunk(s) {ids} "
+                                                           f"({e}); finished shards are kept. Send the report; the "
+                                                           f"record needs a look, a rerun will not help",
+                                         EXIT_GATE, chunk_ids=ids, shard=n)
                     cut = sum(ep.embedder.stats["cut"] for ep in eps) - cut0
                     mat = (np.stack([vec[sha] for _, sha, _ in keep]).astype(np.float16) if keep
                            else np.zeros((0, sp.out_dim or 0), dtype=np.float16))
                     e = vs.write_shard(n, [cid for cid, _, _ in keep], mat, selected=len(recs),
-                                       empty=len(recs) - len(keep), unique=len(uniq), cut=cut)
+                                       empty=len(recs) - len(keep), unique=len(uniq), cut=cut, **shard_info)
                     ctx.record_shard(n, _pair_sha(e["sha256"], e["ids_sha256"]), e["n"])
                     numbers["shards_done_now"] += 1
                     numbers["requests"] += len(batches)
                     numbers["texts_embedded_now"] += len(uniq)
-                    numbers["cut_inputs_now"] += cut
-                    ctx.log(f"{n}: {e['n']} vectors ({len(uniq)} unique texts, {e['empty']} empty, {cut} cut)")
+                    numbers[f"{local_cut_key}_now"] += cut
+                    ctx.log(f"{n}: {e['n']} vectors ({len(uniq)} unique texts, {e['empty']} empty, {cut} cut"
+                            f"{' (estimate)' if sp.local else ''})")
             except CapExceeded as e:
                 raise StageError("cap", f"spend cap reached: {e}; finished shards are kept", EXIT_USAGE)
             finally:
                 secs = time.monotonic() - t_start
                 for ep in eps:
                     st = ep.embedder.stats
-                    run_info["endpoints"].append({
+                    endpoints_info.append({
                         "url": ep.url, "requests": ep.requests, "texts": ep.texts, "tokens": st["tokens"],
-                        "dropped": ep.dropped, "busy_seconds": round(ep.busy, 3),
+                        "cached": st["cached"], "dropped": ep.dropped, "busy_seconds": round(ep.busy, 3),
                         "texts_per_second": round(ep.texts / secs, 2) if secs > 0 else None,
                         "tokens_per_second": round(st["tokens"] / secs, 2) if secs > 0 else None})
                 if budget is not None:
                     numbers["spent_usd"] = round(budget.spent, 6)
                     numbers["bulk_total_usd"] = round(budget.bulk_total(), 6)
                     ctx.log(f"spent ${budget.spent:.4f} (bulk ledger total ${budget.bulk_total():.4f})")
+        elif old_prov:
+            ctx.manifest["provenance"] = old_prov
         meta = vs.meta()
         shards = {s["name"]: s for s in meta.get("shards") or []}
+        mine = [shards[n] for n in names if n in shards]
         numbers.update(
-            vectors=sum(int(shards[n]["n"]) for n in names if n in shards),
-            selected_records=sum(int(shards[n].get("selected", 0)) for n in names if n in shards),
-            empty_texts=sum(int(shards[n].get("empty", 0)) for n in names if n in shards),
-            unique_texts=sum(int(shards[n].get("unique", 0)) for n in names if n in shards),
-            cut_inputs=sum(int(shards[n].get("cut", 0)) for n in names if n in shards),
-            seconds_embedding=round(time.monotonic() - t_start, 3),
-            endpoints=run_info["endpoints"], vllm_versions=meta.get("vllm_versions") or [],
-            smoke_min_cosine=meta.get("smoke_min_cosine"))
+            vectors=sum(int(s["n"]) for s in mine), selected_records=sum(int(s.get("selected", 0)) for s in mine),
+            empty_texts=sum(int(s.get("empty", 0)) for s in mine), unique_texts=sum(int(s.get("unique", 0)) for s in mine),
+            seconds_embedding=round(time.monotonic() - t_start, 3), endpoints=endpoints_info,
+            vllm_versions=sorted({str(s.get("vllm_version")) for s in mine if s.get("vllm_version")}),
+            smoke_min_cosine=min((s["smoke_min_cosine"] for s in mine if s.get("smoke_min_cosine") is not None),
+                                 default=None),
+            provenance=ctx.manifest.get("provenance"), provenance_now=prov)
+        numbers[local_cut_key] = sum(int(s.get("cut", 0)) for s in mine)
+        if resmoke:
+            numbers["resmoke_min_cosine"] = meta.get("smoke_min_cosine")
         summary = (f"{self.model_id} → vectors/{self.vecdir}: {numbers['vectors']} vectors in {len(names)} shards; "
                    f"vLLM {', '.join(numbers['vllm_versions']) or '-'} (lock {numbers['lock_vllm_version']})")
         return StageResult(numbers=numbers, summary=summary,
                            params={"model_id": self.model_id, "text_form": self.text_form, "variant": self.variant,
                                    "dense_kinds": kinds, "equation_dense": eq, "batch_texts": BATCH_TEXTS,
                                    "batch_tokens": BATCH_TOKENS, "max_tokens": sp.max_tokens,
-                                   "query_template": sp.query_template, "workers": ctx.workers})
+                                   "query_template": sp.query_template, "workers": ctx.workers,
+                                   "threads_per_endpoint": threads,
+                                   "endpoints": len(endpoints_info) or None})
 
     # --- checks -------------------------------------------------------------------------------
 
@@ -584,34 +745,44 @@ class EmbedStage(Stage):
         cdir = self.chunk_dir(L)
         id_diff = order_bad = nonfinite = 0
         max_dev = 0.0
-        first_vec: dict = {}
+        first_vec: dict = {}  # sha -> (shard, float16 row copy); bounded by DUP_KEEP_BYTES
+        kept_bytes = 0
         dup_cos: list[float] = []
+        smoke_vals, version_bad = [], 0
+        meta_shards = {s["name"]: s for s in vs.meta().get("shards") or []}
         for n in self._shard_names(ctx):
             want = [(cid, sha) for cid, sha, t in iter_records(cdir / f"{n}.jsonl.gz", kinds, eq, self.text_form)
                     if t.strip()]
             if vs.shard(n) is None:
                 id_diff += len(want)
                 continue
+            info = meta_shards.get(n) or {}
+            if sp.local:
+                smoke_vals.append(info.get("smoke_min_cosine"))
+                if self.backend == "vllm":
+                    version_bad += not (info.get("vllm_version") and info.get("vllm_version") == info.get("lock_version"))
             ids, vecs = vs.open_shard(n)
             got = [i.decode("ascii") for i in ids.tolist()]
             want_ids = [c for c, _ in want]
-            # ids missing or extra, plus ids stored more than once
-            id_diff += len(set(want_ids) ^ set(got)) + (len(got) - len(set(got)))
+            id_diff += len(set(want_ids) ^ set(got)) + (len(got) - len(set(got)))  # missing/extra + doubles
             order_bad += want_ids != got
-            v = np.asarray(vecs, dtype=np.float32)
-            if v.size:
-                fin = np.isfinite(v).all(axis=1)
+            for a in range(0, vecs.shape[0], CHECK_BLOCK_ROWS):  # float32 only one block at a time
+                blk = np.asarray(vecs[a:a + CHECK_BLOCK_ROWS], dtype=np.float32)
+                fin = np.isfinite(blk).all(axis=1)
                 nonfinite += int((~fin).sum())
                 if fin.any():
-                    max_dev = max(max_dev, float(np.max(np.abs(np.linalg.norm(v[fin], axis=1) - 1.0))))
-                if want_ids == got:
-                    for row, (_, sha) in enumerate(want):
-                        if sha in first_vec:
-                            if len(dup_cos) < DUP_SAMPLE and first_vec[sha][0] != n:
-                                a, b = first_vec[sha][1], v[row]
-                                dup_cos.append(float(a @ b / max(np.linalg.norm(a) * np.linalg.norm(b), 1e-12)))
-                        elif len(first_vec) < 200_000:
-                            first_vec[sha] = (n, v[row].copy())
+                    max_dev = max(max_dev, float(np.max(np.abs(np.linalg.norm(blk[fin], axis=1) - 1.0))))
+            if want_ids == got and vecs.shape[0]:
+                for row, (_, sha) in enumerate(want):
+                    if sha in first_vec:
+                        if len(dup_cos) < DUP_SAMPLE and first_vec[sha][0] != n:
+                            x = first_vec[sha][1].astype(np.float32)
+                            y = np.asarray(vecs[row], dtype=np.float32)
+                            dup_cos.append(float(x @ y / max(np.linalg.norm(x) * np.linalg.norm(y), 1e-12)))
+                    elif kept_bytes < DUP_KEEP_BYTES:
+                        r = np.array(vecs[row], dtype=np.float16)
+                        first_vec[sha] = (n, r)
+                        kept_bytes += r.nbytes + 120
         nums = ctx.result.numbers
         nums.update(max_norm_deviation=round(max_dev, 6), nonfinite_vectors=nonfinite,
                     duplicate_pairs_sampled=len(dup_cos),
@@ -626,12 +797,13 @@ class EmbedStage(Stage):
                   advisory=True),
         ]
         if sp.local:
-            sm = nums.get("smoke_min_cosine")
-            checks.append(Check("smoke_min_cosine", sm, 0.99, ">="))
-            lock = nums.get("lock_vllm_version")
-            vers = nums.get("vllm_versions") or []
-            if vers != ["none"]:  # a llama.cpp backend reports no vLLM version
-                checks.append(Check("vllm_version_equals_lock", int(bool(lock) and vers == [lock]), 1, "=="))
+            sm = None if (not smoke_vals or None in smoke_vals) else min(smoke_vals)
+            checks.append(Check("smoke_min_cosine", sm, MIN_SMOKE, ">="))  # over every shard
+            if self.backend == "vllm":
+                checks.append(Check("shards_vllm_version_not_lock", version_bad, 0, "=="))
+            prov = nums.get("provenance") or {}
+            checks.append(Check("provenance_current", int(prov == nums.get("provenance_now")), 1, "==",
+                                advisory=True))
         return checks
 
 
