@@ -149,3 +149,54 @@ def test_query_timeout(tmp_path):
             search(s, "gradient loss widgets", mode="bm25", planner="off")
     assert search(s, "gradient", mode="bm25")["hits"]  # handler removed afterwards
     s.close()
+
+
+def _copies(docs, n):
+    """Each doc ``n`` times under other ids: equal texts, so scores tie across copies."""
+    import hashlib
+    out = []
+    for k in range(n):
+        for d in docs:
+            ch = chunk_paper(d)
+            pid = hashlib.sha256(f"{ch['paper']['paper_id']}|{k}".encode()).hexdigest()[:16]
+            ch["paper"] = {**ch["paper"], "paper_id": pid}
+            ch["chunks"] = [{**c, "paper_id": pid, "chunk_id": hashlib.sha256(f"{c['chunk_id']}|{k}".encode())
+                             .hexdigest()[:24]} for c in ch["chunks"]]
+            out.append(ch)
+    return out
+
+
+def test_fast_ranking_equals_the_exact_query_with_ties(tmp_path):
+    s = open_db(tmp_path / "c.sqlite")
+    s.bulk_load(_copies(fixture_docs(4), 3))
+    s.finish_bulk()
+    assert s.kinds_present() == {"paper", "passage", "table", "equation", "figure"}
+    from paperparse_ext.corpus.chunker import KINDS
+    from paperparse_ext.corpus.search import fts_query
+    calls = []
+    real = s._execute
+    s._execute = lambda sql, args: calls.append("kind IN" in sql) or real(sql, args)
+    fast = {}
+    for q in QUERIES:
+        for limit in (1, 2, 3, 5, 8, 25, 50):
+            fast[q, limit] = s.bm25_chunks(fts_query(q), kinds=list(KINDS), paper_id=None, limit=limit)
+    assert False in calls and True in calls  # the fast path ran, and ties at the cut used the exact one
+    with s.conn:
+        s.conn.execute("DELETE FROM meta WHERE key = 'kinds'")  # forces the exact query
+    for (q, limit), got in fast.items():
+        assert got == s.bm25_chunks(fts_query(q), kinds=list(KINDS), paper_id=None, limit=limit), (q, limit)
+    s.close()
+
+
+def test_kinds_and_df_follow_replace_paper(tmp_path):
+    docs = fixture_docs(3)
+    s = _bulk(tmp_path / "c.sqlite", docs[:2])
+    d = docs[2]
+    d["blocks"][5]["md"] = d["blocks"][5]["text"] = "A brandnewterm appears."
+    s.replace_paper(chunk_paper(d))
+    assert s.term_stats(["brandnewterm"]) == {"brandnewterm": 1}  # not in chunk_df: found in the vocabulary
+    with s.conn:
+        s.conn.execute("UPDATE meta SET value = '[\"paper\"]' WHERE key = 'kinds'")
+    s.replace_paper(chunk_paper(docs[0]))
+    assert s.kinds_present() == {"paper", "passage", "table", "equation", "figure"}
+    s.close()

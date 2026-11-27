@@ -150,6 +150,7 @@ class SqliteStore:
         self._tok_ready = False
         self._len_cache: tuple[int, float] | None = None
         self._deadline: float | None = None
+        self._has_df = self.conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'chunk_df'").fetchone() is not None
 
     def close(self) -> None:
         self.conn.close()
@@ -159,8 +160,8 @@ class SqliteStore:
 
     # ------------------------------------------------------------------ meta
     def _meta(self, key: str) -> str | None:
-        r = self.conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
-        return r[0] if r else None
+        r = self._execute("SELECT value FROM meta WHERE key = ?", (key,))
+        return r[0][0] if r else None
 
     def _bump_meta(self, d_chunks: int, d_len: int) -> None:
         for key, d in (("n_chunks", d_chunks), ("chunk_len_sum", d_len)):
@@ -168,6 +169,12 @@ class SqliteStore:
                 self.conn.execute("UPDATE meta SET value = CAST(CAST(value AS INTEGER) + ? AS TEXT) WHERE key = ?",
                                   (d, key))
         self._len_cache = None
+
+    def kinds_present(self) -> set | None:
+        """Record kinds in the file (``meta.kinds``, written by ``finish_bulk`` and kept up to date by
+        ``replace_paper``); None when unknown (files not bulk-loaded)."""
+        v = self._meta("kinds")
+        return None if v is None else set(json.loads(v))
 
     def n_chunks(self) -> int:
         """Records in the index: ``meta.n_chunks`` (bulk-loaded files) or a count."""
@@ -256,6 +263,10 @@ class SqliteStore:
             n, ln = self._insert(chunked, time.strftime("%Y-%m-%dT%H:%M:%S"))
             if self._meta("n_chunks") is not None:
                 self._bump_meta(n, ln)
+            kinds = self.kinds_present()
+            new = {ch["kind"] for ch in chunked["chunks"]}
+            if kinds is not None and not new <= kinds:  # a superset is always safe (see bm25_chunks)
+                c.execute("UPDATE meta SET value = ? WHERE key = 'kinds'", (json.dumps(sorted(kinds | new)),))
         self._len_cache = None
         return {"paper": 1, "section": len(chunked["sections"]), "chunk": len(chunked["chunks"]),
                 "reference": len(chunked["references"])}
@@ -297,9 +308,18 @@ class SqliteStore:
         c.executescript(_VOCAB_DDL)
         n = c.execute("SELECT count(*) FROM chunk").fetchone()[0]
         ln = c.execute(f"SELECT coalesce(sum({'+'.join(_LEN_COLS)}), 0) FROM chunk_len").fetchone()[0]
+        kinds = [r[0] for r in c.execute("SELECT DISTINCT kind FROM chunk ORDER BY kind")]
+        t3 = time.monotonic()
+        with c:  # document frequencies as a table: fts5vocab counts a term by reading its whole doclist
+            c.execute("DROP TABLE IF EXISTS chunk_df")
+            c.execute("CREATE TABLE chunk_df(term TEXT PRIMARY KEY, doc INTEGER NOT NULL) WITHOUT ROWID")
+            c.execute("INSERT INTO chunk_df SELECT term, doc FROM chunk_vocab")
+        df_s = time.monotonic() - t3
+        self._has_df = True
         with c:
             c.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('n_chunks', ?)", (str(n),))
             c.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('chunk_len_sum', ?)", (str(int(ln)),))
+            c.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('kinds', ?)", (json.dumps(kinds),))
             if loaded_at is not None:
                 c.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('bulk_loaded_at', ?)", (loaded_at,))
         c.execute("PRAGMA journal_mode=DELETE")
@@ -310,7 +330,7 @@ class SqliteStore:
         self._bulk = False
         self._len_cache = None
         return {"optimize_seconds": round(t1 - t0, 3), "analyze_seconds": round(time.monotonic() - t2, 3),
-                "n_chunks": n}
+                "df_seconds": round(df_s, 3), "n_chunks": n}
 
     def journal_mode(self) -> str:
         return self.conn.execute("PRAGMA journal_mode").fetchone()[0]
@@ -404,31 +424,51 @@ class SqliteStore:
     def bm25_chunks(self, fts_query: str, *, kinds: Sequence[str], paper_id: str | None,
                     limit: int, filters: dict | None = None, weights: dict | None = None,
                     with_fts: bool = False) -> list[dict]:
-        # Rank inside chunk_fts alone (its UNINDEXED columns are the first of each content row, so
-        # no record text is read for the rows that do not make the top ``limit``), then join the top
-        # rows. Same order as joining first: bm25, then chunk_id.
+        # Rank inside chunk_fts alone, then fetch only the top rows; the order is bm25, then chunk_id,
+        # as when joining first. Reading an UNINDEXED column (kind, chunk_id, paper_id) costs one
+        # content-row lookup per match, most of the time of a large query; so when the requested kinds
+        # cover every kind in the file (``meta.kinds``) the kind test is skipped and the top ``limit``
+        # rows are ranked by bm25 alone. If the scores at the cut tie, the exact query decides.
         wargs = self.bm25_args(weights)
-        inner = (f"SELECT chunk_fts.rowid AS rid, chunk_fts.chunk_id AS cid, "
-                 f"bm25(chunk_fts, {','.join('?' * len(wargs))}) AS bm25 FROM chunk_fts "
-                 f"WHERE chunk_fts MATCH ? AND chunk_fts.kind IN ({','.join('?' * len(kinds))})")
-        args: list = [*wargs, fts_query, *kinds]
+        rank = f"bm25(chunk_fts, {','.join('?' * len(wargs))})"
+        where, wa = "chunk_fts MATCH ?", [fts_query]
         if paper_id is not None:
-            inner += " AND chunk_fts.paper_id = ?"
-            args.append(paper_id)
+            where += " AND chunk_fts.paper_id = ?"
+            wa.append(paper_id)
         fsql, fargs = self._filter_sql(filters, "chunk_fts.paper_id")
-        inner += fsql + " ORDER BY bm25, cid LIMIT ?"
-        args += [*fargs, limit]
-        sel = "c.*, p.title AS title, t.bm25 AS bm25"
+        where += fsql
+        wa += fargs
+        present = self.kinds_present()
+        top = None
+        if present is not None and present <= set(kinds):
+            got = self._execute(f"SELECT chunk_fts.rowid, {rank} AS bm25 FROM chunk_fts WHERE {where} "
+                                "ORDER BY bm25 LIMIT ?", [*wargs, *wa, limit + 1])
+            if len(got) <= limit or got[limit - 1][1] != got[limit][1]:
+                top = [(r[0], r[1]) for r in got[:limit]]
+        if top is None:
+            top = [(r[0], r[1]) for r in self._execute(
+                f"SELECT chunk_fts.rowid, {rank} AS bm25, chunk_fts.chunk_id AS cid FROM chunk_fts WHERE {where} "
+                f"AND chunk_fts.kind IN ({','.join('?' * len(kinds))}) ORDER BY bm25, cid LIMIT ?",
+                [*wargs, *wa, *kinds, limit])]
+        if not top:
+            return []
+        score = dict(top)
+        sel = "f.rowid AS _rid, c.*, p.title AS title"
         join = ""
         if with_fts:
             sel += "".join(f", f.{col} AS _fts_{col}" for col in self.fts_columns)
             sel += "".join(f", l.{col} AS _len_{col}" for col in _LEN_COLS)
-            join = " JOIN chunk_fts f ON f.rowid = t.rid LEFT JOIN chunk_len l ON l.chunk_id = c.chunk_id"
-        sql = (f"SELECT {sel} FROM ({inner}) t JOIN chunk c ON c.chunk_id = t.cid "
-               f"JOIN paper p ON p.paper_id = c.paper_id{join} ORDER BY t.bm25, c.chunk_id")
-        out = []
-        for r in self._execute(sql, args):
+            join = " LEFT JOIN chunk_len l ON l.chunk_id = c.chunk_id"
+        sql = (f"SELECT {sel} FROM chunk_fts f JOIN chunk c ON c.chunk_id = f.chunk_id "
+               f"JOIN paper p ON p.paper_id = c.paper_id{join} WHERE f.rowid IN ({','.join('?' * len(score))})")
+        rows = []
+        for r in self._execute(sql, list(score)):
             d = _row_to_chunk(r)
+            d["bm25"] = score[d.pop("_rid")]
+            rows.append(d)
+        rows.sort(key=lambda d: (d["bm25"], d["chunk_id"]))
+        out = []
+        for d in rows:
             if with_fts:
                 d["_fts"] = {col: d.pop(f"_fts_{col}") or "" for col in self.fts_columns}
                 ln = {col: d.pop(f"_len_{col}") for col in _LEN_COLS}
@@ -469,7 +509,7 @@ class SqliteStore:
         return out
 
     def term_stats(self, terms: Sequence[str]) -> dict:
-        """``{term: doc}`` = records containing the term (``chunk_vocab``), after the file's tokenizer;
+        """``{term: doc}`` = records containing the term (``chunk_df`` of the bulk load, else ``chunk_vocab``), after the file's tokenizer;
         a term that splits into several tokens (a phrase) gets the smallest of their counts; terms
         not in the vocabulary are absent."""
         terms = list(dict.fromkeys(terms))
@@ -482,7 +522,13 @@ class SqliteStore:
             docs = []
             for tok in toks[t]:
                 if tok not in cache:
-                    r = self._execute("SELECT doc FROM chunk_vocab WHERE term = ?", (tok,)).fetchone()
+                    r = None
+                    if self._has_df:  # frozen at finish_bulk; a term added later is found in the vocabulary
+                        r = self._execute("SELECT doc FROM chunk_df WHERE term = ?", (tok,))
+                        r = r[0] if r else None
+                    if r is None:
+                        r = self._execute("SELECT doc FROM chunk_vocab WHERE term = ?", (tok,))
+                        r = r[0] if r else None
                     cache[tok] = r[0] if r else None
                 docs.append(cache[tok])
             if docs and all(d for d in docs):
@@ -516,11 +562,12 @@ class SqliteStore:
             self.conn.set_progress_handler(None, 0)
             self._deadline = None
 
-    def _execute(self, sql: str, args):
+    def _execute(self, sql: str, args) -> list:
+        """All rows of a read query; an interrupt by ``deadline`` (at execute or fetch) is ``QueryTimeout``."""
         try:
-            return self.conn.execute(sql, args)
+            return self.conn.execute(sql, args).fetchall()
         except sqlite3.OperationalError as e:
-            if self._deadline is not None and "interrupted" in str(e):
+            if getattr(self, "_deadline", None) is not None and "interrupted" in str(e):
                 raise QueryTimeout(str(e)) from e
             raise
 
@@ -577,6 +624,8 @@ class SqliteStore:
                  "reference": "paper_id, ref_id", "vector": "chunk_id, model_id", "chunk_len": "chunk_id",
                  "paper_attr": "paper_id", "paper_cat": "paper_id, category", "chunk_fts": "rowid",
                  "reference_fts": "rowid"}
+        if self._has_df:
+            order["chunk_df"] = "term"
         for t, o in order.items():
             sel = "rowid, *" if t.endswith("_fts") else "*"
             for r in self.conn.execute(f"SELECT {sel} FROM {t} ORDER BY {o}"):

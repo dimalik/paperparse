@@ -16,8 +16,8 @@ from paperparse_ext.index import layout
 
 N = 30
 # sha256 over SqliteStore.canonical_lines() of the 30-paper fixture build with metadata.
-GOLDEN = {1: "a90c625033f08bc0656f47abacd3717e2597476fb257d7d24ab4dd3fa027a216"}
-GOLDEN_NO_META = {1: "63b8d889a678cc0c1189a6c3295eb50a5991802ab150111eb298b95b0bca90d7"}
+GOLDEN = {1: "b05b7b508e719c73607db319751cbdc2bd54f9451e040bf1e118b73635a0ed4c"}
+GOLDEN_NO_META = {1: "a488d405d28b4c93c725034238cb55f079ab7cc50a17870acf9406294119ca45"}
 CHECKS = ["counts_mismatched_tables", "coverage_missing", "vector_rows", "known_item_hit_at_1",
           "known_item_hit_at_10", "planner_recall_at_50", "planner_source_loss", "latency_p50_ms", "latency_p95_ms"]
 
