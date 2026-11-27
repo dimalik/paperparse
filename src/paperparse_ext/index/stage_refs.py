@@ -236,7 +236,7 @@ class _Stubs:
         self.pairs: dict[tuple, dict] = {}
         self.cache: dict[tuple, str | None] = {}
         self.new = self.matched = self.reused = self.dropped_ids = self.refused = 0
-        self.skipped_no_author = self.capped = 0
+        self.skipped_no_author = self.capped = self.reused_short = 0
 
     def _arxiv_of(self, wid) -> list[str]:
         return list(self.cat.idents(wid).get("arxiv") or [])
@@ -336,6 +336,7 @@ class _Stubs:
             wid = self._reuse(tkey, ent, cands)
             if wid:
                 self.reused += 1
+                self.reused_short += len(tkey) < MIN_TITLE_KEY
                 return wid
             if len(cands) >= TITLE_ONLY_CAP:
                 self.capped += 1  # enough same-title works already; new_work_id has 5 ids per seed
@@ -546,7 +547,7 @@ class RefsStage(Stage):
             n["edges_in_corpus"] = sum(d in corpus for d in dsts)
             n["edges_stub"] = n["edges"] - n["edges_in_corpus"]
             n.update(merge_candidates=len(stubs.pairs), stubs_new=stubs.new, stubs_matched=stubs.matched,
-                     stubs_reused=stubs.reused, stub_ids_dropped=stubs.dropped_ids, stubs_refused=stubs.refused,
+                     stubs_reused=stubs.reused, stubs_reused_short=stubs.reused_short, stub_ids_dropped=stubs.dropped_ids, stubs_refused=stubs.refused,
                      stubs_skipped_no_author=stubs.skipped_no_author, stubs_capped=stubs.capped)
             cands = [stubs.pairs[k] for k in sorted(stubs.pairs)]
             write_text_atomic(L.root / MERGE_FILE, "".join(dumps_line(c_) + "\n" for c_ in cands))

@@ -93,7 +93,8 @@ def test_truncated_doi_is_dropped():
     for t in ("W. Zhao. Truncated. doi:10.1016/j.neuroimage. 2019.116189",
               "V. Vee. Other. NeuroImage, 2020. doi:10.1016/j.neuroimage.\n2020.22222",
               "A. B. Cut. doi:10.1000/abc- def", "A. B. Cut. doi:10.1000/abc_ 12",
-              "Foo. doi:10.1016/j.cell. Epub 2019", "Foo. doi: 10.1016/j.patcog.\nElsevier"):
+              "Foo. doi:10.1016/j.cell. Epub 2019", "Foo. doi: 10.1016/j.patcog.\nElsevier",
+              "Foo. doi:10.1145/3292500.\n3330701.", "Foo. doi:10.1145/3292500. 3330701"):
         p = entry.parse(t)
         assert p["doi"] is None and p["doi_truncated"], t
     for t in ("W. Zhao. Survey. doi:10.1000/j.x.2023.1. Next sentence.",

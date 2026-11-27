@@ -359,7 +359,7 @@ def test_title_only_reuse_needs_long_key_and_agreeing_author(tmp_path):
         assert st.work({"title": "Introduction", "year": 2019, "authors_head": "que"}) == s1
         assert st.work({"title": "Introduction", "year": 2019, "authors_head": "arr"}) not in (s1, None)
         assert st.work({"title": "Introduction", "year": 2019, "authors_head": None}) is None
-        assert st.skipped_no_author == 1
+        assert st.skipped_no_author == 1 and st.reused_short == 1 and st.reused == 3
     finally:
         cat.close()
 

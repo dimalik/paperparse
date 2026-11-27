@@ -109,7 +109,8 @@ def _clean_doi(raw: str) -> str:
 def _truncated(text: str, end: int) -> bool:
     """A DOI cut by a line or column break: the raw match ends in ``-``, ``/`` or ``_`` and whitespace
     plus a letter or digit follows, or it ends in ``.`` and whitespace plus a DOI-like continuation
-    follows (digits, a separator, more: ``10.1016/j.neuroimage. 2019.116189``; a year, a page or a
+    follows (digits, a separator, more: ``10.1016/j.neuroimage. 2019.116189``, or 5+ digits:
+    ``10.1145/3292500.\n3330701.``; a year, a page or a
     back-reference list ``1, 2, 5`` is not one), or any letter or digit when the suffix holds no digit
     at all (``10.1016/j.cell. Epub 2019``). A ``.`` followed by a letter ends a sentence after a
     complete DOI (``10.1137/0330046. URL …`` on the open folds) and is not a cut."""
@@ -121,7 +122,8 @@ def _truncated(text: str, end: int) -> bool:
     suffix = text[:end].split("/", 1)[-1]
     if not any(c.isdigit() for c in suffix):  # "10.1016/j.cell. Epub": a journal prefix only
         return bool(re.match(r"\s+[^\W_]", tail))
-    return bool(re.match(r"\s+\d+[.\-/_][^\W_]", tail))  # "2019.116189", not "2019." or "1, 2, 5"
+    # "2019.116189" or a long digit run "3330701." continues the DOI; "2019.", "12 pages", "1, 2, 5" do not
+    return bool(re.match(r"\s+(?:\d+[.\-/_][^\W_]|\d{5,})", tail))
 
 
 def _ids(text: str) -> dict:
