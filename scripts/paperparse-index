@@ -1,0 +1,8 @@
+#!/usr/bin/env bash
+# Staged index build (paperparse_ext.index). Same as: .venv/bin/python -m paperparse_ext.index
+#   scripts/paperparse-index init --index DIR --parsed ROOT [--expected N] [--sample N] [--workers W]
+#   scripts/paperparse-index preflight --index DIR            one line per check; exit 2 on failure
+#   scripts/paperparse-index run inventory|bundle|chunk --index DIR [--redo]
+#   scripts/paperparse-index status | gate pilot | report --tar | verify --stage NAME  (--index DIR)
+R=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+exec "$R/.venv/bin/python" -m paperparse_ext.index "$@"

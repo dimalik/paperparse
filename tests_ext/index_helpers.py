@@ -1,0 +1,82 @@
+"""Fixture trees of ``<stem>.chandra`` directories and an in-process runner for ``paperparse-index``."""
+
+from __future__ import annotations
+
+import io
+import json
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+
+from corpus_helpers import make_doc, write_parse_dir
+
+
+def sha(c: str) -> str:
+    """A distinct 64-hex source sha256 whose ``paper_id`` (first 16) sorts by ``c``."""
+    return (c * 16)[:16] + "0" * 48
+
+
+def chandra(root: Path, stem: str, *, sha_: str, md: bool = True, doc: dict | None = None) -> Path:
+    return write_parse_dir(Path(root) / f"{stem}.chandra", stem=stem, sha=sha_, md=md, doc=doc)
+
+
+def mixed_tree(base: Path) -> tuple[list[Path], dict]:
+    """8 directories over two roots (depth 1 and depth 3). Returns ``(roots, {stem: expected status})``."""
+    r1, r2 = base / "root1", base / "root2"
+    deep = r2 / "out" / "shard-30114"
+    chandra(r1, "2401.00001", sha_=sha("1"))
+    chandra(r1, "2401.00002v1", sha_=sha("2"))
+    chandra(deep, "2401.00002v2", sha_=sha("3"))
+    chandra(r1, "hep-th_9901001", sha_=sha("4"))
+    bad = chandra(r1, "2401.00005", sha_=sha("5"))
+    (bad / "2401.00005.json").write_text("{ not json", encoding="utf-8")
+    chandra(deep, "2401.00006", sha_=sha("6"), md=False)
+    chandra(deep, "2401.00007", sha_=sha("1"))  # byte-identical to 2401.00001 under another stem
+    chandra(r2, "2401.00008", sha_=sha("8"))
+    expected = {"2401.00001": "ok", "2401.00002v1": "dup_version", "2401.00002v2": "ok", "hep-th_9901001": "ok",
+                "2401.00005": "bad_json", "2401.00006": "no_md", "2401.00007": "dup_sha", "2401.00008": "ok"}
+    return [r1, r2], expected
+
+
+def clean_tree(base: Path, n: int = 4, *, depth3: bool = True) -> Path:
+    """``n`` (≤ 16) valid papers, half of them three levels deep."""
+    root = base / "parsed"
+    for i in range(n):
+        where = root / "a" / "b" if depth3 and i % 2 else root
+        chandra(where, f"2402.{i + 1:05d}", sha_=sha("0123456789abcdef"[i]))
+    return root
+
+
+def raising_doc() -> dict:
+    """Passes the inventory (schema, sha256) but makes ``chunk_paper`` raise (a block without id)."""
+    d = make_doc()
+    d["blocks"] = [{"order": 0, "role": "paragraph", "md": "x"}]
+    return d
+
+
+def run(*args) -> tuple[int, dict, str]:
+    """``paperparse-index`` in process: (exit code, the one JSON object, stderr)."""
+    from paperparse_ext.index import cli
+
+    out, err = io.StringIO(), io.StringIO()
+    with redirect_stdout(out), redirect_stderr(err):
+        rc = cli.main([str(a) for a in args])
+    return rc, json.loads(out.getvalue()), err.getvalue()
+
+
+def init(index: Path, roots, *extra) -> dict:
+    args = ["init", "--index", index]
+    for r in roots if isinstance(roots, (list, tuple)) else [roots]:
+        args += ["--parsed", r]
+    rc, out, err = run(*args, "--workers", "1", *extra)
+    assert rc == 0, (out, err)
+    return out
+
+
+def build(index: Path, roots, *extra, stages=("inventory", "bundle", "chunk")) -> dict:
+    init(index, roots, *extra)
+    res = {}
+    for s in stages:
+        rc, out, err = run("run", s, "--index", index)
+        assert rc == 0, (s, out, err)
+        res[s] = out
+    return res
