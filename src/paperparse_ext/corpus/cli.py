@@ -70,6 +70,10 @@ def _build() -> argparse.ArgumentParser:
     cmd("rebuild", "delete corpus.sqlite and re-index every bundle (vectors are reloaded from the bundles)")
     p = cmd("embed", "embed records that lack a current vector (cache, batching, caps, ledger)")
     p.add_argument("--paper", help="only this paper id")
+    p.add_argument("--allow-mass-tombstone", action="store_true",
+                   help="vector shards: allow tombstoning more than max(1000, 5%% of live rows) at once")
+    p.add_argument("--allow-hosted-delta", action="store_true",
+                   help="vector shards embedded locally: allow the hosted fallback to write the delta")
     p.add_argument("--dry-run", action="store_true", help="count records and estimate the cost; no key, no call")
     model_args(p)
     cmd("spend", "this month's paid spend (embed + rerank) and the caps")
@@ -254,6 +258,10 @@ def _add(a, corpus: Path) -> int:
     return 1 if out["errors"] else 0
 
 
+MASS_TOMBSTONE_MIN = 1000      # a delta embed never tombstones more than max(this, share × live rows) …
+MASS_TOMBSTONE_SHARE = 0.05    # … without --allow-mass-tombstone
+
+
 def _vector_sets(corpus: Path) -> dict:
     """``{model_id: directory}`` of the corpus's vector sets with shards (``vectors/<slug>/``, hdr form)."""
     out = {}
@@ -310,8 +318,21 @@ def _embed_delta_locked(a, corpus: Path, store, model_id: str, vdir: Path) -> in
     kinds = cfg_idx.get("dense_kinds") or list(DEFAULT_DENSE_KINDS)
     eq = cfg_idx.get("equation_dense") or "all"
     records = store.chunks_for_delta(paper_id=a.paper)
-    todo, dead = vindex.delta_plan(vs, rm, records, kinds=kinds, equation_dense=eq, paper_id=a.paper)
-    base = {"model_id": model_id, "vector_set": vdir.name, "missing": len(todo), "tombstone": int(dead.size)}
+    todo, why = vindex.delta_plan(vs, rm, records, kinds=kinds, equation_dense=eq, paper_id=a.paper)
+    dead = np.unique(np.concatenate([why["changed"], why["deleted"]])).astype(np.int64)
+    tomb = vs.tombstones()
+    live = rm.known().copy()
+    live[tomb[tomb < rm.n]] = False
+    n_live = int(live.sum())
+    bound = max(MASS_TOMBSTONE_MIN, int(MASS_TOMBSTONE_SHARE * n_live))
+    base = {"model_id": model_id, "vector_set": vdir.name, "missing": len(todo), "tombstone": int(dead.size),
+            "tombstone_by_reason": {k: int(v.size) for k, v in why.items()}, "live_rows": n_live,
+            "mass_tombstone_bound": bound}
+    if dead.size > bound and not getattr(a, "allow_mass_tombstone", False):
+        return _fail("mass_tombstone", f"{dead.size} rows would be tombstoned ({base['tombstone_by_reason']}), above "
+                                       f"max({MASS_TOMBSTONE_MIN}, {MASS_TOMBSTONE_SHARE:.0%} of {n_live} live rows) = "
+                                       f"{bound}. A wrong --corpus or a re-chunked corpus looks like this; give "
+                                       f"--allow-mass-tombstone if it is intended", 2, **base)
     if a.dry_run:
         tok = sum(_est_tokens(r["text_embed"]) for r in todo)
         _print({**base, "dry_run": True, "est_tokens": tok, "note": "local endpoints cost nothing; cached texts neither"})
@@ -320,8 +341,14 @@ def _embed_delta_locked(a, corpus: Path, store, model_id: str, vdir: Path) -> in
     qe = query_embedder(model_id, budget=budget, cache=EmbedCache(default_cache_path()), index=str(corpus))
     if todo and qe.embedder is None:
         return _fail("no_embedder", f"no embedder for {model_id}: {qe.detail}", 1, **base)
+    set_provider = vs.meta().get("provider")
+    if todo and qe.source != "local" and set_provider == "local" and not getattr(a, "allow_hosted_delta", False):
+        return _fail("hosted_delta", f"vectors/{vdir.name} was embedded locally, but no local endpoint answers for "
+                                     f"{model_id}; the query-side embedder is the hosted fallback {qe.detail}. Start "
+                                     f"the local server (scripts/serve-model.sh), or give --allow-hosted-delta to "
+                                     f"write hosted vectors into this set", 2, **base)
     vecs = np.zeros((0, int(vs.meta().get("dim") or 0)), dtype=np.float16)
-    stats = {}
+    stats, prov = {}, {}
     if todo:
         emb = qe.embedder
         got = emb.embed([(r["text_sha256"], r["text_embed"]) for r in todo])
@@ -331,9 +358,15 @@ def _embed_delta_locked(a, corpus: Path, store, model_id: str, vdir: Path) -> in
             return _fail("dimension", f"{model_id} answered width {vecs.shape[1]}; vectors/{vdir.name} holds {dim}",
                          1, **base)
         stats = {k: emb.stats[k] for k in ("embedded", "cached", "tokens")}
-    entry = vindex.append_delta(vs, todo, vecs, dead, **src)
+        version = None
+        if qe.source == "local":
+            from ..index.refvec import server_version
+            version = server_version(qe.detail)
+        prov = {"source": qe.source, "endpoint": qe.detail, "model": emb.spec.api_model, "model_id": emb.model_id,
+                "server_version": version}
+    entry = vindex.append_delta(vs, todo, vecs, dead, **src, **prov)
     res = {**base, "delta": {"name": entry["name"], "n": entry["n"]} if entry else None, "stored": len(todo),
-           "tombstoned": int(dead.size), "source": qe.source if todo else None, **stats,
+           "tombstoned": int(dead.size), "source": qe.source if todo else None, "provenance": prov or None, **stats,
            "cost_usd": round(budget.spent, 8), "month_spent_usd": round(budget.month_total(), 6),
            "rows": vs.rows_total(), "error": None}
     _print(res)

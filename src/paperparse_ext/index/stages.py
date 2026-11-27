@@ -896,8 +896,17 @@ def _worker_init(parent: int) -> None:
     threading.Thread(target=watch, daemon=True, name="parent-watch").start()
 
 
+def _mp_context():
+    """``forkserver`` (else ``spawn``): never ``fork`` a process that may already run threads (BLAS,
+    OpenMP, the exact-scan pool) — a forked child can deadlock on a lock another thread held."""
+    import multiprocessing as mp
+    methods = mp.get_all_start_methods()
+    return mp.get_context("forkserver" if "forkserver" in methods else "spawn")
+
+
 def parallel(fn, items: list, workers: int):
-    """Yield ``(item, result)`` as each finishes. ``workers <= 1`` runs in this process in order
+    """Yield ``(item, result)`` as each finishes (worker processes from ``forkserver`` / ``spawn``:
+    ``fn`` and the items must be importable / picklable). ``workers <= 1`` runs in this process in order
     (deterministic, and what tests use). An exception in ``fn`` propagates after the running
     tasks finish (their results are yielded first); a worker that dies raises ``WorkerDied``."""
     if workers <= 1 or len(items) <= 1:
@@ -906,7 +915,7 @@ def parallel(fn, items: list, workers: int):
         return
     err = None
     ex = ProcessPoolExecutor(max_workers=min(workers, len(items)), initializer=_worker_init,
-                             initargs=(os.getpid(),))
+                             initargs=(os.getpid(),), mp_context=_mp_context())
     try:
         futs = {ex.submit(fn, it): it for it in items}
         for f in as_completed(futs):

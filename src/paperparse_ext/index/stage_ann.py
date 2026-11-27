@@ -5,9 +5,12 @@ default first stage (design §4.4, gate G-ANN; PKG-174).
 
 One run per vector set (``INSTANCES``, like ``embed``): the instance ``ann.<dir>`` reads
 ``vectors/<dir>/`` (the ``embed.<dir>`` instance must have passed) and writes ``ann/<dir>/``. Without
-``--model`` the model is ``index.json: ann.model`` or the only entry of ``embedders``.
+``--model`` the model is ``index.json: ann.model`` or the only entry of ``embedders``. Operator-facing
+names (framework instance rule): report ``reports/ann.<dir>.{json,md}``, log ``logs/ann.<dir>.log``,
+manifest ``state/ann.<dir>.json``.
 
-- **Row map:** ``vectors/<dir>/rowmap.npz`` from the chunk shards (chunk id → kind, paper, text hash).
+- **Row map:** ``vectors/<dir>/rowmap.npz``: shard rows from the chunk shards, delta / extra rows
+  from their own ``.rows.npy`` (rebuilt from the parts, also after ``--redo``: same bytes).
 - **Types:** ``--types``, else ``index.json: ann.types`` when the set has more than 2 000 000 rows
   (default all three), else none: a set of ≤ 2 000 000 rows needs no first stage and the default is
   ``flat`` (exact shards). With ``--types`` on such a set (the pilot) the types are built and
@@ -18,25 +21,32 @@ One run per vector set (``INSTANCES``, like ``embed``): the instance ``ann.<dir>
   parameters, e.g. ``M32-efc200``, ``nlist2048-m32``, ``sign``); the recall check measures every
   (build, search-time) combination. ``nlist: null`` = 16 384 at ≥ 2 M rows, else max(256, 4·√n)
   rounded to a power of two; ``m: null`` = 128 when the width allows (else the largest divisor ≤ width/2).
-- **Recall check:** ``annrecall``; the sweep table (one row per type and parameter) is the report's
-  examples and ``numbers.sweep``; ``ann/<dir>/meta.json`` records the default, the tuned search
-  parameters per build and the gate; ``ann/<dir>/recall.json`` keeps the table (a rerun with the
-  same builds and grid reuses it instead of measuring again).
-- A rerun builds nothing that exists and covers the vectors; ``--redo`` removes ``ann/<dir>/`` and
-  the row map first. Build seconds go to ``build-info.json`` (not hashed); the binary codes are a
-  pure function of the vectors (byte-identical across runs).
+- **Recall check:** ``annrecall`` (symmetric, distinct texts, tie-aware; latency at production depth;
+  open cost per build). The sweep table (one row per type and parameter) is the report's examples
+  and ``numbers.sweep``; ``ann/<dir>/meta.json`` records the default, the tuned search parameters per
+  build, the gate and the ranking rule (``index.json: ann.resident`` = true: p95 only; else p95 +
+  open_ms); ``ann/<dir>/recall.json`` keeps the table with a content signature (vectors, tombstones,
+  row-map text hashes, real query vectors, builds' files, effective combinations) and is reused only
+  when that signature is unchanged.
+- A rerun builds nothing that exists, is intact and covers the vectors; ``--redo`` removes
+  ``ann/<dir>/`` and the row map first. Build seconds go to ``build-info.json`` (not hashed); the
+  binary codes are a pure function of the vectors (byte-identical across runs).
 
-Checks — blocking (correctness): the row map lists exactly the set's chunk ids in row order and
-knows every record; every requested build exists, covers a prefix of the vector set and holds as
-many rows as it says. Advisory (measurements, G-ANN): recall@100 ≥ 0.95, recall@10 ≥ 0.97 and p95
-≤ 120 ms for the chosen type; at least 1 000 queries. A failed G-ANN warns (exit 0): search still
-works with the best-recall type and the report says so.
+Checks — blocking (correctness): the row map file on disk matches the parts (ids in row order,
+fingerprint) and knows every record; every requested build exists, is intact (file sizes), covers a
+prefix of the vector set and holds as many rows as it says. Advisory (measurements, G-ANN):
+recall@100 ≥ 0.95, recall@10 ≥ 0.97 and p95 ≤ 120 ms for the chosen type; at least 1 000 queries. A
+failed G-ANN warns (exit 0): search still works with the best-recall type and the report says so.
+``verify --stage ann.<dir>`` re-hashes every file a build lists in its ``meta.json: files``.
 
 ``paperparse-index compact --model ID``: folds the delta (``delta-*`` parts written by
-``paperparse-corpus embed``) into an ``extra-NNNN`` part (tombstoned delta rows dropped), adds the
-new rows to every build (rebuilt when the set has doubled since it was built), rewrites the row
-map, re-runs the recall check on record queries (a build whose chosen parameters now fail recall
-is rebuilt once) and refreshes the instance manifest.
+``paperparse-corpus embed``) into an ``extra-NNNN`` part (tombstoned delta rows dropped; parts and
+tombstones switch in one ``meta.json`` write), rewrites the row map, and brings every build up to
+date by its coverage fingerprint: a build whose coverage is still a prefix gets the new rows added
+(rebuilt when the set has doubled since it was built), any other build is rebuilt (binary codes
+rewritten). Then the recall check runs again over the whole grid, tuned parameters, default and gate
+are refreshed (a build whose best combination now fails the recall floors is rebuilt once and
+measured again), and the instance manifest is updated.
 
 Input hash: the ``embed.<dir>`` shards, ``ann_grid``, ``ann`` and the instance options (model, form,
 variant, types). Code hash: this module plus ``VECTORS_FORMAT`` and ``ANN_FORMAT`` (``corpus/vindex.py``,
@@ -46,6 +56,7 @@ variant, types). Code hash: this module plus ``VECTORS_FORMAT`` and ``ANN_FORMAT
 from __future__ import annotations
 
 import copy
+import hashlib
 import json
 import time
 from pathlib import Path
@@ -166,12 +177,7 @@ class AnnStage(Stage):
         self._model(options, cfg)
         _types_option(options.get("types"))
         resolve_grid(cfg)
-        a = cfg.get("ann")
-        if a is not None:
-            if not isinstance(a, dict) or set(a) - {"model", "types"}:
-                raise StageError("usage", "index.json ann must be an object with keys model, types", EXIT_USAGE)
-            if a.get("types") is not None:
-                _types_option(a["types"])
+        _ann_cfg(cfg)
 
     def instance(self, options: dict, cfg: dict) -> "AnnStage":
         st = copy.copy(self)
@@ -217,10 +223,9 @@ class AnnStage(Stage):
         return [ctx.layout.root / "ann" / self.vecdir, ctx.layout.vectors / self.vecdir / "rowmap.npz"]
 
     def shard_sha256(self, ctx, name):
-        """A build ``<type>/<key>``: the sha256 of its ``meta.json`` (which holds the index file's)."""
-        from .stages import file_sha256
-        p = ctx.layout.root / "ann" / self.vecdir / name / "meta.json"
-        return file_sha256(p) if p.is_file() else None
+        """A build ``<type>/<key>``: the sha256 of its ``meta.json`` when every file it lists still has
+        the recorded sha256 and size; else a ``mismatch:`` value naming the file (verify fails)."""
+        return _build_sha(ctx.layout.root / "ann" / self.vecdir / name)
 
     # --- helpers ------------------------------------------------------------------------------
 
@@ -257,17 +262,7 @@ class AnnStage(Stage):
         grid = resolve_grid(ctx.cfg)
         seed = int(ctx.cfg.get("seed") or DEFAULT_SEED)
         paths = self._chunk_paths(L)
-        store = None
-        if (L.root / "corpus.sqlite").is_file():  # records of delta parts (written by paperparse-corpus embed)
-            from ..corpus.db import open_db
-            store = open_db(L.root / "corpus.sqlite")
-        try:
-            src = vindex.record_sources(L.root, vs, store)
-            src["base_source"] = lambda: iter_chunk_info_from_shards(paths)
-            rm = vindex.load_rowmap(vs, **src)
-        finally:
-            if store is not None:
-                store.close()
+        rm = _load_rowmap(L, vs, base_paths=paths)
         shards = vindex.ShardSet(vs)
         rows = shards.n
         types = self._types_for(ctx.cfg, rows)
@@ -290,75 +285,26 @@ class AnnStage(Stage):
                 key = vindex.build_key(t, eff)
                 d = adir / t / key
                 meta = vindex._read_json(d / "meta.json")
-                if meta and meta.get("coverage") == fp and (d / vindex.INDEX_FILE[t]).is_file():
+                if meta and meta.get("coverage") == fp and _intact(t, d, meta) is None:
                     numbers["reused"].append(f"{t}/{key}")
                     secs = vindex._read_json(d / "build-info.json").get("seconds")
                 else:
-                    t0 = time.monotonic()
-                    meta = vindex.build_first_stage(t, shards, d, eff, seed=seed, log=ctx.log)
-                    secs = round(time.monotonic() - t0, 3)
-                    vindex.write_json(d / "build-info.json", {"seconds": secs, "workers": ctx.workers})
+                    meta, secs = _build(t, shards, d, eff, seed, ctx.log, ctx.workers)
                     numbers["built_now"].append(f"{t}/{key}")
-                    ctx.log(f"built {t}/{key} in {secs} s")
                 ctx.record_shard(f"{t}/{key}", self.shard_sha256(ctx, f"{t}/{key}"), int(meta["n"]))
                 builds.append({"type": t, "key": key, "dir": d, "meta": meta, "build_seconds": secs})
-        thr = {k: ctx.gate(k, v) for k, v in _thresholds().items()}
-        sweep, qinfo = ([], {})
-        if builds:
-            sweep, qinfo = _sweep(L.root, self.vecdir, vs, rm, shards, builds, grid, seed, fp, ctx.log)
-        from .annrecall import choose
-        pick = choose(sweep, thr) if sweep else {"default": None, "per_type": {}, "gate_ok": False}
-        top = {"model_id": self.model_id, "vector_set": self.vecdir, "rows": rows, "dim": shards.dim,
-               "coverage_parts": len(fp), "thresholds": thr, "types": {}, "tuned": {}}
-        for t in types:
-            keys = sorted({b["key"] for b in builds if b["type"] == t})
-            best = pick["per_type"].get(t)
-            top["types"][t] = {"keys": keys, "default_key": best["key"] if best else (keys[0] if keys else None)}
-        for b in builds:
-            mine = [r for r in sweep if r["type"] == b["type"] and r["key"] == b["key"]]
-            ok = [r for r in mine if r.get("passes")]
-            r = (min(ok, key=lambda r: (r["p95_ms"], mine.index(r))) if ok else
-                 max(mine, key=lambda r: (r["recall_at_100"] or 0, r["recall_at_10"] or 0, -mine.index(r))) if mine
-                 else None)
-            if r:
-                top["tuned"][f"{b['type']}/{b['key']}"] = {k: r[k] for k in ("ef_search", "nprobe", "rescore")
-                                                          if r.get(k) is not None}
-        best = pick["default"]
-        from ..corpus.vindex import EXACT_MAX_ROWS
-        if rows <= EXACT_MAX_ROWS:
-            top["default"] = {"type": "flat", "key": None}
-            top["best_first_stage"] = _brief(best)
-        elif best:
-            top["default"] = {"type": best["type"], "key": best["key"]}
-            top["best_first_stage"] = _brief(best)
-        else:
-            top["default"] = {"type": "none", "key": None}
-        top["gate"] = {"g_ann": "ok" if pick["gate_ok"] else ("fail" if sweep else "n.a."),
-                       "rule": "lowest p95 among passing types, ties to the smaller RAM; none passing: best recall"}
-        vindex.write_json(adir / "meta.json", top)  # the decision is recorded even without builds
-        vindex.clear_cache()
+        top, pick, sweep, qinfo = _measure_and_choose(L.root, self.vecdir, self.model_id, ctx.cfg, vs, rm, shards,
+                                                      builds, types, grid, seed, ctx.log)
         numbers.update(sweep=sweep, queries=qinfo, default=top["default"], best_first_stage=top.get("best_first_stage"),
-                       g_ann=top["gate"]["g_ann"], delta_rows=rows - min((int(b["meta"]["n"]) for b in builds),
-                                                                         default=rows))
-        ctx.result_extra = {"rowmap": rm, "builds": builds, "pick": pick, "shards": shards, "thr": thr}
-        d = top["default"]
-        if d["type"] == "flat":
-            summary = f"default: flat (exact shards; {rows} rows ≤ {EXACT_MAX_ROWS})"
-            if best:
-                summary += (f"; best first stage: {best['type']} (recall@100 = {best['recall_at_100']:.4f}, "
-                            f"p95 = {best['p95_ms']:g} ms)")
-        elif d["type"] == "none":
-            summary = "default: none (no first stage built)"
-        else:
-            summary = f"default: {best['type']} (recall@100 = {best['recall_at_100']:.4f}, p95 = {best['p95_ms']:g} ms)"
-        if sweep:
-            summary += "\n\nG-ANN: " + ("ok" if pick["gate_ok"] else
-                                        "fail (advisory: no type passes; search uses the best-recall type)")
-        return StageResult(numbers=numbers, examples=[{k: v for k, v in r.items()} for r in sweep], summary=summary,
+                       g_ann=top["gate"]["g_ann"], rule=top["gate"]["rule"],
+                       delta_rows=rows - min((int(b["meta"]["n"]) for b in builds), default=rows))
+        ctx.result_extra = {"rowmap": rm, "builds": builds, "pick": pick, "shards": shards, "thr": top["thresholds"]}
+        return StageResult(numbers=numbers, examples=[dict(r) for r in sweep], summary=_summary(top, pick, sweep, rows),
                            params={"model_id": self.model_id, "vector_set": self.vecdir, "types": types, "grid": grid,
-                                   "seed": seed, "workers": ctx.workers, "thresholds": thr,
-                                   "record_queries": qinfo.get("record_queries"),
-                                   "recall_rule": "distinct texts (text_sha256), tie-aware"})
+                                   "seed": seed, "workers": ctx.workers, "thresholds": top["thresholds"],
+                                   "record_queries": qinfo.get("record_queries"), "rule": top["gate"]["rule"],
+                                   "resident": _ann_cfg(ctx.cfg).get("resident", False),
+                                   "recall_rule": "symmetric, distinct texts (text_sha256), tie-aware"})
 
     # --- checks -------------------------------------------------------------------------------
 
@@ -370,26 +316,25 @@ class AnnStage(Stage):
         ex = getattr(ctx, "result_extra", None) or {}
         rm, shards, builds = ex.get("rowmap"), ex.get("shards"), ex.get("builds") or []
         ids = vindex._part_ids(shards.vs, shards.parts)
-        mismatch = int(ids.shape[0] != rm.n) or int((ids != rm.ids).sum()) if ids.shape[0] == rm.n else \
-            abs(int(ids.shape[0]) - rm.n)
-        unknown = int((rm.kind == vindex.UNKNOWN_KIND).sum())
         fp = vindex.fingerprint(shards.parts)
+        disk = vindex.RowMap.load(shards.vs.dir / "rowmap.npz")  # what readers will open, not the object in hand
+        if disk is None:
+            rm_bad = int(ids.shape[0]) or 1
+        elif disk.n != ids.shape[0] or disk.fingerprint != fp:
+            rm_bad = abs(disk.n - int(ids.shape[0])) or 1
+        else:
+            rm_bad = int((disk.ids != ids).sum())
+        unknown = int((rm.kind == vindex.UNKNOWN_KIND).sum())
         bad_cov = bad_rows = 0
         for b in builds:
             m = b["meta"]
             cov = m.get("coverage") or []
             bad_cov += int(fp[:len(cov)] != cov)
-            f = b["dir"] / vindex.INDEX_FILE[b["type"]]
-            if b["type"] == "binary":
-                held = f.stat().st_size // max(1, (int(m["dim"]) + 7) // 8)
-            else:
-                import faiss
-                held = faiss.read_index(str(f), faiss.IO_FLAG_MMAP).ntotal
-            bad_rows += int(held != int(m["n"]) or int(m["n"]) != sum(c[2] for c in cov))
-        checks = [Check("rowmap_id_mismatch", mismatch, 0, "=="),
+            bad_rows += int(_intact(b["type"], b["dir"], m) is not None or int(m["n"]) != sum(c[2] for c in cov))
+        checks = [Check("rowmap_file_mismatch", rm_bad, 0, "=="),
                   Check("rowmap_unknown_records", unknown, 0, "=="),
                   Check("builds_not_covering_a_prefix", bad_cov, 0, "=="),
-                  Check("builds_row_count_mismatch", bad_rows, 0, "==")]
+                  Check("builds_damaged_or_row_count_mismatch", bad_rows, 0, "==")]
         want = [(t, vindex.build_key(t, vindex._check_build(t, bp, shards.n, shards.dim)))
                 for t in self._types_for(ctx.cfg, shards.n) for bp in _build_combos(t, resolve_grid(ctx.cfg))]
         have = {(b["type"], b["key"]) for b in builds}
@@ -405,16 +350,104 @@ class AnnStage(Stage):
         return checks
 
 
+# --- shared by run and compact ---------------------------------------------------------------------
+
+def _ann_cfg(cfg: dict) -> dict:
+    a = cfg.get("ann")
+    if a is None:
+        return {}
+    if not isinstance(a, dict) or set(a) - {"model", "types", "resident"}:
+        raise StageError("usage", "index.json ann must be an object with keys model, types, resident", EXIT_USAGE)
+    if a.get("types") is not None:
+        _types_option(a["types"])
+    if "resident" in a and not isinstance(a["resident"], bool):
+        raise StageError("usage", "index.json ann.resident must be true or false", EXIT_USAGE)
+    return a
+
+
 def _thresholds() -> dict:
     from .annrecall import THRESHOLDS
     return dict(THRESHOLDS)
+
+
+def _gate_thresholds(cfg: dict) -> dict:
+    g = cfg.get("gates") or {}
+    return {k: (g[k] if isinstance(g.get(k), (int, float)) and not isinstance(g.get(k), bool) else v)
+            for k, v in _thresholds().items()}
+
+
+def _file_sha(p: Path) -> str:
+    h = hashlib.sha256()
+    with open(p, "rb") as f:
+        for blk in iter(lambda: f.read(1 << 20), b""):
+            h.update(blk)
+    return h.hexdigest()
+
+
+def _build_sha(d: Path) -> str | None:
+    from ..corpus import vindex
+    mp = d / "meta.json"
+    if not mp.is_file():
+        return None
+    meta = vindex._read_json(mp)
+    for name, info in (meta.get("files") or {}).items():
+        p = d / name
+        if not p.is_file():
+            return f"mismatch:{name} missing"
+        if p.stat().st_size != int(info.get("bytes", -1)) or _file_sha(p) != info.get("sha256"):
+            return f"mismatch:{name}"
+    return _file_sha(mp)
+
+
+def _intact(t: str, d: Path, meta: dict) -> str | None:
+    """Why a build cannot be reused or opened (cheap: sizes and row counts, no file hashing), or None."""
+    from ..corpus import vindex
+    why = vindex.check_build_files(d, meta)
+    if why:
+        return why
+    f = d / vindex.INDEX_FILE[t]
+    if t == "binary":
+        nb = (int(meta["dim"]) + 7) // 8
+        return None if f.stat().st_size == int(meta["n"]) * nb else "codes.bin size does not match n"
+    import faiss
+    try:
+        ix = faiss.read_index(str(f), faiss.IO_FLAG_MMAP)
+    except RuntimeError as e:  # FAISS validates what it reads (e.g. HNSW neighbour ids)
+        return f"unreadable: {str(e)[:200]}"
+    return None if int(ix.ntotal) == int(meta["n"]) and int(ix.d) == int(meta["dim"]) else "ntotal / width mismatch"
+
+
+def _build(t, shards, d, params, seed, log, workers) -> tuple[dict, float]:
+    from ..corpus import vindex
+    t0 = time.monotonic()
+    meta = vindex.build_first_stage(t, shards, d, params, seed=seed, log=log)
+    secs = round(time.monotonic() - t0, 3)
+    vindex.write_json(d / "build-info.json", {"seconds": secs, "workers": workers})
+    log(f"built {t}/{meta['key']} in {secs} s")
+    return meta, secs
+
+
+def _load_rowmap(L: Layout, vs, base_paths=None):
+    from ..corpus import vindex
+    store = None
+    if (L.root / "corpus.sqlite").is_file():
+        from ..corpus.db import open_db
+        store = open_db(L.root / "corpus.sqlite")
+    try:
+        src = vindex.record_sources(L.root, vs, store)
+        if base_paths:
+            src["base_source"] = lambda: iter_chunk_info_from_shards(base_paths)
+        return vindex.load_rowmap(vs, **src)
+    finally:
+        if store is not None:
+            store.close()
 
 
 def _brief(r: dict | None) -> dict | None:
     if not r:
         return None
     return {k: r.get(k) for k in ("type", "key", "ef_search", "nprobe", "rescore", "recall_at_10", "recall_at_100",
-                                  "p50_ms", "p95_ms", "ram_bytes", "passes")}
+                                  "p50_ms", "p95_ms", "open_ms", "rank_ms", "ram_bytes", "passes")}
 
 
 def _build_combos(t: str, grid: dict) -> list[dict]:
@@ -431,10 +464,17 @@ def _search_combos(t: str, grid: dict) -> list[dict]:
     return [{pk: v, "rescore": r} for v in grid[t][gk] for r in grid["rescore"]]
 
 
+def _digest_file(p: Path) -> str | None:
+    try:
+        return _file_sha(p)
+    except OSError:
+        return None
+
+
 def _sweep(root: Path, vset: str, vs, rm, shards, builds: list[dict], grid: dict, seed: int, fp: list, log,
-           record_count: int | None = None, combos_for=None, out_name: str = "recall.json") -> tuple[list[dict], dict]:
-    """Measure every (build, search combination); reuse ``ann/<set>/recall.json`` when the builds,
-    grid and coverage are the same."""
+           record_count: int | None = None) -> tuple[list[dict], dict]:
+    """Measure every (build, search combination); reuse ``ann/<set>/recall.json`` only when its content
+    signature is unchanged (vectors, tombstones, row-map text hashes, real queries, builds, combinations)."""
     import numpy as np
 
     from ..corpus import vindex
@@ -442,36 +482,105 @@ def _sweep(root: Path, vset: str, vs, rm, shards, builds: list[dict], grid: dict
 
     record_count = annrecall.RECORD_QUERIES if record_count is None else record_count
     adir = vindex.ann_dir(root, vset)
-    sig = {"fingerprint": fp, "grid": grid, "seed": seed, "record_queries": record_count,
-           "builds": sorted([b["type"], b["key"], (b["meta"].get("files") or {})] for b in builds)}
-    old = vindex._read_json(adir / out_name)
+    qpath = root / "bench" / "sets" / "qvecs" / f"{vset}.npy"
+    tomb = vs.tombstones()
+    sig = {"fingerprint": fp, "seed": seed, "record_queries": record_count, "rule": annrecall.RECALL_RULE,
+           "tombstones": hashlib.sha256(tomb.tobytes()).hexdigest(), "rowmap_text": rm.text_digest(),
+           "qvecs": _digest_file(qpath),
+           "builds": sorted([b["type"], b["key"], (b["meta"].get("files") or {}), _search_combos(b["type"], grid)]
+                            for b in builds)}
+    old = vindex._read_json(adir / "recall.json")
     if annrecall.LATENCY_HOOK is None and old.get("signature") == json.loads(json.dumps(sig)) and old.get("rows"):
-        log("recall check: reusing ann/%s/recall.json (same builds, grid and vectors)" % vset)
+        log("recall check: reusing ann/%s/recall.json (same signature)" % vset)
         return old["rows"], old.get("queries") or {}
-    di = vindex.DenseIndex(root, vset, vs, shards.n, vindex.FlatShards(shards), [], rm, shards, vs.tombstones())
+    di = vindex.DenseIndex(root, vset, vs, shards.n, vindex.FlatShards(shards), [], rm, shards, tomb)
     qrows = annrecall.record_queries(shards.n, di.live, record_count, seed)
     Qr = shards.gather(qrows) if qrows.size else np.zeros((0, shards.dim), np.float32)
-    real = annrecall.load_qvecs(root / "bench" / "sets" / "qvecs" / f"{vset}.npy", shards.dim)
+    real = annrecall.load_qvecs(qpath, shards.dim)
+    n_real = 0 if real is None else int(real.shape[0])
     Q = Qr if real is None else np.concatenate([real, Qr])
-    exclude = np.concatenate([np.full(0 if real is None else real.shape[0], -1, np.int64), qrows])
+    exclude = np.concatenate([np.full(n_real, -1, np.int64), qrows])
     t0 = time.monotonic()
     tscores = annrecall.truth(di.flat, Q, exclude, di.live, rm.sha8)
-    log(f"recall check: exact top {annrecall.TRUTH_K} for {Q.shape[0]} queries in {time.monotonic() - t0:.1f} s")
-    qinfo = {"record_queries": int(qrows.size), "real_queries": 0 if real is None else int(real.shape[0]),
-             "truth_seconds": round(time.monotonic() - t0, 3)}
+    qinfo = {"record_queries": int(qrows.size), "real_queries": n_real, "truth_seconds": round(time.monotonic() - t0, 3),
+             "truth_short": int(sum(1 for t in tscores if len(t) < annrecall.TRUTH_K))}
+    log(f"recall check: exact truth for {Q.shape[0]} queries in {qinfo['truth_seconds']} s "
+        f"({qinfo['truth_short']} with fewer than {annrecall.TRUTH_K} distinct texts)")
     rows: list[dict] = []
     for b in builds:
-        stage = vindex._CLASSES[b["type"]](b["dir"], shards, b["meta"])
-        combos = combos_for(b) if combos_for else _search_combos(b["type"], grid)
-        got = annrecall.measure(di, stage, combos, Q, exclude, tscores, log=log)
+        r0, t1 = annrecall.rss_mb(), time.perf_counter()
+        stage = vindex.open_stage(b["type"], b["dir"], shards, b["meta"])
+        open_ms, open_rss = round((time.perf_counter() - t1) * 1000, 3), round(annrecall.rss_mb() - r0, 1)
+        got = annrecall.measure(di, stage, _search_combos(b["type"], grid), Q, exclude, tscores, n_real=n_real, log=log)
         ram = sum(int(f.get("bytes") or 0) for f in (b["meta"].get("files") or {}).values())
         for r in got:
-            r.update(ram_bytes=ram, build_seconds=b.get("build_seconds"))
+            r.update(ram_bytes=ram, build_seconds=b.get("build_seconds"), open_ms=open_ms, open_rss_mb=open_rss)
         rows += got
         del stage
-    vindex.write_json(adir / out_name, {"signature": sig, "rows": rows, "queries": qinfo,
+    vindex.write_json(adir / "recall.json", {"signature": sig, "rows": rows, "queries": qinfo,
                                              "recall_rule": annrecall.RECALL_RULE})
     return rows, qinfo
+
+
+def _measure_and_choose(root: Path, vset: str, model_id: str, cfg: dict, vs, rm, shards, builds, types, grid, seed,
+                        log, record_count=None):
+    """Sweep, choose, write ``ann/<set>/meta.json``. Returns ``(top, pick, sweep, qinfo)``."""
+    from ..corpus import vindex
+    from .annrecall import choose, rule_name
+
+    fp = vindex.fingerprint(shards.parts)
+    thr = _gate_thresholds(cfg)
+    resident = bool(_ann_cfg(cfg).get("resident", False))
+    sweep, qinfo = _sweep(root, vset, vs, rm, shards, builds, grid, seed, fp, log, record_count) if builds else ([], {})
+    pick = choose(sweep, thr, resident=resident) if sweep else {"default": None, "per_type": {}, "gate_ok": False,
+                                                              "rule": None}
+    rule = pick.get("rule") or rule_name(resident)
+    top = {"model_id": model_id, "vector_set": vset, "rows": shards.n, "dim": shards.dim, "coverage_parts": len(fp),
+           "thresholds": thr, "types": {}, "tuned": {}}
+    for t in types:
+        keys = sorted({b["key"] for b in builds if b["type"] == t})
+        best = pick["per_type"].get(t)
+        top["types"][t] = {"keys": keys, "default_key": best["key"] if best else (keys[0] if keys else None)}
+    for b in builds:
+        mine = [r for r in sweep if r["type"] == b["type"] and r["key"] == b["key"]]
+        sub = choose([dict(r) for r in mine], thr, resident=resident)["default"] if mine else None
+        if sub:
+            top["tuned"][f"{b['type']}/{b['key']}"] = {k: sub[k] for k in ("ef_search", "nprobe", "rescore")
+                                                      if sub.get(k) is not None}
+    best = pick["default"]
+    if shards.n <= vindex.EXACT_MAX_ROWS:
+        top["default"] = {"type": "flat", "key": None}
+        top["best_first_stage"] = _brief(best)
+    elif best:
+        top["default"] = {"type": best["type"], "key": best["key"]}
+        top["best_first_stage"] = _brief(best)
+    else:
+        top["default"] = {"type": "none", "key": None}
+    top["gate"] = {"g_ann": "ok" if pick["gate_ok"] else ("fail" if sweep else "n.a."), "rule": rule,
+                   "choice": "lowest rank_ms among passing types, ties to the smaller RAM; none passing: best recall"}
+    vindex.write_json(vindex.ann_dir(root, vset) / "meta.json", top)  # the decision is recorded even without builds
+    vindex.clear_cache()
+    return top, pick, sweep, qinfo
+
+
+def _summary(top, pick, sweep, rows) -> str:
+    from ..corpus.vindex import EXACT_MAX_ROWS
+    d, best = top["default"], pick["default"]
+    if d["type"] == "flat":
+        s = f"default: flat (exact shards; {rows} rows ≤ {EXACT_MAX_ROWS})"
+        if best:
+            s += (f"; best first stage: {best['type']} (recall@100 = {best['recall_at_100']:.4f}, "
+                  f"p95 = {best['p95_ms']:g} ms, open = {best.get('open_ms') or 0:g} ms)")
+    elif d["type"] == "none":
+        s = "default: none (no first stage built)"
+    else:
+        s = (f"default: {best['type']} (recall@100 = {best['recall_at_100']:.4f}, p95 = {best['p95_ms']:g} ms, "
+             f"open = {best.get('open_ms') or 0:g} ms)")
+    if sweep:
+        s += f"\n\nranking rule: {top['gate']['rule']}"
+        s += "\n\nG-ANN: " + ("ok" if pick["gate_ok"] else
+                              "fail (advisory: no type passes; search uses the best-recall type)")
+    return s
 
 
 STAGE = AnnStage()
@@ -481,11 +590,11 @@ STAGE = AnnStage()
 
 def compact(index: str | Path, model: str, *, text_form: str = "hdr", variant: str | None = None,
             record_queries: int | None = None, log=None) -> dict:
-    """Fold the delta into the vector set and the builds (see the module notes). Under the lock."""
+    """Fold the delta into the vector set and bring the builds up to date (see the module notes). Under the lock."""
     import numpy as np
 
     from ..corpus import vindex
-    from ..corpus.vecstore import VecStore
+    from ..corpus.vecstore import ROWS_DTYPE, VecStore
     from .stage_embed import EmbedStage
 
     log = log or (lambda m: None)
@@ -499,101 +608,101 @@ def compact(index: str | Path, model: str, *, text_form: str = "hdr", variant: s
     lock = Lock(L, "compact")
     lock.acquire()
     try:
-        store = None
-        db = L.root / "corpus.sqlite"
-        if db.is_file():
-            from ..corpus.db import open_db
-            store = open_db(db)
-        try:
-            rm = vindex.load_rowmap(vs, **vindex.record_sources(L.root, vs, store))
-        finally:
-            if store is not None:
-                store.close()
+        rm = _load_rowmap(L, vs)
         parts = vs.parts()
         deltas = [p for p in parts if p["group"] == "deltas"]
         out = {"vector_set": vset, "rows_before": vs.rows_total(), "delta_parts": len(deltas), "folded_rows": 0,
                "dropped_rows": 0, "builds": []}
         if deltas:
-            B = int(deltas[0]["start"])
-            T = rm.n
+            B, T = int(deltas[0]["start"]), rm.n
             tomb = vs.tombstones()
             live = np.ones(T - B, dtype=bool)
-            t_d = tomb[(tomb >= B) & (tomb < T)] - B
-            live[t_d] = False
+            live[tomb[(tomb >= B) & (tomb < T)] - B] = False
             live &= rm.kind[B:T] != vindex.UNKNOWN_KIND
             keep = np.nonzero(live)[0] + B
             shards = vindex.ShardSet(vs, parts)
-            vecs = shards.gather(keep).astype(np.float16) if keep.size else np.zeros((0, shards.dim), np.float16)
+            vecs = np.empty((keep.size, shards.dim), dtype=np.float16)
+            for a in range(0, keep.size, vindex.GATHER_ROWS):  # bounded blocks
+                vecs[a:a + vindex.GATHER_ROWS] = shards.gather(keep[a:a + vindex.GATHER_ROWS]).astype(np.float16)
+            facts = np.zeros(keep.size, dtype=ROWS_DTYPE)
+            facts["sha8"] = rm.sha8[keep]
+            facts["kind"] = [rm.kinds[k].encode() for k in rm.kind[keep].tolist()]
+            facts["paper"] = [(rm.papers[p] if p >= 0 else "").encode() for p in rm.paper[keep].tolist()]
             name = vs.next_part_name("extra")
-            vs.set_tombstones(tomb[tomb < B])
-            vs.fold_deltas(name, rm.ids[keep], vecs, [p["name"] for p in deltas])
-            new_parts = vs.parts()
-            nfp = vindex.fingerprint(new_parts)
-            sl = np.concatenate([np.arange(B), keep]).astype(np.int64)
-            rm2 = rm.take(sl, nfp)
-            rm2.save(vs.dir / "rowmap.npz")
+            vs.write_part("extra", name, rm.ids[keep], vecs, facts, tombstones=tomb[tomb < B],
+                          remove={"deltas": [p["name"] for p in deltas]})  # one meta.json write
+            nfp = vindex.fingerprint(vs.parts())
+            rm = rm.take(np.concatenate([np.arange(B), keep]).astype(np.int64), nfp)
+            rm.save(vs.dir / "rowmap.npz")
             out.update(folded_rows=int(keep.size), dropped_rows=int((T - B) - keep.size), extra_part=name)
             log(f"folded {keep.size} delta rows into {name} ({(T - B) - keep.size} tombstoned rows dropped)")
-            rm = rm2
         shards = vindex.ShardSet(vs)
+        nfp = vindex.fingerprint(shards.parts)
         adir = vindex.ann_dir(L.root, vset)
-        top = vindex._read_json(adir / "meta.json")
         seed = int(cfg.get("seed") or DEFAULT_SEED)
-        builds = []
+        workers = int(cfg.get("workers") or 1)
+        builds, types = [], []
         for mp in sorted(adir.glob("*/*/meta.json")) if adir.is_dir() else []:
             m = vindex._read_json(mp)
             t, d = m.get("type"), mp.parent
             if t not in TYPES:
                 continue
+            types.append(t)
+            cov = m.get("coverage") or []
             built_n = int(m.get("built_n") or m.get("n") or 0)
-            if shards.n >= 2 * max(1, built_n) and t != "binary":
+            damaged = _intact(t, d, m)
+            secs = vindex._read_json(d / "build-info.json").get("seconds")
+            if damaged or nfp[:len(cov)] != cov:
+                log(f"{t}/{m.get('key')}: {damaged or 'its coverage is not a prefix of the vector set any more'}: "
+                    f"rebuilding")
+                m, secs = _build(t, shards, d, m.get("params") or {}, seed, log, workers)
+                action = "rebuilt"
+            elif int(m["n"]) < shards.n and t != "binary" and shards.n >= 2 * max(1, built_n):
                 log(f"{t}/{m['key']}: the set has doubled since the build ({built_n} → {shards.n}): rebuilding")
-                m = vindex.build_first_stage(t, shards, d, m.get("params") or {}, seed=seed, log=log)
+                m, secs = _build(t, shards, d, m.get("params") or {}, seed, log, workers)
                 action = "rebuilt"
             elif int(m["n"]) < shards.n:
                 m = vindex.add_rows(t, d, shards)
                 action = "added"
             else:
                 action = "current"
-            builds.append({"type": t, "key": m["key"], "dir": d, "meta": m, "action": action})
+            builds.append({"type": t, "key": m["key"], "dir": d, "meta": m, "action": action, "build_seconds": secs})
         if builds:
             grid = resolve_grid(cfg)
-            tuned = top.get("tuned") or {}
-
-            def combos_for(b):
-                tv = tuned.get(f"{b['type']}/{b['key']}") or {}
-                return [dict(tv)] if tv else _search_combos(b["type"], grid)[:1]
-
-            fp = vindex.fingerprint(shards.parts)
-            rows, _ = _sweep(L.root, vset, vs, rm, shards, builds, grid, seed, fp, log,
-                             record_count=record_queries, combos_for=combos_for, out_name="recall-compact.json")
-            thr = {**_thresholds(), **{k: v for k, v in (cfg.get("gates") or {}).items() if k in _thresholds()}}
+            types = [t for t in TYPES if t in types]
+            top, pick, sweep, _ = _measure_and_choose(L.root, vset, model_id, cfg, vs, rm, shards, builds, types, grid,
+                                                      seed, log, record_queries)
+            thr = top["thresholds"]
+            again = False
             for b in builds:
-                r = next((r for r in rows if r["type"] == b["type"] and r["key"] == b["key"]), None)
-                ok = bool(r) and r["recall_at_100"] >= thr["ann_recall_at_100"] and \
-                    r["recall_at_10"] >= thr["ann_recall_at_10"]
+                best = pick["per_type"].get(b["type"]) if pick["per_type"].get(b["type"], {}).get("key") == b["key"] \
+                    else None
+                ok = best is None or (best["recall_at_100"] >= thr["ann_recall_at_100"]
+                                      and best["recall_at_10"] >= thr["ann_recall_at_10"])
                 if not ok and b["action"] != "rebuilt" and b["type"] != "binary":
                     log(f"{b['type']}/{b['key']}: recall below the floor after adding rows: rebuilding")
-                    b["meta"] = vindex.build_first_stage(b["type"], shards, b["dir"], b["meta"].get("params") or {},
-                                                         seed=seed, log=log)
+                    b["meta"], b["build_seconds"] = _build(b["type"], shards, b["dir"], b["meta"].get("params") or {},
+                                                           seed, log, workers)
                     b["action"] = "rebuilt"
+                    again = True
+            if again:
+                top, pick, sweep, _ = _measure_and_choose(L.root, vset, model_id, cfg, vs, rm, shards, builds, types,
+                                                          grid, seed, log, record_queries)
+            for b in builds:
+                mine = [r for r in sweep if r["type"] == b["type"] and r["key"] == b["key"]]
+                tv = top["tuned"].get(f"{b['type']}/{b['key']}") or {}
+                r = next((r for r in mine if all(r.get(k) == v for k, v in tv.items())), mine[0] if mine else None)
                 out["builds"].append({"type": b["type"], "key": b["key"], "action": b["action"],
-                                      "n": int(b["meta"]["n"]),
-                                      "recall_at_10": r and r["recall_at_10"], "recall_at_100": r and r["recall_at_100"]})
-            if top:
-                top["rows"] = shards.n
-                top["coverage_parts"] = len(shards.parts)
-                top["after_compact"] = out["builds"]
-                vindex.write_json(adir / "meta.json", top)
+                                      "n": int(b["meta"]["n"]), "recall_at_10": r and r["recall_at_10"],
+                                      "recall_at_100": r and r["recall_at_100"]})
+            out.update(default=top["default"], g_ann=top["gate"]["g_ann"], rule=top["gate"]["rule"])
         man_name = f"{NAME}.{vset}"
         man = load_manifest(L, man_name)
         if man is not None:
             from .layout import write_json_atomic
-            from .stages import file_sha256
             for b in builds:
-                p = b["dir"] / "meta.json"
-                man.setdefault("shards", {})[f"{b['type']}/{b['key']}"] = {"status": "done", "sha256": file_sha256(p),
-                                                                          "n": int(b["meta"]["n"])}
+                man.setdefault("shards", {})[f"{b['type']}/{b['key']}"] = {
+                    "status": "done", "sha256": _build_sha(b["dir"]), "n": int(b["meta"]["n"])}
             write_json_atomic(L.manifest(man_name), man)
         vindex.clear_cache()
         out["rows_after"] = vs.rows_total()
@@ -601,4 +710,3 @@ def compact(index: str | Path, model: str, *, text_form: str = "hdr", variant: s
         return out
     finally:
         lock.release()
-

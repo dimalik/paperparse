@@ -174,17 +174,27 @@ def test_dead_worker_gives_an_actionable_message():
         list(parallel(die_in_worker, [0, 1, 2, 3], 2))
 
 
-_DRIVER = textwrap.dedent("""
-    import multiprocessing as mp, os, sys, time
-    mp.set_start_method("fork", force=True)
+_PATCH = textwrap.dedent("""
+    import os, time
     from paperparse_ext.corpus import chunker
     orig = chunker.chunk_paper
     def slow(doc):
-        with open(sys.argv[2], "a") as f:
+        with open(os.environ["PP_TEST_PIDS"], "a") as f:
             f.write(f"{os.getpid()}\\n")
         time.sleep(0.5)
         return orig(doc)
     chunker.chunk_paper = slow
+""")
+# workers come from a forkserver (stages.parallel): the patch is a module the forkserver preloads
+_DRIVER = textwrap.dedent("""
+    import multiprocessing as mp, os, sys
+    d = os.path.dirname(sys.argv[2])
+    with open(os.path.join(d, "slowpatch.py"), "w") as f:
+        f.write(os.environ["PP_TEST_PATCH"])
+    sys.path.insert(0, d)
+    os.environ["PP_TEST_PIDS"] = sys.argv[2]
+    mp.set_forkserver_preload(["slowpatch"])
+    import slowpatch
     from paperparse_ext.index import cli
     sys.exit(cli.main(["run", "chunk", "--index", sys.argv[1], "--workers", "2"]))
 """)
@@ -195,7 +205,7 @@ def test_sigkill_of_the_parent_stops_workers_and_the_run_resumes(tmp_path):
     idx = tmp_path / "idx"
     build(idx, root, "--shard-papers", 1, stages=("inventory", "bundle"))
     pids = tmp_path / "worker-pids.txt"
-    p = subprocess.Popen([sys.executable, "-c", _DRIVER, str(idx), str(pids)], env=ENV,
+    p = subprocess.Popen([sys.executable, "-c", _DRIVER, str(idx), str(pids)], env={**ENV, "PP_TEST_PATCH": _PATCH},
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     man = idx / "state" / "chunk.json"
     deadline = time.time() + 60
