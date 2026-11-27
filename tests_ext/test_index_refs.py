@@ -20,7 +20,7 @@ N = 30
 # Golden bytes of refs/shard-0000.jsonl.gz for ``_thirty``'s index. A change means the shard bytes changed:
 # bump REFS_FORMAT (shared code) or it was the refs modules / stage_refs.py (hashed whole); then put the
 # new sha256 here.
-GOLDEN = {"REFS_FORMAT": 1, "shard": "e473cd59b43df0384fec47486fbfda7d071aeb70312e753caabf06f62ba94b16"}
+GOLDEN = {"REFS_FORMAT": 1, "shard": "bae457733f4d604e70bdcdda72aa100eb19e587f0594bd534873cfffaf3ddfad"}
 
 
 @pytest.fixture(autouse=True)
@@ -117,8 +117,10 @@ def test_refs_stage_edges_idempotent_and_reports(tmp_path):
     # one entry in seven is "Ibid.": the advisory id-or-title check warns, the gate passes, exit 0
     assert out["gate"] == "pass" and out["warnings"] == ["id_or_title_share ≥ 0.9: WARN (value 0.8571)"]
     c = {x["name"]: x for x in out["checks"]}
-    assert [x["name"] for x in out["checks"]] == ["id_or_title_share", "title_precision", "error_share",
-                                                  "coverage_missing", "edges_mismatch"]
+    assert [x["name"] for x in out["checks"]] == ["id_or_title_share", "title_precision", "false_link_rate",
+                                                  "error_share", "coverage_missing", "edges_mismatch",
+                                                  "stub_on_corpus_work"]
+    assert c["false_link_rate"]["advisory"] and not c["stub_on_corpus_work"]["advisory"]
     assert c["id_or_title_share"]["advisory"] and c["title_precision"]["advisory"]
     assert not c["coverage_missing"]["advisory"] and not c["edges_mismatch"]["advisory"]
     n = out["numbers"]
@@ -133,7 +135,9 @@ def test_refs_stage_edges_idempotent_and_reports(tmp_path):
     assert n["in_corpus_edges_per_paper"] == {"mean": 2.0, "p50": 2, "p90": 2, "max": 2}
     assert n["precision_check"] == {"n": 2 * N, "resolved": 2 * N, "correct": 2 * N, "precision": 1.0,
                                     "recall": 1.0}
-    assert n["coverage_missing"] == 0 and n["edges_mismatch"] == 0
+    assert n["coverage_missing"] == 0 and n["edges_mismatch"] == 0 and n["stub_on_corpus_work"] == 0
+    assert n["false_link_check"] == {"n": N, "false_links": 0, "rate": 0.0}  # the three Babbage stubs
+    assert n["stale_sources_removed"] == 0 and n["edges_reconciled"] == 0
     assert {t["count"] for t in n["top_cited"]} == {2} and len(n["top_cited"]) == 20  # cited by i-1 and i-2
     assert _counts(idx)["work"] == works_before + 5
 
@@ -230,3 +234,141 @@ def test_stub_merge_guard_keeps_arxiv_ids_apart(tmp_path):
         assert stubs3.work({"arxiv": None, "doi": None, "title": "Only a title for this one", "year": 2000}) != t1
     finally:
         cat.close()
+
+
+def _kept_works(idx: Path) -> dict:
+    cat = open_catalog(idx / "catalog.sqlite")
+    try:
+        return stage_refs._paper_work(cat)
+    finally:
+        cat.close()
+
+
+def test_no_stub_edge_targets_a_kept_paper(tmp_path):
+    idx = _thirty(tmp_path)
+    assert run("run", "refs", "--index", idx)[0] == 0
+    kept = set(_kept_works(idx).values())
+    stub_dsts = set()
+    pw = _kept_works(idx)
+    lines = [json.loads(x) for x in gzip.open(idx / "refs" / "shard-0000.jsonl.gz", "rt", encoding="utf-8")]
+    corpus_dsts = {pw[e["paper_id"]] for ln in lines for e in ln["entries"] if e["status"] == "in_corpus"}
+    for s, d, _ in _parsed_edges(idx):
+        if d not in corpus_dsts:
+            stub_dsts.add(d)
+    assert stub_dsts and not stub_dsts & kept
+
+
+def test_error_paper_counts_and_loses_its_edges(tmp_path):
+    idx = _thirty(tmp_path)
+    assert run("run", "refs", "--index", idx)[0] == 0
+    pid = sorted(p.parent.name for p in (idx / "papers").glob("*/paper.json"))[0]
+    src = _kept_works(idx)[pid]
+    assert any(s == src for s, _, _ in _parsed_edges(idx))
+    pj = idx / "papers" / pid / "paper.json"
+    pj.unlink()  # a hard link into the parse tree: replace, do not write through it
+    pj.write_text("{ not json")
+    rc, out, _ = run("run", "refs", "--index", idx, "--redo")
+    n = out["numbers"]
+    assert rc == 1 and out["gate"] == "fail" and n["errors"] == 1 and n["coverage_missing"] == 1
+    assert not any(s == src for s, _, _ in _parsed_edges(idx))
+    assert n["stale_sources_removed"] == 1 and n["edges_mismatch"] == 0
+    assert len(_parsed_edges(idx)) == n["edges"]
+
+
+def test_dropped_paper_loses_its_edges(tmp_path):
+    import shutil
+
+    idx = _thirty(tmp_path)
+    assert run("run", "refs", "--index", idx)[0] == 0
+    gone = _kept_works(idx)[_sha(30)[:16]]
+    assert any(s == gone for s, _, _ in _parsed_edges(idx))
+    shutil.rmtree(tmp_path / "idx-parsed" / f"{_aid(30)}.chandra")
+    for s in ("inventory", "bundle"):
+        assert run("run", s, "--index", idx, "--redo")[0] == 0
+    assert run("run", "meta", "--index", idx, "--snapshot", write_snapshot(idx), "--redo")[0] == 0
+    assert run("run", "identity", "--index", idx, "--redo")[0] == 0
+    (idx / "graph.npz").write_bytes(b"stale")
+    rc, out, err = run("run", "refs", "--index", idx, "--redo")
+    n = out["numbers"]
+    assert rc == 0, (out, err)
+    assert n["kept_rows"] == N - 1 and n["stale_sources_removed"] == 1 and n["edges_mismatch"] == 0
+    assert not any(s == gone for s, _, _ in _parsed_edges(idx)) and len(_parsed_edges(idx)) == n["edges"]
+    assert n["graph_cache_dropped"] and not (idx / "graph.npz").exists()
+
+
+def test_review_stub_scenarios(tmp_path):
+    """The reviewer's probes: an id-conflicted entry naming a corpus paper's arXiv DOI, and a corpus DOI
+    next to a foreign arXiv id, never make a stub on (or a link to) a corpus work."""
+    from paperparse_ext.lit.resolve import upsert
+    from paperparse_ext.refs import entry, resolve
+
+    cat = open_catalog(tmp_path / "catalog.sqlite")
+    try:
+        corpus = set()
+        for pid, ax, t, d in (("p1", "1706.03762", "Attention Is All You Need", None),
+                              ("p2", "2303.18223", "A Survey of Large Language Models", "10.1000/j.x.2023.1")):
+            r = upsert(cat, {"source": "arxiv", "ids": {"arxiv": ax, **({"doi": d} if d else {})}, "title": t,
+                             "year": 2017, "authors": ["A B"]}, title_match=False)
+            cat.add_version(r.work_id, kind="arxiv", label="v1", paper_id=pid, fidelity="chandra-1")
+            corpus.add(r.work_id)
+        ix = resolve.CorpusIndex([
+            {"paper_id": "p1", "arxiv_id": "1706.03762", "found": True, "title": "Attention Is All You Need",
+             "year": 2017, "authors": ["Ashish Vaswani"]},
+            {"paper_id": "p2", "arxiv_id": "2303.18223", "found": True, "title": "A Survey of Large Language Models",
+             "year": 2023, "authors": ["Wayne Xin Zhao"], "doi": "10.1000/j.x.2023.1"}])
+        st = stage_refs._Stubs(cat, corpus, {})
+        out = []
+        for t in ("X Y. Some thing here now. arXiv:2309.99999, arXiv:2310.11111. doi:10.48550/arXiv.1706.03762",
+                  "Z. Zed. Stub citing corpus doi. arXiv:2009.00009. doi:10.1000/j.x.2023.1",
+                  "Z. Zed. Another with an arXiv DOI mismatch. arXiv:2009.00009. doi:10.48550/arXiv.1706.03762"):
+            p = entry.parse(t)
+            r = resolve.resolve(p, ix)
+            assert r["status"] != "in_corpus", t
+            out.append(st.work({**p, **r}) if r["status"] == "stub" else None)
+        assert out[0] is None and out[2] is None  # id conflicts: no work
+        assert out[1] is not None and out[1] not in corpus and cat.idents(out[1]) == {"arxiv": ["2009.00009"]}
+        assert list(st.pairs.values()) == [{"a": "2009.00009", "b": "2303.18223", "reason": "doi",
+                                            "title_a": "Stub citing corpus doi",
+                                            "title_b": "A Survey of Large Language Models", "doi": "10.1000/j.x.2023.1"}]
+        # transitive: X+D1, Y+D2, X+D2 never joins X and Y
+        st = stage_refs._Stubs(cat, corpus, {})
+        x = st.work({"arxiv": "2001.11111", "doi": "10.5555/d1", "title": "First paper", "year": 2020})
+        y = st.work({"arxiv": "2002.22222", "doi": "10.5555/d2", "title": "Other paper", "year": 2020})
+        assert st.work({"arxiv": "2001.11111", "doi": "10.5555/d2", "title": "Third", "year": 2020}) == x
+        assert x != y and cat.find_ident("doi", "10.5555/d2") == y
+        assert st.pairs[("2001.11111", "2002.22222", "doi")]["title_b"] == "Other paper"
+        for w in (x, y):
+            assert len(cat.idents(w).get("arxiv")) == 1
+    finally:
+        cat.close()
+
+
+def test_title_only_reuse_needs_long_key_and_agreeing_author(tmp_path):
+    cat = open_catalog(tmp_path / "catalog.sqlite")
+    try:
+        st = stage_refs._Stubs(cat, set(), {})
+        long_t = "A long enough title for reuse across papers"
+        a = st.work({"title": long_t, "year": 2001, "authors_head": "smith"})
+        assert (cat.get_work(a)["first_author_norm"], cat.get_work(a)["authors"]) == ("smith", [])
+        assert st.work({"title": long_t, "year": 2001, "authors_head": "smith"}) == a
+        assert st.work({"title": long_t, "year": 2001, "authors_head": None}) == a
+        assert st.work({"title": long_t, "year": 2001, "authors_head": "jones"}) != a  # known disagreement
+        # a short key is reused only through the citing paper's own edges
+        s1 = st.work({"title": "Introduction", "year": 2019, "authors_head": "que"}, src="wsrc1", claimed=set())
+        s2 = st.work({"title": "Introduction", "year": 2019, "authors_head": "que"}, src="wsrc2", claimed=set())
+        assert s1 != s2
+        cat.add_edges([{"src_work": "wsrc1", "dst_work": s1, "source": "parsed", "meta": {"n_mentions": 1}}])
+        assert st.work({"title": "Introduction", "year": 2019, "authors_head": "que"}, src="wsrc1", claimed=set()) == s1
+    finally:
+        cat.close()
+
+
+def test_precision_not_measured_passes(tmp_path):
+    from paperparse_ext.index.stages import Check
+
+    c = stage_refs._measured("title_precision", None, 0, 0.97, ">=")
+    assert c.ok and c.advisory and c.line() == "title_precision ≥ 0.97: ok (value not measured (0 entries))"
+    assert not stage_refs._measured("title_precision", None, 5, 0.97, ">=").ok
+    assert isinstance(c, Check) and not Check("x", "not measured (0 entries)", 0, "==").ok  # blocking: fails
+    d = c.as_dict()  # the CLI rebuilds checks from the report: same verdict
+    assert Check(d["name"], d["value"], d["threshold"], d["op"], advisory=d["advisory"]).ok

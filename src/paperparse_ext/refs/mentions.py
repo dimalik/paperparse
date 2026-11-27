@@ -10,10 +10,13 @@ The parse has no link between a marker and an entry; this module makes it from t
 - Style: numeric markers (``[12]``, ``[3, 7–9]``) are counted against author–year markers
   (``Smith et al. (2020)``, ``(Smith and Jones, 2019; Lee, 2018a)``); the majority wins (a tie goes
   to numeric when the entries carry number labels, else to author–year; none found → ``none``).
-  Superscript-like ``^{12}`` is ignored. Only markers of the chosen style are mapped.
-- Numeric: ranges are expanded (at most ``MAX_RANGE`` numbers); a number ``n`` maps to the entry
-  whose leading label is ``n``, else to the ``n``-th entry, only if ``n`` ≤ the number of entries
-  and that entry has no label of its own (a labelled list never maps by position).
+  Superscript-like ``^{12}`` and markers glued to a word (``x[1]``, ``BERT[12]``) are ignored. Only
+  markers of the chosen style are mapped.
+- Numeric: ranges are expanded (at most ``MAX_RANGE`` numbers); a marker holding 0 is dropped (an
+  interval such as ``[0, 1]``; not counted for the style either). A number ``n`` maps to the entry
+  whose leading label is ``n`` (a label two entries carry maps nowhere); else to the ``n``-th entry
+  (``n`` ≤ the number of entries, that entry unlabelled) only when no entry carries a number label
+  or every number label equals its position.
 - Author–year: ``Surname (et al.|and Surname)?,? YEAR[a-z]?`` inside or outside parentheses maps
   to the entries whose ``authors_head`` (``lit.ids.surname``) and year match; a year letter must
   match the entry's when the entry has one. Exactly one entry is required.
@@ -41,6 +44,11 @@ MAX_RANGE = 50
 _MATH = re.compile(r"\$\$.+?\$\$|\$[^$\n]+?\$|\\\(.+?\\\)|\\\[.+?\\\]", re.S)
 _SUPER = re.compile(r"\^\{[^}]*\}|<sup>.*?</sup>", re.S)
 _NUMERIC = re.compile(r"\[(\d{1,4}(?:\s*[,;–—-]\s*\d{1,4})*)\]")
+_NUMERIC_UNGLUED = re.compile(r"(?<![\w\]])\[(\d{1,4}(?:\s*[,;–—-]\s*\d{1,4})*)\]")
+# ``x[1]`` / ``BERT[12]``: a marker glued to a word or to another ``]`` is not counted. Measured on the
+# open folds (PKG-175 review, 15 numeric papers): mapped share 0.9978 → 0.9978 (926 → 920 mapped,
+# 928 → 922 found), within the 0.5-point rule, so adopted.
+GLUED_RULE = True
 _PARTICLE = r"(?:(?:van|von|de|der|den|di|da|del|della|du|dos|la|le|ter|ten)\s+){0,3}"
 _NAME = _PARTICLE + r"[^\W\d_][\w'’\-]*"
 _YEAR = r"(?:19\d\d|20[0-2]\d)[a-z]?"
@@ -106,7 +114,7 @@ def _sentence_index(starts: list[int], offset: int) -> int:
 def numeric_markers(text: str) -> list[tuple[int, int, list[int]]]:
     """``[(start, end, [numbers])]`` in masked ``text``."""
     out = []
-    for m in _NUMERIC.finditer(text):
+    for m in (_NUMERIC_UNGLUED if GLUED_RULE else _NUMERIC).finditer(text):
         nums: list[int] = []
         for part in re.split(r"\s*[,;]\s*", m.group(1)):
             r = re.split(r"\s*[–—-]\s*", part)
@@ -118,6 +126,8 @@ def numeric_markers(text: str) -> list[tuple[int, int, list[int]]]:
                     nums += [a, b]
             elif r[0]:
                 nums.append(int(r[0]))
+        if 0 in nums:
+            continue  # "[0, 1]" is an interval, never a citation (and does not count for the style)
         out.append((m.start(), m.end(), nums))
     return out
 
@@ -185,11 +195,15 @@ def find(paper: dict, entries: list[dict] | None = None) -> dict:
             texts.append((b, md, _masked(md)))
     num = [(b, md, x) for b, md, mk in texts for x in numeric_markers(mk)]
     ay = [(b, md, x) for b, md, mk in texts for x in author_year_markers(mk)]
-    labels: dict[int, dict] = {}
+    labels: dict[int, dict | None] = {}
+    numbered = []
     for e in entries:
         lab = e.get("label")
         if lab and lab.isdigit():
-            labels.setdefault(int(lab), e)
+            numbered.append((int(lab), e))
+            labels[int(lab)] = None if int(lab) in labels else e  # a duplicate label maps nowhere
+    # by position only when no entry has a number label, or every number label is its position
+    positional = all(lab == e.get("ordinal", -2) + 1 for lab, e in numbered)
     n_num = sum(len(x[2]) for _, _, x in num)
     n_ay = sum(max(1, len(x[3])) for _, _, x in ay)
     style = detect_style(n_num, n_ay, bool(labels))
@@ -207,9 +221,12 @@ def find(paper: dict, entries: list[dict] | None = None) -> dict:
     if style == "numeric":
         for b, md, (s, e, nums) in num:
             for n in nums:
-                ent = labels.get(n)
-                if ent is None and 1 <= n <= len(entries) and entries[n - 1].get("label") is None:
-                    ent = entries[n - 1]  # by ordinal only when that entry carries no label of its own
+                if n in labels:
+                    ent = labels[n]
+                elif positional and 1 <= n <= len(entries) and not (entries[n - 1].get("label") or "").strip():
+                    ent = entries[n - 1]
+                else:
+                    ent = None
                 if ent is not None:
                     counts["numeric"]["mapped"] += 1
                     add(b, md, s, e, ent)

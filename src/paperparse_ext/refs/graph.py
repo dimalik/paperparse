@@ -5,7 +5,8 @@ Graph scores never enter search ranking: these functions return candidates for a
 ``Graph`` holds the directed edges between works (``parsed`` and, if present, provider edges; one
 edge per ordered pair, ``n_mentions`` = the largest recorded) as CSR arrays (numpy). ``load(cat)``
 reads the catalog's ``edge`` table on first use and caches ``graph.npz`` beside the catalog; the
-cache is rebuilt when the edge count or the newest edge's ``created`` changes. Which works hold a
+cache is keyed by the table's content (row count + an order-independent CRC-32 sum over every row's
+``src, dst, source, meta``), so any insert, update, delete or merge rebuilds it. Which works hold a
 corpus bundle (a version with a ``paper_id``) is read fresh each time.
 
 Algorithms (``w`` = a work id; ties are broken by work id, so every order is deterministic):
@@ -24,7 +25,8 @@ Algorithms (``w`` = a work id; ties are broken by work id, so every order is det
   cut (``hub_percentile`` = 100 keeps them); candidate score = (number of seeds linking it) /
   log(2 + in-degree)^``damping`` (0 = no damping). ``hops=2`` expands the first hop's top
   ``per_seed`` candidates once more: a second-hop candidate gains Σ score(parent) / log(2 +
-  in-degree)^``damping`` (the product of scores); seeds are never candidates;
+  in-degree)^``damping`` (the product of scores; its ``via`` entries name the ``parent``, ``hop: 2``);
+  seeds are never candidates;
 - ``stats()``: nodes, edges, in-corpus share, degree percentiles, the hub threshold.
 """
 
@@ -33,13 +35,14 @@ from __future__ import annotations
 import json
 import math
 import os
+import zlib
 from collections import deque
 from pathlib import Path
 
-__all__ = ["Graph", "load", "CACHE_NAME", "LIMITS", "check_params", "hub_threshold"]
+__all__ = ["Graph", "load", "corpus_works", "CACHE_NAME", "LIMITS", "check_params", "hub_threshold"]
 
 CACHE_NAME = "graph.npz"
-CACHE_FORMAT = 1
+CACHE_FORMAT = 2  # 2: content-digest key
 PPR_ITERATIONS = 50
 # Bounds of every user-supplied size (refused outside them: ValueError).
 LIMITS = {"limit": (1, 10_000), "k": (1, 10_000), "per_seed": (1, 10_000), "max_hops": (1, 6),
@@ -320,7 +323,7 @@ class Graph:
             second = self._hop(top, per_seed, base, hub, set(ids))
             for j, (sc, links) in second.items():
                 score[j] = score.get(j, 0.0) + sc
-                via.setdefault(j, []).extend({"seed": self.nodes[s], "direction": d, "hop": 2} for s, d in links)
+                via.setdefault(j, []).extend({"parent": self.nodes[s], "direction": d, "hop": 2} for s, d in links)
         res = []
         for j, sc in self._sorted(score, k):
             hop1 = [x for x in via[j] if x["hop"] == 1]
@@ -348,7 +351,9 @@ class Graph:
 
 # --- loading from a catalog ---------------------------------------------------------------------
 
-def _corpus_works(cat) -> set[str]:
+def corpus_works(cat) -> set[str]:
+    """The works that hold a corpus bundle (a version with a ``paper_id``, merges followed): the one
+    ``in_corpus`` definition of the graph tools."""
     out = set()
     for v in cat.versions_by_paper_prefix(""):
         w = cat.get_work(v["work_id"])
@@ -357,9 +362,17 @@ def _corpus_works(cat) -> set[str]:
     return out
 
 
+def _crc32(s) -> int:
+    return zlib.crc32((s or "").encode("utf-8"))
+
+
 def _edge_key(cat) -> str:
-    r = cat.conn.execute("SELECT count(*), max(created) FROM edge").fetchone()
-    return json.dumps([CACHE_FORMAT, r[0], r[1]])
+    """Content digest of the ``edge`` table: row count + an order-independent sum of a CRC-32 per row
+    over ``src>dst|source|meta`` (registered as an SQL function on the connection)."""
+    cat.conn.create_function("pp_crc32", 1, _crc32, deterministic=True)
+    r = cat.conn.execute("SELECT count(*), total(pp_crc32(src_work || '>' || dst_work || '|' || source || '|' || "
+                         "coalesce(meta, ''))) FROM edge").fetchone()
+    return json.dumps([CACHE_FORMAT, int(r[0]), int(r[1])])
 
 
 def load(cat, cache: str | Path | None = None, *, use_cache: bool = True) -> Graph:
@@ -367,7 +380,7 @@ def load(cat, cache: str | Path | None = None, *, use_cache: bool = True) -> Gra
     defaults to ``graph.npz`` beside the catalog; an unwritable directory just skips the cache."""
     import numpy as np
 
-    corpus = _corpus_works(cat)
+    corpus = corpus_works(cat)
     if cache is None and cat.path is not None:
         cache = Path(cat.path).parent / CACHE_NAME
     key = _edge_key(cat)
@@ -394,3 +407,6 @@ def load(cat, cache: str | Path | None = None, *, use_cache: bool = True) -> Gra
         except OSError:
             Path(tmp).unlink(missing_ok=True)
     return g
+
+
+_corpus_works = corpus_works  # the former private name

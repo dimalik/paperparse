@@ -68,3 +68,32 @@ def test_automatic_precision_on_fixture_corpus():
     res = stage_refs.STAGE._precision(cites, idx)
     assert res["n"] == len(cites) and res["precision"] == 1.0
     assert res["recall"] is not None and 0.5 < res["recall"] <= 1.0
+
+
+def test_review_precision_rules():
+    """PKG-175 review: a known first-author disagreement refuses a title match; an entry's arXiv ids are
+    never overridden by a DOI or a title; id conflicts never resolve."""
+    survey = "A survey of large language models for widgets"
+    idx = CorpusIndex([_rec("p2", "2303.18223", survey, 2023, doi="10.1000/j.x.2023.1", authors=["Wayne Xin Zhao"]),
+                       _rec("p1", "1706.03762", T1)])
+    assert resolve(_p(title=survey, year=2023, authors_head="other"), idx)["status"] == "stub"
+    assert resolve(_p(title=survey, year=2023, authors_head="zhao"), idx)["paper_id"] == "p2"
+    assert resolve(_p(title=survey, year=2023), idx)["paper_id"] == "p2"  # unknown author: the year rule
+    # an entry whose (conflicting) arXiv ids exclude the candidate's never links by DOI or title
+    assert resolve(_p(doi="10.1000/j.x.2023.1", arxiv_all=["2009.00009"]), idx)["status"] == "stub"
+    assert resolve(_p(title=survey, year=2023, arxiv_all=["2309.99999"]), idx)["status"] == "stub"
+    assert resolve(_p(title=survey, year=2023, arxiv_all=["2303.18223"]), idx)["paper_id"] == "p2"
+    r = resolve(_p(title=survey, year=2023, arxiv_all=["2303.18223", "2309.99999"], id_conflict=True), idx)
+    assert r == {"status": "unparsed", "paper_id": None, "how": "id_conflict"}
+
+
+def test_negative_probe_on_fixture_corpus():
+    """Entries that cite a paper outside the corpus (their own arXiv id) do not link to a corpus paper
+    of another arXiv id when resolved without ids, even with a shared title and year."""
+    parsed = [entry.parse(r["text"]) for r in ROWS]
+    recs = [_rec(f"p{i:03d}", f"2501.{i:05d}", p["title"], year=p["year"], authors=["Someone Else"])
+            for i, p in enumerate(parsed) if p["title"]]
+    probes = [{**p, "arxiv": f"2601.{i:05d}", "status": "stub"} for i, p in enumerate(parsed)
+              if p["title"] and p["authors_head"]]
+    res = stage_refs.STAGE._false_links(probes, CorpusIndex(recs))
+    assert res["n"] == len(probes) and res["false_links"] == 0 and res["rate"] == 0.0

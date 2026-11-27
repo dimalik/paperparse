@@ -112,9 +112,11 @@ def percentiles(values: list[int | float], qs=(50, 90, 99)) -> dict:
 @dataclass
 class Check:
     """One check. An ``advisory`` check is reported (``WARN`` when it fails) but does not decide the
-    gate: the gate is computed over blocking checks only."""
+    gate: the gate is computed over blocking checks only. A ``str`` value is a note that the quantity
+    could not be measured (e.g. ``"not measured (0 entries)"``): an advisory check passes with it, a
+    blocking check fails."""
     name: str
-    value: float | int | None
+    value: float | int | str | None
     threshold: float | int
     op: str  # ">=", "<=", "=="
     ok: bool = False
@@ -126,6 +128,8 @@ class Check:
         v = self.value
         if v is None:
             self.ok = False
+        elif isinstance(v, str):
+            self.ok = self.advisory
         elif self.op == ">=":
             self.ok = v >= self.threshold
         elif self.op == "<=":

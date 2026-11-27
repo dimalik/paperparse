@@ -11,9 +11,14 @@ records only) and the first author's surname per paper.
 2. a DOI in the corpus → ``in_corpus`` / ``doi``;
 3. the title key (≥ 25 characters) with **exactly one** corpus candidate whose year is equal or
    ± 1; when the entry or the candidate has no year, the entry's first-author surname must equal
-   the candidate's first-author surname. A candidate whose DOI differs from the entry's DOI is
-   refused → ``in_corpus`` / ``title``;
+   the candidate's first-author surname; when both surnames are known they must be equal (a known
+   disagreement refuses the match, years or not). A candidate whose DOI differs from the entry's
+   DOI is refused → ``in_corpus`` / ``title``;
 4. otherwise ``stub`` when the entry has an id or a title, else ``unparsed``.
+
+An entry with an id conflict (``entry.parse``: two arXiv ids or two DOIs, typically two entries
+the parser ran together) is ``unparsed`` with ``how: "id_conflict"``: never resolved, never a stub.
+No rule ever links an entry that carries an arXiv id to a candidate with another arXiv id.
 
 A wrong edge is worse than a missing one: every ambiguity resolves to "not in the corpus".
 """
@@ -92,11 +97,16 @@ def title_match(parsed: dict, index: CorpusIndex) -> str | None:
         return None
     pid, cyear = cands[0]
     year = _year(parsed.get("year"))
+    head, chead = parsed.get("authors_head"), index.first_author.get(pid)
+    if head and chead and head != chead:
+        return None  # a known first-author disagreement
     if year is None or cyear is None:
-        head = parsed.get("authors_head")
-        if not head or head != index.first_author.get(pid):
+        if not head or head != chead:
             return None
     elif abs(year - cyear) > YEAR_WINDOW:
+        return None
+    mine = set(parsed.get("arxiv_all") or ([parsed["arxiv"]] if parsed.get("arxiv") else []))
+    if mine and index.arxiv_of.get(pid) not in mine:
         return None
     doi = parsed.get("doi")
     if doi and index.doi_of.get(pid) and index.doi_of[pid] != doi:
@@ -106,6 +116,8 @@ def title_match(parsed: dict, index: CorpusIndex) -> str | None:
 
 def resolve(parsed: dict, index: CorpusIndex) -> dict:
     """See the module docstring."""
+    if parsed.get("id_conflict"):
+        return {"status": "unparsed", "paper_id": None, "how": "id_conflict"}
     arxiv, doi = parsed.get("arxiv"), parsed.get("doi")
     if arxiv:
         pid = index.arxiv.get(arxiv)
@@ -113,7 +125,11 @@ def resolve(parsed: dict, index: CorpusIndex) -> dict:
             return {"status": "in_corpus", "paper_id": pid, "how": "arxiv"}
         return {"status": "stub", "paper_id": None, "how": None}
     if doi and doi in index.doi:
-        return {"status": "in_corpus", "paper_id": index.doi[doi], "how": "doi"}
+        pid = index.doi[doi]
+        mine = set(parsed.get("arxiv_all") or [])
+        if not mine or index.arxiv_of.get(pid) in mine:
+            return {"status": "in_corpus", "paper_id": pid, "how": "doi"}
+        return {"status": "stub", "paper_id": None, "how": None}
     pid = title_match(parsed, index)
     if pid:
         return {"status": "in_corpus", "paper_id": pid, "how": "title"}

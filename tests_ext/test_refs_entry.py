@@ -67,6 +67,35 @@ def test_labels_authors_and_rules():
     p = entry.parse("[4] B. C. “A title with many words in it,” 2020. [doi:10.1000/ABC.1](https://doi.org/10.1000/ABC.1)")
     assert p["doi"] == "10.1000/abc.1"
     assert entry.parse("[5] E. W. A theory. arXiv:hep-th/9711200v3, 1997.")["arxiv"] == "hep-th/9711200"
-    # two different arXiv ids: none (conservative)
-    assert entry.parse("[6] X. Y. Two things. arXiv:2001.00001 and arXiv:2001.00002, 2020.")["arxiv"] is None
+    # two different arXiv ids: none, and the conflict is exposed
+    p = entry.parse("[6] X. Y. Two things. arXiv:2001.00001 and arXiv:2001.00002, 2020.")
+    assert p["arxiv"] is None and p["id_conflict"] and p["arxiv_all"] == ["2001.00001", "2001.00002"]
     assert entry.parse("")["title"] is None and entry.parse(None)["year"] is None
+
+
+def test_id_conflicts_and_arxiv_dois():
+    """PKG-175 review: the id inside an arXiv DOI is that DOI's id, not a second one."""
+    p = entry.parse("A. Vaswani. Attention. https://doi.org/10.48550/arXiv.1706.03762")
+    assert (p["arxiv"], p["doi"], p["arxiv_all"], p["id_conflict"]) == (
+        "1706.03762", "10.48550/arxiv.1706.03762", ["1706.03762"], False)
+    p = entry.parse("A. Vaswani. Attention. arXiv:1706.03762. doi:10.48550/arXiv.1706.03762v3.")
+    assert p["arxiv"] == "1706.03762" and not p["id_conflict"]
+    p = entry.parse("X Y. Some thing here now. arXiv:2309.99999, arXiv:2310.11111. doi:10.48550/arXiv.1706.03762")
+    assert p["id_conflict"] and p["arxiv"] is None and p["doi"] is None
+    assert p["arxiv_all"] == ["1706.03762", "2309.99999", "2310.11111"]
+    p = entry.parse("Z. Zed. A mismatch. arXiv:2009.00009. doi:10.48550/arXiv.1706.03762")
+    assert p["id_conflict"] and p["arxiv_all"] == ["1706.03762", "2009.00009"]
+    p = entry.parse("W. Zhao. Survey. doi:10.1000/a.1 and doi:10.1000/b.2")
+    assert p["id_conflict"] and p["doi"] is None and p["arxiv_all"] == []
+
+
+def test_truncated_doi_is_dropped():
+    for t in ("W. Zhao. Truncated. doi:10.1016/j.neuroimage. 2019.116189",
+              "V. Vee. Other. NeuroImage, 2020. doi:10.1016/j.neuroimage.\n2020.22222",
+              "A. B. Cut. doi:10.1000/abc- def", "A. B. Cut. doi:10.1000/abc_ 12"):
+        p = entry.parse(t)
+        assert p["doi"] is None and p["doi_truncated"], t
+    for t in ("W. Zhao. Survey. doi:10.1000/j.x.2023.1. Next sentence.",
+              "A. B. Control. 10.1137/0330046. URL [https://doi.org/10.1137/0330046](https://doi.org/10.1137/0330046)"):
+        p = entry.parse(t)  # a full stop after a complete DOI, then a word: not a cut
+        assert p["doi"] in ("10.1000/j.x.2023.1", "10.1137/0330046") and not p["doi_truncated"], t

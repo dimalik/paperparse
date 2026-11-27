@@ -113,7 +113,7 @@ def test_expand_scores_caps_damping_and_hops(g):
     h2 = g.expand(["j"], hops=2)
     assert _ids(h2) == ["k", "a", "e", "g", "l", "c"]
     assert h2[1]["score"] == round((1 / math.log(5)) * (1 / math.log(2)), 8) and h2[1]["hop"] == 2
-    assert h2[1]["direction"] == "cited-by" and h2[1]["via"] == [{"seed": "c", "direction": "cited-by", "hop": 2}]
+    assert h2[1]["direction"] == "cited-by" and h2[1]["via"] == [{"parent": "c", "direction": "cited-by", "hop": 2}]
     assert _ids(g.expand(["j"], hops=1)) == ["k", "c"]
     with pytest.raises(ValueError):
         g.expand(["a"], per_seed=0)
@@ -197,8 +197,10 @@ def test_cli_each_subcommand_one_json_and_exit_3(tmp_path):
     assert rc == 2
 
 
-def test_cache_rebuilt_when_edges_change(tmp_path):
+def test_cache_keyed_by_content(tmp_path):
+    """PKG-175 review: a meta-only update, a merge, and delete + insert at an equal count all rebuild."""
     from paperparse_ext.lit.catalog import open_catalog
+    from paperparse_ext.refs.graph import _edge_key
 
     corpus, wid = _corpus(tmp_path)
     cat = open_catalog(corpus / "catalog.sqlite")
@@ -207,7 +209,41 @@ def test_cache_rebuilt_when_edges_change(tmp_path):
         assert len(g1.src) == 15 and (corpus / "graph.npz").is_file()
         g2 = load(cat)  # from the cache
         assert g2.nodes == g1.nodes and g2.src.tolist() == g1.src.tolist()
-        cat.add_edges([{"src_work": wid["l"], "dst_work": wid["a"], "source": "parsed", "meta": {"n_mentions": 1}}])
-        assert len(load(cat).src) == 16
+        k = _edge_key(cat)
+        # 1. meta only: same pairs, new n_mentions
+        cat.add_edges([{"src_work": wid["a"], "dst_work": wid["c"], "source": "parsed", "meta": {"n_mentions": 77}}])
+        assert _edge_key(cat) != k
+        assert [r["n_mentions"] for r in load(cat).related(wid["a"]) if r["work_id"] == wid["c"]] == [77]
+        # 2. delete one edge and insert another: equal count, other content
+        k = _edge_key(cat)
+        n = cat.conn.execute("SELECT count(*) FROM edge").fetchone()[0]
+        with cat.transaction():
+            cat.conn.execute("DELETE FROM edge WHERE src_work = ? AND dst_work = ?", (wid["k"], wid["l"]))
+            cat.add_edges([{"src_work": wid["l"], "dst_work": wid["k"], "source": "parsed", "meta": {"n_mentions": 1}}])
+        assert cat.conn.execute("SELECT count(*) FROM edge").fetchone()[0] == n and _edge_key(cat) != k
+        g = load(cat)
+        assert [r["work_id"] for r in g.related(wid["l"])] == [wid["k"]] and g.related(wid["k"]) == []
+        # 3. a merge re-points edges
+        k = _edge_key(cat)
+        cat.merge_works(wid["h"], wid["i"])
+        assert _edge_key(cat) != k
+        g = load(cat)
+        assert wid["i"] not in g and [r["work_id"] for r in g.related(wid["h"])] == [wid["b"]]
+        assert load(cat).nodes == load(cat, use_cache=False).nodes
     finally:
         cat.close()
+
+
+def test_graph_commands_do_not_write_the_catalog(tmp_path):
+    corpus, wid = _corpus(tmp_path)
+    db = corpus / "catalog.sqlite"
+    before = db.read_bytes()
+    db.chmod(0o444)
+    try:
+        rc, o = _cli("graph", "stats", "--corpus", corpus)
+        assert rc == 0 and o["stats"]["edges"] == 15
+        rc, o = _cli("graph", "related", wid["a"], "--corpus", corpus)
+        assert rc == 0 and o["neighbours"][0]["in_corpus"] is True and o["work"]["in_corpus"] is False
+    finally:
+        db.chmod(0o644)
+    assert db.read_bytes() == before

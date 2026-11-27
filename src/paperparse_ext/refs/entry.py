@@ -1,14 +1,20 @@
 """Parse one bibliography entry (raw text as the parser wrote it, Markdown included).
 
-``parse(text) -> {label, arxiv, doi, year, year_suffix, title, title_span, title_rule, authors_head, style}``
+``parse(text) -> {label, arxiv, doi, arxiv_all, id_conflict, doi_truncated, year, year_suffix, title, title_span,
+title_rule, authors_head, style}``
 
 - ``label``: the leading entry label (``[12]``, ``12.``, ``(12)``, ``[BCV13]``), stripped before
   everything else; ``style`` = ``numeric`` (a number label) | ``alpha`` (another label) | ``plain``.
 - ``arxiv``: new- and old-style ids after ``arXiv:``, ``arXiv preprint arXiv:``, ``arxiv.org/abs/``,
-  ``abs/`` (CoRR), normalised by ``lit.ids.norm_arxiv``; else derived from an arXiv DOI. Two
-  different ids in one entry → none (conservative).
+  ``abs/`` (CoRR), normalised by ``lit.ids.norm_arxiv``; else derived from an arXiv DOI.
 - ``doi``: ``10.<digits>/…`` (also in ``doi.org/`` links), cut at Markdown link syntax and trailing
-  punctuation, normalised by ``lit.ids.norm_doi``. Two different DOIs → none.
+  punctuation, normalised by ``lit.ids.norm_doi``. A DOI cut by a break (the raw match ends in
+  ``-``/``/``/``_`` and whitespace plus a letter or digit follows, or in ``.`` and whitespace plus a
+  digit follows) is dropped (``doi_truncated``).
+- ``arxiv_all``: every distinct arXiv id of the entry (explicit, or from an arXiv DOI — the id
+  inside ``10.48550/arXiv.<id>`` is that DOI's, not a second one); ``id_conflict``: more than one
+  arXiv id or more than one DOI — then ``arxiv`` and ``doi`` are both none and the entry is never
+  resolved or stubbed.
 - ``year``: the last 4-digit number in 1900–2027 that is not part of an id, DOI, URL or a number
   range (pages); ``year_suffix``: its letter (``2019a`` → ``a``).
 - ``title``, tried in order, first hit wins: (1) text inside straight or curly quotes (also
@@ -99,25 +105,48 @@ def _clean_doi(raw: str) -> str:
     return s
 
 
-def _ids(text: str) -> tuple[str | None, str | None, list[tuple[int, int]]]:
+def _truncated(text: str, end: int) -> bool:
+    """A DOI cut by a line or column break: the raw match ends in ``-``, ``/`` or ``_`` and whitespace
+    plus a letter or digit follows, or it ends in ``.`` and whitespace plus a digit follows
+    (``10.1016/j.neuroimage. 2019.116189``). A ``.`` followed by a letter ends a sentence after a
+    complete DOI (``10.1137/0330046. URL …`` on the open folds) and is not a cut."""
+    tail = text[end:]
+    if text[end - 1] in "-/_":
+        return bool(re.match(r"\s+[^\W_]", tail))
+    return text[end - 1] == "." and bool(re.match(r"\s+\d", tail))
+
+
+def _ids(text: str) -> dict:
+    """``{arxiv, doi, arxiv_all, id_conflict, doi_truncated, spans}``. An arXiv id inside an arXiv DOI
+    (``10.48550/arXiv.<id>``) counts as that DOI's id, not as a second id. More than one distinct
+    arXiv id (explicit or from a DOI) or more than one DOI → ``id_conflict``: neither is returned."""
     spans: list[tuple[int, int]] = []
-    arx: list[str] = []
-    for m in _ARXIV.finditer(text):
-        a, _ = norm_arxiv(m.group(1))
-        if a:
-            arx.append(a)
-            spans.append(m.span())
     dois: list[str] = []
+    doi_spans: list[tuple[int, int]] = []
+    truncated = False
     for m in _DOI.finditer(text):
+        spans.append(m.span())
+        doi_spans.append(m.span())
+        if _truncated(text, m.end()):
+            truncated = True
+            continue
         d = norm_doi(_clean_doi(m.group(0)))
         if d:
             dois.append(d)
-        spans.append(m.span())
-    arxiv = arx[0] if arx and len(set(arx)) == 1 else None
-    doi = dois[0] if dois and len(set(dois)) == 1 else None
-    if doi and not arx:
-        arxiv = derived_ids({"doi": doi}).get("arxiv")
-    return arxiv, doi, spans
+    explicit: list[str] = []
+    for m in _ARXIV.finditer(text):
+        if any(s <= m.start(1) < e for s, e in doi_spans):
+            continue  # the id of an arXiv DOI, counted through the DOI
+        a, _ = norm_arxiv(m.group(1))
+        if a:
+            explicit.append(a)
+            spans.append(m.span())
+    derived = [x for d in dict.fromkeys(dois) if (x := derived_ids({"doi": d}).get("arxiv"))]
+    arxiv_all = sorted(set(explicit) | set(derived))
+    conflict = len(arxiv_all) > 1 or len(set(dois)) > 1
+    return {"arxiv": arxiv_all[0] if len(arxiv_all) == 1 and not conflict else None,
+            "doi": dois[0] if len(set(dois)) == 1 and not conflict else None,
+            "arxiv_all": arxiv_all, "id_conflict": conflict, "doi_truncated": truncated, "spans": spans}
 
 
 def _year(masked: str) -> tuple[int | None, str | None]:
@@ -318,11 +347,13 @@ def parse(text) -> dict:
     text = text if isinstance(text, str) else ("" if text is None else str(text))
     label, off = _label(text)
     style = "plain" if label is None else ("numeric" if label.isdigit() else "alpha")
-    arxiv, doi, id_spans = _ids(text)
-    masked = _mask(text, id_spans + [m.span() for m in _URL.finditer(text)])
+    ids = _ids(text)
+    masked = _mask(text, ids["spans"] + [m.span() for m in _URL.finditer(text)])
     year, suffix = _year(masked[off:])
-    out = {"label": label, "arxiv": arxiv, "doi": doi, "year": year, "year_suffix": suffix, "title": None,
-           "title_span": None, "title_rule": None, "authors_head": None, "style": style}
+    out = {"label": label, "arxiv": ids["arxiv"], "doi": ids["doi"], "arxiv_all": ids["arxiv_all"],
+           "id_conflict": ids["id_conflict"], "doi_truncated": ids["doi_truncated"], "year": year,
+           "year_suffix": suffix, "title": None, "title_span": None, "title_rule": None, "authors_head": None,
+           "style": style}
     span, rule, a_end = None, None, None
     # (1) quotes
     for rx in _QUOTES:

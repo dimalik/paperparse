@@ -29,9 +29,9 @@ def test_numeric_ranges_lists_and_out_of_range():
                    ("b0", "r008", 1), ("b0", "r003", 1), ("b0", "r004", 1), ("b0", "r010", 1)]
     m = r["mentions"][3]
     assert p["blocks"][1]["md"][m["char_start"]:m["char_end"]] == "[6–8]" and m["section_id"] == "s001"
-    # [11] is beyond the 10 entries, [0] is no entry; maths ([0, 1], [2] inside $…$) and the
-    # reference list itself are not text
-    assert r["counts"]["numeric"] == {"found": 11, "mapped": 9}
+    # [11] is beyond the 10 entries; [0] holds 0 (dropped, not counted); maths ([0, 1], [2] inside
+    # $…$) and the reference list itself are not text
+    assert r["counts"]["numeric"] == {"found": 10, "mapped": 9}
 
 
 def test_numeric_labels_win_over_position():
@@ -73,3 +73,24 @@ def test_style_majority():
     r = mentions.find(_paper(["(Vaswani et al., 2017) and (Lee, M., 2018) and [1]. Devlin et al. (2019)."], AY_REFS))
     assert r["style"] == "author_year" and r["counts"]["numeric"] == {"found": 1, "mapped": 0}
     assert "r001" in [m["ref_id"] for m in r["mentions"]]
+
+
+def test_numeric_review_rules():
+    """PKG-175 review: intervals with 0, duplicate labels, positional fallback, glued markers."""
+    r = mentions.find(_paper(["Values in [0, 1] and [0,1] again; we follow [2]."], NUM_REFS))
+    assert r["counts"]["numeric"] == {"found": 1, "mapped": 1} and [m["ref_id"] for m in r["mentions"]] == ["r002"]
+    dup = ["[1] A. Bee. First title of things here. 2020.", "[1] C. Dee. Second title of things here. 2021."]
+    r = mentions.find(_paper(["See [1]."], dup))
+    assert r["mentions"] == [] and r["counts"]["numeric"] == {"found": 1, "mapped": 0}
+    # labels that are not their positions: no positional fallback for the unlabelled entry
+    partial = ["[10] A. Bee. First title of things here. 2020.", "C. Dee. Second title of things here. 2021.",
+               "[12] E. Eff. Third title of things here. 2019."]
+    r = mentions.find(_paper(["See [2] and [12]."], partial))
+    assert [m["ref_id"] for m in r["mentions"]] == ["r003"]
+    # every label equals its position: the unlabelled entry maps by position
+    aligned = ["[1] A. Bee. First title of things here. 2020.", "C. Dee. Second title of things here. 2021."]
+    r = mentions.find(_paper(["See [2] and [1]."], aligned))
+    assert [m["ref_id"] for m in r["mentions"]] == ["r002", "r001"]
+    # a marker glued to a word or to another bracket is not a citation
+    r = mentions.find(_paper(["We set x[1] = 5 and BERT[2] and a[1][3], following [3]."], NUM_REFS))
+    assert [m["ref_id"] for m in r["mentions"]] == ["r003"] and r["counts"]["numeric"]["found"] == 1
