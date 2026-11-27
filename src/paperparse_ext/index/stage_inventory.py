@@ -32,10 +32,7 @@ import os
 import re
 from pathlib import Path
 
-from ..corpus import bundle as _corpus_bundle
 from ..corpus.bundle import AddError, find_parse_json
-from ..lit import ids as _lit_ids
-from ..lit import local as _lit_local
 from ..lit.ids import norm_arxiv
 from ..lit.local import first_page_ids
 from .layout import dumps_line, write_text_atomic
@@ -223,7 +220,7 @@ class InventoryStage(Stage):
     order = ORDER
     needs = NEEDS
     config_keys = ("parsed_roots", "sample", "seed")
-    extra_code = tuple(Path(m.__file__) for m in (_corpus_bundle, _lit_ids, _lit_local))
+    formats = ("SHARD_FORMAT", "INVENTORY_FORMAT", "IDS_FORMAT")
 
     def outputs(self, ctx):
         return [ctx.layout.inventory, ctx.layout.ids]

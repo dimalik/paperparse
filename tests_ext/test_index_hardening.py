@@ -313,22 +313,53 @@ def test_operator_messages(tmp_path, monkeypatch):
 # 9 ------------------------------------------------------------------------------------------------
 
 def test_framework_code_is_hashed_and_manifests_record_git(tmp_path, monkeypatch):
+    from paperparse_ext.index import layout
+
+    shared = {"layout.py", "stages.py", "bundle.py", "ids.py", "local.py", "stage_inventory.py"}
+    expected = {"inventory": ({"stage_inventory.py"}, ("IDS_FORMAT", "INVENTORY_FORMAT", "SHARD_FORMAT")),
+                "bundle": ({"stage_bundle.py"}, ("BUNDLE_FORMAT", "INVENTORY_FORMAT")),
+                "chunk": ({"stage_chunk.py", "chunker.py"}, ("INVENTORY_FORMAT", "SHARD_FORMAT"))}
     for s in stages.registry(reload=True):
-        files = {p.name for p in s.load().code_files()}
-        assert {"layout.py", "stages.py"} <= files
-    assert {"stage_inventory.py", "chunker.py"} <= {p.name for p in stage_chunk.STAGE.code_files()}
+        st = s.load()
+        files = {p.name for p in st.code_files()}
+        assert files == expected[s.name][0] and not (files - {f"stage_{s.name}.py"}) & shared
+        assert tuple(st.format_versions()) == expected[s.name][1]
     root = clean_tree(tmp_path, 1)
     idx = tmp_path / "idx"
-    build(idx, root, stages=("inventory",))
+    build(idx, root)
     man = json.loads((idx / "state" / "inventory.json").read_text())
     assert "git_commit" in man and isinstance(man["git_commit"], str)
-    changed = tmp_path / "stages.py"
-    shutil.copyfile(stages.FRAMEWORK_FILES[1], changed)
-    with open(changed, "a") as f:
-        f.write("\n# changed\n")
-    monkeypatch.setattr(stages, "FRAMEWORK_FILES", (stages.FRAMEWORK_FILES[0], changed))
-    rc, out, _ = run("run", "inventory", "--index", idx)
+    # bumping a format constant invalidates exactly the stages that declare it
+    monkeypatch.setattr(layout, "BUNDLE_FORMAT", 2)
+    rc, out, _ = run("gate", "pilot", "--index", idx)
+    assert rc == 1 and [f["stage"] for f in out["failing"]] == ["bundle"]
+    assert "out of date with its code" in out["failing"][0]["reason"]
+    rc, out, _ = run("run", "bundle", "--index", idx)
     assert rc == 2 and out["error"]["changed"] == ["code"]
+    monkeypatch.setattr(layout, "BUNDLE_FORMAT", 1)
+    monkeypatch.setattr(layout, "SHARD_FORMAT", 2)
+    rc, out, _ = run("gate", "pilot", "--index", idx)
+    assert [f["stage"] for f in out["failing"]] == ["inventory", "chunk"]
+
+
+def test_comment_edits_to_shared_modules_keep_the_build_go(tmp_path):
+    root = clean_tree(tmp_path, 2)
+    idx = tmp_path / "idx"
+    build(idx, root)
+    copy = tmp_path / "src"
+    shutil.copytree(SRC / "paperparse_ext", copy / "paperparse_ext",
+                    ignore=shutil.ignore_patterns("__pycache__"))
+    for rel in ("index/stages.py", "index/layout.py", "corpus/bundle.py", "lit/ids.py", "lit/local.py"):
+        with open(copy / "paperparse_ext" / rel, "a", encoding="utf-8") as f:
+            f.write("\n# a comment added by a release\n")
+    env = {**os.environ, "PYTHONPATH": str(copy)}
+    p = subprocess.run([sys.executable, "-m", "paperparse_ext.index", "gate", "pilot", "--index", str(idx)],
+                       capture_output=True, text=True, env=env, timeout=120)
+    used = subprocess.run([sys.executable, "-c", "import paperparse_ext.index.stages as s; print(s.__file__)"],
+                          capture_output=True, text=True, env=env, timeout=60).stdout.strip()
+    assert used.startswith(str(copy)), used  # the edited copy is what ran
+    assert p.returncode == 0, p.stdout + p.stderr
+    assert json.loads(p.stdout)["decision"] == "GO"
 
 
 # 10 -----------------------------------------------------------------------------------------------
@@ -393,6 +424,35 @@ def test_a_stage_with_broken_imports_cannot_break_status_or_gate(tmp_path, monke
         monkeypatch.undo()
         sys.modules.pop("paperparse_ext.index.stage_heavy", None)
         stages.registry(reload=True)
+
+
+def test_unreadable_stage_modules_are_reported_and_no_go(tmp_path, monkeypatch, capsys):
+    import paperparse_ext.index as pkg
+
+    extra = tmp_path / "pkgext"
+    extra.mkdir()
+    (extra / "stage_broken.py").write_text("NAME = 'broken'\nORDER = = 5\n")
+    (extra / "stage_nameless.py").write_text("ORDER = 96\nNEEDS = []\n")
+    monkeypatch.setattr(pkg, "__path__", [*pkg.__path__, str(extra)])
+    try:
+        stages.registry(reload=True)
+        err = capsys.readouterr().err
+        assert "cannot read stage module stage_broken.py (SyntaxError" in err
+        assert "cannot read stage module stage_nameless.py (missing NAME)" in err
+        assert [e["module"] for e in stages.registry_errors()] == ["stage_broken", "stage_nameless"]
+        root = clean_tree(tmp_path, 1)
+        idx = tmp_path / "idx"
+        build(idx, root)
+        rc, out, _ = run("status", "--index", idx)
+        assert rc == 0 and [e["module"] for e in out["unreadable_stages"]] == ["stage_broken", "stage_nameless"]
+        rc, out, err = run("gate", "pilot", "--index", idx)
+        assert rc == 1 and out["decision"] == "NO-GO"
+        assert [f["stage"] for f in out["failing"]] == ["stage_broken", "stage_nameless"]
+        assert out["failing"][1]["reason"] == "cannot read stage_nameless.py: missing NAME" and "NO-GO" in err
+    finally:
+        monkeypatch.undo()
+        stages.registry(reload=True)
+    assert stages.registry_errors() == []
 
 
 # 13 -----------------------------------------------------------------------------------------------

@@ -22,9 +22,7 @@ import os
 import shutil
 from pathlib import Path
 
-from ..corpus import bundle as _corpus_bundle
 from ..corpus.bundle import BUNDLE_SCHEMA, file_sha256
-from . import stage_inventory as _stage_inventory
 from .layout import Layout, tmp_path
 from .stage_inventory import kept_rows
 from .stages import Check, Context, Stage, StageResult, parallel
@@ -152,7 +150,7 @@ class BundleStage(Stage):
     order = ORDER
     needs = NEEDS
     config_keys = ("shard_papers",)
-    extra_code = (Path(_corpus_bundle.__file__), Path(_stage_inventory.__file__))
+    formats = ("INVENTORY_FORMAT", "BUNDLE_FORMAT")
 
     def outputs(self, ctx):
         return [ctx.layout.papers]

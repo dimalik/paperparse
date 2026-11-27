@@ -43,6 +43,7 @@ from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from . import layout as _layout
 from .layout import Layout, dumps_line, git_commit, read_config, write_json_atomic, write_text_atomic
 
 try:
@@ -53,7 +54,8 @@ except ImportError:  # pragma: no cover - not Linux / macOS
 __all__ = ["EXIT_OK", "EXIT_GATE", "EXIT_USAGE", "EXIT_NOT_FOUND", "EXIT_LOCKED", "EXIT_SERVICE", "Check",
            "StageResult", "StageError", "Locked", "Lock", "Context", "Stage", "StageInfo", "registry",
            "get_stage", "run_stage", "load_config", "load_manifest", "manifest_passes", "stage_current",
-           "lock_holder", "cleanup_tmp", "file_sha256", "code_sha256", "verify_stage", "parallel", "WorkerDied",
+           "lock_holder", "cleanup_tmp", "file_sha256", "code_sha256", "stage_code_sha256", "verify_stage",
+           "parallel", "WorkerDied", "registry_errors",
            "percentiles", "now"]
 
 EXIT_OK, EXIT_GATE, EXIT_USAGE, EXIT_NOT_FOUND, EXIT_LOCKED, EXIT_SERVICE = 0, 1, 2, 3, 4, 5
@@ -62,8 +64,6 @@ WORKER_DIED_MESSAGE = "a worker died, probably out of memory; lower --workers"
 _OPS = {">=": "≥", "<=": "≤", "==": "="}
 _TMP_RE = re.compile(r"^\..+\.tmp-(\d+)$")
 MD_EXAMPLES = 50
-_HERE = Path(__file__).resolve().parent
-FRAMEWORK_FILES = (_HERE / "layout.py", _HERE / "stages.py")
 
 
 def now() -> str:
@@ -368,10 +368,16 @@ class Stage:
     order = 0
     needs: list[str] = []
     config_keys: tuple[str, ...] = ()  # index.json keys that change this stage's output
-    extra_code: tuple[Path, ...] = ()  # other modules that determine this stage's output bytes
+    # Names of the format-version constants in ``layout`` this stage's output bytes depend on
+    # (shared modules are versioned by hand there, not hashed as whole files).
+    formats: tuple[str, ...] = ()
 
     def code_files(self) -> list[Path]:
-        return [Path(sys.modules[type(self).__module__].__file__), *FRAMEWORK_FILES, *self.extra_code]
+        """Files hashed whole: the stage's own module (stages may add e.g. ``corpus/chunker.py``)."""
+        return [Path(sys.modules[type(self).__module__].__file__)]
+
+    def format_versions(self) -> dict:
+        return {n: getattr(_layout, n) for n in sorted(self.formats)}
 
     def outputs(self, ctx: Context) -> list[Path]:
         """Files and directories ``--redo`` deletes (the manifest and report are added by the framework)."""
@@ -430,16 +436,23 @@ def _literal(tree: ast.Module, name: str):
 
 
 _REGISTRY: list | None = None
+_REGISTRY_ERRORS: list[dict] = []
+
+
+def registry_errors() -> list[dict]:
+    """``[{module, error}]`` for every ``stage_*.py`` the last ``registry()`` load could not read."""
+    registry()
+    return list(_REGISTRY_ERRORS)
 
 
 def registry(reload: bool = False) -> list[StageInfo]:
     """Every ``stage_*`` module of this package that declares ``NAME``/``ORDER``/``NEEDS``, sorted by
     ``ORDER``. Read from the sources; nothing is imported."""
-    global _REGISTRY
+    global _REGISTRY, _REGISTRY_ERRORS
     if _REGISTRY is not None and not reload:
         return _REGISTRY
     pkg = sys.modules[__package__]
-    out = []
+    out, errors = [], []
     for m in sorted(pkgutil.iter_modules(pkg.__path__), key=lambda m: m.name):
         if not m.name.startswith("stage_"):
             continue
@@ -448,9 +461,13 @@ def registry(reload: bool = False) -> list[StageInfo]:
             tree = ast.parse(path.read_text(encoding="utf-8"))
             out.append(StageInfo(str(_literal(tree, "NAME")), int(_literal(tree, "ORDER")),
                                  list(_literal(tree, "NEEDS")), m.name))
-        except (OSError, SyntaxError, KeyError, ValueError, TypeError):
-            continue
+        except (OSError, SyntaxError, KeyError, ValueError, TypeError) as e:
+            what = f"missing {e.args[0]}" if isinstance(e, KeyError) else f"{type(e).__name__}: {e}"
+            errors.append({"module": m.name, "error": what})
+            print(f"warning: cannot read stage module {m.name}.py ({what}); it counts as NO-GO",
+                  file=sys.stderr, flush=True)
     _REGISTRY = sorted(out, key=lambda s: (s.order, s.name))
+    _REGISTRY_ERRORS = errors
     return _REGISTRY
 
 
@@ -485,9 +502,14 @@ def _hash(obj) -> str:
     return hashlib.sha256(dumps_line(obj).encode("utf-8")).hexdigest()
 
 
+def stage_code_sha256(stage: Stage) -> str:
+    """The stage's own files plus the format versions it declares."""
+    return _hash({"files": code_sha256(stage.code_files()), "formats": stage.format_versions()})
+
+
 def stage_hashes(layout: Layout, cfg: dict, stage: Stage) -> tuple[str, str]:
     ctx = Context(layout, cfg, stage, {})
-    return _hash(stage.inputs(ctx)), code_sha256(stage.code_files())
+    return _hash(stage.inputs(ctx)), stage_code_sha256(stage)
 
 
 def stage_current(layout: Layout, cfg: dict, name: str) -> tuple[bool, str]:

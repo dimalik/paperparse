@@ -31,7 +31,7 @@ from pathlib import Path
 from .layout import (DEFAULT_SEED, DEFAULT_SHARD_PAPERS, UPDATABLE_KEYS, Layout, config_diff, new_config,
                      write_bytes_atomic, write_json_atomic)
 from .stages import (EXIT_GATE, EXIT_OK, EXIT_USAGE, Check, StageError, load_config, load_manifest, lock_holder,
-                     manifest_passes, now, registry, run_stage, stage_current, verify_stage)
+                     manifest_passes, now, registry, registry_errors, run_stage, stage_current, verify_stage)
 
 __all__ = ["main", "preflight"]
 
@@ -313,14 +313,16 @@ def _status(a) -> int:
              f"seconds {row['seconds'] if row['seconds'] is not None else '-'}")
     if any(r["status"] == "interrupted" for r in rows):
         _say("interrupted: a run stopped without finishing; run the same command again to resume")
-    _print({"index": str(L.root), "build_id": cfg.get("build_id"), "lock": holder, "stages": rows})
+    _print({"index": str(L.root), "build_id": cfg.get("build_id"), "lock": holder, "stages": rows,
+            "unreadable_stages": registry_errors()})
     return EXIT_OK
 
 
 def _gate(a) -> int:
     L = Layout(a.index)
     cfg = load_config(L)
-    failing = []
+    failing = [{"stage": e["module"], "status": "unreadable", "gate": None, "failed_checks": [],
+                "reason": f"cannot read {e['module']}.py: {e['error']}"} for e in registry_errors()]
     for s in registry():
         man = load_manifest(L, s.name)
         item = {"stage": s.name, "status": (man or {}).get("status", "not run"), "gate": (man or {}).get("gate")}

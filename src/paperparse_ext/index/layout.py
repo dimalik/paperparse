@@ -15,11 +15,35 @@ from pathlib import Path
 
 __all__ = ["INDEX_SCHEMA", "DEFAULT_SEED", "DEFAULT_SHARD_PAPERS", "INIT_KEYS", "UPDATABLE_KEYS", "Layout", "tmp_path",
            "write_bytes_atomic", "write_text_atomic", "write_json_atomic", "dumps_line", "new_config",
-           "read_config", "config_diff", "git_commit", "repo_root"]
+           "read_config", "config_diff", "git_commit", "repo_root", "SHARD_FORMAT", "INVENTORY_FORMAT",
+           "IDS_FORMAT", "BUNDLE_FORMAT", "FORMAT_NAMES"]
 
 INDEX_SCHEMA = "paperparse-index/1"
 DEFAULT_SEED = 20261127
 DEFAULT_SHARD_PAPERS = 1000
+
+# --- output format versions ---------------------------------------------------------------------
+# Shared code (this module, stages.py, corpus/bundle.py, lit/ids.py, lit/local.py) is NOT hashed as
+# whole files: a comment edit or a release must not force a redo. Instead each stage's code hash
+# covers its own module file (plus corpus/chunker.py for chunk) and the version constants below that
+# its output bytes depend on. Bump a constant by hand in the same commit that changes those bytes.
+#
+# Bumping SHARD_FORMAT invalidates every stage that writes canonical JSON lines or gzip shards
+# (inventory, chunk): ``dumps_line`` (key order, separators, ensure_ascii), the gzip settings
+# (mtime=0, no file name, GZIP_LEVEL) and the shard naming (``shard-NNNN``).
+SHARD_FORMAT = 1
+# Bumping INVENTORY_FORMAT invalidates inventory, bundle and chunk: the inventory row fields, the
+# statuses and their rules (bad_json / no_md / bad_stem / dedupe / sampling with ``sample_key``),
+# ``find_parse_json``'s acceptance of a parser JSON, ``kept_rows`` and ``id_line``.
+INVENTORY_FORMAT = 1
+# Bumping IDS_FORMAT invalidates inventory (and so, through its shards, everything after it): arXiv id
+# normalisation (``lit.ids.norm_arxiv``, the stem rules) and first-page stamp reading
+# (``lit.local.first_page_ids``).
+IDS_FORMAT = 1
+# Bumping BUNDLE_FORMAT invalidates bundle (and so chunk through its shards): the bundle manifest's
+# keys and values, the link rules (hard / symlink / fallback) and the files linked into a bundle.
+BUNDLE_FORMAT = 1
+FORMAT_NAMES = ("SHARD_FORMAT", "INVENTORY_FORMAT", "IDS_FORMAT", "BUNDLE_FORMAT")
 # Keys set from the command line by ``init`` that change output bytes; a second ``init`` must give the
 # same values. ``UPDATABLE_KEYS`` change no output byte: a second ``init`` that gives them updates them.
 INIT_KEYS = ("parsed_roots", "sample", "seed", "shard_papers")

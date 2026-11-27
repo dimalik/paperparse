@@ -23,7 +23,6 @@ from pathlib import Path
 
 from ..corpus import chunker
 from .layout import Layout, dumps_line, tmp_path, write_json_atomic, write_text_atomic
-from . import stage_inventory as _stage_inventory
 from .stage_inventory import id_line, kept_rows, sample_key
 from .stages import Check, Context, Stage, StageResult, file_sha256, parallel, percentiles
 
@@ -191,9 +190,10 @@ class ChunkStage(Stage):
     order = ORDER
     needs = NEEDS
     config_keys = ("shard_papers", "seed")
+    formats = ("SHARD_FORMAT", "INVENTORY_FORMAT")
 
     def code_files(self):
-        return super().code_files() + [Path(_stage_inventory.__file__), CHUNKER_PATH]
+        return super().code_files() + [CHUNKER_PATH]
 
     def outputs(self, ctx):
         return [ctx.layout.chunks, ctx.layout.reports / "sample-papers.tsv"]
