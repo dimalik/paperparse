@@ -320,8 +320,9 @@ def manifest_passes(man: dict | None) -> bool:
 
 class Context:
     def __init__(self, layout: Layout, cfg: dict, stage: "Stage", manifest: dict, *, workers: int | None = None,
-                 previous: dict | None = None):
+                 previous: dict | None = None, options: dict | None = None):
         self.layout = layout
+        self.options = dict(options or {})  # stage-specific command-line options (``Stage.options``)
         self.cfg = cfg
         self.stage = stage
         self.manifest = manifest
@@ -371,6 +372,8 @@ class Stage:
     # Names of the format-version constants in ``layout`` this stage's output bytes depend on
     # (shared modules are versioned by hand there, not hashed as whole files).
     formats: tuple[str, ...] = ()
+    # Names of the stage-specific ``run`` options it accepts (e.g. ``snapshot``); others are refused.
+    options: tuple[str, ...] = ()
 
     def code_files(self) -> list[Path]:
         """Files hashed whole: the stage's own module (stages may add e.g. ``corpus/chunker.py``)."""
@@ -550,9 +553,16 @@ def _remove(p: Path) -> None:
 
 
 def run_stage(layout: Layout, name: str, *, redo: bool = False, force: bool = False,
-              workers: int | None = None) -> tuple[int, dict]:
-    """Run one stage under the lock. Returns ``(exit code, report)``; raises StageError."""
+              workers: int | None = None, options: dict | None = None) -> tuple[int, dict]:
+    """Run one stage under the lock. Returns ``(exit code, report)``; raises StageError.
+    ``options`` are stage-specific (``Stage.options``); a ``StageError`` raised by the stage keeps
+    its code and exit code (e.g. 5, a service is not answering)."""
     stage = get_stage(name)
+    options = {k: v for k, v in (options or {}).items() if v not in (None, False)}
+    unknown = sorted(set(options) - set(stage.options))
+    if unknown:
+        raise StageError("usage", f"stage {stage.name} does not take {', '.join('--' + u for u in unknown)}",
+                         EXIT_USAGE)
     cfg = load_config(layout)
     lock = Lock(layout, stage.name)
     lock.acquire()
@@ -580,12 +590,19 @@ def run_stage(layout: Layout, name: str, *, redo: bool = False, force: bool = Fa
                "shards": dict((old or {}).get("shards") or {}), "errors_file": (old or {}).get("errors_file")}
         if old and "shards_total" in old:
             man["shards_total"] = old["shards_total"]
-        ctx = Context(layout, cfg, stage, man, workers=workers, previous=old)
+        ctx = Context(layout, cfg, stage, man, workers=workers, previous=old, options=options)
         ctx.save()
         ctx.log(f"start (git {man['git_commit'] or '-'}, workers {ctx.workers})")
         try:
             ctx.result = stage.run(ctx) or StageResult()
             checks = stage.checks(ctx)
+        except StageError as e:
+            man["status"] = "failed"
+            man["ended"] = now()
+            man["error"] = f"{e.code}: {e}"
+            ctx.save()
+            ctx.log(f"stopped: {e.code}: {e}")
+            raise
         except Exception as e:
             man["status"] = "failed"
             man["ended"] = now()

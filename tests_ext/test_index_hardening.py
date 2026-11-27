@@ -318,7 +318,10 @@ def test_framework_code_is_hashed_and_manifests_record_git(tmp_path, monkeypatch
     shared = {"layout.py", "stages.py", "bundle.py", "ids.py", "local.py", "stage_inventory.py"}
     expected = {"inventory": ({"stage_inventory.py"}, ("IDS_FORMAT", "INVENTORY_FORMAT", "SHARD_FORMAT")),
                 "bundle": ({"stage_bundle.py"}, ("BUNDLE_FORMAT", "INVENTORY_FORMAT")),
-                "chunk": ({"stage_chunk.py", "chunker.py"}, ("INVENTORY_FORMAT", "SHARD_FORMAT"))}
+                "chunk": ({"stage_chunk.py", "chunker.py"}, ("INVENTORY_FORMAT", "SHARD_FORMAT")),
+                "meta": ({"stage_meta.py"}, ("ARXIV_META_FORMAT", "IDS_FORMAT", "INVENTORY_FORMAT", "SHARD_FORMAT")),
+                "identity": ({"stage_identity.py"},
+                             ("CATALOG_FORMAT", "INVENTORY_FORMAT", "QUALITY_FORMAT", "SHARD_FORMAT"))}
     for s in stages.registry(reload=True):
         st = s.load()
         files = {p.name for p in st.code_files()}
@@ -339,7 +342,7 @@ def test_framework_code_is_hashed_and_manifests_record_git(tmp_path, monkeypatch
     monkeypatch.setattr(layout, "BUNDLE_FORMAT", 1)
     monkeypatch.setattr(layout, "SHARD_FORMAT", 2)
     rc, out, _ = run("gate", "pilot", "--index", idx)
-    assert [f["stage"] for f in out["failing"]] == ["inventory", "chunk"]
+    assert [f["stage"] for f in out["failing"]] == ["inventory", "meta", "identity", "chunk"]
 
 
 def test_comment_edits_to_shared_modules_keep_the_build_go(tmp_path):

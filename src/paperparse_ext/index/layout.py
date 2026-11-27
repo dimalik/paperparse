@@ -16,7 +16,7 @@ from pathlib import Path
 __all__ = ["INDEX_SCHEMA", "DEFAULT_SEED", "DEFAULT_SHARD_PAPERS", "INIT_KEYS", "UPDATABLE_KEYS", "Layout", "tmp_path",
            "write_bytes_atomic", "write_text_atomic", "write_json_atomic", "dumps_line", "new_config",
            "read_config", "config_diff", "git_commit", "repo_root", "SHARD_FORMAT", "INVENTORY_FORMAT",
-           "IDS_FORMAT", "BUNDLE_FORMAT", "FORMAT_NAMES"]
+           "IDS_FORMAT", "BUNDLE_FORMAT", "ARXIV_META_FORMAT", "QUALITY_FORMAT", "CATALOG_FORMAT", "FORMAT_NAMES"]
 
 INDEX_SCHEMA = "paperparse-index/1"
 DEFAULT_SEED = 20261127
@@ -43,7 +43,18 @@ IDS_FORMAT = 1
 # Bumping BUNDLE_FORMAT invalidates bundle (and so chunk through its shards): the bundle manifest's
 # keys and values, the link rules (hard / symlink / fallback) and the files linked into a bundle.
 BUNDLE_FORMAT = 1
-FORMAT_NAMES = ("SHARD_FORMAT", "INVENTORY_FORMAT", "IDS_FORMAT", "BUNDLE_FORMAT")
+# Bumping ARXIV_META_FORMAT invalidates meta (and so identity through its shards): ``index/arxivmeta.py``
+# — the record fields of ``meta/arxiv-meta.jsonl``, the Atom parser, the snapshot reader, the
+# whitespace and date rules, and how a response entry is matched to a requested id.
+ARXIV_META_FORMAT = 1
+# Bumping QUALITY_FORMAT invalidates identity: ``index/textmatch.py`` — title folding, ``title_sim``,
+# ``abstract_f1``, the rounding, the parsed title / abstract rule, and the ``meta/quality.jsonl`` fields.
+QUALITY_FORMAT = 1
+# Bumping CATALOG_FORMAT invalidates identity: the catalog rows it writes through ``lit.resolve.upsert``
+# and ``lit.catalog.add_version`` (work-id derivation, identifier normalisation, version matching).
+CATALOG_FORMAT = 1
+FORMAT_NAMES = ("SHARD_FORMAT", "INVENTORY_FORMAT", "IDS_FORMAT", "BUNDLE_FORMAT", "ARXIV_META_FORMAT",
+                "QUALITY_FORMAT", "CATALOG_FORMAT")
 # Keys set from the command line by ``init`` that change output bytes; a second ``init`` must give the
 # same values. ``UPDATABLE_KEYS`` change no output byte: a second ``init`` that gives them updates them.
 INIT_KEYS = ("parsed_roots", "sample", "seed", "shard_papers")

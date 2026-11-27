@@ -7,7 +7,7 @@ import json
 import shutil
 import tarfile
 
-from index_helpers import build, chandra, clean_tree, init, raising_doc, run, sha
+from index_helpers import build, chandra, clean_tree, init, raising_doc, run, run_stage_offline, sha
 
 from paperparse_ext.corpus.chunker import chunk_paper
 from paperparse_ext.index import stage_chunk
@@ -72,7 +72,8 @@ def test_raising_paper_goes_to_errors_and_gate_fails(tmp_path):
     assert man["status"] == "done" and man["gate"] == "fail" and man["errors_file"] == "chunks/errors.jsonl"
     rc, out, err = run("gate", "pilot", "--index", idx)
     assert rc == 1 and out["decision"] == "NO-GO" and "NO-GO" in err
-    assert out["failing"][0]["stage"] == "chunk" and out["failing"][0]["failed_checks"][0]["name"] == "error_share"
+    ch = next(f for f in out["failing"] if f["stage"] == "chunk")  # meta / identity were not run here
+    assert ch["failed_checks"][0]["name"] == "error_share"
 
 
 def test_error_share_threshold():
@@ -182,12 +183,13 @@ def test_gate_pilot_and_report_tar(tmp_path):
     idx = tmp_path / "idx"
     init(idx, root, "--sample", 3)
     rc, out, _ = run("gate", "pilot", "--index", idx)
-    assert rc == 1 and out["decision"] == "NO-GO" and len(out["failing"]) == 3
+    assert rc == 1 and out["decision"] == "NO-GO" and len(out["failing"]) == 5
     for s in ("inventory", "bundle"):
         assert run("run", s, "--index", idx)[0] == 0
     rc, out, _ = run("gate", "pilot", "--index", idx)
-    assert rc == 1 and [f["stage"] for f in out["failing"]] == ["chunk"]
-    assert run("run", "chunk", "--index", idx)[0] == 0
+    assert rc == 1 and [f["stage"] for f in out["failing"]] == ["meta", "identity", "chunk"]
+    for s in ("meta", "identity", "chunk"):
+        assert run_stage_offline(idx, s)[0] == 0
     rc, out, err = run("gate", "pilot", "--index", idx)
     assert rc == 0 and out["decision"] == "GO" and err.strip().endswith("GO")
     rc, out, _ = run("status", "--index", idx)

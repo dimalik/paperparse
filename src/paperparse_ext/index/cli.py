@@ -7,7 +7,7 @@ traceback goes to ``logs/cli.log`` only.
 
 Exit codes: 0 pass, 1 a check failed (or a stage crashed), 2 usage / preflight / changed inputs /
 missing or out-of-date prerequisite stage / corrupt ``index.json``, 3 not found, 4 locked (another
-run is active), 5 a model server is not answering (later stages).
+run is active), 5 a service is not answering (``meta``: the arXiv API; later stages: model servers).
 
 Stages are discovered from the ``paperparse_ext.index.stage_*`` sources (see ``stages``).
 """
@@ -104,6 +104,8 @@ def _build() -> argparse.ArgumentParser:
     p.add_argument("--redo", action="store_true", help="delete this stage's outputs and manifest first")
     p.add_argument("--force", action="store_true", help="run although a needed stage has not passed or is stale")
     p.add_argument("--workers", type=_positive, help="worker processes for this run (no effect on the output)")
+    p.add_argument("--snapshot", metavar="FILE", help="meta: read the arXiv metadata snapshot (JSON lines), no network")
+    p.add_argument("--adopt", action="store_true", help="meta: validate an existing meta/arxiv-meta.jsonl, no network")
     cmd("status", "every stage: status, gate, shard progress, seconds")
     p = cmd("gate", "GO when every registered stage passed and is current, else NO-GO (exit 1)")
     p.add_argument("which", choices=["pilot"])
@@ -284,7 +286,8 @@ def _preflight(a) -> int:
 # --- run / status / gate / report / verify --------------------------------------------------------
 
 def _run(a) -> int:
-    code, report = run_stage(Layout(a.index), a.stage, redo=a.redo, force=a.force, workers=a.workers)
+    code, report = run_stage(Layout(a.index), a.stage, redo=a.redo, force=a.force, workers=a.workers,
+                             options={"snapshot": a.snapshot, "adopt": a.adopt})
     _print(report)
     _say(f"gate: {report['gate']}")
     for c in report["checks"]:

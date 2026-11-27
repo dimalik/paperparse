@@ -72,11 +72,43 @@ def init(index: Path, roots, *extra) -> dict:
     return out
 
 
-def build(index: Path, roots, *extra, stages=("inventory", "bundle", "chunk")) -> dict:
+def write_snapshot(index: Path, path: Path | None = None) -> Path:
+    """An arXiv snapshot file (JSON lines) for the kept inventory rows whose title and abstract equal
+    the parsed ones, so ``meta --snapshot`` and ``identity`` pass offline. Returns its path."""
+    from paperparse_ext.index.layout import Layout
+    from paperparse_ext.index.stage_inventory import kept_rows
+    from paperparse_ext.index.textmatch import parsed_title_abstract
+
+    path = Path(path or Path(index).parent / f"{Path(index).name}-snapshot.jsonl")
+    lines = []
+    for r in kept_rows(Layout(index)):
+        with open(r["json"], encoding="utf-8") as f:
+            title, abstract = parsed_title_abstract(json.load(f))
+        lines.append(json.dumps({"id": r["arxiv_id"], "title": title, "abstract": abstract, "authors": "Ada Lovelace",
+                                 "authors_parsed": [["Lovelace", "Ada", ""]], "categories": "cs.CL",
+                                 "doi": None, "journal-ref": None, "comments": None,
+                                 "versions": [{"version": r["version"] or "v1",
+                                               "created": "Mon, 1 Jan 2024 00:00:00 GMT"}],
+                                 "update_date": "2024-01-01"}))
+    path.write_text("".join(x + "\n" for x in lines), encoding="utf-8")
+    return path
+
+
+ALL_STAGES = ("inventory", "bundle", "meta", "identity", "chunk")
+
+
+def run_stage_offline(index: Path, stage: str, *extra) -> tuple[int, dict, str]:
+    """``run <stage>``; ``meta`` reads a snapshot written from the inventory (no network)."""
+    if stage == "meta" and "--snapshot" not in extra and "--adopt" not in extra:
+        extra = (*extra, "--snapshot", write_snapshot(index))
+    return run("run", stage, "--index", index, *extra)
+
+
+def build(index: Path, roots, *extra, stages=ALL_STAGES) -> dict:
     init(index, roots, *extra)
     res = {}
     for s in stages:
-        rc, out, err = run("run", s, "--index", index)
+        rc, out, err = run_stage_offline(index, s)
         assert rc == 0, (s, out, err)
         res[s] = out
     return res
