@@ -93,7 +93,7 @@ def test_lex_builds_corpus_and_computes_every_check(tmp_path):
     rc, out, _ = run("verify", "--stage", "lex", "--index", idx)
     assert rc == 0 and out["shards_ok"] == 1  # opening and searching left the bytes alone
     rc, out, _ = run("gate", "pilot", "--index", idx)
-    assert rc == 0 and out["decision"] == "GO"
+    assert "lex" not in [f["stage"] for f in out["failing"]]  # meta / identity are not run here
     # the operator's smoke search
     from paperparse_ext.corpus import cli
     import contextlib
@@ -110,7 +110,7 @@ def test_metadata_change_makes_lex_stale(tmp_path):
     assert run("run", "lex", "--index", idx)[0] == 0
     write_meta(idx / "meta" / "arxiv-meta.jsonl", docs, skip=3)
     rc, out, _ = run("gate", "pilot", "--index", idx)
-    assert rc == 1 and [f["stage"] for f in out["failing"]] == ["lex"]
+    assert rc == 1 and [f["stage"] for f in out["failing"] if f["stage"] not in ("meta", "identity")] == ["lex"]
     rc, out, _ = run("run", "lex", "--index", idx)
     assert rc == 2 and out["error"]["changed"] == ["inputs"]
 
@@ -190,3 +190,13 @@ def test_stage_module_declares_literals_and_imports_lazily(stage):
     tree = ast.parse(src)
     top = [n for n in tree.body if isinstance(n, (ast.Import, ast.ImportFrom))]
     assert not any("corpus" in (getattr(n, "module", "") or "") for n in top)  # corpus is imported lazily
+
+
+def test_failed_measurement_warns_but_does_not_block(tmp_path):
+    idx, _ = _index(tmp_path)
+    cfg = json.loads((idx / "index.json").read_text())
+    cfg["gates"] = {"latency_p50_ms": 0}
+    (idx / "index.json").write_text(json.dumps(cfg))
+    rc, out, err = run("run", "lex", "--index", idx)
+    assert rc == 0 and out["gate"] == "pass" and (idx / "corpus.sqlite").is_file()
+    assert out["warnings"] and out["warnings"][0].startswith("latency_p50_ms ≤ 0: WARN")

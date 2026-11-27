@@ -21,7 +21,7 @@ often); latency of the 1 300 queries, single thread, after one warm-up pass: p50
 p95 ≤ 1 500 ms (planner ``auto``); the unplanned p50 / p95 over at most 100 queries, each with a
 30 s timeout, are reported for comparison. Counts, coverage and the empty vector table block the
 gate; the known-item, planner and latency checks are measurements and carry ``advisory = True``
-(addendum Part C: with the PKG-171 framework they warn instead of blocking; without it they block).
+(addendum Part C): a failure is a warning (gate pass, exit 0) and never blocks later stages.
 
 ``run lex --variant NAME`` builds ``corpus.<NAME>.sqlite`` with the tokenizer given in
 ``index.json: lex_variants = {NAME: {"tokenizer": …}}`` (own manifest ``state/lex.<NAME>.json``).
@@ -365,10 +365,10 @@ class LexStage(Stage):
     def _summary(self, n: dict, ctx) -> str:
         g = ctx.gate
 
-        def ok(b):
-            return "ok" if b else "FAIL"
+        def ok(b, bad="WARN"):
+            return "ok" if b else bad
 
-        lines = [f"counts equal: {ok(not n['counts_mismatched'])}"]
+        lines = [f"counts equal: {ok(not n['counts_mismatched'], 'FAIL')}"]
         ki, pl, lat = n.get("known_item"), n.get("planner_loss"), n.get("latency_ms")
         if ki:
             lines.append(f"known-item hit@1 ≥ {g('known_item_hit_at_1', MIN_HIT1)}: "
@@ -404,7 +404,7 @@ class LexStage(Stage):
                           "<="),
                     Check("latency_p50_ms", lat.get("p50"), g("latency_p50_ms", MAX_P50_MS), "<="),
                     Check("latency_p95_ms", lat.get("p95"), g("latency_p95_ms", MAX_P95_MS), "<=")]
-        for c in measured:  # measurement proxies (addendum Part C): advisory where the framework has it
+        for c in measured:  # measurement proxies (addendum Part C): advisory
             c.advisory = True
         return blocking + measured
 

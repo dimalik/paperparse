@@ -460,9 +460,11 @@ def test_advisory_failure_lets_the_next_stage_run_and_the_pilot_gate_go(tmp_path
         rc, out, err = run("run", "after", "--index", idx)  # no --force
         assert rc == 0, (out, err)
         assert run("run", "chunk", "--index", idx)[0] == 0
+        assert run("run", "lex", "--index", idx)[0] == 0
         rc, out, err = run("gate", "pilot", "--index", idx)
         assert rc == 0 and out["decision"] == "GO" and out["failing"] == []
-        assert out["warnings"] == [{"stage": "identity", "warnings": ["title_sim_share ≥ 0.97: WARN (value 0.8)"]}]
+        assert [w for w in out["warnings"] if w["stage"] != "lex"] == [  # lex's known-item warns too (same title)
+            {"stage": "identity", "warnings": ["title_sim_share ≥ 0.97: WARN (value 0.8)"]}]
         lines = err.strip().splitlines()
         assert lines[0].startswith("WARN identity: title_sim_share") and lines[-1] == "GO"
         rc, out, err = run("status", "--index", idx)
