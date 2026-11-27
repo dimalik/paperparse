@@ -12,21 +12,45 @@ old and new shards.
 The census (report numbers) is what later stages plan with: papers, records by kind, records per
 paper, estimated tokens, references, empty fields, bytes, projected sizes. ``reports/sample-papers.tsv``
 lists 50 seeded papers for a human look.
+
+Rich records (PKG-20261127-176) follow ``index.json: rich`` (absent / false = off, ``true`` = all on,
+or an object of ``corpus.chunker.RichConfig`` fields; the effective values are hashed and echoed):
+``section`` and ``table_row`` records and the ``context`` / ``text_forms`` fields go into the
+paper's line. ``cite_context`` records belong to the **cited** paper, so the worker writes them to
+``chunks/cite-shard-NNNN.jsonl.gz`` (one line per citing paper, ``{citing_paper_id, chunks}``, the
+same gzip rules), listed in the manifest beside ``shard-NNNN``; the lex stage inserts them after
+every paper. With ``rich.cite_context`` the stage needs a current ``refs`` (exit 2 otherwise): the
+worker reads the paper's line from ``refs/shard-NNNN.jsonl.gz`` (same shard layout) and the cited
+papers' titles from ``meta/arxiv-meta.jsonl`` (record headers); a kept paper with neither a refs line
+nor a refs error is counted in ``refs_lines_missing`` (blocking, 0). Their inputs are hashed: the
+refs paper shards and a digest of the ``{paper_id: title}`` pairs. The census counts every kind, the
+contexts whose cited paper is a chunk error (the lex loader drops them: ``cite_context_dropped``),
+the share of tables / figures with a mention context and ``projected.dense_rows_by_kind``.
+
+``run chunk --variant NAME`` (``index.json: chunk_variants = {NAME: {max_tokens, split_tokens,
+overlap}}``, ``corpus.chunker.ChunkConfig``) writes the chunk set ``chunks.<NAME>/`` and
+``reports/sample-papers.<NAME>.tsv`` under the manifest ``chunk.<NAME>`` (the input of ``embed
+--variant NAME``), with the same rich configuration.
 """
 
 from __future__ import annotations
 
+import copy
 import gzip
+import hashlib
 import json
 import os
+import re
 from pathlib import Path
 
 from ..corpus import chunker
 from .layout import Layout, dumps_line, tmp_path, write_json_atomic, write_text_atomic
 from .stage_inventory import id_line, kept_rows, sample_key
-from .stages import Check, Context, Stage, StageResult, file_sha256, parallel, percentiles
+from .stages import (EXIT_USAGE, Check, Context, Stage, StageError, StageResult, file_sha256, load_manifest,
+                     parallel, percentiles)
 
-__all__ = ["STAGE", "CHUNKER_PATH", "chunk_shard", "census", "SAMPLE_PAPERS"]
+__all__ = ["STAGE", "CHUNKER_PATH", "chunk_shard", "census", "SAMPLE_PAPERS", "rich_config", "titles_digest",
+           "CITE_PREFIX"]
 
 NAME = "chunk"
 ORDER = 60
@@ -42,6 +66,65 @@ MAX_ERROR_SHARE = 0.005
 MAX_ZERO_PASSAGE_SHARE = 0.01
 MAX_EMPTY_TITLE_SHARE = 0.02
 MAX_EMPTY_ABSTRACT_SHARE = 0.05
+CITE_PREFIX = "cite-"  # chunks/cite-shard-NNNN.jsonl.gz: the citation contexts written by shard NNNN's papers
+META_FILE = "meta/arxiv-meta.jsonl"
+REFS_DIR = "refs"
+_VARIANT_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+_PAPER_SHARD = re.compile(r"^shard-\d+$")
+
+
+def rich_config(cfg: dict) -> "chunker.RichConfig":
+    """The effective ``index.json: rich`` (ValueError on a bad value)."""
+    return chunker.RichConfig.from_config(cfg.get("rich"))
+
+
+_TITLES: dict = {}  # file sha256 -> {paper_id: title}; content-keyed, one per process
+
+
+def _titles(path: Path, sha: str | None) -> dict:
+    if not sha:
+        return {}
+    if sha not in _TITLES:
+        out = {}
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                if line.strip():
+                    r = json.loads(line)
+                    if r.get("found", True) and r.get("paper_id"):
+                        out[r["paper_id"]] = " ".join((r.get("title") or "").split())
+        _TITLES.clear()
+        _TITLES[sha] = out
+    return _TITLES[sha]
+
+
+def titles_digest(root: Path) -> str | None:
+    """sha256 over the sorted ``(paper_id, title)`` pairs of ``meta/arxiv-meta.jsonl`` (None without
+    the file): what the ``cite_context`` headers depend on, not the file's other fields."""
+    path = Path(root) / META_FILE
+    if not path.is_file():
+        return None
+    t = _titles(path, file_sha256(path))
+    h = hashlib.sha256()
+    for pid in sorted(t):
+        h.update(f"{pid}\t{t[pid]}\n".encode("utf-8"))
+    return h.hexdigest()
+
+
+def _refs_lines(root: Path, name: str, wanted: set) -> tuple[dict, set]:
+    """``({paper_id: refs line}, {paper ids in refs errors})`` of the refs shard ``name``."""
+    lines, errs = {}, set()
+    p = Path(root) / REFS_DIR / f"{name}.jsonl.gz"
+    if p.is_file():
+        with gzip.open(p, "rt", encoding="utf-8") as f:
+            for line in f:
+                if line.strip():
+                    d = json.loads(line)
+                    if d.get("paper_id") in wanted:
+                        lines[d["paper_id"]] = d
+    ep = Path(root) / REFS_DIR / f"{name}.errors.jsonl"
+    if ep.is_file():
+        errs = {json.loads(x).get("paper_id") for x in ep.read_text(encoding="utf-8").splitlines() if x.strip()}
+    return lines, errs
 
 
 class _GzShard:
@@ -79,42 +162,76 @@ def _clean(s: str) -> str:
 
 
 def chunk_shard(args) -> dict:
-    """Chunk one shard. ``args = (name, index_root, [(paper_id, id_line), …], seed)``. Returns
-    ``{name, sha256, n, errors}``. Runs in a worker process."""
-    name, root, items, seed = args
+    """Chunk one shard. ``args = (name, index_root, [(paper_id, id_line), …], seed[, opts])`` with
+    ``opts = {out_dir, rich, chunking, titles_sha256}`` (absent: ``chunks/``, rich off, default
+    chunking). Returns ``{name, sha256, n, errors[, cite_sha256, cite_n]}``. Runs in a worker process."""
+    name, root, items, seed = args[:4]
+    opts = args[4] if len(args) > 4 else {}
     L = Layout(root)
-    gz = L.chunks / f"{name}.jsonl.gz"
-    out = _GzShard(gz)
+    cdir = Path(opts.get("out_dir") or L.chunks)
+    rich = chunker.RichConfig(**opts["rich"]) if opts.get("rich") else chunker.RichConfig.off()
+    chunking = chunker.ChunkConfig(**opts["chunking"]) if opts.get("chunking") else chunker.ChunkConfig()
+    out = _GzShard(cdir / f"{name}.jsonl.gz")
+    cites = _GzShard(cdir / f"{CITE_PREFIX}{name}.jsonl.gz") if rich.cite_context else None
     try:
-        return _chunk_into(out, name, L, items, seed)
+        return _chunk_into(out, cites, name, L, cdir, items, seed, rich, chunking, opts.get("titles_sha256"))
     except BaseException:
         out.abort()
+        if cites is not None:
+            cites.abort()
         raise
 
 
-def _chunk_into(out: "_GzShard", name: str, L: Layout, items, seed) -> dict:
+def _chunk_into(out: "_GzShard", cites, name: str, L: Layout, cdir: Path, items, seed, rich, chunking,
+                titles_sha) -> dict:
     gz = out.path
+    kinds = (*chunker.BASE_KINDS, *rich.kinds())
     errors: list[dict] = []
-    st = {"papers": 0, "errors": 0, "records": 0, "records_by_kind": {k: 0 for k in chunker.KINDS},
-          "tokens_by_kind": {k: 0 for k in chunker.KINDS}, "records_per_paper": [], "references": 0,
+    st = {"papers": 0, "errors": 0, "records": 0, "records_by_kind": {k: 0 for k in kinds},
+          "tokens_by_kind": {k: 0 for k in kinds}, "records_per_paper": [], "references": 0,
           "zero_passage": 0, "empty_title": 0, "empty_abstract": 0, "body_bytes": 0, "text_embed_bytes": 0,
           "sample": []}
+    if rich.any:
+        st.update(tables=0, tables_with_context=0, figures=0, figures_with_context=0)
+    refs_lines: dict = {}
+    titles: dict = {}
+    if rich.cite_context:
+        refs_lines, refs_errs = _refs_lines(L.root, name, {pid for pid, _ in items})
+        st.update(cite_records=0, cite_targets={}, cite_tokens=0, refs_lines_missing=0, refs_errors=0)
+        titles = _titles(L.root / META_FILE, titles_sha)
     for pid, ident in items:
+        ref = refs_lines.get(pid)
         try:
             with open(L.papers / pid / "paper.json", encoding="utf-8") as f:
                 doc = json.load(f)
-            res = chunker.chunk_paper(doc)
+            kw = {}  # defaults: called exactly as before PKG-176
+            if rich.any:
+                kw.update(rich=rich, refs=ref, cited_titles=titles)
+            if chunking != chunker.ChunkConfig():
+                kw["chunking"] = chunking
+            res = chunker.chunk_paper(doc, **kw)
+            cite_recs = res.pop("cite_contexts", None) or []
             line = dumps_line(res)
+            cite_line = dumps_line({"citing_paper_id": pid, "chunks": cite_recs}) if cite_recs else None
         except Exception as e:  # noqa: BLE001 - any per-paper failure is recorded, the shard goes on
             errors.append({"paper_id": pid, "id": ident, "shard": name, "error_type": type(e).__name__,
                            "message": str(e)[:500]})
             continue
         out.write(line)
+        if rich.cite_context:
+            if ref is None:
+                st["refs_errors" if pid in refs_errs else "refs_lines_missing"] += 1
+            if cite_line is not None:
+                cites.write(cite_line)
+            for c in cite_recs:
+                st["cite_records"] += 1
+                st["cite_tokens"] += int(c.get("n_tokens_est") or 0)
+                st["cite_targets"][c["paper_id"]] = st["cite_targets"].get(c["paper_id"], 0) + 1
         ch = res["chunks"]
         st["papers"] += 1
         st["records"] += len(ch)
         st["records_per_paper"].append(len(ch))
-        counts = {k: 0 for k in chunker.KINDS}
+        counts = {k: 0 for k in kinds}
         first = ""
         for c in ch:
             k = c["kind"]
@@ -125,6 +242,9 @@ def _chunk_into(out: "_GzShard", name: str, L: Layout, items, seed) -> dict:
             st["text_embed_bytes"] += len((c.get("text_embed") or "").encode("utf-8"))
             if k == "passage" and not first:
                 first = c.get("body") or ""
+            if rich.any and k in ("table", "figure"):
+                st[f"{k}s"] += 1
+                st[f"{k}s_with_context"] += bool(c.get("context"))
         st["references"] += len(res["references"])
         paper = res["paper"]
         st["zero_passage"] += counts.get("passage", 0) == 0
@@ -135,19 +255,29 @@ def _chunk_into(out: "_GzShard", name: str, L: Layout, items, seed) -> dict:
                              "counts": counts})
     st["errors"] = len(errors)
     st["sample"] = sorted(st["sample"], key=lambda r: r["key"])[:SAMPLE_PAPERS]
-    write_text_atomic(L.chunks / f"{name}.errors.jsonl", "".join(dumps_line(e) + "\n" for e in errors))
-    write_json_atomic(L.chunks / f"{name}.stats.json", st)
+    write_text_atomic(cdir / f"{name}.errors.jsonl", "".join(dumps_line(e) + "\n" for e in errors))
+    write_json_atomic(cdir / f"{name}.stats.json", st)
+    res = {"name": name, "n": st["papers"], "errors": len(errors)}
+    if cites is not None:
+        _finish_gz(cites)
+        res.update(cite_sha256=file_sha256(cites.path), cite_n=st["cite_records"])
     _finish_gz(out)
-    return {"name": name, "sha256": file_sha256(gz), "n": st["papers"], "errors": len(errors)}
+    res["sha256"] = file_sha256(gz)
+    return res
 
 
-def census(stats: list[dict], kept: int) -> dict:
-    """Sum the shard statistics into the report numbers."""
+def census(stats: list[dict], kept: int, *, kinds=chunker.BASE_KINDS, loadable: set | None = None) -> dict:
+    """Sum the shard statistics into the report numbers. ``kinds``: the kinds of the run (base +
+    enabled rich kinds); ``loadable``: paper ids that are chunked (kept and not a chunk error) — a
+    citation context counts only when its cited paper is one of them."""
     tot = {"papers": 0, "errors": 0, "records": 0, "references": 0, "zero_passage": 0, "empty_title": 0,
            "empty_abstract": 0, "body_bytes": 0, "text_embed_bytes": 0}
-    by_kind = {k: 0 for k in chunker.KINDS}
-    tok = {k: 0 for k in chunker.KINDS}
+    by_kind = {k: 0 for k in kinds}
+    tok = {k: 0 for k in kinds}
     per_paper: list[int] = []
+    rich = {k: 0 for k in ("tables", "tables_with_context", "figures", "figures_with_context", "cite_records",
+                           "cite_tokens", "refs_lines_missing", "refs_errors")}
+    targets: dict = {}
     for s in stats:
         for k in tot:
             tot[k] += s.get(k, 0)
@@ -156,12 +286,36 @@ def census(stats: list[dict], kept: int) -> dict:
         for k, v in s["tokens_by_kind"].items():
             tok[k] = tok.get(k, 0) + v
         per_paper += s["records_per_paper"]
+        for k in rich:
+            rich[k] += s.get(k, 0)
+        for t, v in (s.get("cite_targets") or {}).items():
+            targets[t] = targets.get(t, 0) + v
     p = tot["papers"]
+    cite_on = "cite_context" in kinds
+    dropped = 0
+    if cite_on:
+        kept_cites = sum(v for t, v in targets.items() if loadable is None or t in loadable)
+        dropped = rich["cite_records"] - kept_cites
+        by_kind["cite_context"] = kept_cites
+        tok["cite_context"] = rich["cite_tokens"] if not dropped else \
+            round(rich["cite_tokens"] * kept_cites / rich["cite_records"])
+        tot["records"] += kept_cites
 
     def share(x, d):
         return round(x / d, 6) if d else 0.0
 
-    return {
+    extra: dict = {}
+    if len(kinds) > len(chunker.BASE_KINDS) or rich["tables"] or rich["figures"]:
+        extra["mention_context"] = {
+            "tables": rich["tables"], "tables_with_context": rich["tables_with_context"],
+            "table_share": share(rich["tables_with_context"], rich["tables"]),
+            "figures": rich["figures"], "figures_with_context": rich["figures_with_context"],
+            "figure_share": share(rich["figures_with_context"], rich["figures"])}
+    if cite_on:
+        extra.update(cite_context_written=rich["cite_records"], cite_context_dropped=dropped,
+                     cited_papers=sum(1 for t in targets if loadable is None or t in loadable),
+                     refs_lines_missing=rich["refs_lines_missing"], refs_errors=rich["refs_errors"])
+    return {**{
         "kept_rows": kept, "papers": p, "errors": tot["errors"],
         "records_total": tot["records"], "records_by_kind": by_kind,
         "records_per_paper": percentiles(per_paper),
@@ -172,12 +326,21 @@ def census(stats: list[dict], kept: int) -> dict:
         "equation_share": share(by_kind.get("equation", 0), tot["records"]),
         "body_bytes": tot["body_bytes"], "text_embed_bytes": tot["text_embed_bytes"],
         "projected": {"vectors_bytes": tot["records"] * VECTOR_BYTES_PER_RECORD,
-                      "sqlite_bytes": int(SQLITE_BODY_FACTOR * tot["body_bytes"])},
+                      "sqlite_bytes": int(SQLITE_BODY_FACTOR * tot["body_bytes"]),
+                      **({"dense_rows_by_kind": dict(by_kind)} if len(kinds) > len(chunker.BASE_KINDS) else {})},
         "error_share": share(tot["errors"], tot["errors"] + p),
         "zero_passage_share": share(tot["zero_passage"], p),
         "empty_title_share": share(tot["empty_title"], p),
         "empty_abstract_share": share(tot["empty_abstract"], p),
-    }
+    }, **extra}
+
+
+def _valid(cfg: dict) -> bool:
+    try:
+        rich_config(cfg)
+        return True
+    except ValueError:
+        return False
 
 
 def _shards(rows: list[dict], size: int) -> list[tuple[str, list[tuple[str, str]]]]:
@@ -190,58 +353,154 @@ class ChunkStage(Stage):
     order = ORDER
     needs = NEEDS
     config_keys = ("shard_papers", "seed")
-    formats = ("SHARD_FORMAT", "INVENTORY_FORMAT")
+    formats = ("SHARD_FORMAT", "INVENTORY_FORMAT", "TABLE_GRID_FORMAT")
+    variant: str | None = None
+    chunking = chunker.ChunkConfig()
 
     def code_files(self):
         return super().code_files() + [CHUNKER_PATH]
 
+    # --- configuration ------------------------------------------------------------------------
+
+    @staticmethod
+    def _rich(cfg: dict):
+        try:
+            return rich_config(cfg)
+        except ValueError as e:
+            raise StageError("usage", f"index.json {e}", EXIT_USAGE)
+
+    def validate_options(self, options: dict, cfg: dict) -> None:
+        self._rich(cfg)
+
+    def config_needs(self, cfg: dict) -> list[str]:
+        try:
+            return ["refs"] if rich_config(cfg).cite_context else []
+        except ValueError:
+            return []
+
+    def with_variant(self, variant: str, cfg: dict) -> "ChunkStage":
+        vs = cfg.get("chunk_variants") or {}
+        if not _VARIANT_RE.match(variant or ""):
+            raise StageError("usage", f"bad variant name {variant!r} (lower case letters, digits, '-', '_')", EXIT_USAGE)
+        if variant not in vs or not isinstance(vs[variant], dict):
+            raise StageError("usage", f"variant {variant!r} is not in index.json chunk_variants (known: {sorted(vs)})",
+                             EXIT_USAGE)
+        try:
+            ck = chunker.ChunkConfig.from_dict(vs[variant])
+        except (TypeError, ValueError) as e:
+            raise StageError("usage", f"index.json chunk_variants.{variant}: {e}", EXIT_USAGE)
+        st = copy.copy(self)
+        st.name, st.variant_of, st.variant, st.chunking = f"{NAME}.{variant}", NAME, variant, ck
+        return st
+
+    def chunk_dir(self, L: Layout) -> Path:
+        return L.chunks if self.variant is None else L.root / f"chunks.{self.variant}"
+
+    def sample_tsv(self, L: Layout) -> Path:
+        return L.reports / ("sample-papers.tsv" if self.variant is None else f"sample-papers.{self.variant}.tsv")
+
     def outputs(self, ctx):
-        return [ctx.layout.chunks, ctx.layout.reports / "sample-papers.tsv"]
+        return [self.chunk_dir(ctx.layout), self.sample_tsv(ctx.layout)]
+
+    def inputs(self, ctx):
+        ins = super().inputs(ctx)
+        rich = rich_config(ctx.cfg) if _valid(ctx.cfg) else None
+        if rich is not None and rich.any:  # absent / off: exactly the inputs before PKG-176
+            ins["rich"] = rich.as_dict()
+        if rich is not None and rich.cite_context:
+            man = load_manifest(ctx.layout, "refs") or {}
+            ins["needs"]["refs"] = {k: {"sha256": v.get("sha256"), "n": v.get("n")}
+                                    for k, v in sorted((man.get("shards") or {}).items()) if _PAPER_SHARD.match(k)}
+            ins["cited_titles_sha256"] = titles_digest(ctx.root)
+        if self.variant is not None:
+            ins["variant"] = {"name": self.variant, "chunking": self.chunking.as_dict()}
+        return ins
 
     def shard_sha256(self, ctx, name):
-        p = ctx.layout.chunks / f"{name}.jsonl.gz"
+        p = self.chunk_dir(ctx.layout) / f"{name}.jsonl.gz"
         return file_sha256(p) if p.is_file() else None
+
+    # --- run ----------------------------------------------------------------------------------
 
     def run(self, ctx: Context) -> StageResult:
         L: Layout = ctx.layout
-        L.chunks.mkdir(parents=True, exist_ok=True)
+        cdir = self.chunk_dir(L)
+        cdir.mkdir(parents=True, exist_ok=True)
+        rich = self._rich(ctx.cfg)
+        kinds = (*chunker.BASE_KINDS, *rich.kinds())
         rows = kept_rows(ctx)
         seed = ctx.cfg.get("seed")
         shards = _shards(rows, int(ctx.cfg.get("shard_papers") or 1000))
-        ctx.set_shards_total(len(shards))
-        todo = [(n, items) for n, items in shards
-                if not (ctx.shard(n) and (L.chunks / f"{n}.jsonl.gz").is_file()
-                        and (L.chunks / f"{n}.stats.json").is_file())]
-        ctx.log(f"{len(rows)} papers in {len(shards)} shards; {len(todo)} to do")
-        args = [(n, str(L.root), items, seed) for n, items in todo]
+        cite = rich.cite_context
+        ctx.set_shards_total(len(shards) * (2 if cite else 1))  # a cite shard per paper shard
+
+        def done(n):
+            return (ctx.shard(n) and (cdir / f"{n}.jsonl.gz").is_file() and (cdir / f"{n}.stats.json").is_file()
+                    and (not cite or (ctx.shard(CITE_PREFIX + n) and (cdir / f"{CITE_PREFIX}{n}.jsonl.gz").is_file())))
+
+        todo = [(n, items) for n, items in shards if not done(n)]
+        ctx.log(f"{len(rows)} papers in {len(shards)} shards; {len(todo)} to do"
+                + (f" (variant {self.variant}: {self.chunking.as_dict()})" if self.variant else "")
+                + (f"; rich {rich.as_dict()}" if rich.any else ""))
+        opts = {"out_dir": str(cdir), "rich": rich.as_dict() if rich.any else None,
+                "chunking": self.chunking.as_dict(), "titles_sha256": None}
+        if cite:
+            mp = L.root / META_FILE
+            opts["titles_sha256"] = file_sha256(mp) if mp.is_file() else None
+            if opts["titles_sha256"] is None:
+                ctx.log(f"warning: no {META_FILE}: cite_context records get empty headers")
+        args = [(n, str(L.root), items, seed, opts) for n, items in todo]
         for _, res in parallel(chunk_shard, args, ctx.workers):
+            if cite:
+                ctx.record_shard(CITE_PREFIX + res["name"], res["cite_sha256"], res["cite_n"])
             ctx.record_shard(res["name"], res["sha256"], res["n"])
-            ctx.log(f"{res['name']}: {res['n']} papers, {res['errors']} errors")
+            ctx.log(f"{res['name']}: {res['n']} papers, {res['errors']} errors"
+                    + (f", {res['cite_n']} citation contexts" if cite else ""))
         stats, errors = [], []
         for n, _ in shards:
-            stats.append(json.loads((L.chunks / f"{n}.stats.json").read_text(encoding="utf-8")))
-            ep = L.chunks / f"{n}.errors.jsonl"
+            stats.append(json.loads((cdir / f"{n}.stats.json").read_text(encoding="utf-8")))
+            ep = cdir / f"{n}.errors.jsonl"
             if ep.is_file():
                 errors += [json.loads(x) for x in ep.read_text(encoding="utf-8").splitlines() if x.strip()]
-        write_text_atomic(L.chunks / "errors.jsonl", "".join(dumps_line(e) + "\n" for e in errors))
-        nums = census(stats, len(rows))
+        rel = cdir.relative_to(L.root).as_posix()
+        write_text_atomic(cdir / "errors.jsonl", "".join(dumps_line(e) + "\n" for e in errors))
+        err_ids = {e["paper_id"] for e in errors}
+        nums = census(stats, len(rows), kinds=kinds,
+                      loadable={r["paper_id"] for r in rows} - err_ids if cite else None)
         sample = sorted((s for st in stats for s in st["sample"]), key=lambda r: r["key"])[:SAMPLE_PAPERS]
-        head = ["arxiv_id", "paper_id", "title", "first_passage"] + [f"n_{k}" for k in chunker.KINDS]
+        head = ["arxiv_id", "paper_id", "title", "first_passage"] + [f"n_{k}" for k in kinds]
         tsv = ["\t".join(head)] + ["\t".join([s["arxiv_id"], s["paper_id"], s["title"], s["first_passage"]]
-                                            + [str(s["counts"].get(k, 0)) for k in chunker.KINDS]) for s in sample]
-        write_text_atomic(L.reports / "sample-papers.tsv", "\n".join(tsv) + "\n")
+                                            + [str(s["counts"].get(k, 0)) for k in kinds]) for s in sample]
+        write_text_atomic(self.sample_tsv(L), "\n".join(tsv) + "\n")
         summary = (f"census: papers {nums['papers']}; records total {nums['records_total']}; tokens total "
                    f"{nums['tokens_total']}; equation share {nums['equation_share']}; errors {nums['errors']}")
-        return StageResult(numbers=nums, examples=errors, summary=summary, errors_file="chunks/errors.jsonl",
-                           params={"shard_papers": ctx.cfg.get("shard_papers"), "seed": seed,
-                                   "workers": ctx.workers,
-                                   "equation_dense": {"value": ctx.cfg.get("equation_dense"), "status": "unused"},
-                                   "chunker_sha256": file_sha256(CHUNKER_PATH)})
+        if len(kinds) > len(chunker.BASE_KINDS):
+            by = nums["records_by_kind"]
+            summary += "\n" + "\n".join(f"census {k}: {by.get(k, 0)}" for k in chunker.RICH_KINDS if k in kinds)
+            summary += ("\nprojected dense rows per kind: "
+                        + ", ".join(f"{k} {v}" for k, v in nums["projected"]["dense_rows_by_kind"].items()))
+            if "table_row" in kinds:
+                summary += f"\ntable_row total {by.get('table_row', 0)}"
+        if "mention_context" in nums:
+            mc = nums["mention_context"]
+            summary += (f"\nmention context: tables {mc['tables_with_context']} / {mc['tables']}, figures "
+                        f"{mc['figures_with_context']} / {mc['figures']}")
+        if cite:
+            summary += (f"\ncitation contexts: {nums['records_by_kind']['cite_context']} under "
+                        f"{nums['cited_papers']} cited papers ({nums['cite_context_dropped']} dropped: cited paper "
+                        f"is a chunk error)")
+        params = {"shard_papers": ctx.cfg.get("shard_papers"), "seed": seed, "workers": ctx.workers,
+                  "equation_dense": {"value": ctx.cfg.get("equation_dense"), "status": "unused"},
+                  "chunker_sha256": file_sha256(CHUNKER_PATH)}
+        params.update(rich=rich.as_dict(), variant=self.variant, chunking=self.chunking.as_dict(), chunk_dir=rel)
+        return StageResult(numbers=nums, examples=errors, summary=summary, errors_file=f"{rel}/errors.jsonl",
+                           params=params)
 
     def checks(self, ctx: Context) -> list[Check]:
         n = ctx.result.numbers
         g = ctx.gate
-        return [Check("error_share", n["error_share"], g("error_share", MAX_ERROR_SHARE), "<="),
+        refs = [Check("refs_lines_missing", n["refs_lines_missing"], 0, "==")] if "refs_lines_missing" in n else []
+        return refs + [Check("error_share", n["error_share"], g("error_share", MAX_ERROR_SHARE), "<="),
                 Check("zero_passage_share", n["zero_passage_share"], g("zero_passage_share", MAX_ZERO_PASSAGE_SHARE),
                       "<="),
                 Check("empty_title_share", n["empty_title_share"], g("empty_title_share", MAX_EMPTY_TITLE_SHARE), "<="),

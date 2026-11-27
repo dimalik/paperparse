@@ -16,8 +16,8 @@ from paperparse_ext.index import layout
 
 N = 30
 # sha256 over SqliteStore.canonical_lines() of the 30-paper fixture build with metadata.
-GOLDEN = {2: "56c4966f0673c60923fd505c7f26dd416831afc9b8610d6de77598226698bd2d"}
-GOLDEN_NO_META = {2: "9bd59c2b0c44dbc49f0623d56ab3ad4e37ea90b3711ccd9b649090e52c98ca98"}
+GOLDEN = {3: "ab3f3981c3cea75f00e609d2e680895970204f1c59f50fd0d5d93a2de51e8c0e"}
+GOLDEN_NO_META = {3: "41d77a8e97e11a05cee5f69bfc9134a549d47311be59b8f57f9bd82f38aa88a0"}
 CHECKS = ["counts_mismatched_tables", "coverage_missing", "vector_rows", "known_item_hit_at_1",
           "known_item_hit_at_10", "planner_recall_at_50", "planner_source_loss", "latency_p50_ms", "latency_p95_ms",
           "unplanned_timeout_share"]
@@ -159,7 +159,7 @@ def test_variant_builds_its_own_file(tmp_path):
         rc, out, _ = run("run", "lex", "--index", idx, "--variant", v)
         assert rc == code and out["error"]["code"] == "usage", v
     rc, out, _ = run("run", "chunk", "--index", idx, "--variant", "porter")
-    assert rc == 2 and "has no variants" in out["error"]["message"]
+    assert rc == 2 and "not in index.json chunk_variants" in out["error"]["message"]
     # variants are visible to verify and status, and checked for currency
     rc, out, _ = run("verify", "--stage", "lex.porter", "--index", idx)
     assert rc == 0 and out["shards_ok"] == 1 and out["status"] == "done"

@@ -17,7 +17,7 @@ __all__ = ["INDEX_SCHEMA", "DEFAULT_SEED", "DEFAULT_SHARD_PAPERS", "INIT_KEYS", 
            "write_bytes_atomic", "write_text_atomic", "write_json_atomic", "dumps_line", "new_config",
            "read_config", "config_diff", "git_commit", "repo_root", "SHARD_FORMAT", "INVENTORY_FORMAT",
            "IDS_FORMAT", "BUNDLE_FORMAT", "ARXIV_META_FORMAT", "QUALITY_FORMAT", "CATALOG_FORMAT", "CORPUS_FORMAT",
-           "VECTORS_FORMAT", "EMBED_FORMAT", "REFS_FORMAT", "FORMAT_NAMES"]
+           "VECTORS_FORMAT", "EMBED_FORMAT", "REFS_FORMAT", "TABLE_GRID_FORMAT", "FORMAT_NAMES"]
 
 INDEX_SCHEMA = "paperparse-index/1"
 DEFAULT_SEED = 20261127
@@ -58,7 +58,8 @@ CATALOG_FORMAT = 1
 # Bumping CORPUS_FORMAT invalidates lex (PKG-172): the corpus.sqlite content written by
 # ``corpus/db.py`` (DDL, the rows ``bulk_load`` / ``set_attrs`` insert, the header split into FTS
 # columns, ``meta`` keys, ``chunk_df`` and its ``DF_MIN_DOC``) and ``corpus/chunker.index_text``.
-CORPUS_FORMAT = 2  # 2: chunk_len removed (exact re-scoring reads chunk_fts_docsize), chunk_df only doc >= 1000
+CORPUS_FORMAT = 3  # 2: chunk_len removed (exact re-scoring reads chunk_fts_docsize), chunk_df only doc >= 1000
+# 3 (PKG-176): cite_fts / row_fts, chunk.context, the context FTS column filled, n_chunks / kinds over chunk_fts only
 # Bumping VECTORS_FORMAT invalidates embed (PKG-173): the vector shard files of ``corpus/vecstore.py``
 # (``.f16.npy`` / ``.ids.npy`` layout, id dtype, the ``meta.json`` keys).
 VECTORS_FORMAT = 1
@@ -70,9 +71,12 @@ EMBED_FORMAT = 1
 # ``corpus.chunker.split_sentences`` (mention ``sentence_index``), ``lit.ids`` (``norm_arxiv``,
 # ``norm_doi``, ``title_key``, ``surname``) and the catalog API it writes edges and stubs through.
 REFS_FORMAT = 1
+# Bumping TABLE_GRID_FORMAT invalidates chunk (PKG-176): the shared code ``table_row`` records depend on —
+# ``chandra.htmlmd.table_grid`` / ``soup_of`` (cell text, span placement).
+TABLE_GRID_FORMAT = 1
 FORMAT_NAMES = ("SHARD_FORMAT", "INVENTORY_FORMAT", "IDS_FORMAT", "BUNDLE_FORMAT", "ARXIV_META_FORMAT",
                 "QUALITY_FORMAT", "CATALOG_FORMAT", "CORPUS_FORMAT", "VECTORS_FORMAT", "EMBED_FORMAT",
-                "REFS_FORMAT")
+                "REFS_FORMAT", "TABLE_GRID_FORMAT")
 # Keys set from the command line by ``init`` that change output bytes; a second ``init`` must give the
 # same values. ``UPDATABLE_KEYS`` change no output byte: a second ``init`` that gives them updates them.
 INIT_KEYS = ("parsed_roots", "sample", "seed", "shard_papers")

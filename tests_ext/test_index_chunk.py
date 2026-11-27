@@ -206,3 +206,166 @@ def test_gate_pilot_and_report_tar(tmp_path):
     assert "reports-pilot-3/state/chunk.json" in names and "reports-pilot-3/logs/chunk.log" in names
     assert "reports-pilot-3/reports/sample-papers.tsv" in names
     assert not any("/papers/" in n or "/chunks/" in n for n in names)
+
+
+# --- PKG-20261127-176: rich records in the stage ---------------------------------------------------
+
+def _cfg(idx, **kv):
+    p = idx / "index.json"
+    cfg = json.loads(p.read_text())
+    cfg.update(kv)
+    p.write_text(json.dumps(cfg))
+
+
+def _citing_doc():
+    from corpus_helpers import make_doc
+    d = make_doc()
+    for b in d["blocks"]:
+        if b["id"] == "p000-b005":
+            b["text"] = b["md"] = "Widgets are everywhere [1]. INTROWORD widgets matter a lot [1]."
+        if b["id"] == "p001-b001":
+            b["text"] = b["md"] = "The method has two parts [1]."
+    d["references"] = [{"id": "r001", "text": "[1] B. Author. Gadgets of the world. arXiv:2402.00002, 2020.",
+                        "block_id": "p003-b001", "page": 3},
+                       {"id": "r002", "text": "[2] C. Author. Not in the corpus. arXiv:1901.00001, 2019.",
+                        "block_id": "p003-b001", "page": 3}]
+    return d
+
+
+def _rich_tree(base, *, broken_cited=False):
+    root = base / "parsed"
+    chandra(root, "2402.00001", sha_=sha("1"), doc=_citing_doc())
+    chandra(root, "2402.00002", sha_=sha("2"), doc=raising_doc() if broken_cited else None)
+    chandra(root, "2402.00003", sha_=sha("3"))
+    return root
+
+
+def test_cite_context_needs_refs(tmp_path):
+    idx = tmp_path / "idx"
+    build(idx, _rich_tree(tmp_path), stages=("inventory", "bundle"))
+    _cfg(idx, rich=True)
+    rc, out, err = run("run", "chunk", "--index", idx)
+    assert rc == 2 and out["error"]["code"] == "needs" and "refs" in out["error"]["message"]
+    assert "refs" in out["error"]["missing"]
+    _cfg(idx, rich={"cite_context": False})  # without citation contexts refs is not needed
+    rc, out, err = run("run", "chunk", "--index", idx)
+    assert rc == 0, err
+    assert out["numbers"]["records_by_kind"]["section"] > 0 and "cite_context" not in out["numbers"]["records_by_kind"]
+    _cfg(idx, rich={"cite_context": "yes"})
+    rc, out, _ = run("run", "chunk", "--index", idx)
+    assert rc == 2 and out["error"]["code"] == "usage" and "rich.cite_context" in out["error"]["message"]
+
+
+def test_rich_build_census_cite_shards_and_lex_counts(tmp_path):
+    idx = tmp_path / "idx"
+    init(idx, _rich_tree(tmp_path))
+    _cfg(idx, rich=True)
+    res = {}
+    for s in ("inventory", "bundle", "meta", "identity", "refs", "chunk", "lex"):
+        rc, res[s], err = run_stage_offline(idx, s)
+        assert rc == 0, (s, res[s], err)
+    out = res["chunk"]
+    n = out["numbers"]
+    assert out["checks"][0] == {"name": "refs_lines_missing", "value": 0, "threshold": 0, "op": "==", "ok": True,
+                                "advisory": False}
+    by = n["records_by_kind"]
+    assert list(by) == ["paper", "passage", "table", "equation", "figure", "section", "cite_context", "table_row"]
+    assert by["cite_context"] == 2 and n["cited_papers"] == 1 and n["cite_context_dropped"] == 0
+    assert by["table_row"] == 3 * 40 and n["records_total"] == sum(by.values())
+    assert n["projected"]["dense_rows_by_kind"] == by and n["mention_context"]["tables"] == 3
+    assert out["params"]["rich"] == {"section": True, "mention_context": True, "cite_context": True, "table_row": True,
+                                     "text_forms": True, "row_max_per_table": 200, "context_chars": 600}
+    man = json.loads((idx / "state" / "chunk.json").read_text())
+    assert sorted(man["shards"]) == ["cite-shard-0000", "shard-0000"] and man["shards"]["cite-shard-0000"]["n"] == 2
+    cites = _shard_lines(idx, "cite-shard-0000")
+    assert [c["citing_paper_id"] for c in cites] == [sha("1")[:16]]
+    recs = cites[0]["chunks"]
+    assert {c["paper_id"] for c in recs} == {sha("2")[:16]} and {c["kind"] for c in recs} == {"cite_context"}
+    assert recs[0]["body"] == "Widgets are everywhere [1]. INTROWORD widgets matter a lot [1]."
+    assert all("cite_contexts" not in line for line in _shard_lines(idx))
+    md = (idx / "reports" / "chunk.md").read_text()
+    for line in ("census section:", "census cite_context: 2", "census table_row: 120",
+                 "projected dense rows per kind:", "table_row total 120"):
+        assert line in md, line
+    tsv = (idx / "reports" / "sample-papers.tsv").read_text().splitlines()[0].split("\t")
+    assert tsv[-3:] == ["n_section", "n_cite_context", "n_table_row"]
+    lx = res["lex"]["numbers"]
+    assert lx["counts"] == lx["census"] and lx["counts"]["cite_fts"] == 2 and lx["counts"]["row_fts"] == 120
+    assert lx["counts"]["chunk_fts"] == n["records_total"] - 122 and lx["cite_context_dropped"] == 0
+    rc, v, _ = run("verify", "--index", idx, "--stage", "chunk")
+    assert rc == 0 and v["shards_ok"] == 2
+    from paperparse_ext.corpus.db import open_db
+    from paperparse_ext.corpus.search import fts_query
+    s = open_db(idx / "corpus.sqlite")
+    hits = s.context_search(fts_query("INTROWORD"), limit=5)
+    assert [h["paper_id"] for h in hits] == [sha("2")[:16]] and hits[0]["meta"]["citing_paper_id"] == sha("1")[:16]
+    assert s.context_search(fts_query("INTROWORD"), limit=5, exclude_citing=sha("1")[:16]) == []
+    s.close()
+    # the refs shards are an input: a changed refs output makes chunk out of date
+    assert run("run", "refs", "--index", idx, "--redo")[0] == 0
+    ok, why = __import__("paperparse_ext.index.stages", fromlist=["x"]).stage_current(
+        __import__("paperparse_ext.index.layout", fromlist=["x"]).Layout(idx), json.loads((idx / "index.json").read_text()),
+        "chunk")
+    assert ok  # same refs bytes: still current
+    _cfg(idx, rich={"table_row": False})
+    rc, out, _ = run("run", "chunk", "--index", idx)
+    assert rc == 2 and out["error"]["code"] == "inputs_changed"  # the effective rich config is an input
+
+
+def test_context_of_a_cited_chunk_error_is_dropped_and_counted(tmp_path):
+    idx = tmp_path / "idx"
+    init(idx, _rich_tree(tmp_path, broken_cited=True))
+    _cfg(idx, rich=True, gates={"error_share": 0.5})
+    for s in ("inventory", "bundle", "meta", "identity", "refs", "chunk", "lex"):
+        rc, out, err = run_stage_offline(idx, s)
+        assert rc == 0, (s, out, err)
+        if s == "chunk":
+            n = out["numbers"]
+            assert n["errors"] == 1 and n["cite_context_written"] == 2 and n["cite_context_dropped"] == 2
+            assert n["records_by_kind"]["cite_context"] == 0
+    assert out["numbers"]["counts"]["cite_fts"] == 0 and out["numbers"]["cite_context_dropped"] == 2
+
+
+def test_rich_runs_are_byte_identical_across_workers(tmp_path):
+    root = _rich_tree(tmp_path)
+    for i in range(4):
+        chandra(root, f"2402.0001{i}", sha_=sha("456789"[i]))
+    a, b = tmp_path / "a", tmp_path / "b"
+    for idx, w in ((a, "1"), (b, "3")):
+        run("init", "--index", idx, "--parsed", root, "--workers", w, "--shard-papers", 2)
+        _cfg(idx, rich=True)
+        for s in ("inventory", "bundle", "meta", "identity", "refs", "chunk"):
+            rc, out, err = run_stage_offline(idx, s)
+            assert rc == 0, (s, out, err)
+    names = sorted(p.name for p in (a / "chunks").iterdir())
+    assert "cite-shard-0000.jsonl.gz" in names and "shard-0003.jsonl.gz" in names
+    for name in names:
+        assert (a / "chunks" / name).read_bytes() == (b / "chunks" / name).read_bytes(), name
+    assert (json.loads((a / "state" / "chunk.json").read_text())["shards"]
+            == json.loads((b / "state" / "chunk.json").read_text())["shards"])
+
+
+def test_chunk_variant_writes_its_own_set(tmp_path):
+    root = clean_tree(tmp_path, 3)
+    idx = tmp_path / "idx"
+    build(idx, root, stages=("inventory", "bundle", "chunk"))
+    _cfg(idx, chunk_variants={"small": {"max_tokens": 200, "overlap": 0.15}, "bad": {"max_tokens": 5}})
+    rc, out, err = run("run", "chunk", "--index", idx, "--variant", "small")
+    assert rc == 0, err
+    assert out["stage"] == "chunk.small" and out["params"]["chunking"] == {"max_tokens": 200, "split_tokens": 1200,
+                                                                          "overlap": 0.15}
+    assert out["params"]["chunk_dir"] == "chunks.small"
+    small = [json.loads(x) for x in gzip.open(idx / "chunks.small" / "shard-0000.jsonl.gz", "rt")]
+    base = _shard_lines(idx)
+    n_small = sum(1 for c in small[0]["chunks"] if c["kind"] == "passage")
+    n_base = sum(1 for c in base[0]["chunks"] if c["kind"] == "passage")
+    assert n_small > n_base and any("overlap_chars" in c["meta"] for c in small[0]["chunks"])
+    assert (idx / "reports" / "sample-papers.small.tsv").is_file() and (idx / "state" / "chunk.small.json").is_file()
+    rc, v, _ = run("verify", "--index", idx, "--stage", "chunk.small")
+    assert rc == 0 and v["shards_ok"] == 1
+    rc, st, _ = run("status", "--index", idx)
+    assert any(r["stage"] == "chunk.small" and r.get("variant_of") == "chunk" for r in st["stages"])
+    for v_, msg in (("bad", "max_tokens"), ("nope", "not in index.json chunk_variants"), ("Bad Name", "bad variant")):
+        rc, out, _ = run("run", "chunk", "--index", idx, "--variant", v_)
+        assert rc == 2 and msg in out["error"]["message"], v_
+    assert _shard_lines(idx) == base  # the base set is untouched

@@ -14,9 +14,11 @@ __all__ = ["Store"]
 class Store(Protocol):
     def replace_paper(self, chunked: dict) -> dict:
         """Delete every row of ``chunked['paper']['paper_id']`` and insert the new rows, atomically.
-        Returns row counts per table."""
+        Citation contexts other papers wrote about it stay; the ones it writes
+        (``chunked['cite_contexts']``) replace its earlier ones. Returns row counts per table."""
 
-    def delete_paper(self, paper_id: str) -> None: ...
+    def delete_paper(self, paper_id: str) -> None:
+        """Every row of the paper, including the citation contexts where it is cited or citing."""
 
     def bm25_chunks(self, fts_query: str, *, kinds: Sequence[str], paper_id: str | None,
                     limit: int, filters: dict | None = None, weights: dict | None = None,
@@ -52,6 +54,17 @@ class Store(Protocol):
     def bm25_references(self, fts_query: str, *, paper_id: str | None, limit: int) -> list[dict]: ...
 
     def get_chunk(self, chunk_id: str) -> dict | None: ...
+
+    # PKG-176: rich records with their own FTS tables (``cite_context``, ``table_row``).
+    def bulk_load_cites(self, records: Iterable[dict]) -> int:
+        """Citation-context records (``paper_id`` = the cited paper, already in the store)."""
+
+    def context_search(self, fts_query: str, *, limit: int, exclude_citing=None) -> list[dict]:
+        """Citation contexts best first (``bm25``, then chunk id); ``exclude_citing``: paper id(s) whose
+        contexts are left out (the citation hold-out)."""
+
+    def row_search(self, fts_query: str, *, limit: int, paper_id: str | None = None) -> list[dict]:
+        """Table rows best first (``bm25``, then chunk id)."""
 
     def list_papers(self, *, match: str | None, limit: int) -> list[dict]:
         """``{paper_id, title, n_pages, added_at}`` newest first; ``match`` = case-insensitive title substring."""

@@ -23,6 +23,12 @@ p95 ≤ 1 500 ms (planner ``auto``); the unplanned p50 / p95 over at most 100 qu
 gate; the known-item, planner and latency checks are measurements and carry ``advisory = True``
 (addendum Part C): a failure is a warning (gate pass, exit 0) and never blocks later stages.
 
+Rich records (PKG-176): ``table_row`` records come with their papers (``row_fts``); the citation
+contexts of ``chunks/cite-shard-*.jsonl.gz`` are inserted after every paper (``cite_fts``), each only
+when its cited paper is loaded (the others are counted as ``cite_context_dropped`` and equal the
+chunk census's own count of contexts whose cited paper is a chunk error). The count check covers
+``cite_fts`` and ``row_fts``; ``chunk_fts`` holds every record except those two kinds.
+
 ``run lex --variant NAME`` builds ``corpus.<NAME>.sqlite`` with the tokenizer given in
 ``index.json: lex_variants = {NAME: {"tokenizer": …}}`` (own manifest ``state/lex.<NAME>.json``).
 
@@ -65,7 +71,8 @@ MIN_PLANNER_RECALL, MAX_SOURCE_LOSS = 0.90, 0.01
 MAX_P50_MS, MAX_P95_MS = 300, 1500
 MAX_TIMEOUT_SHARE = 0.02  # unplanned queries over the 30 s timeout: warn above this share
 _VARIANT_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
-_COUNTED = ("paper", "chunk", "reference", "chunk_fts")
+_COUNTED = ("paper", "chunk", "reference", "chunk_fts", "cite_fts", "row_fts")
+_CITE_SHARD = re.compile(r"cite-shard-\d+\.jsonl\.gz")
 
 
 def _fold(title: str) -> str:
@@ -112,6 +119,24 @@ def load_shards(store, shards: list[Path], seed, log) -> dict:
         log(f"{path.name}: {n['paper']} papers, {n['chunk']} records in {dt:.1f} s "
             f"({n['chunk'] / dt if dt > 0 else 0:.0f} records/s); total {rows} records")
     return {"papers": papers, "rows": rows, "seconds": round(time.monotonic() - t0, 3)}
+
+
+def load_cites(store, shards: list[Path], loaded, log) -> dict:
+    """Insert the citation contexts of the cite shards whose cited paper is ``loaded``; one
+    transaction per shard. Returns ``{rows, dropped, seconds}``."""
+    rows = dropped = 0
+    t0 = time.monotonic()
+    for path in shards:
+        keep = []
+        for line in _read_shard(path):
+            for c in line.get("chunks") or []:
+                if c["paper_id"] in loaded:
+                    keep.append(c)
+                else:
+                    dropped += 1
+        rows += store.bulk_load_cites(keep)
+        log(f"{path.name}: {len(keep)} citation contexts; total {rows}")
+    return {"rows": rows, "dropped": dropped, "seconds": round(time.monotonic() - t0, 3)}
 
 
 def _load_attrs(store, path: Path, loaded: dict, log) -> tuple[int, dict]:
@@ -306,6 +331,9 @@ class LexStage(Stage):
         try:
             ld = load_shards(store, shards, ctx.cfg.get("seed"), ctx.log)
             papers = ld["papers"]
+            cite_shards = sorted(p for p in L.chunks.glob("cite-shard-*.jsonl.gz") if _CITE_SHARD.fullmatch(p.name))
+            lc = load_cites(store, cite_shards, papers, ctx.log) if cite_shards else {"rows": 0, "dropped": 0,
+                                                                                    "seconds": 0.0}
             meta = L.root / META_FILE
             warnings = []
             if meta.is_file():
@@ -318,8 +346,11 @@ class LexStage(Stage):
             ctx.log(f"finish: optimize {fin['optimize_seconds']} s, analyze {fin['analyze_seconds']} s")
             counts = store.counts()
             census = self._census(L)
-            expect = {"paper": census.get("papers"), "chunk": census.get("records_total"),
-                      "reference": census.get("references"), "chunk_fts": census.get("records_total")}
+            by = census.get("records_by_kind") or {}
+            total = census.get("records_total")
+            expect = {"paper": census.get("papers"), "chunk": total, "reference": census.get("references"),
+                      "chunk_fts": None if total is None else total - by.get("table_row", 0) - by.get("cite_context", 0),
+                      "cite_fts": by.get("cite_context", 0), "row_fts": by.get("table_row", 0)}
             mismatched = [t for t in _COUNTED if expect[t] is None or counts[t] != expect[t]]
             err_ids = self._error_ids(L)
             kept_ids = {r["paper_id"] for r in kept_rows(ctx)}
@@ -332,7 +363,8 @@ class LexStage(Stage):
                     "coverage_missing": len(missing_ids) + len(extra_ids), "coverage_missing_ids": missing_ids[:50],
                     "coverage_extra_ids": extra_ids[:50], "vector_rows": counts["vector"],
                     "paper_attr_rows": n_attr, "paper_cat_rows": counts["paper_cat"],
-                    "meta_present": meta.is_file(), "shards": len(shards),
+                    "meta_present": meta.is_file(), "shards": len(shards), "cite_shards": len(cite_shards),
+                    "cite_context_dropped": lc["dropped"], "cite_load_seconds": lc["seconds"],
                     "load_seconds": ld["seconds"], "rows_per_second": round(ld["rows"] / ld["seconds"], 1)
                     if ld["seconds"] else None, "optimize_seconds": fin["optimize_seconds"],
                     "analyze_seconds": fin["analyze_seconds"], "vocabulary_size": vocab["size"],

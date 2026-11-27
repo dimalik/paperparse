@@ -18,12 +18,14 @@ import time
 from typing import Sequence
 
 from . import ftsplan
-from .chunker import KINDS
+from .chunker import BASE_KINDS, KINDS, OWN_FTS_KINDS
 
 __all__ = ["search", "lexical", "fts_query", "rrf", "resolve_params", "check_filters", "DEFAULT_KINDS", "MODES",
            "RRF_K", "PARAM_DEFAULTS", "FILTER_KEYS", "PLANNERS"]
 
-DEFAULT_KINDS = KINDS
+# PKG-176: the five base kinds + ``section``; ``cite_context`` and ``table_row`` have their own FTS
+# tables and are reached through ``store.context_search`` / ``store.row_search`` (fusion: PKG-178).
+DEFAULT_KINDS = BASE_KINDS + ("section",)
 MODES = ("bm25", "dense", "hybrid")
 RRF_K = 60
 PLANNERS = ("auto", "on", "off")
@@ -212,6 +214,9 @@ def _check_kinds(kinds):
     unknown = [x for x in kinds if x not in (*KINDS, "reference")]
     if unknown:
         raise ValueError(f"unknown kind(s): {unknown}")
+    own = [x for x in kinds if x in OWN_FTS_KINDS]
+    if own:
+        raise ValueError(f"kind(s) {own} have their own FTS tables: use store.context_search / store.row_search")
     if "reference" in kinds and len(set(kinds)) > 1:
         raise ValueError("'reference' cannot be mixed with other kinds")
     return list(dict.fromkeys(kinds))

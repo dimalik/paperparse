@@ -412,6 +412,12 @@ class Stage:
         """Instance names ``index.json`` requires (``INSTANCES`` stages; e.g. ``embedders``)."""
         return []
 
+    def config_needs(self, cfg: dict) -> list[str]:
+        """Stages needed only under some ``index.json`` settings, beyond the ``NEEDS`` literal (e.g.
+        ``chunk`` needs ``refs`` when ``rich.cite_context`` is on). ``run_stage`` checks them and their
+        ancestors like ``NEEDS``; the stage hashes their shards in ``inputs``."""
+        return []
+
     def with_variant(self, variant: str, cfg: dict) -> "Stage":
         """``run <stage> --variant NAME``: a copy of this stage that builds the variant, named
         ``<stage>.<NAME>`` (own manifest, report, log; ``variant_of`` = this stage). Stages without
@@ -675,7 +681,10 @@ def stage_current(layout: Layout, cfg: dict, name: str) -> tuple[bool, str]:
 
 
 def _check_upstream(layout: Layout, cfg: dict, stage: Stage) -> None:
-    up = ancestors(stage.variant_of or stage.name)
+    up = set(ancestors(stage.variant_of or stage.name))
+    for extra in stage.config_needs(cfg):
+        up |= {extra, *ancestors(extra)}
+    up = [s.name for s in registry() if s.name in up]
     missing = [n for n in up if not stage_passes(layout, n, cfg)]
     if missing:
         raise StageError("needs", f"stage {stage.name} needs a passing {', '.join(missing)} first (or --force)",

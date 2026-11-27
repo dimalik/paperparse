@@ -116,7 +116,7 @@ def _build() -> argparse.ArgumentParser:
     p.add_argument("--endpoint", action="append", metavar="URL",
                    help="embed: an OpenAI-compatible base URL (repeatable; default: serve-model.sh <profile> status)")
     p.add_argument("--max-usd", type=float, metavar="X", help="embed: the cap for a hosted comparison arm (required)")
-    p.add_argument("--variant", metavar="NAME", help="build a variant named in index.json (lex_variants); embed: the chunk set chunks.<NAME>/")
+    p.add_argument("--variant", metavar="NAME", help="build a variant named in index.json (lex_variants, chunk_variants); embed: the chunk set chunks.<NAME>/")
     cmd("status", "every stage: status, gate, shard progress, seconds")
     p = cmd("gate", "GO when every registered stage passed and is current, else NO-GO (exit 1)")
     p.add_argument("which", choices=["pilot"])

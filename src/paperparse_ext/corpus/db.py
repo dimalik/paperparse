@@ -4,8 +4,19 @@ FTS layouts. A database created by this version has ``chunk_fts(chunk_id, paper_
 title, path, body, context)``: the record header ``title › section path › label`` is split into
 the paper title and the rest (same tokens, so with weights title 2, path 2, body 1, context 1 the
 scores equal the older two-column ``header, body`` layout with weights 2 / 1, which keeps working).
-``context`` is empty until PKG-176 fills it. The tokenizer is chosen when the file is created
-(``TOKENIZERS``; stored in ``meta.fts_tokenizer``).
+``context`` holds the mention context of table and figure records (PKG-176; ``chunk.context``, a
+column added with ``ALTER`` on the first write to an older file). The tokenizer is chosen when the
+file is created (``TOKENIZERS``; stored in ``meta.fts_tokenizer``).
+
+Rich records (PKG-20261127-176) with their own FTS tables, never in ``chunk_fts`` (``OWN_FTS_KINDS``):
+``cite_context`` rows live in ``chunk`` under the **cited** paper and in ``cite_fts(chunk_id, paper_id,
+citing_paper_id, body)`` (``context_search``; ``exclude_citing`` drops the contexts written by given
+citing papers, the citation hold-out); ``table_row`` rows in ``chunk`` and ``row_fts(chunk_id,
+paper_id, table_object_id, body)`` (``row_search``). ``delete_paper`` removes the contexts where the
+paper is cited or citing; ``replace_paper`` keeps the contexts other papers wrote about it and
+replaces the ones it writes (``chunked["cite_contexts"]``, inserted only when the cited paper is in
+the file). ``meta.n_chunks`` and ``meta.kinds`` describe ``chunk_fts`` only (the planner's record
+count).
 
 Scale (PKG-20261127-172): ``bulk_load`` + ``finish_bulk`` fill a fresh file in one pass;
 ``chunk_vocab`` (``fts5vocab``, row type) gives document frequencies for the query planner;
@@ -25,7 +36,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterable, Sequence
 
-from .chunker import SEP, index_text
+from .chunker import OWN_FTS_KINDS, SEP, index_text
 from .ftsplan import DEFAULT_TOKENIZER, DEFAULT_WEIGHTS, TOKENIZERS
 
 __all__ = ["SCHEMA", "SqliteStore", "EmbedCache", "open_db", "index_paper", "TOKENIZERS", "FTS_COLUMNS",
@@ -47,7 +58,8 @@ CREATE TABLE IF NOT EXISTS section(
 CREATE TABLE IF NOT EXISTS chunk(
   chunk_id TEXT PRIMARY KEY, paper_id TEXT NOT NULL, kind TEXT NOT NULL, ordinal INTEGER NOT NULL,
   section_id TEXT, section_path TEXT, page_start INTEGER, page_end INTEGER, bbox TEXT, object_id TEXT,
-  block_ids TEXT, header TEXT, body TEXT, text_embed TEXT, text_sha256 TEXT, n_tokens_est INTEGER, meta TEXT);
+  block_ids TEXT, header TEXT, body TEXT, text_embed TEXT, text_sha256 TEXT, n_tokens_est INTEGER, meta TEXT,
+  context TEXT);
 CREATE INDEX IF NOT EXISTS chunk_paper ON chunk(paper_id, kind, ordinal);
 CREATE TABLE IF NOT EXISTS reference(
   paper_id TEXT NOT NULL, ref_id TEXT NOT NULL, ordinal INTEGER, text TEXT, page INTEGER, block_id TEXT,
@@ -73,20 +85,25 @@ def _fts_ddl(tokenizer: str) -> str:
     return (f"CREATE VIRTUAL TABLE IF NOT EXISTS chunk_fts USING fts5(chunk_id UNINDEXED, paper_id UNINDEXED, "
             f"kind UNINDEXED, title, path, body, context, {tok});\n"
             f"CREATE VIRTUAL TABLE IF NOT EXISTS reference_fts USING fts5(paper_id UNINDEXED, ref_id UNINDEXED, "
-            f"text, {tok});\n")
+            f"text, {tok});\n"
+            f"CREATE VIRTUAL TABLE IF NOT EXISTS cite_fts USING fts5(chunk_id UNINDEXED, paper_id UNINDEXED, "
+            f"citing_paper_id UNINDEXED, body, {tok});\n"
+            f"CREATE VIRTUAL TABLE IF NOT EXISTS row_fts USING fts5(chunk_id UNINDEXED, paper_id UNINDEXED, "
+            f"table_object_id UNINDEXED, body, {tok});\n")
 
 
 _VOCAB_DDL = "CREATE VIRTUAL TABLE IF NOT EXISTS chunk_vocab USING fts5vocab(chunk_fts, 'row');"
 
 _TABLES = ("paper", "section", "chunk", "reference", "vector", "chunk_fts", "reference_fts", "paper_attr",
-           "paper_cat")
+           "paper_cat", "cite_fts", "row_fts")
 _ATTR_TABLES = ("paper_attr", "paper_cat")
 _CHUNK_COLS = ("chunk_id", "paper_id", "kind", "ordinal", "section_id", "section_path", "page_start",
                "page_end", "bbox", "object_id", "block_ids", "header", "body", "text_embed", "text_sha256",
-               "n_tokens_est", "meta")
+               "n_tokens_est", "meta", "context")
 _JSON_COLS = {"section_path", "bbox", "block_ids", "meta"}
 DF_MIN_DOC = 1000  # chunk_df keeps terms in at least this many records (rarer ones: chunk_vocab, cheap)
 MAX_ROWS = 32_000  # bound of every caller-given size (SQLite variable limit)
+_OWN_SQL = "(" + ",".join(f"'{k}'" for k in OWN_FTS_KINDS) + ")"  # kinds outside chunk_fts
 _BULK_PRAGMAS = ("PRAGMA journal_mode=OFF", "PRAGMA synchronous=OFF", "PRAGMA cache_size=-2000000",
                  "PRAGMA temp_store=MEMORY")
 
@@ -151,6 +168,7 @@ class SqliteStore:
         self._ct_ready = False
         self._deadline: float | None = None
         self._has_df = self.conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'chunk_df'").fetchone() is not None
+        self._has_context = "context" in {r[1] for r in self.conn.execute("PRAGMA table_info(chunk)")}
 
     def close(self) -> None:
         self.conn.close()
@@ -188,15 +206,26 @@ class SqliteStore:
         return self.conn.execute("SELECT count(*) FROM chunk").fetchone()[0]
 
     # ------------------------------------------------------------------ writes
-    def _delete(self, paper_id: str, *, keep_vectors: bool = False, keep_attrs: bool = False) -> None:
+    def _delete(self, paper_id: str, *, keep_vectors: bool = False, keep_attrs: bool = False,
+                keep_cited: bool = False) -> None:
+        """Every row of the paper, and the citation contexts it wrote about other papers;
+        ``keep_cited``: the contexts other papers wrote about it stay (a re-index of the paper)."""
+        c = self.conn
         self._drop_df()
         if self._meta("n_chunks") is not None:
-            n = self.conn.execute("SELECT count(*) FROM chunk WHERE paper_id = ?", (paper_id,)).fetchone()[0]
+            n = c.execute(f"SELECT count(*) FROM chunk WHERE paper_id = ? AND kind NOT IN {_OWN_SQL}",
+                          (paper_id,)).fetchone()[0]
             self._bump_meta(-n)
+        c.execute("DELETE FROM chunk WHERE kind = 'cite_context' AND chunk_id IN "
+                  "(SELECT chunk_id FROM cite_fts WHERE citing_paper_id = ?)", (paper_id,))
+        c.execute("DELETE FROM cite_fts WHERE citing_paper_id = ?", (paper_id,))
         for t in _TABLES:
             if (keep_vectors and t == "vector") or (keep_attrs and t in _ATTR_TABLES):
                 continue
-            self.conn.execute(f"DELETE FROM {t} WHERE paper_id = ?", (paper_id,))
+            if keep_cited and t == "chunk":
+                c.execute("DELETE FROM chunk WHERE paper_id = ? AND kind != 'cite_context'", (paper_id,))
+            elif not (keep_cited and t == "cite_fts"):
+                c.execute(f"DELETE FROM {t} WHERE paper_id = ?", (paper_id,))
 
     def delete_paper(self, paper_id: str) -> None:
         with self.conn:
@@ -204,10 +233,28 @@ class SqliteStore:
 
     def _fts_row(self, ch: dict, pid: str, title: str) -> tuple:
         body = index_text(ch["body"] or "")
-        if self.legacy_fts:
+        if self.legacy_fts:  # no context column: the mention context is not searchable in these files
             return (ch["chunk_id"], pid, ch["kind"], index_text(ch["header"] or ""), body)
         t, p = split_header(ch["header"] or "", title)
-        return (ch["chunk_id"], pid, ch["kind"], t, p, body, "")
+        return (ch["chunk_id"], pid, ch["kind"], t, p, body, index_text(ch.get("context") or ""))
+
+    def _insert_chunk_rows(self, chunks: list[dict]) -> None:
+        if not self._has_context:  # a file written before PKG-176
+            self.conn.execute("ALTER TABLE chunk ADD COLUMN context TEXT")
+            self._has_context = True
+        rows = [tuple(_j(ch.get(k)) if k in _JSON_COLS else ch.get(k) for k in _CHUNK_COLS) for ch in chunks]
+        self.conn.executemany(f"INSERT INTO chunk({', '.join(_CHUNK_COLS)}) VALUES "
+                              f"({','.join('?' * len(_CHUNK_COLS))})", rows)
+
+    def _insert_cites(self, records: list[dict]) -> int:
+        """Citation-context records (``paper_id`` = the cited paper) into ``chunk`` and ``cite_fts``."""
+        if not records:
+            return 0
+        self._insert_chunk_rows(records)
+        self.conn.executemany("INSERT INTO cite_fts(chunk_id, paper_id, citing_paper_id, body) VALUES (?,?,?,?)",
+                              [(r["chunk_id"], r["paper_id"], (r.get("meta") or {}).get("citing_paper_id"),
+                                index_text(r["body"] or "")) for r in records])
+        return len(records)
 
     def _insert(self, chunked: dict, now: str | None) -> int:
         """The inserts of one chunked paper (no delete, no vector step). Returns the record count."""
@@ -222,24 +269,27 @@ class SqliteStore:
         c.executemany("INSERT INTO section VALUES (?,?,?,?,?,?,?,?)",
                       [(pid, s["id"], s.get("block_id"), s.get("title"), s.get("level"), s.get("number"),
                         s.get("page"), _j(s.get("path", []))) for s in chunked["sections"]])
-        rows = [tuple(_j(ch[k]) if k in _JSON_COLS else ch[k] for k in _CHUNK_COLS) for ch in chunked["chunks"]]
-        c.executemany(f"INSERT INTO chunk VALUES ({','.join('?' * len(_CHUNK_COLS))})", rows)
-        fts = [self._fts_row(ch, pid, p.get("title") or "") for ch in chunked["chunks"]]
+        self._insert_chunk_rows(chunked["chunks"])
+        main = [ch for ch in chunked["chunks"] if ch["kind"] not in OWN_FTS_KINDS]
+        fts = [self._fts_row(ch, pid, p.get("title") or "") for ch in main]
         cols = ", ".join(("chunk_id", "paper_id", "kind", *self.fts_columns))
         c.executemany(f"INSERT INTO chunk_fts({cols}) VALUES ({','.join('?' * (3 + len(self.fts_columns)))})", fts)
+        c.executemany("INSERT INTO row_fts(chunk_id, paper_id, table_object_id, body) VALUES (?,?,?,?)",
+                      [(ch["chunk_id"], pid, (ch.get("meta") or {}).get("table_object_id"),
+                        index_text(ch["body"] or "")) for ch in chunked["chunks"] if ch["kind"] == "table_row"])
         c.executemany("INSERT INTO reference VALUES (?,?,?,?,?,?)",
                       [(pid, r["ref_id"], r["ordinal"], r["text"], r["page"], r["block_id"])
                        for r in chunked["references"]])
         c.executemany("INSERT INTO reference_fts(paper_id, ref_id, text) VALUES (?,?,?)",
                       [(pid, r["ref_id"], r["text"]) for r in chunked["references"]])
-        return len(rows)
+        return len(main)
 
     def replace_paper(self, chunked: dict) -> dict:
         p = chunked["paper"]
         pid = p["paper_id"]
         c = self.conn
         with c:
-            self._delete(pid, keep_vectors=True, keep_attrs=True)
+            self._delete(pid, keep_vectors=True, keep_attrs=True, keep_cited=True)
             # A vector survives a re-index only if its record still exists with the same embedded text.
             c.execute("CREATE TEMP TABLE IF NOT EXISTS _keep(chunk_id TEXT, text_sha256 TEXT)")
             c.execute("DELETE FROM _keep")
@@ -248,14 +298,25 @@ class SqliteStore:
             c.execute("DELETE FROM vector WHERE paper_id = ? AND NOT EXISTS (SELECT 1 FROM _keep k "
                       "WHERE k.chunk_id = vector.chunk_id AND k.text_sha256 = vector.text_sha256)", (pid,))
             n = self._insert(chunked, time.strftime("%Y-%m-%dT%H:%M:%S"))
+            cites = [r for r in chunked.get("cite_contexts") or [] if self._has_paper(r["paper_id"])]
+            n_cites = self._insert_cites(cites)
             if self._meta("n_chunks") is not None:
                 self._bump_meta(n)
             kinds = self.kinds_present()
-            new = {ch["kind"] for ch in chunked["chunks"]}
+            new = {ch["kind"] for ch in chunked["chunks"] if ch["kind"] not in OWN_FTS_KINDS}
             if kinds is not None and not new <= kinds:  # a superset is always safe (see bm25_chunks)
                 c.execute("UPDATE meta SET value = ? WHERE key = 'kinds'", (json.dumps(sorted(kinds | new)),))
         return {"paper": 1, "section": len(chunked["sections"]), "chunk": len(chunked["chunks"]),
-                "reference": len(chunked["references"])}
+                "reference": len(chunked["references"]), "cite_context": n_cites}
+
+    def _has_paper(self, paper_id: str) -> bool:
+        return self.conn.execute("SELECT 1 FROM paper WHERE paper_id = ?", (paper_id,)).fetchone() is not None
+
+    def bulk_load_cites(self, records: Iterable[dict]) -> int:
+        """Insert citation-context records (after every paper is loaded; the caller keeps only those
+        whose cited paper is in the file). One transaction per call. Returns the count."""
+        with self.conn:
+            return self._insert_cites(list(records))
 
     def bulk_load(self, chunked_iter: Iterable[dict]) -> dict:
         """Insert chunked papers into a fresh file, one transaction per call (journal off, no fsync).
@@ -289,10 +350,13 @@ class SqliteStore:
         with c:
             c.execute("INSERT INTO chunk_fts(chunk_fts) VALUES('optimize')")
             c.execute("INSERT INTO reference_fts(reference_fts) VALUES('optimize')")
+            c.execute("INSERT INTO cite_fts(cite_fts) VALUES('optimize')")
+            c.execute("INSERT INTO row_fts(row_fts) VALUES('optimize')")
         t1 = time.monotonic()
         c.executescript(_VOCAB_DDL)
-        n = c.execute("SELECT count(*) FROM chunk").fetchone()[0]
-        kinds = [r[0] for r in c.execute("SELECT DISTINCT kind FROM chunk ORDER BY kind")]
+        n = c.execute(f"SELECT count(*) FROM chunk WHERE kind NOT IN {_OWN_SQL}").fetchone()[0]
+        kinds = [r[0] for r in c.execute(f"SELECT DISTINCT kind FROM chunk WHERE kind NOT IN {_OWN_SQL} "
+                                         "ORDER BY kind")]
         t3 = time.monotonic()
         with c:  # document frequencies as a table: fts5vocab counts a term by reading its whole doclist
             c.execute("DROP TABLE IF EXISTS chunk_df")
@@ -658,6 +722,55 @@ class SqliteStore:
         args.append(limit)
         return [dict(r) for r in self.conn.execute(sql, args)]
 
+    def _own_fts(self, table: str, fts_query: str, where: str, args: list, limit: int) -> list[dict]:
+        """Top ``limit`` rows of ``cite_fts`` / ``row_fts`` by ``bm25``, then chunk id (ranked inside the
+        FTS table first; a tie at the cut is decided by chunk id), joined to ``chunk`` and ``paper``."""
+        limit = max(1, min(int(limit), MAX_ROWS))
+        base = f"FROM {table} WHERE {table} MATCH ?{where}"
+        got = self._execute(f"SELECT rowid, bm25({table}) AS b {base} ORDER BY b LIMIT ?", [fts_query, *args, limit + 1])
+        if len(got) > limit and got[limit - 1][1] == got[limit][1]:
+            cut = got[limit - 1][1]
+            head = [(r[0], r[1]) for r in got if r[1] < cut]
+            tied = [r[0] for r in self._execute(f"SELECT rid FROM (SELECT rowid AS rid, bm25({table}) AS b {base}) "
+                                                "WHERE b = ?", [fts_query, *args, cut])]
+            ids = []
+            for i in range(0, len(tied), 500):
+                part = tied[i:i + 500]
+                ids += self._execute(f"SELECT chunk_id, rowid FROM {table} WHERE rowid IN ({','.join('?' * len(part))})",
+                                     part)
+            top = head + [(rid, cut) for _, rid in sorted((r[0], r[1]) for r in ids)[:limit - len(head)]]
+        else:
+            top = [(r[0], r[1]) for r in got[:limit]]
+        score = dict(top)
+        rows = []
+        rids = list(score)
+        for i in range(0, len(rids), 500):
+            part = rids[i:i + 500]
+            for r in self._execute(f"SELECT f.rowid AS _rid, c.*, p.title AS title FROM {table} f JOIN chunk c "
+                                   f"ON c.chunk_id = f.chunk_id JOIN paper p ON p.paper_id = c.paper_id "
+                                   f"WHERE f.rowid IN ({','.join('?' * len(part))})", part):
+                d = _row_to_chunk(r)
+                d["bm25"] = score[d.pop("_rid")]
+                rows.append(d)
+        rows.sort(key=lambda d: (d["bm25"], d["chunk_id"]))
+        return rows
+
+    def context_search(self, fts_query: str, *, limit: int, exclude_citing=None) -> list[dict]:
+        """Citation contexts matching ``fts_query`` (records of the **cited** paper; ``meta`` holds
+        ``citing_paper_id``), best first. ``exclude_citing``: a paper id or ids whose contexts are left
+        out (at most ``MAX_ROWS``)."""
+        ex = [exclude_citing] if isinstance(exclude_citing, str) else list(dict.fromkeys(exclude_citing or []))
+        if len(ex) > MAX_ROWS:
+            raise ValueError(f"exclude_citing holds {len(ex)} ids; at most {MAX_ROWS}")
+        where = f" AND citing_paper_id NOT IN ({','.join('?' * len(ex))})" if ex else ""
+        return self._own_fts("cite_fts", fts_query, where, ex, limit)
+
+    def row_search(self, fts_query: str, *, limit: int, paper_id: str | None = None) -> list[dict]:
+        """Table-row records matching ``fts_query``, best first (``meta`` holds ``row`` and
+        ``table_object_id``); ``paper_id`` restricts to one paper."""
+        where, args = (" AND paper_id = ?", [paper_id]) if paper_id is not None else ("", [])
+        return self._own_fts("row_fts", fts_query, where, args, limit)
+
     def get_chunk(self, chunk_id: str) -> dict | None:
         r = self.conn.execute("SELECT * FROM chunk WHERE chunk_id = ?", (chunk_id,)).fetchone()
         return _row_to_chunk(r) if r else None
@@ -698,7 +811,7 @@ class SqliteStore:
         order = {"meta": "key", "paper": "paper_id", "section": "paper_id, section_id", "chunk": "chunk_id",
                  "reference": "paper_id, ref_id", "vector": "chunk_id, model_id",
                  "paper_attr": "paper_id", "paper_cat": "paper_id, category", "chunk_fts": "rowid",
-                 "reference_fts": "rowid"}
+                 "reference_fts": "rowid", "cite_fts": "rowid", "row_fts": "rowid"}
         self._has_df = self.conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'chunk_df'").fetchone() is not None
         if self._has_df:  # checked now: another connection may have dropped it
             order["chunk_df"] = "term"

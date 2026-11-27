@@ -587,10 +587,17 @@ def test_variants_and_instances_share_status_and_verify(idx):
     st = stages.load_stage(L, read_config(idx), f"embed.{VDIR}")
     assert st.name == f"embed.{VDIR}" and st.variant_of == "embed"
     assert stages.instance_names(L, "embed") == stages.variant_names(L, "embed") == [f"embed.{VDIR}"]
-    with pytest.raises(stages.StageError, match="no variants"):
+    with pytest.raises(stages.StageError, match="not in index.json chunk_variants"):  # PKG-176: chunk has variants
         stages.load_stage(L, read_config(idx), "chunk.small")
     rc, out, _ = run("run", "chunk", "--index", idx, "--variant", "small")  # --variant routed to with_variant
-    assert rc == 2 and "no variants" in out["error"]["message"]
+    assert rc == 2 and "not in index.json chunk_variants" in out["error"]["message"]
+    cfg = json.loads((idx / "index.json").read_text())
+    cfg["chunk_variants"] = {"small": {"max_tokens": 200}}
+    (idx / "index.json").write_text(json.dumps(cfg))
+    assert run("run", "chunk", "--index", idx, "--variant", "small")[0] == 0
+    rc, out, err = _embed(idx, FakeEndpoint(), "--variant", "small")  # embed reads chunks.small/
+    assert rc == 0, err
+    assert out["stage"] == f"embed.{VDIR}+small" and (idx / "vectors" / f"{VDIR}+small").is_dir()
 
 
 def test_crash_between_write_shard_and_record_shard_rewrites_the_shard(idx, monkeypatch):
