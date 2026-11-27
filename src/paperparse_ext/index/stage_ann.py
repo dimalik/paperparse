@@ -186,6 +186,17 @@ class AnnStage(Stage):
                                "types": ",".join(st.types) or None}
         return st
 
+    def required_instances(self, cfg: dict) -> list[str]:
+        """One ``ann.<dir>`` per ``index.json: embedders`` entry (as for ``embed``)."""
+        from ..corpus import models
+        out = []
+        for m in cfg.get("embedders") or []:
+            try:
+                out.append(f"{NAME}.{_vdir_name(models.spec(m).model_id, 'hdr', None)}")
+            except ValueError:
+                out.append(f"{NAME}.{m}")
+        return out
+
     @property
     def embed_instance(self) -> str:
         return f"embed.{self.vecdir}"
@@ -324,8 +335,7 @@ class AnnStage(Stage):
             top["default"] = {"type": "none", "key": None}
         top["gate"] = {"g_ann": "ok" if pick["gate_ok"] else ("fail" if sweep else "n.a."),
                        "rule": "lowest p95 among passing types, ties to the smaller RAM; none passing: best recall"}
-        if builds or adir.is_dir():
-            vindex.write_json(adir / "meta.json", top)
+        vindex.write_json(adir / "meta.json", top)  # the decision is recorded even without builds
         vindex.clear_cache()
         numbers.update(sweep=sweep, queries=qinfo, default=top["default"], best_first_stage=top.get("best_first_stage"),
                        g_ann=top["gate"]["g_ann"], delta_rows=rows - min((int(b["meta"]["n"]) for b in builds),
@@ -422,7 +432,7 @@ def _search_combos(t: str, grid: dict) -> list[dict]:
 
 
 def _sweep(root: Path, vset: str, vs, rm, shards, builds: list[dict], grid: dict, seed: int, fp: list, log,
-           record_count: int | None = None, combos_for=None) -> tuple[list[dict], dict]:
+           record_count: int | None = None, combos_for=None, out_name: str = "recall.json") -> tuple[list[dict], dict]:
     """Measure every (build, search combination); reuse ``ann/<set>/recall.json`` when the builds,
     grid and coverage are the same."""
     import numpy as np
@@ -434,7 +444,7 @@ def _sweep(root: Path, vset: str, vs, rm, shards, builds: list[dict], grid: dict
     adir = vindex.ann_dir(root, vset)
     sig = {"fingerprint": fp, "grid": grid, "seed": seed, "record_queries": record_count,
            "builds": sorted([b["type"], b["key"], (b["meta"].get("files") or {})] for b in builds)}
-    old = vindex._read_json(adir / "recall.json")
+    old = vindex._read_json(adir / out_name)
     if annrecall.LATENCY_HOOK is None and old.get("signature") == json.loads(json.dumps(sig)) and old.get("rows"):
         log("recall check: reusing ann/%s/recall.json (same builds, grid and vectors)" % vset)
         return old["rows"], old.get("queries") or {}
@@ -459,7 +469,7 @@ def _sweep(root: Path, vset: str, vs, rm, shards, builds: list[dict], grid: dict
             r.update(ram_bytes=ram, build_seconds=b.get("build_seconds"))
         rows += got
         del stage
-    vindex.write_json(adir / "recall.json", {"signature": sig, "rows": rows, "queries": qinfo,
+    vindex.write_json(adir / out_name, {"signature": sig, "rows": rows, "queries": qinfo,
                                              "recall_rule": annrecall.RECALL_RULE})
     return rows, qinfo
 
@@ -520,8 +530,7 @@ def compact(index: str | Path, model: str, *, text_form: str = "hdr", variant: s
             new_parts = vs.parts()
             nfp = vindex.fingerprint(new_parts)
             sl = np.concatenate([np.arange(B), keep]).astype(np.int64)
-            rm2 = vindex.RowMap(rm.ids[sl], rm.kind[sl], rm.paper[sl], rm.sha8[sl], rm.kinds, rm.papers, nfp)
-            rm2 = vindex.build_rowmap(rm2.ids, [_rowmap_info(rm2)], nfp)  # papers renumbered by first row
+            rm2 = rm.take(sl, nfp)
             rm2.save(vs.dir / "rowmap.npz")
             out.update(folded_rows=int(keep.size), dropped_rows=int((T - B) - keep.size), extra_part=name)
             log(f"folded {keep.size} delta rows into {name} ({(T - B) - keep.size} tombstoned rows dropped)")
@@ -557,7 +566,7 @@ def compact(index: str | Path, model: str, *, text_form: str = "hdr", variant: s
 
             fp = vindex.fingerprint(shards.parts)
             rows, _ = _sweep(L.root, vset, vs, rm, shards, builds, grid, seed, fp, log,
-                             record_count=record_queries, combos_for=combos_for)
+                             record_count=record_queries, combos_for=combos_for, out_name="recall-compact.json")
             thr = {**_thresholds(), **{k: v for k, v in (cfg.get("gates") or {}).items() if k in _thresholds()}}
             for b in builds:
                 r = next((r for r in rows if r["type"] == b["type"] and r["key"] == b["key"]), None)
@@ -593,12 +602,3 @@ def compact(index: str | Path, model: str, *, text_form: str = "hdr", variant: s
     finally:
         lock.release()
 
-
-def _rowmap_info(rm):
-    """One info batch that reproduces a row map's records (for renumbering after a fold)."""
-    ids = [rm.chunk_id(i) for i in range(rm.n)]
-    pids = [rm.papers[p] if p >= 0 else "" for p in rm.paper.tolist()]
-    kinds = [rm.kinds[k] if k != 255 else "\x00unknown" for k in rm.kind.tolist()]
-    shas = [f"{int(s):016x}" for s in rm.sha8.tolist()]
-    keep = [i for i in range(rm.n) if rm.kind[i] != 255]
-    return [ids[i] for i in keep], [pids[i] for i in keep], [kinds[i] for i in keep], [shas[i] for i in keep]

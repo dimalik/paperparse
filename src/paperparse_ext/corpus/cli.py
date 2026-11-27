@@ -273,7 +273,25 @@ def _vector_sets(corpus: Path) -> dict:
 
 def _embed_delta(a, corpus: Path, store, model_id: str, vdir: Path) -> int:
     """PKG-174: a corpus with vector shards for the model gets new rows as a delta part
-    (``vectors/<slug>/delta-NNNN``), embedded through ``query_embedder`` (a local endpoint first)."""
+    (``vectors/<slug>/delta-NNNN``), embedded through ``query_embedder`` (a local endpoint first).
+    In an index directory the index lock is held (exit 4 when a stage or ``compact`` runs)."""
+    lock = None
+    if (corpus / "index.json").is_file():  # an index directory: never beside a stage run or compact
+        from ..index.layout import Layout
+        from ..index.stages import Lock, StageError
+        lock = Lock(Layout(corpus), "embed-delta")
+        try:
+            lock.acquire()
+        except StageError as e:
+            return _fail(e.code, str(e), 4)
+    try:
+        return _embed_delta_locked(a, corpus, store, model_id, vdir)
+    finally:
+        if lock is not None:
+            lock.release()
+
+
+def _embed_delta_locked(a, corpus: Path, store, model_id: str, vdir: Path) -> int:
     import numpy as np
 
     from . import vindex

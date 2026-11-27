@@ -8,8 +8,9 @@ imported only when a first-stage index is built or opened, so exact search, ``st
 
 ``VectorIndex.search(qvec, limit, *, row_mask=None, params=None) -> [(row, cosine)]``:
 
-- ``FlatShards``: exact. Each part is memory-mapped; rows are scored in blocks (at most
-  ``BLOCK_ROWS`` rows and ``BLOCK_BYTES`` of float32) with ``block.astype(float32) @ q``. Also
+- ``FlatShards``: exact. Each part is memory-mapped; one query is scored in blocks of ``SCAN_ROWS``
+  rows on ``SCAN_THREADS`` threads (``block.astype(float32) @ q``; the cast is the cost), many
+  queries in blocks of at most ``BLOCK_ROWS`` rows and ``BLOCK_BYTES`` of float32. Also
   ``search_rows`` (exact over given rows) and ``search_many`` (the ground truth of the recall check).
 - ``BinaryRescore`` (``binary``): sign bits ``np.packbits(v > 0)`` in ``codes.bin``; FAISS
   ``IndexBinaryFlat`` Hamming top ``rescore`` (1 000), then exact.
@@ -285,6 +286,21 @@ class RowMap:
         except (OSError, ValueError, KeyError, zipfile.BadZipFile):
             return None
 
+    def take(self, rows: np.ndarray, fp: list) -> "RowMap":
+        """The map of these rows (in this order): kinds kept, papers renumbered by first row."""
+        rows = np.asarray(rows, dtype=np.int64)
+        paper = self.paper[rows]
+        known = paper >= 0
+        n = int(rows.shape[0])
+        first = np.full(len(self.papers), n, dtype=np.int64)
+        np.minimum.at(first, paper[known], np.nonzero(known)[0])
+        used = np.nonzero(first < n)[0]
+        used = used[np.argsort(first[used], kind="stable")]
+        new_code = np.full(len(self.papers), -1, dtype=np.int32)
+        new_code[used] = np.arange(used.size, dtype=np.int32)
+        return RowMap(self.ids[rows], self.kind[rows], np.where(known, new_code[np.maximum(paper, 0)], -1).astype(np.int32),
+                      self.sha8[rows], self.kinds, [self.papers[c] for c in used], fp)
+
     def appended(self, other: "RowMap", fp: list) -> "RowMap":
         """This map followed by ``other`` (rows of new parts)."""
         kinds = list(self.kinds)
@@ -511,6 +527,22 @@ class ShardSet:
         return self.gather(rows) @ q
 
 
+SCAN_ROWS = 8192                    # rows per task of the threaded exact scan of one query
+SCAN_THREADS = max(1, min(8, os.cpu_count() or 1))
+_POOL = None
+
+
+def _pool():
+    """Threads for the exact scan: NumPy releases the GIL in the float16 → float32 cast (the cost)
+    and in BLAS; per-block top lists are merged with ties by row, so the result does not depend
+    on the thread count."""
+    global _POOL
+    if _POOL is None:
+        from concurrent.futures import ThreadPoolExecutor
+        _POOL = ThreadPoolExecutor(SCAN_THREADS, thread_name_prefix="flat-scan")
+    return _POOL
+
+
 def _top(rows: np.ndarray, scores: np.ndarray, limit: int) -> tuple[np.ndarray, np.ndarray]:
     """The ``limit`` best (score descending, row ascending on ties); -inf dropped."""
     ok = np.isfinite(scores)
@@ -535,19 +567,29 @@ class FlatShards:
 
     def search(self, qvec, limit: int, *, row_mask=None, params=None, lo: int = 0, hi: int | None = None):
         q = np.asarray(qvec, dtype=np.float32)
-        best_r, best_s = np.zeros(0, dtype=np.int64), np.zeros(0, dtype=np.float32)
-        for start, blk in self.shards.blocks(lo, hi):
-            m = None
+        hi = self.shards.n if hi is None else hi
+        spans = []  # (first row, part, local start, local end): blocks of SCAN_ROWS, cast + scored on threads
+        for i, p in enumerate(self.shards.parts):
+            a, b = int(self.shards.starts[i]), int(self.shards.starts[i + 1])
+            for x in range(max(a, lo), min(b, hi), SCAN_ROWS):
+                y = min(x + SCAN_ROWS, b, hi)
+                if row_mask is None or row_mask[x:y].any():
+                    spans.append((x, i, x - a, y - a))
+
+        def one(span):
+            x, i, a, b = span
+            s = self.shards._f32(self.shards.mm(i)[a:b]) @ q
             if row_mask is not None:
-                m = row_mask[start:start + blk.shape[0]]
-                if not m.any():
-                    continue
-            s = blk @ q
-            if m is not None:
-                s = np.where(m, s, -np.inf).astype(np.float32)
-            r, sc = _top(np.arange(start, start + s.shape[0], dtype=np.int64), s, limit)
-            best_r, best_s = _top(np.concatenate([best_r, r]), np.concatenate([best_s, sc]), limit)
-        return list(zip(best_r.tolist(), best_s.tolist()))
+                s = np.where(row_mask[x:x + s.shape[0]], s, -np.inf).astype(np.float32)
+            return _top(np.arange(x, x + s.shape[0], dtype=np.int64), s, limit)
+
+        for i in {sp[1] for sp in spans}:
+            self.shards.mm(i)  # open the maps on this thread
+        got = list(_pool().map(one, spans)) if len(spans) > 1 else [one(sp) for sp in spans]
+        if not got:
+            return []
+        r, sc = _top(np.concatenate([g[0] for g in got]), np.concatenate([g[1] for g in got]), limit)
+        return list(zip(r.tolist(), sc.tolist()))
 
     def search_rows(self, qvec, rows, limit: int):
         rows = np.unique(np.asarray(rows, dtype=np.int64))
@@ -816,15 +858,17 @@ def build_first_stage(kind: str, shards: ShardSet, out: Path, params: dict | Non
         index.train(sample)
         trained_n = int(rows.shape[0])
         del sample
-        done = 0
+        done, step = 0, 0
         for _, blk in shards.blocks():
             index.add(blk)
             done += blk.shape[0]
-            log(f"{kind} {key}: added {done}/{n}")
+            if done * 10 // max(1, n) > step or done == n:  # progress in 10 % steps
+                step = done * 10 // max(1, n)
+                log(f"{kind} {key}: added {done}/{n}")
         faiss.write_index(index, str(tmp))
         del index
     os.replace(tmp, f)
-    meta = {"type": kind, "key": key, "params": p, "dim": dim, "n": n, "trained_n": trained_n, "seed": seed,
+    meta = {"type": kind, "key": key, "params": p, "dim": dim, "n": n, "built_n": n, "trained_n": trained_n, "seed": seed,
             "coverage": fingerprint(shards.parts), "factory": None if kind == "binary" else (
                 f"HNSW{p['M']},SQ8" if kind == "hnsw" else f"IVF{p['nlist']},PQ{p['m']}"),
             "metric": "inner_product", "files": {f.name: {"sha256": _file_sha(f), "bytes": f.stat().st_size}}}
@@ -986,7 +1030,7 @@ def _choose(corpus: Path, vset: str, rows: int, prefer: str | None, key: str | N
         kind, _, k = rel.partition("/")
         return kind, key or k or None, False
     m = _read_json(ann_dir(corpus, vset) / ANN_META).get("default") or {}
-    if m.get("type") in FIRST_STAGES[1:]:
+    if m.get("type") in TYPES or (m.get("type") == "flat" and rows <= EXACT_MAX_ROWS):
         return m["type"], key or m.get("key"), False
     return ("flat" if rows <= EXACT_MAX_ROWS else "none"), key, False
 

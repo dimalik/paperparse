@@ -118,7 +118,12 @@ def test_choose_rule_ties_go_to_the_smaller_ram():
 def test_small_set_without_types_builds_nothing(idx):
     rc, out, err = _run_ann(idx)
     assert rc == 0 and out["numbers"]["types"] == [] and out["numbers"]["default"] == {"type": "flat", "key": None}
-    assert not (idx / "ann" / MODEL).exists() and (idx / "vectors" / MODEL / "rowmap.npz").is_file()
+    top = json.loads((idx / "ann" / MODEL / "meta.json").read_text())  # the decision is recorded
+    assert top["default"] == {"type": "flat", "key": None} and top["gate"]["g_ann"] == "n.a."
+    assert not [p for p in (idx / "ann" / MODEL).iterdir() if p.is_dir()]
+    assert (idx / "vectors" / MODEL / "rowmap.npz").is_file()
+    vindex.clear_cache()
+    assert vindex.open_index(idx, MODEL).kind == "flat"
     assert {c["name"] for c in out["checks"]} == {"rowmap_id_mismatch", "rowmap_unknown_records",
                                                   "builds_not_covering_a_prefix", "builds_row_count_mismatch",
                                                   "builds_missing"}
@@ -155,6 +160,8 @@ def test_registry_literals_and_code_hash():
     assert len(stage_code_sha256(st)) == 64
     assert stage_ann.STAGE.instance({"model": MODEL, "text_form": "card", "variant": "v2"}, {}).name == \
         f"ann.{MODEL}~card+v2"
+    assert stage_ann.STAGE.required_instances({"embedders": [MODEL, "qwen3-embedding-4b"]}) == [
+        INST, "ann.qwen3-embedding-4b"]
 
 
 def test_compact_command_on_an_index_without_delta(idx):
