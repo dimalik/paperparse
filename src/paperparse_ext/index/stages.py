@@ -547,22 +547,21 @@ def _base_name(name: str) -> str:
     return name.split(".", 1)[0]
 
 
-def instance_names(layout: Layout, name: str) -> list[str]:
-    """``<name>.<key>`` for every instance manifest of stage ``name`` (sorted)."""
-    if not layout.state.is_dir():
-        return []
-    pre = name + "."
-    return sorted(p.name[:-5] for p in layout.state.iterdir()
-                  if p.name.startswith(pre) and p.name.endswith(".json") and not p.name.startswith("."))
+# Variants (``run <stage> --variant NAME``, built from ``index.json``) and instances (``INSTANCES``
+# stages, rebuilt from the options their manifest recorded) share one naming rule, ``<stage>.<key>``,
+# one manifest per name and one listing (``variant_names``).
+instance_names = variant_names
 
 
 def load_stage(layout: Layout, cfg: dict, name: str) -> Stage:
-    """A registered stage, or an instance ``<stage>.<key>`` rebuilt from the options its manifest
-    recorded."""
+    """A registered stage, a variant ``<stage>.<NAME>`` (``with_variant``), or an instance
+    ``<stage>.<key>`` of an ``INSTANCES`` stage rebuilt from the options its manifest recorded."""
     if any(s.name == name for s in registry()):
         return get_stage(name)
     base = _base_name(name)
     info = get_info(base)
+    if not info.instances:
+        return get_stage(name, cfg)
     man = load_manifest(layout, name)
     if man is None or not isinstance(man.get("instance"), dict):
         raise StageError("not_found", f"no manifest for stage {name}", EXIT_NOT_FOUND)
@@ -701,6 +700,8 @@ def run_stage(layout: Layout, name: str, *, redo: bool = False, force: bool = Fa
     that variant of the stage (``Stage.with_variant``)."""
     stage = get_stage(name)
     options = {k: v for k, v in (options or {}).items() if v not in (None, False)}
+    if variant is not None and "variant" in stage.options:  # an INSTANCES stage takes it as an option
+        options["variant"], variant = variant, None
     unknown = sorted(set(options) - set(stage.options))
     if unknown:
         raise StageError("usage", f"stage {stage.name} does not take {', '.join('--' + u for u in unknown)}",

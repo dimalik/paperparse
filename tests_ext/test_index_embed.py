@@ -576,3 +576,18 @@ def test_hosted_rerun_uses_the_cache_and_needs_a_positive_price(sample_idx, monk
     fake = FakeEndpoint(1536)
     rc, out, _ = _hosted(sample_idx, fake, "--max-usd", "1", "--redo")
     assert rc == 0 and fake.embed_calls == [] and out["numbers"]["endpoints"][0]["cached"] > 0
+
+
+def test_variants_and_instances_share_status_and_verify(idx):
+    """172's lex variants (with_variant) and embed instances (manifest options) both resolve."""
+    from paperparse_ext.index import stages
+    from paperparse_ext.index.layout import Layout, read_config
+    assert _embed(idx, FakeEndpoint())[0] == 0
+    L = Layout(idx)
+    st = stages.load_stage(L, read_config(idx), f"embed.{VDIR}")
+    assert st.name == f"embed.{VDIR}" and st.variant_of == "embed"
+    assert stages.instance_names(L, "embed") == stages.variant_names(L, "embed") == [f"embed.{VDIR}"]
+    with pytest.raises(stages.StageError, match="no variants"):
+        stages.load_stage(L, read_config(idx), "chunk.small")
+    rc, out, _ = run("run", "chunk", "--index", idx, "--variant", "small")  # --variant routed to with_variant
+    assert rc == 2 and "no variants" in out["error"]["message"]

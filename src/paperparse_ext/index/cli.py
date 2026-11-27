@@ -330,7 +330,8 @@ def _run(a) -> int:
                              options={"snapshot": a.snapshot, "adopt": a.adopt,
                                       "refetch_missing": a.refetch_missing,
                                       "model": a.model, "text_form": a.text_form, "endpoint": a.endpoint,
-                                      "max_usd": a.max_usd, "variant": a.variant})
+                                      "max_usd": a.max_usd},
+                             variant=a.variant)
     _print(report)
     for w in report.get("warnings") or []:
         _say(f"WARN {w}")

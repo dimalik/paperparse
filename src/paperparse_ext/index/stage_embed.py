@@ -601,7 +601,10 @@ class EmbedStage(Stage):
         L = ctx.layout
         sp = self.spec
         if self.variant:
-            ok, why = stage_current(L, ctx.cfg, self.chunk_stage)
+            try:
+                ok, why = stage_current(L, ctx.cfg, self.chunk_stage)
+            except StageError as e:  # e.g. the chunk stage has no variants yet (PKG-176)
+                ok, why = False, str(e)
             if not ok:
                 raise StageError("stale", f"chunk variant {self.variant}: {why}", EXIT_USAGE, stale=self.chunk_stage)
         vs = VecStore(L.vectors / self.vecdir, create=True)
