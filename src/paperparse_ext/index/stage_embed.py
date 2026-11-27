@@ -13,7 +13,12 @@ Input: the shards the ``chunk`` manifest lists (``chunks/shard-NNNN.jsonl.gz``, 
 with its records; ``--variant NAME``: ``chunks.<NAME>/`` and manifest ``chunk.<NAME>``). Per record
 the text is ``text_embed`` (form ``hdr``) or ``text_forms.<form>``; kinds are ``index.json:
 dense_kinds`` (default every base kind; known kinds only, never empty) and, for equations,
-``equation_dense`` (``all`` | ``numbered`` | ``none``). Empty texts are skipped and counted. Within a
+``equation_dense`` (``all`` | ``numbered`` | ``none``). Form ``hdr_ctx`` (PKG-176): a record without a
+mention context falls back to ``text_embed`` (its ``hdr`` text), so an ``hdr_ctx`` vector set covers
+the same records as ``hdr`` and is directly comparable. The citation contexts in
+``chunks/cite-shard-NNNN.jsonl.gz`` are read (and hashed as inputs) only when ``cite_context`` is in
+``dense_kinds``, and a context whose cited paper is not loadable (a chunk error) is skipped, as the
+lex loader does. Empty texts are skipped and counted. Within a
 shard texts are de-duplicated by sha256 and sorted by length into requests of ≤ 64 texts and ≤ 60 000
 estimated tokens; vectors go back in record order: ``vectors/<dir>/shard-NNNN.{f16,ids}.npy``.
 
@@ -155,12 +160,27 @@ def profile(name: str | None) -> dict:
 def _text(c: dict, form: str) -> str:
     if form == "hdr":
         return c.get("text_embed") or ""
-    return ((c.get("text_forms") or {}).get(form)) or ""
+    t = (c.get("text_forms") or {}).get(form)
+    if form == "hdr_ctx" and not t:  # no mention context: the record's hdr text (a complete, comparable set)
+        return c.get("text_embed") or ""
+    return t or ""
 
 
-def iter_records(path: Path, kinds, equation_dense: str, form: str):
+_PAPER_SHARD = re.compile(r"^shard-\d+$")
+_CITE_SHARD = re.compile(r"^cite-shard-\d+$")
+
+
+def chunk_shard_names(names, kinds) -> list[str]:
+    """The chunk-manifest shards embed reads: ``shard-NNNN``, plus ``cite-shard-NNNN`` only when
+    ``cite_context`` is selected."""
+    cite = "cite_context" in set(kinds)
+    return sorted(n for n in names if _PAPER_SHARD.match(n) or (cite and _CITE_SHARD.match(n)))
+
+
+def iter_records(path: Path, kinds, equation_dense: str, form: str, owners: set | None = None):
     """``(chunk_id, text_sha256, text)`` of every selected record of a chunk shard, in order
-    (empty texts included: the caller counts and skips them)."""
+    (empty texts included: the caller counts and skips them). ``owners``: the loadable paper ids; a
+    ``cite_context`` record whose cited paper is not one of them is skipped."""
     kinds = set(kinds)
     with gzip.open(path, "rt", encoding="utf-8") as f:
         for line in f:
@@ -173,8 +193,10 @@ def iter_records(path: Path, kinds, equation_dense: str, form: str):
                 if k == "equation" and (equation_dense == "none" or
                                         (equation_dense == "numbered" and not (c.get("meta") or {}).get("number"))):
                     continue
+                if k == "cite_context" and owners is not None and c.get("paper_id") not in owners:
+                    continue
                 t = _text(c, form)
-                sha = c.get("text_sha256") if form == "hdr" and c.get("text_sha256") else \
+                sha = c.get("text_sha256") if t == c.get("text_embed") and c.get("text_sha256") else \
                     hashlib.sha256(t.encode("utf-8")).hexdigest()
                 yield c["chunk_id"], sha, t
 
@@ -455,8 +477,9 @@ class EmbedStage(Stage):
     def inputs(self, ctx: Context) -> dict:
         ins = {"config": {k: ctx.cfg.get(k) for k in self.config_keys}, "needs": {}}
         man = load_manifest(ctx.layout, self.chunk_stage) or {}
-        ins["needs"][self.chunk_stage] = {k: {"sha256": v.get("sha256"), "n": v.get("n")}
-                                          for k, v in sorted((man.get("shards") or {}).items())}
+        shards = man.get("shards") or {}
+        ins["needs"][self.chunk_stage] = {k: {"sha256": shards[k].get("sha256"), "n": shards[k].get("n")}
+                                          for k in chunk_shard_names(shards, self._selection(ctx.cfg)[0])}
         if self.model_id:
             sp = self.spec
             ins["instance"] = {"model": {f: getattr(sp, f) for f in HASHED_SPEC_FIELDS},
@@ -483,7 +506,18 @@ class EmbedStage(Stage):
         man = load_manifest(ctx.layout, self.chunk_stage)
         if man is None:
             raise StageError("needs", f"no {self.chunk_stage} manifest; run it first", EXIT_USAGE)
-        return sorted(k for k, v in (man.get("shards") or {}).items() if v.get("status") == "done")
+        done = [k for k, v in (man.get("shards") or {}).items() if v.get("status") == "done"]
+        return chunk_shard_names(done, self._selection(ctx.cfg)[0])
+
+    def _owners(self, ctx) -> set | None:
+        """Loadable paper ids (kept rows minus chunk errors) when citation contexts are selected."""
+        if "cite_context" not in self._selection(ctx.cfg)[0]:
+            return None
+        from .stage_inventory import kept_rows
+        ep = self.chunk_dir(ctx.layout) / "errors.jsonl"
+        errs = {json.loads(x)["paper_id"] for x in ep.read_text(encoding="utf-8").splitlines() if x.strip()} \
+            if ep.is_file() else set()
+        return {r["paper_id"] for r in kept_rows(ctx)} - errs
 
     @property
     def backend(self) -> str:
@@ -608,6 +642,7 @@ class EmbedStage(Stage):
         ctx.set_shards_total(len(names))
         cdir = self.chunk_dir(L)
         kinds, eq = self._selection(ctx.cfg)
+        owners = self._owners(ctx)
         todo = [n for n in names if not (ctx.shard(n) and vs.shard(n))]
         prov = self.provenance()
         old_prov = (ctx.previous or {}).get("provenance") or {}
@@ -635,7 +670,7 @@ class EmbedStage(Stage):
                 est_tok = 0
                 for n in todo:
                     seen = set()
-                    for _, sha, t in iter_records(cdir / f"{n}.jsonl.gz", kinds, eq, self.text_form):
+                    for _, sha, t in iter_records(cdir / f"{n}.jsonl.gz", kinds, eq, self.text_form, owners):
                         if t.strip() and sha not in seen:
                             seen.add(sha)
                             est_tok += _est_tokens(t[:sp.max_chars])
@@ -661,7 +696,7 @@ class EmbedStage(Stage):
                           "smoke_min_cosine": pre.get("smoke_min_cosine")} if sp.local else {}
             try:
                 for n in todo:
-                    recs = list(iter_records(cdir / f"{n}.jsonl.gz", kinds, eq, self.text_form))
+                    recs = list(iter_records(cdir / f"{n}.jsonl.gz", kinds, eq, self.text_form, owners))
                     keep = [(cid, sha, t) for cid, sha, t in recs if t.strip()]
                     uniq: dict = {}
                     for _, sha, t in keep:
@@ -741,6 +776,7 @@ class EmbedStage(Stage):
         sp = self.spec
         vs = VecStore(L.vectors / self.vecdir)
         kinds, eq = self._selection(ctx.cfg)
+        owners = self._owners(ctx)
         cdir = self.chunk_dir(L)
         id_diff = order_bad = nonfinite = 0
         max_dev = 0.0
@@ -750,8 +786,8 @@ class EmbedStage(Stage):
         smoke_vals, version_bad = [], 0
         meta_shards = {s["name"]: s for s in vs.meta().get("shards") or []}
         for n in self._shard_names(ctx):
-            want = [(cid, sha) for cid, sha, t in iter_records(cdir / f"{n}.jsonl.gz", kinds, eq, self.text_form)
-                    if t.strip()]
+            want = [(cid, sha) for cid, sha, t in
+                    iter_records(cdir / f"{n}.jsonl.gz", kinds, eq, self.text_form, owners) if t.strip()]
             if vs.shard(n) is None:
                 id_diff += len(want)
                 continue

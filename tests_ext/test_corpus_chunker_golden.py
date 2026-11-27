@@ -7,6 +7,7 @@ from __future__ import annotations
 import glob
 import hashlib
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -17,7 +18,20 @@ from lex_helpers import fixture_doc
 from paperparse_ext.corpus.chunker import BASE_KINDS, ChunkConfig, RichConfig, chunk_paper
 
 GOLDEN = json.loads((Path(__file__).parent / "snapshots" / "chunker_golden.json").read_text(encoding="utf-8"))
-FOLDS = Path("/home/dimi/dev/paperparse-recovery/findbench/corpus/papers")
+def _folds() -> Path | None:
+    """``$PP_FOLD_PAPERS``, else ``paperparse-recovery/findbench/corpus/papers`` beside a directory above
+    this checkout (the main checkout or a worktree inside it); None when absent."""
+    env = os.environ.get("PP_FOLD_PAPERS")
+    if env:
+        return Path(env)
+    for up in Path(__file__).resolve().parents:
+        cand = up / "paperparse-recovery" / "findbench" / "corpus" / "papers"
+        if cand.is_dir():
+            return cand
+    return None
+
+
+FOLDS = _folds()
 
 
 def _digest(chunks) -> str:
@@ -39,7 +53,7 @@ def _docs():
 
 
 def _fold_docs():
-    paths = sorted(glob.glob(str(FOLDS / "*" / "paper.json")))
+    paths = sorted(glob.glob(str(FOLDS / "*" / "paper.json"))) if FOLDS else []
     if not paths:
         pytest.skip("open-fold bundles not on this machine")
     for p in paths:

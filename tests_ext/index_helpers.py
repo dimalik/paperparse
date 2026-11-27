@@ -63,11 +63,13 @@ def run(*args) -> tuple[int, dict, str]:
     return rc, json.loads(out.getvalue()), err.getvalue()
 
 
-def init(index: Path, roots, *extra) -> dict:
+def init(index: Path, roots, *extra, rich: bool = False) -> dict:
+    """``init``; ``rich=False`` (default) pins ``index.json: rich = false`` (``--no-rich``) for fixtures
+    that do not run meta / identity / refs before chunk."""
     args = ["init", "--index", index]
     for r in roots if isinstance(roots, (list, tuple)) else [roots]:
         args += ["--parsed", r]
-    rc, out, err = run(*args, "--workers", "1", *extra)
+    rc, out, err = run(*args, "--workers", "1", *extra, *([] if rich else ["--no-rich"]))
     assert rc == 0, (out, err)
     return out
 
@@ -113,8 +115,8 @@ def run_stage_offline(index: Path, stage: str, *extra) -> tuple[int, dict, str]:
     return run("run", stage, "--index", index, *extra)
 
 
-def build(index: Path, roots, *extra, stages=ALL_STAGES) -> dict:
-    init(index, roots, *extra)
+def build(index: Path, roots, *extra, stages=ALL_STAGES, rich: bool = False) -> dict:
+    init(index, roots, *extra, rich=rich)
     res = {}
     for s in stages:
         rc, out, err = run_stage_offline(index, s)

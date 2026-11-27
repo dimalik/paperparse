@@ -199,7 +199,11 @@ def git_commit(repo: Path | None = None) -> str:
 
 
 def new_config(*, parsed_roots: list[str | Path], expected_papers: int | None = None, sample: int | None = None,
-               seed: int = DEFAULT_SEED, shard_papers: int = DEFAULT_SHARD_PAPERS, workers: int | None = None) -> dict:
+               seed: int = DEFAULT_SEED, shard_papers: int = DEFAULT_SHARD_PAPERS, workers: int | None = None,
+               rich: bool = True) -> dict:
+    """A new ``index.json``. ``rich`` (PKG-176; ``init --no-rich`` = False): the rich records of the chunk
+    stage are on, so ``chunk`` needs ``refs`` (stage order inventory → bundle → meta → identity → refs
+    → chunk → lex)."""
     roots = [str(Path(os.path.abspath(r))) for r in parsed_roots]
     return {
         "schema": INDEX_SCHEMA,
@@ -213,6 +217,7 @@ def new_config(*, parsed_roots: list[str | Path], expected_papers: int | None = 
         "shard_papers": shard_papers,
         "workers": workers if workers else (os.cpu_count() or 1),
         "equation_dense": "all",
+        "rich": bool(rich),
         "models": {},
         "vllm_version": "",
         "gates": {},

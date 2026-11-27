@@ -13,8 +13,11 @@ The census (report numbers) is what later stages plan with: papers, records by k
 paper, estimated tokens, references, empty fields, bytes, projected sizes. ``reports/sample-papers.tsv``
 lists 50 seeded papers for a human look.
 
-Rich records (PKG-20261127-176) follow ``index.json: rich`` (absent / false = off, ``true`` = all on,
-or an object of ``corpus.chunker.RichConfig`` fields; the effective values are hashed and echoed):
+Rich records (PKG-20261127-176) follow ``index.json: rich`` (``init`` writes ``true``, ``init --no-rich``
+``false``; absent = off for older index directories; an object = ``corpus.chunker.RichConfig`` fields;
+the effective values are hashed and echoed). With rich on the stage order is inventory → bundle →
+meta → identity → refs → chunk → lex. ``rich.table_row`` needs BeautifulSoup (checked before the
+run):
 ``section`` and ``table_row`` records and the ``context`` / ``text_forms`` fields go into the
 paper's line. ``cite_context`` records belong to the **cited** paper, so the worker writes them to
 ``chunks/cite-shard-NNNN.jsonl.gz`` (one line per citing paper, ``{citing_paper_id, chunks}``, the
@@ -25,7 +28,11 @@ papers' titles from ``meta/arxiv-meta.jsonl`` (record headers); a kept paper wit
 nor a refs error is counted in ``refs_lines_missing`` (blocking, 0). Their inputs are hashed: the
 refs paper shards and a digest of the ``{paper_id: title}`` pairs. The census counts every kind, the
 contexts whose cited paper is a chunk error (the lex loader drops them: ``cite_context_dropped``),
-the share of tables / figures with a mention context and ``projected.dense_rows_by_kind``.
+the share of tables / figures with a mention context, the tables by header source
+(``table_header``: thead / th / separator / inferred, and ``ambiguous`` tables that give no rows)
+and ``projected.dense_rows_by_kind``; ``equation_share`` and ``projected.vectors_bytes`` count the
+``index.json: dense_kinds`` records only. A table expanding to more than 200 000 cells is a
+per-paper error.
 
 ``run chunk --variant NAME`` (``index.json: chunk_variants = {NAME: {max_tokens, split_tokens,
 overlap}}``, ``corpus.chunker.ChunkConfig``) writes the chunk set ``chunks.<NAME>/`` and
@@ -193,11 +200,14 @@ def _chunk_into(out: "_GzShard", cites, name: str, L: Layout, cdir: Path, items,
           "sample": []}
     if rich.any:
         st.update(tables=0, tables_with_context=0, figures=0, figures_with_context=0)
+    if rich.table_row:
+        st["table_header"] = {}
     refs_lines: dict = {}
     titles: dict = {}
     if rich.cite_context:
         refs_lines, refs_errs = _refs_lines(L.root, name, {pid for pid, _ in items})
-        st.update(cite_records=0, cite_targets={}, cite_tokens=0, refs_lines_missing=0, refs_errors=0)
+        # cite_targets: {cited paper: [records, tokens, body bytes, text_embed bytes]} (exact loadable sums)
+        st.update(cite_records=0, cite_targets={}, refs_lines_missing=0, refs_errors=0)
         titles = _titles(L.root / META_FILE, titles_sha)
     for pid, ident in items:
         ref = refs_lines.get(pid)
@@ -225,8 +235,11 @@ def _chunk_into(out: "_GzShard", cites, name: str, L: Layout, cdir: Path, items,
                 cites.write(cite_line)
             for c in cite_recs:
                 st["cite_records"] += 1
-                st["cite_tokens"] += int(c.get("n_tokens_est") or 0)
-                st["cite_targets"][c["paper_id"]] = st["cite_targets"].get(c["paper_id"], 0) + 1
+                t = st["cite_targets"].setdefault(c["paper_id"], [0, 0, 0, 0])
+                t[0] += 1
+                t[1] += int(c.get("n_tokens_est") or 0)
+                t[2] += len((c.get("body") or "").encode("utf-8"))
+                t[3] += len((c.get("text_embed") or "").encode("utf-8"))
         ch = res["chunks"]
         st["papers"] += 1
         st["records"] += len(ch)
@@ -246,6 +259,8 @@ def _chunk_into(out: "_GzShard", cites, name: str, L: Layout, cdir: Path, items,
                 st[f"{k}s"] += 1
                 st[f"{k}s_with_context"] += bool(c.get("context"))
         st["references"] += len(res["references"])
+        for k, v in (res["stats"].get("table_header") or {}).items():
+            st["table_header"][k] = st["table_header"].get(k, 0) + v
         paper = res["paper"]
         st["zero_passage"] += counts.get("passage", 0) == 0
         st["empty_title"] += not (paper.get("title") or "").strip()
@@ -266,18 +281,21 @@ def _chunk_into(out: "_GzShard", cites, name: str, L: Layout, cdir: Path, items,
     return res
 
 
-def census(stats: list[dict], kept: int, *, kinds=chunker.BASE_KINDS, loadable: set | None = None) -> dict:
+def census(stats: list[dict], kept: int, *, kinds=chunker.BASE_KINDS, loadable: set | None = None,
+           dense_kinds=chunker.BASE_KINDS) -> dict:
     """Sum the shard statistics into the report numbers. ``kinds``: the kinds of the run (base +
     enabled rich kinds); ``loadable``: paper ids that are chunked (kept and not a chunk error) — a
-    citation context counts only when its cited paper is one of them."""
+    citation context counts only when its cited paper is one of them; ``dense_kinds`` (``index.json``,
+    default the base kinds): the denominators of ``equation_share`` and ``projected.vectors_bytes``."""
     tot = {"papers": 0, "errors": 0, "records": 0, "references": 0, "zero_passage": 0, "empty_title": 0,
            "empty_abstract": 0, "body_bytes": 0, "text_embed_bytes": 0}
     by_kind = {k: 0 for k in kinds}
     tok = {k: 0 for k in kinds}
     per_paper: list[int] = []
     rich = {k: 0 for k in ("tables", "tables_with_context", "figures", "figures_with_context", "cite_records",
-                           "cite_tokens", "refs_lines_missing", "refs_errors")}
+                           "refs_lines_missing", "refs_errors")}
     targets: dict = {}
+    headers: dict = {}
     for s in stats:
         for k in tot:
             tot[k] += s.get(k, 0)
@@ -289,21 +307,28 @@ def census(stats: list[dict], kept: int, *, kinds=chunker.BASE_KINDS, loadable: 
         for k in rich:
             rich[k] += s.get(k, 0)
         for t, v in (s.get("cite_targets") or {}).items():
-            targets[t] = targets.get(t, 0) + v
+            acc = targets.setdefault(t, [0, 0, 0, 0])
+            for i in range(4):
+                acc[i] += v[i]
+        for k, v in (s.get("table_header") or {}).items():
+            headers[k] = headers.get(k, 0) + v
     p = tot["papers"]
     cite_on = "cite_context" in kinds
     dropped = 0
     if cite_on:
-        kept_cites = sum(v for t, v in targets.items() if loadable is None or t in loadable)
+        keep = [v for t, v in targets.items() if loadable is None or t in loadable]
+        kept_cites = sum(v[0] for v in keep)
         dropped = rich["cite_records"] - kept_cites
         by_kind["cite_context"] = kept_cites
-        tok["cite_context"] = rich["cite_tokens"] if not dropped else \
-            round(rich["cite_tokens"] * kept_cites / rich["cite_records"])
+        tok["cite_context"] = sum(v[1] for v in keep)
         tot["records"] += kept_cites
+        tot["body_bytes"] += sum(v[2] for v in keep)
+        tot["text_embed_bytes"] += sum(v[3] for v in keep)
 
     def share(x, d):
         return round(x / d, 6) if d else 0.0
 
+    n_dense = sum(by_kind.get(k, 0) for k in dense_kinds)
     extra: dict = {}
     if len(kinds) > len(chunker.BASE_KINDS) or rich["tables"] or rich["figures"]:
         extra["mention_context"] = {
@@ -311,6 +336,8 @@ def census(stats: list[dict], kept: int, *, kinds=chunker.BASE_KINDS, loadable: 
             "table_share": share(rich["tables_with_context"], rich["tables"]),
             "figures": rich["figures"], "figures_with_context": rich["figures_with_context"],
             "figure_share": share(rich["figures_with_context"], rich["figures"])}
+    if "table_row" in kinds:
+        extra["table_header"] = headers  # tables by header source; ``ambiguous`` tables give no rows
     if cite_on:
         extra.update(cite_context_written=rich["cite_records"], cite_context_dropped=dropped,
                      cited_papers=sum(1 for t in targets if loadable is None or t in loadable),
@@ -323,9 +350,9 @@ def census(stats: list[dict], kept: int, *, kinds=chunker.BASE_KINDS, loadable: 
         "references": tot["references"],
         "zero_passage_papers": tot["zero_passage"], "empty_title": tot["empty_title"],
         "empty_abstract": tot["empty_abstract"],
-        "equation_share": share(by_kind.get("equation", 0), tot["records"]),
+        "equation_share": share(by_kind.get("equation", 0), n_dense),
         "body_bytes": tot["body_bytes"], "text_embed_bytes": tot["text_embed_bytes"],
-        "projected": {"vectors_bytes": tot["records"] * VECTOR_BYTES_PER_RECORD,
+        "projected": {"vectors_bytes": n_dense * VECTOR_BYTES_PER_RECORD,
                       "sqlite_bytes": int(SQLITE_BODY_FACTOR * tot["body_bytes"]),
                       **({"dense_rows_by_kind": dict(by_kind)} if len(kinds) > len(chunker.BASE_KINDS) else {})},
         "error_share": share(tot["errors"], tot["errors"] + p),
@@ -370,7 +397,12 @@ class ChunkStage(Stage):
             raise StageError("usage", f"index.json {e}", EXIT_USAGE)
 
     def validate_options(self, options: dict, cfg: dict) -> None:
-        self._rich(cfg)
+        if self._rich(cfg).table_row:  # preflight: table rows read HTML grids through BeautifulSoup
+            try:
+                import bs4  # noqa: F401
+            except ImportError:
+                raise StageError("usage", "rich.table_row needs beautifulsoup4 (pip install beautifulsoup4) or "
+                                          "index.json rich.table_row = false", EXIT_USAGE)
 
     def config_needs(self, cfg: dict) -> list[str]:
         try:
@@ -465,8 +497,8 @@ class ChunkStage(Stage):
         rel = cdir.relative_to(L.root).as_posix()
         write_text_atomic(cdir / "errors.jsonl", "".join(dumps_line(e) + "\n" for e in errors))
         err_ids = {e["paper_id"] for e in errors}
-        nums = census(stats, len(rows), kinds=kinds,
-                      loadable={r["paper_id"] for r in rows} - err_ids if cite else None)
+        nums = census(stats, len(rows), kinds=kinds, loadable={r["paper_id"] for r in rows} - err_ids if cite else None,
+                      dense_kinds=tuple(ctx.cfg.get("dense_kinds") or chunker.BASE_KINDS))
         sample = sorted((s for st in stats for s in st["sample"]), key=lambda r: r["key"])[:SAMPLE_PAPERS]
         head = ["arxiv_id", "paper_id", "title", "first_passage"] + [f"n_{k}" for k in kinds]
         tsv = ["\t".join(head)] + ["\t".join([s["arxiv_id"], s["paper_id"], s["title"], s["first_passage"]]
@@ -481,6 +513,9 @@ class ChunkStage(Stage):
                         + ", ".join(f"{k} {v}" for k, v in nums["projected"]["dense_rows_by_kind"].items()))
             if "table_row" in kinds:
                 summary += f"\ntable_row total {by.get('table_row', 0)}"
+        if "table_header" in nums:
+            summary += "\ntable rows by header source: " + ", ".join(
+                f"{k} {v}" for k, v in nums["table_header"].items())
         if "mention_context" in nums:
             mc = nums["mention_context"]
             summary += (f"\nmention context: tables {mc['tables_with_context']} / {mc['tables']}, figures "

@@ -13,10 +13,14 @@ Rich records (PKG-20261127-176) with their own FTS tables, never in ``chunk_fts`
 citing_paper_id, body)`` (``context_search``; ``exclude_citing`` drops the contexts written by given
 citing papers, the citation hold-out); ``table_row`` rows in ``chunk`` and ``row_fts(chunk_id,
 paper_id, table_object_id, body)`` (``row_search``). ``delete_paper`` removes the contexts where the
-paper is cited or citing; ``replace_paper`` keeps the contexts other papers wrote about it and
-replaces the ones it writes (``chunked["cite_contexts"]``, inserted only when the cited paper is in
-the file). ``meta.n_chunks`` and ``meta.kinds`` describe ``chunk_fts`` only (the planner's record
-count).
+paper is cited or citing; ``replace_paper`` keeps the contexts other papers wrote about it (and
+their vectors) and replaces the ones it writes (``chunked["cite_contexts"]``, inserted only when the
+cited paper is in the file). That order dependence is intended: a context about a paper that is not
+in the file yet is dropped, and comes in with the citing paper's next ``replace_paper`` (the bulk
+path loads every paper first, then ``bulk_load_cites``). ``cite_src(citing_paper_id, chunk_id,
+fts_rowid)`` is the indexed ownership map: deletes go through it (and ``cite_src_chunk``), never a
+scan of ``cite_fts``. Deleting a context row deletes its vectors by chunk id. ``meta.n_chunks``,
+``meta.kinds`` and the ``n_chunks`` count describe ``chunk_fts`` only (the planner's record count).
 
 Scale (PKG-20261127-172): ``bulk_load`` + ``finish_bulk`` fill a fresh file in one pass;
 ``chunk_vocab`` (``fts5vocab``, row type) gives document frequencies for the query planner;
@@ -61,6 +65,11 @@ CREATE TABLE IF NOT EXISTS chunk(
   block_ids TEXT, header TEXT, body TEXT, text_embed TEXT, text_sha256 TEXT, n_tokens_est INTEGER, meta TEXT,
   context TEXT);
 CREATE INDEX IF NOT EXISTS chunk_paper ON chunk(paper_id, kind, ordinal);
+-- PKG-176: who wrote each citation context (cite_fts.citing_paper_id is UNINDEXED: no lookup by it).
+CREATE TABLE IF NOT EXISTS cite_src(
+  citing_paper_id TEXT NOT NULL, chunk_id TEXT NOT NULL, fts_rowid INTEGER NOT NULL,
+  PRIMARY KEY(citing_paper_id, chunk_id)) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS cite_src_chunk ON cite_src(chunk_id);
 CREATE TABLE IF NOT EXISTS reference(
   paper_id TEXT NOT NULL, ref_id TEXT NOT NULL, ordinal INTEGER, text TEXT, page INTEGER, block_id TEXT,
   PRIMARY KEY(paper_id, ref_id));
@@ -203,9 +212,21 @@ class SqliteStore:
         v = self._meta("n_chunks")
         if v is not None:
             return int(v)
-        return self.conn.execute("SELECT count(*) FROM chunk").fetchone()[0]
+        return self.conn.execute(f"SELECT count(*) FROM chunk WHERE kind NOT IN {_OWN_SQL}").fetchone()[0]
 
     # ------------------------------------------------------------------ writes
+    def _delete_cites(self, rows: list) -> None:
+        """Citation contexts ``[(chunk_id, fts_rowid)]``: chunk, vector, cite_fts and cite_src rows."""
+        c = self.conn
+        for i in range(0, len(rows), 500):
+            part = rows[i:i + 500]
+            ids = [r[0] for r in part]
+            q = ",".join("?" * len(part))
+            c.execute(f"DELETE FROM chunk WHERE chunk_id IN ({q})", ids)
+            c.execute(f"DELETE FROM vector WHERE chunk_id IN ({q})", ids)
+            c.execute(f"DELETE FROM cite_fts WHERE rowid IN ({q})", [r[1] for r in part])
+            c.execute(f"DELETE FROM cite_src WHERE chunk_id IN ({q})", ids)
+
     def _delete(self, paper_id: str, *, keep_vectors: bool = False, keep_attrs: bool = False,
                 keep_cited: bool = False) -> None:
         """Every row of the paper, and the citation contexts it wrote about other papers;
@@ -216,15 +237,19 @@ class SqliteStore:
             n = c.execute(f"SELECT count(*) FROM chunk WHERE paper_id = ? AND kind NOT IN {_OWN_SQL}",
                           (paper_id,)).fetchone()[0]
             self._bump_meta(-n)
-        c.execute("DELETE FROM chunk WHERE kind = 'cite_context' AND chunk_id IN "
-                  "(SELECT chunk_id FROM cite_fts WHERE citing_paper_id = ?)", (paper_id,))
-        c.execute("DELETE FROM cite_fts WHERE citing_paper_id = ?", (paper_id,))
+        # contexts it wrote (citing), then, unless kept, the contexts about it (cited): indexed lookups
+        self._delete_cites(c.execute("SELECT chunk_id, fts_rowid FROM cite_src WHERE citing_paper_id = ?",
+                                     (paper_id,)).fetchall())
+        if not keep_cited:
+            self._delete_cites(c.execute(
+                "SELECT s.chunk_id, s.fts_rowid FROM chunk k CROSS JOIN cite_src s ON s.chunk_id = k.chunk_id "
+                "WHERE k.paper_id = ? AND k.kind = 'cite_context'", (paper_id,)).fetchall())
         for t in _TABLES:
-            if (keep_vectors and t == "vector") or (keep_attrs and t in _ATTR_TABLES):
+            if (keep_vectors and t == "vector") or (keep_attrs and t in _ATTR_TABLES) or t == "cite_fts":
                 continue
             if keep_cited and t == "chunk":
                 c.execute("DELETE FROM chunk WHERE paper_id = ? AND kind != 'cite_context'", (paper_id,))
-            elif not (keep_cited and t == "cite_fts"):
+            else:
                 c.execute(f"DELETE FROM {t} WHERE paper_id = ?", (paper_id,))
 
     def delete_paper(self, paper_id: str) -> None:
@@ -250,10 +275,15 @@ class SqliteStore:
         """Citation-context records (``paper_id`` = the cited paper) into ``chunk`` and ``cite_fts``."""
         if not records:
             return 0
+        c = self.conn
         self._insert_chunk_rows(records)
-        self.conn.executemany("INSERT INTO cite_fts(chunk_id, paper_id, citing_paper_id, body) VALUES (?,?,?,?)",
-                              [(r["chunk_id"], r["paper_id"], (r.get("meta") or {}).get("citing_paper_id"),
-                                index_text(r["body"] or "")) for r in records])
+        top = c.execute("SELECT rowid FROM cite_fts ORDER BY rowid DESC LIMIT 1").fetchone()
+        base = top[0] if top else 0
+        rows = [(base + 1 + i, r["chunk_id"], r["paper_id"], (r.get("meta") or {}).get("citing_paper_id"),
+                 index_text(r["body"] or "")) for i, r in enumerate(records)]
+        c.executemany("INSERT INTO cite_fts(rowid, chunk_id, paper_id, citing_paper_id, body) VALUES (?,?,?,?,?)", rows)
+        c.executemany("INSERT INTO cite_src(citing_paper_id, chunk_id, fts_rowid) VALUES (?,?,?)",
+                      [(x[3], x[1], x[0]) for x in rows])
         return len(records)
 
     def _insert(self, chunked: dict, now: str | None) -> int:
@@ -295,6 +325,8 @@ class SqliteStore:
             c.execute("DELETE FROM _keep")
             c.executemany("INSERT INTO _keep VALUES (?,?)",
                           [(ch["chunk_id"], ch["text_sha256"]) for ch in chunked["chunks"]])
+            c.execute("INSERT INTO _keep SELECT chunk_id, text_sha256 FROM chunk WHERE paper_id = ? "
+                      "AND kind = 'cite_context'", (pid,))  # contexts about it stay, and so do their vectors
             c.execute("DELETE FROM vector WHERE paper_id = ? AND NOT EXISTS (SELECT 1 FROM _keep k "
                       "WHERE k.chunk_id = vector.chunk_id AND k.text_sha256 = vector.text_sha256)", (pid,))
             n = self._insert(chunked, time.strftime("%Y-%m-%dT%H:%M:%S"))
@@ -811,7 +843,8 @@ class SqliteStore:
         order = {"meta": "key", "paper": "paper_id", "section": "paper_id, section_id", "chunk": "chunk_id",
                  "reference": "paper_id, ref_id", "vector": "chunk_id, model_id",
                  "paper_attr": "paper_id", "paper_cat": "paper_id, category", "chunk_fts": "rowid",
-                 "reference_fts": "rowid", "cite_fts": "rowid", "row_fts": "rowid"}
+                 "reference_fts": "rowid", "cite_fts": "rowid", "row_fts": "rowid",
+                 "cite_src": "citing_paper_id, chunk_id"}
         self._has_df = self.conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'chunk_df'").fetchone() is not None
         if self._has_df:  # checked now: another connection may have dropped it
             order["chunk_df"] = "term"
@@ -823,12 +856,19 @@ class SqliteStore:
             yield json.dumps(["chunk_vocab", *r], ensure_ascii=False)
 
     # ------------------------------------------------------------------ vectors (phase I2)
-    def chunks_for_embedding(self, model_id: str, *, paper_id: str | None = None) -> list[dict]:
-        """Records (not references) with no vector for ``model_id`` or a vector of an older text."""
+    def chunks_for_embedding(self, model_id: str, *, paper_id: str | None = None,
+                             kinds: Sequence[str] | None = None) -> list[dict]:
+        """Records (not references) with no vector for ``model_id`` or a vector of an older text;
+        ``kinds`` (default: every kind except ``OWN_FTS_KINDS``, which are not embedded here)."""
         sql = ("SELECT c.chunk_id, c.paper_id, c.text_embed, c.text_sha256 FROM chunk c "
                "LEFT JOIN vector v ON v.chunk_id = c.chunk_id AND v.model_id = ? "
                "WHERE (v.chunk_id IS NULL OR v.text_sha256 != c.text_sha256)")
         args: list = [model_id]
+        if kinds is None:
+            sql += f" AND c.kind NOT IN {_OWN_SQL}"
+        else:
+            sql += f" AND c.kind IN ({','.join('?' * len(kinds))})"
+            args.extend(kinds)
         if paper_id is not None:
             sql += " AND c.paper_id = ?"
             args.append(paper_id)

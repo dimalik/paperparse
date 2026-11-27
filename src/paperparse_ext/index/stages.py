@@ -62,7 +62,8 @@ except ImportError:  # pragma: no cover - not Linux / macOS
 
 __all__ = ["EXIT_OK", "EXIT_GATE", "EXIT_USAGE", "EXIT_NOT_FOUND", "EXIT_LOCKED", "EXIT_SERVICE", "Check",
            "StageResult", "StageError", "Locked", "Lock", "Context", "Stage", "StageInfo", "registry",
-           "get_stage", "variant_names", "run_stage", "load_config", "load_manifest", "manifest_passes", "stage_current",
+           "get_stage", "variant_names", "run_stage", "upstream",
+           "load_config", "load_manifest", "manifest_passes", "stage_current",
            "lock_holder", "cleanup_tmp", "file_sha256", "code_sha256", "stage_code_sha256", "verify_stage",
            "parallel", "WorkerDied", "registry_errors", "instance_names", "stage_passes", "load_stage", "instance_warnings",
            "percentiles", "now"]
@@ -680,11 +681,24 @@ def stage_current(layout: Layout, cfg: dict, name: str) -> tuple[bool, str]:
     return True, ""
 
 
+def upstream(cfg: dict, stage: Stage) -> list[str]:
+    """Every stage ``stage`` needs, in build order: ``NEEDS`` transitively, closed over
+    ``config_needs`` of the stage and of every stage reached (e.g. lex → chunk → refs when
+    ``rich.cite_context`` is on)."""
+    up: set[str] = set()
+    todo = [*ancestors(stage.variant_of or stage.name), *stage.config_needs(cfg)]
+    while todo:
+        n = todo.pop()
+        if n in up:
+            continue
+        up.add(n)
+        todo += ancestors(n)
+        todo += get_stage(n).config_needs(cfg)
+    return [s.name for s in registry() if s.name in up]
+
+
 def _check_upstream(layout: Layout, cfg: dict, stage: Stage) -> None:
-    up = set(ancestors(stage.variant_of or stage.name))
-    for extra in stage.config_needs(cfg):
-        up |= {extra, *ancestors(extra)}
-    up = [s.name for s in registry() if s.name in up]
+    up = upstream(cfg, stage)
     missing = [n for n in up if not stage_passes(layout, n, cfg)]
     if missing:
         raise StageError("needs", f"stage {stage.name} needs a passing {', '.join(missing)} first (or --force)",

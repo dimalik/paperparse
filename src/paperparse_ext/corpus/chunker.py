@@ -29,11 +29,11 @@ import hashlib
 import math
 import re
 from dataclasses import asdict, dataclass, fields
-from html.parser import HTMLParser
 
 __all__ = ["chunk_paper", "est_tokens", "split_sentences", "index_text", "SCHEMAS", "SEP", "KINDS", "BASE_KINDS",
            "RICH_KINDS", "OWN_FTS_KINDS", "RichConfig", "ChunkConfig", "caption_label", "mention_regex",
-           "mention_sentences", "table_rows", "TEXT_FORMS"]
+           "mention_sentences", "table_rows", "table_row_info", "TEXT_FORMS",
+           "MAX_TABLE_CELLS"]
 
 SCHEMAS = frozenset({"paperparse-chandra/1"})
 SEP = " › "
@@ -253,34 +253,46 @@ def _table_embed_part(md: str) -> tuple[str, int, bool]:
 
 # --- rich-record helpers ------------------------------------------------------------------------
 
-_LABEL_NUM = r"(?:[A-Z]\.?[ \t]?\d+|\d+|[IVXLC]+\b)"
+_HIER = r"\d+(?:[.\-–]\d+)*"  # 3, 3.1, 3-1, 4.2.1 (a trailing dot is punctuation, not part of the label)
+_LABEL_NUM = rf"(?:[A-Z]\.?[ \t]?{_HIER}|{_HIER}|[IVXLC]+\b)"
 _LABEL_WORD = {"table": r"(?:table|tab\.?)", "figure": r"(?:figure|fig\.?)"}
 _LABEL_PLURAL = {"table": r"(?:tables|tabs\.?)", "figure": r"(?:figures|figs\.?)"}
 _CAPTION_RE = {k: re.compile(rf"^[\W_]*(?i:{w})[\s~]*(?P<n>{_LABEL_NUM})(?!\d)") for k, w in _LABEL_WORD.items()}
-_LIST_TOKEN = r"(?:[A-Z]\.?\s?\d+|\d+|[IVXLC]+)(?:[a-z]|\([a-z]\))?"
+_LIST_TOKEN = rf"(?:[A-Z]\.?\s?{_HIER}|{_HIER}|[IVXLC]+)(?:[a-z]|\([a-z]\))?"
 _ROMAN = re.compile(r"[IVXLC]+")
 _MENTION_HINT = re.compile(r"(?i:tab|fig)")
 
 
 def caption_label(caption: str, kind: str) -> str | None:
-    """The object's label from its caption (``Table 3`` / ``Tab. 3`` → ``3``, ``TABLE III`` → ``III``,
-    ``Table A.1`` → ``A1``, ``Fig. 2`` → ``2``); None when the caption does not start with one."""
+    """The object's label from its caption, whole (``Table 3`` / ``Tab. 3`` → ``3``, ``Table 3.1`` →
+    ``3.1``, ``Table 3-1`` → ``3-1``, ``TABLE III`` → ``III``, ``Table A.1`` → ``A1``, ``Fig. 2.`` →
+    ``2``); None when the caption does not start with one."""
     m = _CAPTION_RE[kind].match(index_text(caption or ""))
-    return re.sub(r"[.\s]", "", m.group("n")) if m else None
+    if not m:
+        return None
+    n = m.group("n").replace("–", "-")
+    return re.sub(r"^([A-Z])\.?\s?", r"\1", n) if n[:1].isalpha() and not _ROMAN.fullmatch(n) else n
 
 
 def mention_regex(kind: str, label: str) -> re.Pattern:
-    """Matches a mention of ``<kind> <label>`` in running text with a word boundary: ``Table 3`` /
-    ``Tab. 3`` / ``Tables 2 and 3`` / ``Fig. 3a`` / ``Figure 3(b)``, never ``Table 31`` or ``Table 3.1``."""
+    """Matches a mention of ``<kind> <label>`` (the whole label of ``caption_label``) in running text with
+    a word boundary: ``Table 3`` / ``Tab. 3`` / ``Tables 2 and 3`` / ``Fig. 3a`` / ``Figure 3(b)``; the
+    label ``3`` never matches ``Table 31`` or ``Table 3.1``, and ``3.1`` never matches ``Table 3``."""
+
+    def hier(x: str) -> str:
+        return r"[.\-–]".join(re.escape(p) for p in re.split(r"[.\-–]", x))
+
     if _ROMAN.fullmatch(label):
         num = label
     elif label[:1].isalpha():
-        num = re.escape(label[0]) + r"\.?\s?" + re.escape(label[1:])
+        num = re.escape(label[0]) + r"\.?\s?" + hier(label[1:])
     else:
-        num = re.escape(label)
-    word, plural = _LABEL_WORD[kind], _LABEL_PLURAL[kind]
-    return re.compile(rf"(?<![\w-])(?:(?i:{word})[\s~]*|(?i:{plural})[\s~]*(?:{_LIST_TOKEN}\s*(?:,|and|&)\s*){{0,6}})"
-                      rf"{num}(?:[a-z]|\([a-z]\))?(?![\w]|\.\d)")
+        num = hier(label)
+    word, plural = f"(?i:{_LABEL_WORD[kind]})", f"(?i:{_LABEL_PLURAL[kind]})"
+    if _ROMAN.fullmatch(label):  # "the figure I show": a roman label needs a capitalised word
+        word, plural = (f"(?=[A-Z]){x}" for x in (word, plural))
+    return re.compile(rf"(?<![\w-])(?:{word}[\s~]*|{plural}[\s~]*(?:{_LIST_TOKEN}\s*(?:,\s*and|,|and|&)\s*){{0,6}})"
+                      rf"{num}(?:[a-z]|\([a-z]\))?(?![\w]|[.\-–]\d)")
 
 
 _ABBREV_END = re.compile(r"(?:\b(?:figs?|tabs?|eqs?|secs?|refs?|nos?|apps?|e\.g|i\.e|cf|vs|al|resp|approx)\.)$", re.I)
@@ -326,14 +338,19 @@ def _tail_sentences(text: str, budget_tokens: int) -> str:
 
 
 _NUM_STRIP = re.compile(r"\\(?:mathbf|textbf|mathrm|textrm|text|bf|boldsymbol|underline|mathit|textit|it)\b|"
-                        r"\\(?:dagger|ddagger|star|ast)\b|<su[pb]>.*?</su[pb]>|[\s$*_{}~^†‡§¶]")
-_NUM_RE = re.compile(r"[(\[]?[-+−–]?(?:\d+(?:[.,]\d+)*|\.\d+)%?(?:±[-+]?(?:\d+(?:[.,]\d+)*|\.\d+)%?)?[)\]]?"
-                     r"[kKMBGx×]?")
+                        r"\\(?:dagger|ddagger|star|ast)\b|<sub>.*?</sub>|[\s$*_{}~†‡§¶]")
+_NUM = r"[-+−–]?(?:\d+(?:[.,]\d+)*|\.\d+)"
+_SCI = rf"{_NUM}(?:[eE][-+−]?\d+|\^[-+−]?\d+|(?:×|x|\\times)10\^?[-+−]?\d+)?"
+# number (scientific notation, ``±``, a comparison sign) and an optional short unit: 0.5, 12.3%, 1e-4, $10^{-3}$,
+# <0.01, ~3, 1.2M, 3x, 0.19 kWh, 3 h
+_NUM_RE = re.compile(rf"[(\[]?(?:<=|>=|[<>≤≥≈])?{_SCI}%?(?:±{_SCI}%?)?[)\]]?(?:[a-zA-Zµμ°%]{{1,5}})?")
+MAX_TABLE_CELLS = 200_000  # expanded grid positions of one table; more raises ValueError (a per-paper error)
 
 
 def _is_numeric(cell: str) -> bool:
     t = (cell or "").replace("\\pm", "±").replace("+/-", "±").replace("\\%", "%")
-    t = _NUM_STRIP.sub("", t)
+    t = re.sub(r"<sup>(.*?)</sup>", r"^\1", t)
+    t = _NUM_STRIP.sub("", t).rstrip("^")
     return bool(t) and bool(_NUM_RE.fullmatch(t))
 
 
@@ -344,35 +361,56 @@ def _span(v) -> int:  # as chandra.htmlmd._int
         return 1
 
 
-def _html_grid(html: str) -> tuple[list[list[str]], dict]:
-    """``(rows, origin)``: cell texts of ``chandra.htmlmd.table_grid`` and, per position, the
-    ``(row, col)`` of the cell that covers it (a span copy points to its origin). The placement
-    repeats ``table_grid``'s on the same parse."""
-    from ..chandra.htmlmd import soup_of, table_grid  # lazy: BeautifulSoup only when a table has HTML
+def _html_grid(html: str) -> dict | None:
+    """One parse of the first ``<table>`` with the placement of ``chandra.htmlmd.table_grid``:
+    ``{rows, origin, thead, th, nested}`` — cell texts as ``table_grid`` gives them (a span copy is
+    ``''``), the ``(row, col)`` of the cell covering each position, per ``<tr>`` whether it is in
+    ``<thead>`` / has only ``<th>`` cells, and whether a table is nested. More than
+    ``MAX_TABLE_CELLS`` expanded positions raise ValueError."""
+    from ..chandra.htmlmd import _WS, _inline_join, soup_of  # lazy: BeautifulSoup only when a table has HTML
 
-    rows = table_grid(html)
     t = soup_of(html).find("table")
+    if t is None:
+        return None
     origin: dict = {}
-    if t is None or not rows:
-        return rows, origin
+    text: dict = {}
+    thead, th = [], []
+    cells = 0
     for r, tr in enumerate(t.find_all("tr")):
+        tds = tr.find_all(["td", "th"], recursive=False)
+        thead.append(tr.find_parent("thead") is not None)
+        th.append(bool(tds) and all(x.name == "th" for x in tds))
         c = 0
-        for cell in tr.find_all(["td", "th"], recursive=False):
+        for cell in tds:
             while (r, c) in origin:
                 c += 1
             rs, cs = _span(cell.get("rowspan")), _span(cell.get("colspan"))
+            cells += rs * cs
+            if cells > MAX_TABLE_CELLS:
+                raise ValueError(f"table expands to more than {MAX_TABLE_CELLS} cells (rowspan / colspan)")
+            text[(r, c)] = _WS.sub(" ", _inline_join(cell).replace("  \n", " ")).strip()
             for dr in range(rs):
                 for dc in range(cs):
                     origin[(r + dr, c + dc)] = (r, c)
             c += cs
-    return rows, origin
+    if not origin:
+        return {"rows": [], "origin": {}, "thead": thead, "th": th, "nested": False}
+    nr = max(r for r, _ in origin) + 1
+    nc = max(c for _, c in origin) + 1
+    rows = [[text.get((r, c), "") if origin.get((r, c)) == (r, c) else "" for c in range(nc)] for r in range(nr)]
+    return {"rows": rows, "origin": origin, "thead": thead, "th": th, "nested": t.find("table") is not None}
 
 
-def _pipe_grid(md: str) -> list[list[str]]:
-    rows = []
+def _pipe_grid(md: str) -> tuple[list[list[str]], int | None]:
+    """``(rows, rows above the separator line or None)`` of a Markdown pipe table."""
+    rows, sep = [], None
     for ln in (md or "").splitlines():
         st = ln.strip()
-        if not st or "|" not in st or _TABLE_SEP.match(st):
+        if not st or "|" not in st:
+            continue
+        if _TABLE_SEP.match(st):
+            if sep is None:
+                sep = len(rows)
             continue
         if st.startswith("|"):
             st = st[1:]
@@ -380,64 +418,120 @@ def _pipe_grid(md: str) -> list[list[str]]:
             st = st[:-1]
         rows.append([c.strip().replace("\\|", "|") for c in re.split(r"(?<!\\)\|", st)])
     n = max((len(r) for r in rows), default=0)
-    return [r + [""] * (n - len(r)) for r in rows]
+    return [r + [""] * (n - len(r)) for r in rows], (sep or None)
 
 
-def table_rows(table: dict, caption: str, limit: int) -> list[tuple[int, str]]:
-    """``[(grid row index, text)]`` of a table's data rows (see the module notes): the grid of
-    ``html`` (spans expanded) or of the Markdown pipe table; header rows = the rows before the first
-    row with a numeric cell (at least one); a data row without a numeric cell is skipped; at most
-    ``limit`` rows."""
+def table_row_info(table: dict, caption: str, limit: int) -> dict:
+    """``{rows: [(grid row index, text)], header, ambiguous}`` of a table (see ``table_rows``).
+
+    Header rows come from the structure: the ``<thead>`` rows (they must be the leading rows), else
+    the leading rows of ``<th>`` cells only, else (pipe table) the rows above the separator line
+    (``header`` = ``thead`` / ``th`` / ``separator``); only without any of them the numeric rule
+    decides (rows before the first row with a numeric cell, at least one; ``inferred``). A body row
+    whose only non-empty cell spans the full width is a group label: it prefixes the following rows
+    (``group › row header``) and never enters a column label; a header row of that shape is a title
+    and is skipped too. With a structural header a row with any non-empty value cell is data; with
+    an inferred one it also needs a numeric cell. Precision first: a nested table, ``<thead>`` rows
+    that are not leading, a header cell spanning into the body, a header-only row inside the body,
+    or no labelled value column makes the table ``ambiguous`` and gives no rows."""
     html = table.get("html") or ""
     md = table.get("md") or ""
-    if "<table" in html.lower():
-        grid, origin = _html_grid(html)
-    elif "<table" in md.lower():
-        grid, origin = _html_grid(md)
+    src = html if "<table" in html.lower() else (md if "<table" in md.lower() else None)
+    out = {"rows": [], "header": None, "ambiguous": False}
+    if src is not None:
+        g = _html_grid(src)
+        if g is None or not g["rows"]:
+            return out
+        grid, origin = g["rows"], g["origin"]
+        if g["nested"]:
+            out["ambiguous"] = True
+            return out
+        heads = [i for i, h in enumerate(g["thead"]) if h]
+        lead_th = next((i for i, h in enumerate(g["th"]) if not h), len(g["th"]))
+        if heads:
+            if heads != list(range(len(heads))):
+                out["ambiguous"] = True
+                return out
+            n_head, how = len(heads), "thead"
+        elif lead_th:
+            n_head, how = lead_th, "th"
+        else:
+            n_head, how = None, "inferred"
+        th_rows = g["th"]
     else:
-        grid, origin = _pipe_grid(md), {}
+        grid, sep = _pipe_grid(md)
+        origin, th_rows = {}, []
+        n_head, how = (sep, "separator") if sep else (None, "inferred")
     if not grid:
-        return []
+        return out
     width = max(len(r) for r in grid)
 
-    def at(r, c, fill=True):
-        o = origin.get((r, c), (r, c))
-        if o != (r, c) and not fill:
-            return ""
+    def org(r, c):
+        return origin.get((r, c), (r, c))
+
+    def at(r, c):
+        o = org(r, c)
         orow = grid[o[0]] if o[0] < len(grid) else []
         return orow[o[1]] if o[1] < len(orow) else ""
 
+    def full_width(r):  # one non-empty cell covering the whole row
+        os_ = {org(r, c) for c in range(width)}
+        return len(os_) == 1 and bool(at(r, 0)) and width > 1
+
     numeric = [any(_is_numeric(x) for x in row) for row in grid]
-    first = next((i for i, v in enumerate(numeric) if v), None)
-    if first is None:
-        return []
-    n_head = max(1, first)
+    if n_head is None:
+        first = next((i for i, v in enumerate(numeric) if v), None)
+        if first is None:
+            return out
+        n_head = max(1, first)
+    else:
+        spans_down = any(org(r, c)[0] < n_head for r in range(n_head, len(grid)) for c in range(width))
+        header_inside = any(th_rows[r] and not full_width(r) for r in range(n_head, min(len(th_rows), len(grid))))
+        if spans_down or header_inside:
+            out["ambiguous"] = True
+            return out
+    out["header"] = how
     labels = []
     for c in range(width):
         parts: list[str] = []
         for r in range(n_head):
+            if full_width(r):
+                continue
             x = at(r, c)
             if x and (not parts or parts[-1] != x):
                 parts.append(x)
         labels.append(" / ".join(parts))
+    if not any(labels[1:]):
+        out["ambiguous"] = True
+        return out
     cap = " ".join((caption or "").split())[:ROW_CAPTION_CHARS].rstrip()
-    out: list[tuple[int, str]] = []
+    group = ""
     for r in range(n_head, len(grid)):
-        if not numeric[r]:
+        if full_width(r):
+            group = at(r, 0)
+            continue
+        if how == "inferred" and not numeric[r]:
             continue
         head = at(r, 0)
         vals = []
         for c in range(1, width):
-            o = origin.get((r, c), (r, c))
+            o = org(r, c)
             v = at(r, c) if o[1] == c else ""  # a row span copy carries its value down; a column span copy is empty
             if v:
                 vals.append(f"{labels[c]} = {v}" if labels[c] else v)
         if not vals:
             continue
-        out.append((r, " | ".join(x for x in (cap, head, "; ".join(vals)) if x)))
-        if len(out) >= limit:
+        rowhead = f"{group} › {head}" if group and head else (group or head)
+        out["rows"].append((r, " | ".join(x for x in (cap, rowhead, "; ".join(vals)) if x)))
+        if len(out["rows"]) >= limit:
             break
     return out
+
+
+def table_rows(table: dict, caption: str, limit: int) -> list[tuple[int, str]]:
+    """``[(grid row index, text)]`` of a table's data rows, text = ``caption | row header | column
+    = value; …``, at most ``limit`` (``table_row_info`` gives the rules and the header source)."""
+    return table_row_info(table, caption, limit)["rows"]
 
 
 def chunk_paper(doc: dict, *, refs: dict | None = None, rich: RichConfig | None = None,
@@ -694,10 +788,13 @@ def chunk_paper(doc: dict, *, refs: dict | None = None, rich: RichConfig | None 
                  body=body, embed_part=body, chunk_id=_sha(f"{paper_id}|section|{s['id']}|0")[:24],
                  meta={"n_passages": len(parts), "subsections": subs})
 
+    row_stats = {"thead": 0, "th": 0, "separator": 0, "inferred": 0, "ambiguous": 0, "none": 0}
     if rich.table_row:
         for t in doc.get("tables") or []:
             sid, path = where(t["id"])
-            for r, text in table_rows(t, caption_md(t.get("caption_id")), rich.row_max_per_table):
+            info = table_row_info(t, caption_md(t.get("caption_id")), rich.row_max_per_table)
+            row_stats[info["header"] or ("ambiguous" if info["ambiguous"] else "none")] += 1
+            for r, text in info["rows"]:
                 emit("table_row", t["id"], section_id=sid, section_path=path, pages=[t["page"]], bbox=t.get("bbox"),
                      object_id=t["id"], block_ids=[t["id"]], header=_header(title, path, "Table"), body=text,
                      embed_part=text, chunk_id=_sha(f"{paper_id}|table_row|{t['id']}|{r}")[:24],
@@ -759,6 +856,8 @@ def chunk_paper(doc: dict, *, refs: dict | None = None, rich: RichConfig | None 
                    "block_id": r.get("block_id")} for i, r in enumerate(doc.get("references") or [])]
     stats = {k: v for k, v in counters.items()}
     stats["reference"] = len(references)
+    if rich.table_row:
+        stats["table_header"] = row_stats  # tables by header source (``table_row_info``); ambiguous: no rows
     pages = doc.get("pages")
     n_pages = source.get("page_count") or (len(pages) if isinstance(pages, list) else pages)
     paper = {"paper_id": paper_id, "source_sha256": sha, "title": title, "abstract": abstract,

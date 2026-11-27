@@ -151,3 +151,70 @@ def test_older_files_open_and_search(tmp_path):
     s = open_db(db)
     assert search(s, "gizmo", mode="bm25")["hits"] and s.context_search(fts_query("gizmo"), limit=3) == []
     s.close()
+
+
+# --- review fixes: indexed ownership, vectors, counts, exact re-scoring with contexts ----------------
+
+def _vec_rows(s, ids, model="m"):
+    return [{"chunk_id": c, "paper_id": s.get_chunk(c)["paper_id"], "model_id": model, "dim": 2, "dtype": "float16",
+             "text_sha256": s.get_chunk(c)["text_sha256"], "vec": b"\0" * 4} for c in ids]
+
+
+def test_context_deletes_use_indexes(store):
+    s, _ = store
+    plans = []
+    for sql, args in (("SELECT chunk_id, fts_rowid FROM cite_src WHERE citing_paper_id = ?", (A,)),
+                      ("SELECT s.chunk_id, s.fts_rowid FROM chunk k CROSS JOIN cite_src s ON s.chunk_id = k.chunk_id "
+                       "WHERE k.paper_id = ? AND k.kind = 'cite_context'", (B,)),
+                      ("DELETE FROM cite_fts WHERE rowid IN (?)", (1,)),
+                      ("DELETE FROM cite_src WHERE chunk_id IN (?)", ("x",)),
+                      ("DELETE FROM vector WHERE chunk_id IN (?)", ("x",))):
+        plan = [r[3] for r in s.conn.execute("EXPLAIN QUERY PLAN " + sql, args)]
+        plans.append(plan)
+        # an FTS5 table always reports SCAN; "INDEX 0:=" is its rowid lookup ("INDEX 0:" = a full scan)
+        assert not any(p.startswith("SCAN") and not p.endswith("VIRTUAL TABLE INDEX 0:=") for p in plan), (sql, plan)
+    full = [r[3] for r in s.conn.execute("EXPLAIN QUERY PLAN DELETE FROM cite_fts WHERE citing_paper_id = ?", (A,))]
+    assert full == ["SCAN cite_fts VIRTUAL TABLE INDEX 0:"]  # what the deletes no longer do
+    assert s.counts()["cite_fts"] == s.conn.execute("SELECT count(*) FROM cite_src").fetchone()[0] == 2
+
+
+def test_context_vectors_follow_their_rows(store):
+    s, chunked = store
+    ctx_a = chunked[A]["cite_contexts"][0]["chunk_id"]
+    ctx_c = chunked[C]["cite_contexts"][0]["chunk_id"]
+    s.put_vectors(_vec_rows(s, [ctx_a, ctx_c]))
+    s.replace_paper(chunked[B])  # re-index the cited paper: the contexts about it keep their vectors
+    assert set(s.vector_models()) == {"m"} and s.vector_models()["m"] == 2
+    s.replace_paper(dict(chunked[A], cite_contexts=[]))  # A stops writing its context: row and vector go
+    assert [tuple(r) for r in s.conn.execute("SELECT chunk_id FROM vector")] == [(ctx_c,)]
+    s.delete_paper(B)  # the cited paper goes: C's context about it and its vector go too
+    assert s.vector_models() == {} and s.conn.execute("SELECT count(*) FROM cite_src").fetchone()[0] == 0
+
+
+def test_laptop_embedding_and_counts_skip_own_kinds(tmp_path):
+    s = open_db(tmp_path / "r.sqlite")
+    s.replace_paper(chunk_paper(_paper("a", "Paper A", "Some text."), rich=RichConfig()))
+    kinds = {r["chunk_id"]: s.get_chunk(r["chunk_id"])["kind"] for r in s.chunks_for_embedding("m")}
+    assert kinds and "table_row" not in kinds.values() and "section" in kinds.values()
+    assert {s.get_chunk(r["chunk_id"])["kind"] for r in s.chunks_for_embedding("m", kinds=["table_row"])} == {"table_row"}
+    assert s._meta("n_chunks") is None  # not bulk-loaded: the count fallback
+    assert s.n_chunks() == s.counts()["chunk_fts"] < s.counts()["chunk"]
+    s.close()
+
+
+def test_exact_rescoring_with_a_filled_context_column(store):
+    from paperparse_ext.corpus import ftsplan
+    s, _ = store
+    n_ctx = s.conn.execute("SELECT count(*) FROM chunk_fts WHERE context != ''").fetchone()[0]
+    assert n_ctx >= 1
+    worst, seen = 0.0, 0
+    for terms in (["ZETAWORD"], ["table", "scores"], ["zorbling", "ZETAWORD", "widgets"], ["lists", "results"]):
+        toks = ftsplan.query_tokens(" ".join(terms), s.tokenizer)
+        rows = s.bm25_chunks(ftsplan.fts_string(toks), kinds=list(DEFAULT_KINDS), paper_id=None, limit=1000,
+                             with_fts=True)
+        inputs = s.exact_bm25_inputs(rows, toks)
+        again = {r["chunk_id"]: r["bm25"] for r in ftsplan.rescore(rows, toks, inputs, k1=1.2, b=0.75,
+                                                                     weights=s.column_weights(None))}
+        seen += sum(1 for r in rows if r["_fts"].get("context"))
+        worst = max([worst] + [abs(again[r["chunk_id"]] - r["bm25"]) for r in rows])
+    assert seen >= 1 and worst <= 1e-9

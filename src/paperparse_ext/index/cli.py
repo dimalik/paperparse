@@ -99,6 +99,9 @@ def _build() -> argparse.ArgumentParser:
     p.add_argument("--seed", type=int, default=DEFAULT_SEED)
     p.add_argument("--workers", type=_positive, help="worker processes (default: CPU count)")
     p.add_argument("--shard-papers", type=_positive, default=DEFAULT_SHARD_PAPERS, help="papers per shard")
+    p.add_argument("--no-rich", action="store_true",
+                   help="index.json rich = false: no section / table-row / citation-context records (chunk then "
+                        "does not need refs)")
     p = cmd("preflight", "check tools, versions, disk, inodes, links; exit 2 when a required check fails")
     p.add_argument("--min-free-gb", type=float, help=f"default {MIN_FREE_GB_FULL:g} (full) or "
                                                      f"{MIN_FREE_GB_SAMPLE:g} (sample)")
@@ -142,7 +145,7 @@ def _build() -> argparse.ArgumentParser:
 def _init(a) -> int:
     L = Layout(a.index)
     cfg = new_config(parsed_roots=a.parsed, expected_papers=a.expected, sample=a.sample, seed=a.seed,
-                     shard_papers=a.shard_papers, workers=a.workers)
+                     shard_papers=a.shard_papers, workers=a.workers, rich=not a.no_rich)
     if L.config.exists():
         old = load_config(L)
         diff = config_diff(old, cfg)

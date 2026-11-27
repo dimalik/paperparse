@@ -7,8 +7,9 @@ import pytest
 
 from corpus_helpers import make_doc
 
-from paperparse_ext.corpus.chunker import (BASE_KINDS, ChunkConfig, RichConfig, caption_label, chunk_paper,
-                                           est_tokens, mention_regex, split_sentences, table_rows)
+from paperparse_ext.corpus.chunker import (BASE_KINDS, MAX_TABLE_CELLS, ChunkConfig, RichConfig, _is_numeric,
+                                           caption_label, chunk_paper, est_tokens, mention_regex, split_sentences,
+                                           table_row_info, table_rows)
 
 A_SHA = "aaaaaaaaaaaaaaaa" + "0" * 48
 B_ID = "bbbbbbbbbbbbbbbb"
@@ -79,6 +80,24 @@ def test_caption_labels_and_mention_regex():
     assert fig.search("Fig. 2a shows") and fig.search("Figure 2(b)") and not fig.search("Fig. 22")
     assert mention_regex("table", "A1").search("in Table A.1 we") and mention_regex("table", "II").search("Table II.")
     assert not mention_regex("table", "I").search("Table II.")
+    assert not mention_regex("figure", "I").search("in the figure I show")  # a roman label needs a capital word
+    assert mention_regex("table", "3").search("Tables 1, 2, and 3")
+
+
+def test_hierarchical_labels_both_directions():
+    assert caption_label("Table 3.1: Results", "table") == "3.1"
+    assert caption_label("Table 3-1. Results", "table") == "3-1"
+    assert caption_label("Figure 4.2.1 Overview", "figure") == "4.2.1"
+    assert caption_label("Table 3. Results", "table") == "3" and caption_label("Fig. 2.", "figure") == "2"
+    assert caption_label("Table A.1.2: x", "table") == "A1.2"
+    t3, t31 = mention_regex("table", "3"), mention_regex("table", "3.1")
+    assert t3.search("as Table 3 shows") and not t3.search("as Table 3.1 shows") and not t3.search("Table 3-1")
+    assert t31.search("as Table 3.1 shows") and t31.search("Table 3-1 lists") and t31.search("see Table 3.1.")
+    assert not t31.search("as Table 3 shows") and not t31.search("Table 3.11") and not t31.search("Table 3.1.2")
+    d = _mention_doc()
+    d["blocks"][4]["md"] = "Table 3.1: Main results."
+    tab, = _kind(chunk_paper(d, rich=RichConfig()), "table")
+    assert "context" not in tab  # the text mentions Table 3 only: nothing is attached to Table 3.1
 
 
 def _mention_doc():
@@ -195,7 +214,9 @@ SPAN_HTML = """<table><thead>
 def test_table_rows_with_two_row_header_and_spanning_first_column():
     rows = table_rows({"html": SPAN_HTML, "md": ""}, "Table 2: Translation quality.", 200)
     assert rows == [(2, "Table 2: Translation quality. | WMT | Model = Base; BLEU / En-De = 27.3; BLEU / En-Fr = 38.1"),
-                    (3, "Table 2: Translation quality. | WMT | Model = Big; BLEU / En-De = **28.4**; BLEU / En-Fr = 41.0")]
+                    (3, "Table 2: Translation quality. | WMT | Model = Big; BLEU / En-De = **28.4**; BLEU / En-Fr = 41.0"),
+                    (4, "Table 2: Translation quality. | IWSLT | Model = Base; BLEU / En-De = n/a; BLEU / En-Fr = —")]
+    assert table_row_info({"html": SPAN_HTML}, "", 200)["header"] == "thead"  # a structural header: any value is data
     assert [r for r, _ in table_rows({"html": SPAN_HTML, "md": ""}, "c", 1)] == [2]
     assert table_rows({"html": "", "md": SPAN_HTML}, "Table 2: Translation quality.", 200) == rows  # HTML kept in md
 
@@ -206,7 +227,9 @@ def test_table_rows_pipe_text_only_cap_and_records():
     assert len(rows) == 10 and rows[0] == (1, "row0 | value = 0.5")
     assert len(table_rows({"md": md, "html": ""}, "", 3)) == 3
     text_only = "| a | b |\n|---|---|\n| x | y |\n| z | w |"
-    assert table_rows({"md": text_only, "html": ""}, "cap", 200) == []
+    assert table_rows({"md": text_only, "html": ""}, "cap", 200) == [(1, "cap | x | b = y"), (2, "cap | z | b = w")]
+    no_header = "| x | y |\n| z | w |"  # no structure and no numeric cell: nothing to infer a header from
+    assert table_rows({"md": no_header, "html": ""}, "cap", 200) == []
     d = make_doc()
     res = chunk_paper(d, rich=RichConfig(row_max_per_table=5))
     trs = _kind(res, "table_row")
@@ -216,6 +239,68 @@ def test_table_rows_pipe_text_only_cap_and_records():
     assert trs[0]["meta"] == {"row": 1, "table_object_id": tid} and trs[0]["object_id"] == tid
     assert trs[0]["chunk_id"] == _sha(f"{res['paper']['paper_id']}|table_row|{tid}|1")[:24]
     assert len(_kind(chunk_paper(d, rich=RichConfig()), "table_row")) == 40
+
+
+SIMCLR_HTML = """<table><thead><tr><th rowspan="2">Methods</th><th colspan="3">Strength</th></tr>
+<tr><th>1/8</th><th>1/4</th><th>1</th></tr></thead>
+<tbody><tr><td>SimCLR</td><td>59.6</td><td>61.0</td><td>63.2</td></tr></tbody></table>"""
+GROUP_HTML = """<table><thead><tr><th colspan="3">Benchmark results</th></tr><tr><th>Bench</th><th>A</th><th>B</th></tr>
+</thead><tbody><tr><td colspan="3"><i>Group one</i></td></tr><tr><td>r1</td><td>1.0</td><td>2.0</td></tr>
+<tr><td colspan="3"><i>Group two</i></td></tr><tr><td>r2</td><td>3.0</td><td>4.0</td></tr></tbody></table>"""
+UNIT_HTML = """<table><tr><th></th><th>X</th></tr><tr><td>energy</td><td>0.19 kWh</td></tr><tr><td>time</td><td>3 h</td></tr>
+<tr><td>share</td><td>0.4 %</td></tr></table>"""
+
+
+def test_numeric_header_row_comes_from_thead():  # SimCLR: "1/8 1/4 1" is a header row, not data
+    info = table_row_info({"html": SIMCLR_HTML}, "Table 1: x", 200)
+    assert info["header"] == "thead"
+    assert info["rows"] == [(2, "Table 1: x | SimCLR | Strength / 1/8 = 59.6; Strength / 1/4 = 61.0; Strength / 1 = 63.2")]
+
+
+def test_group_dividers_prefix_rows_and_never_label_columns():
+    rows = table_rows({"html": GROUP_HTML}, "", 200)
+    assert rows == [(3, "*Group one* › r1 | A = 1.0; B = 2.0"), (5, "*Group two* › r2 | A = 3.0; B = 4.0")]
+    assert all("Benchmark results" not in t for _, t in rows)  # a full-width header row is a title
+
+
+def test_unit_cells_and_leading_th_rows():
+    info = table_row_info({"html": UNIT_HTML}, "", 200)
+    assert info["header"] == "th" and [t for _, t in info["rows"]] == ["energy | X = 0.19 kWh", "time | X = 3 h",
+                                                                       "share | X = 0.4 %"]
+    for x in ("0.19 kWh", "3 h", "0.4 %", "1e-4", "$10^{-3}$", "<0.01", "~3", "1.2M", "85.2 ± 0.3", "**85.2**"):
+        assert _is_numeric(x), x
+    for x in ("-", "N/A", "ResNet-50", "BERT", "v2", "✓"):
+        assert not _is_numeric(x), x
+    inferred = "| a | b |\n| energy | 0.19 kWh |"  # no structure: the unit cell is numeric, row 0 is the header
+    assert table_row_info({"md": inferred}, "", 200)["rows"] == [(1, "energy | b = 0.19 kWh")]
+
+
+def test_ambiguous_structure_gives_no_rows():
+    repeated = """<table><thead><tr><th>m</th><th>e</th></tr></thead><tbody><tr><td>x</td><td>1</td></tr>
+    <tr><th>n</th><th>layers</th></tr><tr><td>y</td><td>2</td></tr></tbody></table>"""
+    spans_down = """<table><thead><tr><th rowspan="3">m</th><th>e</th></tr></thead><tbody><tr><td>1</td></tr>
+    <tr><td>2</td></tr></tbody></table>"""
+    late_thead = """<table><tbody><tr><td>x</td><td>1</td></tr></tbody><thead><tr><th>m</th><th>e</th></tr></thead></table>"""
+    nested = """<table><tr><th>m</th><th>e</th></tr><tr><td><table><tr><td>1</td></tr></table></td><td>2</td></tr></table>"""
+    unlabelled = """<table><thead><tr><th>m</th><th></th></tr></thead><tbody><tr><td>x</td><td>1</td></tr></tbody></table>"""
+    for html in (repeated, spans_down, late_thead, nested, unlabelled):
+        info = table_row_info({"html": html}, "", 200)
+        assert info["ambiguous"] and info["rows"] == [], html
+    d = make_doc()
+    d["tables"][0]["html"] = repeated
+    res = chunk_paper(d, rich=RichConfig())
+    assert res["stats"]["table_header"]["ambiguous"] == 1 and _kind(res, "table_row") == []
+
+
+def test_expanded_cells_are_bounded():
+    big = '<table><tr><td rowspan="3000" colspan="3000">1</td></tr></table>'
+    with pytest.raises(ValueError, match=str(MAX_TABLE_CELLS)):
+        table_rows({"html": big}, "", 1)
+    d = make_doc()
+    d["tables"][0]["html"] = big
+    with pytest.raises(ValueError):  # the chunk stage records it as a per-paper error
+        chunk_paper(d, rich=RichConfig())
+    assert chunk_paper(d)["chunks"]  # without table rows the paper chunks as before
 
 
 # --- configuration knobs --------------------------------------------------------------------------

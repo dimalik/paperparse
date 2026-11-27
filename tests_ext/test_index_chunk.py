@@ -164,7 +164,7 @@ def test_two_full_runs_are_byte_identical(tmp_path):
     chandra(root, "2402.00090", sha_=sha("9"), doc=raising_doc())
     a, b = tmp_path / "a", tmp_path / "b"
     for idx, w in ((a, "1"), (b, "3")):
-        run("init", "--index", idx, "--parsed", root, "--workers", w, "--shard-papers", 2)
+        run("init", "--index", idx, "--parsed", root, "--workers", w, "--shard-papers", 2, "--no-rich")
         for s in ("inventory", "bundle", "chunk"):
             rc, out, err = run("run", s, "--index", idx)
             assert rc in (0, 1), err
@@ -332,7 +332,7 @@ def test_rich_runs_are_byte_identical_across_workers(tmp_path):
         chandra(root, f"2402.0001{i}", sha_=sha("456789"[i]))
     a, b = tmp_path / "a", tmp_path / "b"
     for idx, w in ((a, "1"), (b, "3")):
-        run("init", "--index", idx, "--parsed", root, "--workers", w, "--shard-papers", 2)
+        run("init", "--index", idx, "--parsed", root, "--workers", w, "--shard-papers", 2, "--no-rich")
         _cfg(idx, rich=True)
         for s in ("inventory", "bundle", "meta", "identity", "refs", "chunk"):
             rc, out, err = run_stage_offline(idx, s)
@@ -369,3 +369,121 @@ def test_chunk_variant_writes_its_own_set(tmp_path):
         rc, out, _ = run("run", "chunk", "--index", idx, "--variant", v_)
         assert rc == 2 and msg in out["error"]["message"], v_
     assert _shard_lines(idx) == base  # the base set is untouched
+
+
+# --- PKG-176 review fixes -------------------------------------------------------------------------
+
+def _rich_index(tmp_path, *, broken_cited=False, stages=("inventory", "bundle", "meta", "identity", "refs", "chunk")):
+    idx = tmp_path / "idx"
+    init(idx, _rich_tree(tmp_path, broken_cited=broken_cited), rich=True)
+    if broken_cited:
+        _cfg(idx, gates={"error_share": 0.5})
+    for s in stages:
+        rc, out, err = run_stage_offline(idx, s)
+        assert rc == 0, (s, out, err)
+    return idx
+
+
+def _current(idx, name):
+    from paperparse_ext.index.layout import Layout
+    from paperparse_ext.index.stages import stage_current
+    return stage_current(Layout(idx), json.loads((idx / "index.json").read_text()), name)
+
+
+def _touch_cite_shard(idx, fill="0"):
+    man_p = idx / "state" / "chunk.json"
+    man = json.loads(man_p.read_text())
+    man["shards"]["cite-shard-0000"]["sha256"] = fill * 64  # as if chunk had written other contexts
+    man_p.write_text(json.dumps(man))
+
+
+def test_init_turns_rich_on_unless_no_rich(tmp_path):
+    root = clean_tree(tmp_path, 1)
+    assert run("init", "--index", tmp_path / "a", "--parsed", root)[1]["config"]["rich"] is True
+    assert run("init", "--index", tmp_path / "b", "--parsed", root, "--no-rich")[1]["config"]["rich"] is False
+
+
+def test_embed_reads_cite_shards_only_when_selected(tmp_path):
+    from paperparse_ext.index.layout import Layout
+    from paperparse_ext.index.stage_embed import STAGE as EMBED
+    from paperparse_ext.index.stages import load_manifest
+    idx = _rich_index(tmp_path)
+    rc, out, err = run_stage_offline(idx, "embed")
+    assert rc == 0, err
+    name = out["stage"]
+    assert sorted(load_manifest(Layout(idx), name)["shards"]) == ["shard-0000"]
+    _touch_cite_shard(idx)
+    assert _current(idx, name) == (True, "")  # default dense_kinds: the cite shard is no input
+    _cfg(idx, dense_kinds=["paper", "passage", "cite_context"])
+    rc, out, err = run_stage_offline(idx, "embed", "--model", "qwen3-embedding-0.6b", "--endpoint",
+                                     "http://fake-embed/v1", "--redo")
+    assert rc == 0, err
+    assert sorted(load_manifest(Layout(idx), name)["shards"]) == ["cite-shard-0000", "shard-0000"]
+    assert load_manifest(Layout(idx), name)["shards"]["cite-shard-0000"]["n"] == 2
+    _touch_cite_shard(idx, "1")
+    ok, why = _current(idx, name)
+    assert not ok and "out of date" in why  # selected: the cite shard is an input
+    assert EMBED  # imported lazily above: the module loads without the endpoint
+
+
+def test_embed_skips_contexts_of_unloadable_papers(tmp_path):
+    idx = _rich_index(tmp_path, broken_cited=True)
+    _cfg(idx, dense_kinds=["paper", "cite_context"])
+    rc, out, err = run_stage_offline(idx, "embed")
+    assert rc == 0 and out["gate"] == "pass", (out, err)
+    assert out["numbers"]["vectors"] == 2  # two papers chunked; the 2 contexts about the broken one: skipped
+
+
+def test_hdr_ctx_falls_back_to_hdr(tmp_path):
+    from paperparse_ext.index.stage_embed import _text
+    assert _text({"text_embed": "T\nbody"}, "hdr_ctx") == "T\nbody"
+    assert _text({"text_embed": "T", "text_forms": {"hdr_ctx": "T\nMentioned: x"}}, "hdr_ctx") == "T\nMentioned: x"
+    assert _text({"text_embed": "T", "text_forms": {}}, "nohdr") == ""
+    idx = _rich_index(tmp_path)
+    counts = {}
+    for form in ("hdr", "hdr_ctx"):
+        rc, out, err = run_stage_offline(idx, "embed", "--model", "qwen3-embedding-0.6b", "--endpoint",
+                                         "http://fake-embed/v1", "--text-form", form)
+        assert rc == 0, err
+        counts[form] = out["numbers"]["vectors"]
+    assert counts["hdr_ctx"] == counts["hdr"] > 0  # a complete set, comparable to hdr
+
+
+def test_stale_refs_stops_lex_and_embed_by_name(tmp_path):
+    idx = _rich_index(tmp_path)
+    p = idx / "state" / "refs.json"
+    man = json.loads(p.read_text())
+    man["inputs_sha256"] = "0" * 64  # refs out of date
+    p.write_text(json.dumps(man))
+    for stage in ("lex", "embed"):
+        rc, out, err = run_stage_offline(idx, stage)
+        assert rc == 2 and out["error"]["code"] == "stale" and out["error"]["stale"] == "refs", (stage, out)
+        assert "refs is out of date" in out["error"]["message"]
+    man["inputs_sha256"], man["gate"] = "x", "fail"
+    p.write_text(json.dumps(man))
+    rc, out, _ = run_stage_offline(idx, "lex")
+    assert rc == 2 and out["error"]["code"] == "needs" and out["error"]["missing"] == ["refs"]
+    _cfg(idx, rich={"cite_context": False})  # without citation contexts refs is no longer needed upstream
+    from paperparse_ext.index import stages
+    from paperparse_ext.index.layout import Layout
+    assert "refs" not in stages.upstream(json.loads((idx / "index.json").read_text()), stages.get_stage("lex"))
+    assert Layout(idx)
+
+
+def test_table_size_error_is_a_per_paper_error(tmp_path):
+    from corpus_helpers import make_doc
+    d = make_doc()
+    d["tables"][0]["html"] = '<table><tr><td rowspan="3000" colspan="3000">1</td></tr></table>'
+    root = tmp_path / "parsed"
+    chandra(root, "2402.00001", sha_=sha("1"), doc=d)
+    chandra(root, "2402.00002", sha_=sha("2"))
+    idx = tmp_path / "idx"
+    init(idx, root)
+    _cfg(idx, rich={"cite_context": False}, gates={"error_share": 0.5})
+    for s in ("inventory", "bundle", "chunk"):
+        rc, out, err = run(*("run", s, "--index", idx))
+        assert rc == 0, (s, out, err)
+    errs = [json.loads(x) for x in (idx / "chunks" / "errors.jsonl").read_text().splitlines()]
+    assert [e["paper_id"] for e in errs] == [sha("1")[:16]] and "200000 cells" in errs[0]["message"]
+    assert out["numbers"]["papers"] == 1 and out["numbers"]["table_header"]["thead"] + \
+        out["numbers"]["table_header"]["inferred"] + out["numbers"]["table_header"]["separator"] >= 1
