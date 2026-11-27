@@ -35,7 +35,7 @@ def test_inventory_statuses_ids_and_valid_share(tmp_path):
     idx = tmp_path / "idx"
     init(idx, roots, "--expected", 4)
     rc, out, err = run("run", "inventory", "--index", idx)
-    assert rc == 1, err  # valid_share 4 / 8 < 0.99
+    assert rc == 1, err  # valid_share (4 ok + 1 dup_version + 1 dup_sha) / 8 < 0.99
     got = {r["stem"]: r["status"] for r in rows(idx)}
     assert got == expected
     r = rows(idx)
@@ -46,7 +46,10 @@ def test_inventory_statuses_ids_and_valid_share(tmp_path):
     assert (idx / "ids.txt").read_text().splitlines() == ["2401.00001", "2401.00002v2", "hep-th/9901001",
                                                           "2401.00008"]
     checks = {c["name"]: c for c in out["checks"]}
-    assert checks["valid_share"]["value"] == 0.5 and not checks["valid_share"]["ok"]
+    assert checks["valid_share"]["value"] == 0.75 and not checks["valid_share"]["ok"]
+    assert checks["stamp_mismatch_share"]["value"] == 0.0 and checks["stamp_mismatch_share"]["ok"]
+    assert out["numbers"]["valid"] == 6
+    assert out["numbers"]["shares"] == {"dup_version": 0.125, "dup_sha": 0.125, "stamp_mismatch": 0.0}
     assert checks["count_vs_expected"]["value"] == 0.0 and checks["count_vs_expected"]["ok"]
     assert out["numbers"]["directories"] == 8 and out["numbers"]["by_status"]["ok"] == 4
     assert out["gate"] == "fail" and "stop" in out["next"]
@@ -67,6 +70,52 @@ def test_stamp_mismatch_kept_and_bad_stem_excluded(tmp_path):
     got = {r["stem"]: (r["status"], r["stamp_arxiv"], r["keep"]) for r in rows(idx)}
     assert got == {"2401.00001": ("stamp_mismatch", "2501.99999", True), "notanid": ("bad_stem", None, False)}
     assert (idx / "ids.txt").read_text() == "2401.00001\n"
+
+
+def _stamped(stamp: str) -> dict:
+    d = make_doc()
+    d["blocks"].append({"id": "p000-b099", "page": 0, "role": "page_header", "order": None,
+                        "text": f"arXiv:{stamp} [cs.CL] 1 Jan 2025", "md": ""})
+    return d
+
+
+def test_duplicates_and_kept_stamp_mismatch_count_as_valid(tmp_path):
+    root = tmp_path / "p"
+    for i in range(20):
+        chandra(root, f"2403.{i + 1:05d}", sha_=f"{i:016x}" + "0" * 48)
+    chandra(root, "2403.00001v2", sha_="f" * 64)          # dup_version of 2403.00001 (no version = v0)
+    chandra(root, "2403.00099", sha_=f"{1:016x}" + "0" * 48)  # same content as 2403.00002: dup_sha
+    chandra(root, "2403.00050", sha_="e" * 64, doc=_stamped("2501.99999"))  # stamp_mismatch, kept
+    idx = tmp_path / "idx"
+    init(idx, root, "--sample", 5)
+    rc, out, err = run("run", "inventory", "--index", idx)
+    assert rc == 0, err
+    n = out["numbers"]
+    assert n["directories"] == 23 and n["valid"] == 23 and n["valid_share"] == 1.0 and n["kept"] == 5
+    assert n["by_status"]["dup_version"] == 1 and n["by_status"]["dup_sha"] == 1
+    assert n["by_status"]["stamp_mismatch"] == 1
+    assert n["shares"] == {"dup_version": round(1 / 23, 6), "dup_sha": round(1 / 23, 6),
+                           "stamp_mismatch": round(1 / 23, 6)}
+    c = {c["name"]: c for c in out["checks"]}
+    assert c["valid_share"]["ok"] and c["stamp_mismatch_share"]["ok"]
+    md = (idx / "reports" / "inventory.md").read_text()
+    assert "stamp_mismatch_share ≤ 0.05: ok" in md and "dup_version 1; dup_sha (same content) 1" in md
+
+
+def test_stamp_mismatch_share_above_five_percent_fails(tmp_path):
+    root = tmp_path / "p"
+    for i in range(18):
+        chandra(root, f"2404.{i + 1:05d}", sha_=f"{i:016x}" + "0" * 48)
+    for i in range(2):  # 2 / 20 = 10 % stamped with another id
+        chandra(root, f"2404.{i + 50:05d}", sha_=f"{i + 100:016x}" + "0" * 48, doc=_stamped(f"2501.{i + 1:05d}"))
+    idx = tmp_path / "idx"
+    init(idx, root)
+    rc, out, _ = run("run", "inventory", "--index", idx)
+    c = {c["name"]: c for c in out["checks"]}
+    assert rc == 1 and out["gate"] == "fail"
+    assert c["valid_share"]["value"] == 1.0 and c["valid_share"]["ok"]
+    assert c["stamp_mismatch_share"]["value"] == 0.1 and not c["stamp_mismatch_share"]["ok"]
+    assert "stamp_mismatch_share ≤ 0.05: FAIL" in (idx / "reports" / "inventory.md").read_text()
 
 
 def test_count_check_fails_beyond_one_percent(tmp_path):

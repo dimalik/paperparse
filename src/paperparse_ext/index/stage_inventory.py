@@ -8,7 +8,9 @@ first-page stamp (``lit.local.first_page_ids``).
 
 Row statuses: ``ok``; ``bad_json``; ``bad_stem``; ``no_md``; ``stamp_mismatch`` (kept, flagged);
 ``dup_version`` (a lower version of a kept arXiv id; excluded); ``dup_sha`` (the same ``paper_id`` as
-an earlier row; excluded). Rows are sorted by ``paper_id`` (then arXiv id, version, path), so the
+an earlier row, i.e. duplicate content; excluded). ``valid_share`` = (ok + stamp_mismatch + dup_version
++ dup_sha) / directories, counted before sampling; a second check fails when more than 5 % of the
+directories are ``stamp_mismatch`` (directory naming broken). Rows are sorted by ``paper_id`` (then arXiv id, version, path), so the
 output does not depend on the walk order or the worker count. ``keep`` marks the rows later stages
 use: kept statuses, and with ``sample`` only the ``sample`` rows with the smallest
 ``sha256(seed|paper_id)``.
@@ -35,7 +37,10 @@ MAX_DEPTH = 3
 SUFFIX = ".chandra"
 STATUSES = ("ok", "stamp_mismatch", "bad_json", "no_md", "bad_stem", "dup_version", "dup_sha")
 KEPT_STATUSES = ("ok", "stamp_mismatch")
+# A valid directory holds a usable parse: kept, or excluded only as a duplicate (before sampling).
+VALID_STATUSES = ("ok", "stamp_mismatch", "dup_version", "dup_sha")
 VALID_SHARE_MIN = 0.99
+MAX_STAMP_MISMATCH_SHARE = 0.05  # more would mean the directory naming is broken
 EXPECTED_TOLERANCE = 0.01
 _OLD_GLUED = re.compile(r"([a-z][a-z\-]*(?:\.[a-z]{2})?)(\d{7}(?:v\d+)?)")
 
@@ -217,9 +222,14 @@ class InventoryStage(Stage):
         nums = {"directories": len(rows), "by_status": by_status, "kept": len(kept),
                 "kept_pages": sum(r.get("n_pages") or 0 for r in kept), "pages_total": pages,
                 "pipeline_version": dict(sorted(pv.items())), "expected_papers": ctx.cfg.get("expected_papers"),
-                "valid_share": round(by_status["ok"] / len(rows), 6) if rows else 0.0}
+                "valid": sum(by_status[x] for x in VALID_STATUSES),
+                "valid_share": round(sum(by_status[x] for x in VALID_STATUSES) / len(rows), 6) if rows else 0.0,
+                "shares": {x: round(by_status[x] / len(rows), 6) if rows else 0.0
+                           for x in ("dup_version", "dup_sha", "stamp_mismatch")}}
         exp = ctx.cfg.get("expected_papers")
-        summary = (f"count: directories {len(rows)}; ok {by_status['ok']}; kept {len(kept)}"
+        summary = (f"count: directories {len(rows)}; ok {by_status['ok']}; valid {nums['valid']}; "
+                   f"dup_version {by_status['dup_version']}; dup_sha (same content) {by_status['dup_sha']}; "
+                   f"stamp_mismatch {by_status['stamp_mismatch']}; kept {len(kept)}"
                    + (f"; expected {exp}" if exp else "") + (f"; sample {ctx.cfg['sample']}" if ctx.cfg.get("sample")
                                                              else ""))
         examples = [{"stem": r["stem"], "status": r["status"], "arxiv_id": r["arxiv_id"], "version": r["version"],
@@ -230,7 +240,8 @@ class InventoryStage(Stage):
 
     def checks(self, ctx: Context) -> list[Check]:
         n = ctx.result.numbers
-        out = [Check("valid_share", n["valid_share"], VALID_SHARE_MIN, ">=")]
+        out = [Check("valid_share", n["valid_share"], VALID_SHARE_MIN, ">="),
+               Check("stamp_mismatch_share", n["shares"]["stamp_mismatch"], MAX_STAMP_MISMATCH_SHARE, "<=")]
         exp = ctx.cfg.get("expected_papers")
         if exp:
             dev = abs(n["by_status"]["ok"] - exp) / exp
