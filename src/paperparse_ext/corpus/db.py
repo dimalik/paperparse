@@ -771,9 +771,10 @@ class EmbedCache:
     re-add, a second corpus or a repeated query never pays twice.
     """
 
-    def __init__(self, path: str | Path):
+    def __init__(self, path: str | Path, *, check_same_thread: bool = True):
+        """``check_same_thread=False``: the caller serialises every use across threads (a lock)."""
         Path(path).parent.mkdir(parents=True, exist_ok=True)
-        self.conn = sqlite3.connect(str(path))
+        self.conn = sqlite3.connect(str(path), check_same_thread=check_same_thread)
         self.conn.execute("CREATE TABLE IF NOT EXISTS emb(model_id TEXT NOT NULL, text_sha256 TEXT NOT NULL, "
                           "dim INTEGER NOT NULL, dtype TEXT NOT NULL, vec BLOB NOT NULL, created TEXT, "
                           "PRIMARY KEY(model_id, text_sha256))")

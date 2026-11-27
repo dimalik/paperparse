@@ -283,3 +283,10 @@ def test_preflight_checks_the_vllm_version(tmp_path, monkeypatch):
     rc, out, _ = run("preflight", "--index", idx)
     c = {x["name"]: x for x in out["checks"]}["vllm"]
     assert rc == 2 and "vllm" in out["failed"] and "0.1.2" in c["detail"]
+
+
+def test_cmdline_read_error_is_silent(tmp_path):
+    (tmp_path / "run").mkdir()
+    (tmp_path / "run" / "embed-qwen3-0.6b-gpu0.pid").write_text("999999999 5\n")  # no such process
+    r = _run("embed-qwen3-0.6b", "status", env={"PP_INDEX": str(tmp_path)})
+    assert r.returncode == 0 and json.loads(r.stdout) == [] and r.stderr == ""

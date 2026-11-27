@@ -132,7 +132,7 @@ server_pid() {
     rm -f "$f"; return 1
   fi
   now=$(starttime "$pid") || now=""
-  cmd=$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null) || cmd=""
+  cmd=$( { tr '\0' ' ' < "/proc/$pid/cmdline"; } 2>/dev/null) || cmd=""  # the shell's redirect error too
   if [ "$now" != "$st" ] || [[ $cmd != *vllm* ]] || [[ " $cmd " != *" --port $port "* ]]; then
     rm -f "$f"; return 1  # not our server any more (it exited, or the pid was reused)
   fi
@@ -235,7 +235,11 @@ for g in ${GPUS//,/ }; do
     setsid nohup "${c[@]}" >> "$log" 2>&1 < /dev/null &
   pid=$!
   st=""; for _ in 1 2 3 4 5; do st=$(starttime "$pid") && [ -n "$st" ] && break; sleep 0.1; done
-  echo "$pid ${st:-0}" > "$f"
+  if [ -z "$st" ]; then  # without a start time the pid file could later name another process
+    signal_server KILL "$pid"
+    die "could not read the start time of the server on GPU $g (pid $pid, exited at once?); see $log"
+  fi
+  echo "$pid $st" > "$f"
   echo "serve-model: started $PROFILE on GPU $g :$port (pid $!, log $log)" >&2
 done
 

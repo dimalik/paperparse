@@ -323,12 +323,8 @@ class _LockedCache:
     """The embedding cache (SQLite) shared by the worker threads."""
 
     def __init__(self, path: Path):
-        import sqlite3
-
         from ..corpus.db import EmbedCache
-        self._c = EmbedCache(path)
-        self._c.conn.close()
-        self._c.conn = sqlite3.connect(str(path), check_same_thread=False)
+        self._c = EmbedCache(path, check_same_thread=False)  # every use is under self._lock
         self._lock = threading.Lock()
 
     def get_many(self, *a):
@@ -678,8 +674,8 @@ class EmbedStage(Stage):
                     except InputRejected as e:
                         ids = [cid for cid, sha, _ in keep if sha == e.sha]
                         raise StageError("input_rejected", f"{n}: the endpoint refuses the text of chunk(s) {ids} "
-                                                           f"({e}); finished shards are kept. Send the report; the "
-                                                           f"record needs a look, a rerun will not help",
+                                                           f"({e}); finished shards are kept. A rerun will not help: send "
+                                                           f"this JSON and logs/{self.name}.log",
                                          EXIT_GATE, chunk_ids=ids, shard=n)
                     cut = sum(ep.embedder.stats["cut"] for ep in eps) - cut0
                     mat = (np.stack([vec[sha] for _, sha, _ in keep]).astype(np.float16) if keep

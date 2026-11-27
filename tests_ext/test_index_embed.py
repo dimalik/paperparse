@@ -591,3 +591,29 @@ def test_variants_and_instances_share_status_and_verify(idx):
         stages.load_stage(L, read_config(idx), "chunk.small")
     rc, out, _ = run("run", "chunk", "--index", idx, "--variant", "small")  # --variant routed to with_variant
     assert rc == 2 and "no variants" in out["error"]["message"]
+
+
+def test_crash_between_write_shard_and_record_shard_rewrites_the_shard(idx, monkeypatch):
+    """A shard written to the vector store but not recorded in the manifest is written again."""
+    from paperparse_ext.index.stages import Context
+    real = Context.record_shard
+
+    def crash(self, name, sha, n):
+        if name == "shard-0001":
+            raise RuntimeError("killed here")
+        return real(self, name, sha, n)
+    monkeypatch.setattr(Context, "record_shard", crash)
+    rc, out, _ = _embed(idx, FakeEndpoint())
+    assert rc == 1 and out["error"]["code"] == "stage_failed"
+    vs = VecStore(idx / "vectors" / VDIR)
+    assert [s["name"] for s in vs.shards()] == ["shard-0000", "shard-0001"]  # listed, not recorded
+    assert sorted(json.loads((idx / "state" / f"embed.{VDIR}.json").read_text())["shards"]) == ["shard-0000"]
+    monkeypatch.setattr(Context, "record_shard", real)
+    fake = FakeEndpoint()
+    rc, out, _ = _embed(idx, fake)
+    assert rc == 0 and out["numbers"]["shards_done_now"] == 2
+    one = {c["text_embed"] for c in _records(idx, "shard-0001")}
+    assert one <= set(fake.texts()) and len(fake.texts()) == SMOKE + sum(
+        len({c["text_sha256"] for c in _records(idx, s)}) for s in ("shard-0001", "shard-0002"))
+    rc, out, _ = run("verify", "--index", idx, "--stage", f"embed.{VDIR}")
+    assert rc == 0 and out["shards_ok"] == 3
