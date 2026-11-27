@@ -96,11 +96,41 @@ def test_phrase_terms_use_adjacency_and_phrase_df(tmp_path):
     s = open_db(tmp_path / "p.sqlite")
     s.bulk_load(EDGE)
     s.finish_bulk()
-    # "x_i" is the phrase "x i" under unicode61; "x i" only where adjacent, and df counts phrase rows
-    st = s.term_stats(["x_i"])
-    rows = s.bm25_chunks('"x i"', kinds=["passage"], paper_id=None, limit=100)
-    assert st["x_i"] == len(rows) < s.term_stats(["x"])["x"] + 1
+    # "x_i" is the phrase "x i" under unicode61. The planner's cost is the postings of both tokens;
+    # the exact phrase count (rows where they are adjacent) is what re-scoring uses for IDF.
+    st = s.term_stats(["x_i", "x", "i"])
+    assert st["x_i"] == st["x"] + st["i"]
+    rows = s.bm25_chunks('"x i"', kinds=["passage"], paper_id=None, limit=100, with_fts=True)
+    assert s.exact_bm25_inputs(rows, ["x_i"])["df"]["x_i"] == len(rows) <= st["x"]
     s.close()
+
+
+def test_a_second_connection_survives_chunk_df_dropped_by_another(tmp_path):
+    db = tmp_path / "two.sqlite"
+    a = open_db(db)
+    a.bulk_load(_many(1100))
+    a.finish_bulk()
+    b = open_db(db)
+    assert a._has_df and b._has_df
+    assert b.conn.execute("SELECT count(*) FROM chunk_df").fetchone()[0] > 0  # common terms were frozen
+    before = b.term_stats(["common"])
+    a.delete_paper(f"{0:016x}")  # A changes the file: chunk_df is dropped
+    st = b.term_stats(["common", "rare7"])  # B planned on a stale flag: falls back to the vocabulary
+    assert not b._has_df and st["common"] == before["common"] - 1 and st["rare7"] == 1
+    rows, info = lexical(b, "common rare7", kinds=list(KINDS), paper_id=None, limit=5, planner="on",
+                         params={"bm25_b": 0.3, "planner_max_df": 1.0})
+    assert info["planner_ran"] and info["rescored"] and rows
+    _, bad, _ = _check(b, ["common rare7", "common"])
+    assert bad == 0
+    assert any(line.startswith('["meta"') for line in b.canonical_lines())  # no stale table read either
+    a.close()
+    b.close()
+
+
+def _many(n: int) -> list[dict]:
+    """``n`` one-record papers sharing the word ``common`` (above DF_MIN_DOC) plus one rare word each."""
+    return [_paper(i, f"Paper {i}", [("", f"common words here and rare{i} too")])
+            for i in range(n)]
 
 
 @pytest.mark.skipif(not FOLD.is_dir(), reason="fold-paper bundles absent")

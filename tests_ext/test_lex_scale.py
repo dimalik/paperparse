@@ -111,8 +111,10 @@ def test_scale(tmp_path):
         except QueryTimeout:
             raw.append(TIMEOUT_S * 1000)
             timeouts += 1
-    # planner loss on 100 queries at this scale (recall@50 vs unplanned). Compared as sets of record
-    # texts (text_sha256): the synthetic copies repeat every text, so chunk ids would measure tie order.
+    # Planner agreement on 100 queries: the distinct texts (text_sha256) in the unplanned top 50 that the
+    # planned top 50 keeps. Each synthetic text is repeated ~880 times, so a top 50 holds only a few
+    # distinct texts (often one): this is "best distinct records retained", not recall@50; a deeper fetch
+    # to 50 distinct texts would need ~44k rows (over the 32k cap).
     from paperparse_ext.corpus.search import DEFAULT_KINDS, lexical
     rec = []
     for q in queries[N_QUERIES - 100:]:
@@ -140,7 +142,7 @@ def test_scale(tmp_path):
            "planned_ms": {**pct(planned), "n": len(planned)}, "unplanned_ms": {**pct(raw), "n": len(raw),
                                                                                   "timeouts": timeouts},
            "planner_postings": pct(postings), "planner_kept_terms": pct(kept),
-           "planner_recall_at_50_mean_dedup_text_sha256": round(sum(rec) / len(rec), 4) if rec else None,
+           "planner_best_distinct_records_retained_at_50": round(sum(rec) / len(rec), 4) if rec else None,
            "recall_n": len(rec), "rescore_added_ms": {**pct(added), "n": len(added)},
            "rescore_timing_ms": pct(rescore_ms), "rescore_candidates": pct(cand)}
     s.close()

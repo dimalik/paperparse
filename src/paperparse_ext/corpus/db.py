@@ -493,7 +493,11 @@ class SqliteStore:
     def _token_doc(self, tok: str) -> int | None:
         r = None
         if self._has_df:  # frozen at finish_bulk for terms in >= DF_MIN_DOC records; dropped on any change
-            r = self._execute("SELECT doc FROM chunk_df WHERE term = ?", (tok,))
+            try:
+                r = self._execute("SELECT doc FROM chunk_df WHERE term = ?", (tok,))
+            except sqlite3.OperationalError:  # another connection changed the file and dropped it
+                self._has_df = False
+                r = None
         if not r:
             r = self._execute("SELECT doc FROM chunk_vocab WHERE term = ?", (tok,))
         return r[0][0] if r else None
@@ -577,8 +581,9 @@ class SqliteStore:
 
     def term_stats(self, terms: Sequence[str]) -> dict:
         """``{term: doc}`` = records containing the term after the file's tokenizer (``chunk_df`` while
-        valid, else ``chunk_vocab``); a term the tokenizer splits into several tokens is a phrase and
-        gets the records containing the phrase. Clamped to the record count; unknown terms absent."""
+        valid, else ``chunk_vocab``); a term the tokenizer splits into several tokens (a phrase) gets the
+        sum of its tokens' counts (the postings FTS5 reads for it; the exact phrase count is only needed by
+        ``exact_bm25_inputs``). Each count is clamped to the record count; unknown terms are absent."""
         terms = list(dict.fromkeys(terms))
         if not terms:
             return {}
@@ -594,10 +599,15 @@ class SqliteStore:
                 if ts[0] not in cache:
                     cache[ts[0]] = self._token_doc(ts[0])
                 d = cache[ts[0]]
-            else:
-                d = self._phrase_doc(ts)
+            else:  # a phrase: the planner's cost is the postings of all its tokens (exact count: exact_bm25_inputs)
+                docs = []
+                for x in ts:
+                    if x not in cache:
+                        cache[x] = self._token_doc(x)
+                    docs.append(cache[x])
+                d = sum(min(int(x), n) for x in docs) if all(docs) else None
             if d:
-                out[t] = min(int(d), n)
+                out[t] = int(d) if len(ts) > 1 else min(int(d), n)
         return out
 
     def vocab_summary(self, top: int = 20) -> dict:
@@ -689,7 +699,8 @@ class SqliteStore:
                  "reference": "paper_id, ref_id", "vector": "chunk_id, model_id",
                  "paper_attr": "paper_id", "paper_cat": "paper_id, category", "chunk_fts": "rowid",
                  "reference_fts": "rowid"}
-        if self._has_df:
+        self._has_df = self.conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'chunk_df'").fetchone() is not None
+        if self._has_df:  # checked now: another connection may have dropped it
             order["chunk_df"] = "term"
         for t, o in order.items():
             sel = "rowid, *" if t.endswith("_fts") else "*"
