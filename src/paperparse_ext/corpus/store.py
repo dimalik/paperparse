@@ -19,8 +19,34 @@ class Store(Protocol):
     def delete_paper(self, paper_id: str) -> None: ...
 
     def bm25_chunks(self, fts_query: str, *, kinds: Sequence[str], paper_id: str | None,
-                    limit: int) -> list[dict]:
-        """Rows ordered best first; each has the chunk fields, ``title`` and ``bm25`` (lower = better)."""
+                    limit: int, filters: dict | None = None, weights: dict | None = None,
+                    with_fts: bool = False) -> list[dict]:
+        """Rows ordered best first; each has the chunk fields, ``title`` and ``bm25`` (lower = better).
+        ``filters``: ``{year_from?, year_to?, categories?}`` against ``paper_attr`` (papers without
+        attributes never match); ``weights``: ``{title, path, body, context}`` column weights;
+        ``with_fts``: rows also carry ``_fts`` (indexed column texts) and ``_len`` (token counts)."""
+
+    # PKG-172: planner statistics, attributes, re-scoring.
+    def term_stats(self, terms: Sequence[str]) -> dict:
+        """``{term: number of records containing it}``; unknown terms absent."""
+
+    def n_chunks(self) -> int: ...
+
+    def len_stats(self) -> tuple[int, float]:
+        """``(rows with token counts, mean tokens per row)``."""
+
+    def column_weights(self, weights: dict | None) -> dict: ...
+
+    def has_attrs(self) -> bool: ...
+
+    def set_attrs(self, rows: Iterable[dict]) -> int: ...
+
+    def filter_papers(self, paper_ids: Sequence[str], filters: dict | None) -> set: ...
+
+    def bulk_load(self, chunked_iter: Iterable[dict]) -> dict:
+        """Insert into a fresh store (raises when it has papers); one transaction per call."""
+
+    def finish_bulk(self, *, loaded_at: str | None = None) -> dict: ...
 
     def bm25_references(self, fts_query: str, *, paper_id: str | None, limit: int) -> list[dict]: ...
 

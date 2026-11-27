@@ -94,7 +94,7 @@ def write_snapshot(index: Path, path: Path | None = None) -> Path:
     return path
 
 
-ALL_STAGES = ("inventory", "bundle", "meta", "identity", "chunk")
+ALL_STAGES = ("inventory", "bundle", "meta", "identity", "chunk", "lex")
 
 
 def run_stage_offline(index: Path, stage: str, *extra) -> tuple[int, dict, str]:

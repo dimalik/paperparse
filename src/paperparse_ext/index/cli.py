@@ -108,6 +108,7 @@ def _build() -> argparse.ArgumentParser:
     p.add_argument("--adopt", action="store_true", help="meta: validate an existing meta/arxiv-meta.jsonl, no network")
     p.add_argument("--refetch-missing", action="store_true",
                    help="meta: ask again for ids whose cached single-id answer did not contain them")
+    p.add_argument("--variant", metavar="NAME", help="build a variant named in index.json (e.g. lex_variants)")
     cmd("status", "every stage: status, gate, shard progress, seconds")
     p = cmd("gate", "GO when every registered stage passed and is current, else NO-GO (exit 1)")
     p.add_argument("which", choices=["pilot"])
@@ -290,7 +291,8 @@ def _preflight(a) -> int:
 def _run(a) -> int:
     code, report = run_stage(Layout(a.index), a.stage, redo=a.redo, force=a.force, workers=a.workers,
                              options={"snapshot": a.snapshot, "adopt": a.adopt,
-                                      "refetch_missing": a.refetch_missing})
+                                      "refetch_missing": a.refetch_missing},
+                             variant=a.variant)
     _print(report)
     for w in report.get("warnings") or []:
         _say(f"WARN {w}")

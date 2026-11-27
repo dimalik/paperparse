@@ -28,3 +28,7 @@ def _corpus_offline(monkeypatch, tmp_path_factory):
     monkeypatch.setattr(embed_mod, "KEY_FILE", d / "no-key.env")
     monkeypatch.setenv("PAPERPARSE_SPEND_LEDGER", str(d / "ledger.jsonl"))
     monkeypatch.setenv("PAPERPARSE_EMBED_CACHE", str(d / "embed-cache.sqlite"))
+
+
+def pytest_configure(config):
+    config.addinivalue_line("markers", "slow: opt-in scale measurements (PKG-172; skipped unless PP_LEX_SCALE is set)")

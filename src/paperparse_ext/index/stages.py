@@ -388,6 +388,14 @@ class Stage:
         """Raise ``StageError`` for option values this stage refuses; called before the lock is taken
         and before the manifest is set to ``running``."""
 
+    variant_of: str | None = None  # the registered stage a variant instance belongs to
+
+    def with_variant(self, variant: str, cfg: dict) -> "Stage":
+        """``run <stage> --variant NAME``: a copy of this stage that builds the variant, named
+        ``<stage>.<NAME>`` (own manifest, report, log; ``variant_of`` = this stage). Stages without
+        variants refuse (exit 2)."""
+        raise StageError("usage", f"stage {self.name} has no variants", EXIT_USAGE)
+
     def code_files(self) -> list[Path]:
         """Files hashed whole: the stage's own module (stages may add e.g. ``corpus/chunker.py``)."""
         return [Path(sys.modules[type(self).__module__].__file__)]
@@ -545,7 +553,7 @@ def stage_current(layout: Layout, cfg: dict, name: str) -> tuple[bool, str]:
 
 
 def _check_upstream(layout: Layout, cfg: dict, stage: Stage) -> None:
-    up = ancestors(stage.name)
+    up = ancestors(stage.variant_of or stage.name)
     missing = [n for n in up if not manifest_passes(load_manifest(layout, n))]
     if missing:
         raise StageError("needs", f"stage {stage.name} needs a passing {', '.join(missing)} first (or --force)",
@@ -566,10 +574,12 @@ def _remove(p: Path) -> None:
 
 
 def run_stage(layout: Layout, name: str, *, redo: bool = False, force: bool = False,
-              workers: int | None = None, options: dict | None = None) -> tuple[int, dict]:
+              workers: int | None = None, options: dict | None = None,
+              variant: str | None = None) -> tuple[int, dict]:
     """Run one stage under the lock. Returns ``(exit code, report)``; raises StageError.
     ``options`` are stage-specific (``Stage.options``); a ``StageError`` raised by the stage keeps
-    its code and exit code (e.g. 5, a service is not answering)."""
+    its code and exit code (e.g. 5, a service is not answering). ``variant``: build
+    that variant of the stage (``Stage.with_variant``)."""
     stage = get_stage(name)
     options = {k: v for k, v in (options or {}).items() if v not in (None, False)}
     unknown = sorted(set(options) - set(stage.options))
@@ -577,6 +587,8 @@ def run_stage(layout: Layout, name: str, *, redo: bool = False, force: bool = Fa
         raise StageError("usage", f"stage {stage.name} does not take {', '.join('--' + u for u in unknown)}",
                          EXIT_USAGE)
     cfg = load_config(layout)
+    if variant is not None:
+        stage = stage.with_variant(variant, cfg)
     stage.validate_options(options, cfg)
     lock = Lock(layout, stage.name)
     lock.acquire()

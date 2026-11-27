@@ -16,7 +16,8 @@ from pathlib import Path
 __all__ = ["INDEX_SCHEMA", "DEFAULT_SEED", "DEFAULT_SHARD_PAPERS", "INIT_KEYS", "UPDATABLE_KEYS", "Layout", "tmp_path",
            "write_bytes_atomic", "write_text_atomic", "write_json_atomic", "dumps_line", "new_config",
            "read_config", "config_diff", "git_commit", "repo_root", "SHARD_FORMAT", "INVENTORY_FORMAT",
-           "IDS_FORMAT", "BUNDLE_FORMAT", "ARXIV_META_FORMAT", "QUALITY_FORMAT", "CATALOG_FORMAT", "FORMAT_NAMES"]
+           "IDS_FORMAT", "BUNDLE_FORMAT", "ARXIV_META_FORMAT", "QUALITY_FORMAT", "CATALOG_FORMAT", "CORPUS_FORMAT",
+           "FORMAT_NAMES"]
 
 INDEX_SCHEMA = "paperparse-index/1"
 DEFAULT_SEED = 20261127
@@ -54,8 +55,13 @@ QUALITY_FORMAT = 2
 # Bumping CATALOG_FORMAT invalidates identity: the catalog rows it writes through ``lit.resolve.upsert``
 # and ``lit.catalog.add_version`` (work-id derivation, identifier normalisation, version matching).
 CATALOG_FORMAT = 1
+# Bumping CORPUS_FORMAT invalidates lex (PKG-172): the corpus.sqlite content written by
+# ``corpus/db.py`` (DDL, the rows ``bulk_load`` / ``set_attrs`` insert, the header split into FTS
+# columns, ``meta`` keys), the ``chunk_len`` token rule of ``corpus/ftsplan.tokens`` and
+# ``corpus/chunker.index_text``.
+CORPUS_FORMAT = 1
 FORMAT_NAMES = ("SHARD_FORMAT", "INVENTORY_FORMAT", "IDS_FORMAT", "BUNDLE_FORMAT", "ARXIV_META_FORMAT",
-                "QUALITY_FORMAT", "CATALOG_FORMAT")
+                "QUALITY_FORMAT", "CATALOG_FORMAT", "CORPUS_FORMAT")
 # Keys set from the command line by ``init`` that change output bytes; a second ``init`` must give the
 # same values. ``UPDATABLE_KEYS`` change no output byte: a second ``init`` that gives them updates them.
 INIT_KEYS = ("parsed_roots", "sample", "seed", "shard_papers")

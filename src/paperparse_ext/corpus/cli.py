@@ -86,6 +86,14 @@ def _build() -> argparse.ArgumentParser:
     p.add_argument("--kind", action="append", dest="kinds")
     p.add_argument("--paper")
     p.add_argument("--max-chars", type=int, default=1200)
+    p.add_argument("--year-from", type=int, help="only papers published in or after this year (arXiv metadata)")
+    p.add_argument("--year-to", type=int, help="only papers published in or before this year")
+    p.add_argument("--category", action="append", dest="categories", metavar="C",
+                   help="only papers in this arXiv category (repeatable: any of them)")
+    p.add_argument("--filters", help="filters as a JSON object (merged with the options above)")
+    p.add_argument("--planner", choices=["auto", "off"], default="auto",
+                   help="lexical query planner (auto: on from 200 000 records)")
+    p.add_argument("--params", help="search parameters as a JSON object (sweep knobs; echoed in the output)")
     p = cmd("list", "papers in the corpus, newest first")
     p.add_argument("--match", help="title substring")
     p.add_argument("--limit", type=int, default=50)
@@ -212,7 +220,31 @@ def _embed_cmd(a, corpus: Path) -> int:
     return 1 if res["error"] else 0
 
 
+def _json_arg(text: str | None, name: str):
+    if text is None:
+        return None
+    try:
+        v = json.loads(text)
+    except ValueError as e:
+        raise ValueError(f"--{name} is not JSON: {e}")
+    if not isinstance(v, dict):
+        raise ValueError(f"--{name} must be a JSON object")
+    return v
+
+
+def _search_filters(a) -> dict | None:
+    f = _json_arg(a.filters, "filters") or {}
+    for key, v in (("year_from", a.year_from), ("year_to", a.year_to), ("categories", a.categories)):
+        if v is not None:
+            f[key] = v
+    return f or None
+
+
 def _search(a, corpus: Path) -> int:
+    try:
+        filters, params = _search_filters(a), _json_arg(a.params, "params")
+    except ValueError as e:
+        return _fail("usage", str(e), 2)
     if a.db:
         store = open_db(a.db)
     else:
@@ -233,7 +265,7 @@ def _search(a, corpus: Path) -> int:
         try:
             res = search(store, a.query, k=a.k, kinds=a.kinds, paper_id=a.paper, max_chars=a.max_chars,
                          mode=a.mode, embedder=emb, embedder_error=why, reranker=reranker, group=a.group,
-                         pool=max(1, a.pool))
+                         pool=max(1, a.pool), filters=filters, planner=a.planner, params=params)
         except ValueError as e:
             return _fail("usage", str(e), 2)
         if a.rerank is not None and reranker is None:
