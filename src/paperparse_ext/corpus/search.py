@@ -13,6 +13,7 @@ FTS5 scores and is reported as ``planner``; ``filters`` restrict hits by arXiv y
 
 from __future__ import annotations
 
+import math
 import time
 from typing import Sequence
 
@@ -26,6 +27,7 @@ DEFAULT_KINDS = KINDS
 MODES = ("bm25", "dense", "hybrid")
 RRF_K = 60
 PLANNERS = ("auto", "on", "off")
+MAX_ROWS = 32_000  # bound of every caller-given size (pool, re-score depth): SQLite's variable limit
 FILTER_KEYS = ("year_from", "year_to", "categories")
 PARAM_DEFAULTS = {
     "bm25_weights": dict(ftsplan.DEFAULT_WEIGHTS),
@@ -50,6 +52,8 @@ def fts_query(query: str, tokenizer: str | None = None) -> str:
 def _num(v, name, *, lo=None, hi=None, integer=False):
     if isinstance(v, bool) or not isinstance(v, (int, float)) or (integer and not isinstance(v, int)):
         raise ValueError(f"params.{name} must be a{'n integer' if integer else ' number'}, not {v!r}")
+    if not math.isfinite(v):
+        raise ValueError(f"params.{name} must be finite, not {v!r}")
     if (lo is not None and v < lo) or (hi is not None and v > hi):
         raise ValueError(f"params.{name} = {v!r} is out of range [{lo}, {hi}]")
     return v
@@ -80,12 +84,14 @@ def resolve_params(params: dict | None) -> dict:
             p[k] = "off" if v == "off" else _num(v, k, lo=1, integer=True)
         elif k == "planner_max_df":
             p[k] = float(_num(v, k, lo=0, hi=1))
-        elif k in ("bm25_rescore_depth", "planner_min_terms"):
+        elif k == "bm25_rescore_depth":
+            p[k] = _num(v, k, lo=1, hi=MAX_ROWS, integer=True)
+        elif k == "planner_min_terms":
             p[k] = _num(v, k, lo=1, integer=True)
         elif k == "planner_min_records":
             p[k] = _num(v, k, lo=0, integer=True)
         elif k == "pool":
-            p[k] = None if v is None else _num(v, k, lo=1, integer=True)
+            p[k] = None if v is None else _num(v, k, lo=1, hi=MAX_ROWS, integer=True)
     return p
 
 
@@ -118,7 +124,8 @@ def lexical(store, query: str, *, kinds: Sequence[str], paper_id: str | None, li
             filters: dict | None = None, planner: str = "auto", params: dict | None = None,
             resolved: dict | None = None) -> tuple[list[dict], dict]:
     """The lexical (BM25) list: planner, FTS5 query, optional re-scoring with other ``k1`` / ``b``.
-    Returns ``(rows best first, info)``; ``info`` may hold ``planner``, ``timings``, ``degraded``.
+    Returns ``(rows best first, info)``; ``info`` has ``planner_ran`` and ``rescored`` and may hold
+    ``planner``, ``timings``, ``degraded``.
     ``filters`` must already be checked (``check_filters``) and available."""
     if planner not in PLANNERS:
         raise ValueError(f"unknown planner {planner!r}; expected one of {PLANNERS}")
@@ -127,7 +134,8 @@ def lexical(store, query: str, *, kinds: Sequence[str], paper_id: str | None, li
     toks = ftsplan.query_tokens(query, tok)
     if not toks:
         raise ValueError(f"query has no searchable words: {query!r}")
-    info: dict = {}
+    limit = max(1, min(int(limit), MAX_ROWS))
+    info: dict = {"planner_ran": False, "rescored": False}
     can_plan = hasattr(store, "term_stats") and hasattr(store, "n_chunks")
     on = can_plan and planner != "off" and p["planner_budget"] != "off"
     n_docs = None
@@ -142,6 +150,7 @@ def lexical(store, query: str, *, kinds: Sequence[str], paper_id: str | None, li
         pl = ftsplan.plan(query, stats, n_docs, budget=p["planner_budget"], max_df_share=p["planner_max_df"],
                           min_terms=p["planner_min_terms"], tokenizer=tok)
         info["planner"] = {"kept": pl.kept, "dropped": pl.dropped, "postings": pl.postings}
+        info["planner_ran"] = True
         if not pl.kept:
             return [], info
         fts, terms = pl.fts, pl.kept
@@ -154,24 +163,23 @@ def lexical(store, query: str, *, kinds: Sequence[str], paper_id: str | None, li
         kw["weights"] = p["bm25_weights"]
     if (p["bm25_k1"], p["bm25_b"]) == (ftsplan.BM25_K1, ftsplan.BM25_B):  # FTS5's own constants: no re-score
         return store.bm25_chunks(fts, kinds=kinds, paper_id=paper_id, limit=limit, **kw), info
+    if not hasattr(store, "exact_bm25_inputs"):
+        info["degraded"] = ["bm25 re-scoring unavailable: the store has no exact BM25 inputs; built-in "
+                            "k1 1.2 / b 0.75 used"]
+        return store.bm25_chunks(fts, kinds=kinds, paper_id=paper_id, limit=limit, **kw), info
     t0 = time.perf_counter()
     rows = store.bm25_chunks(fts, kinds=kinds, paper_id=paper_id, limit=max(limit, p["bm25_rescore_depth"]),
                              with_fts=True, **kw)
-    n_rows, avgdl = store.len_stats()
-    n_docs = store.n_chunks() if n_docs is None else n_docs
-    if n_rows != n_docs:
-        info["degraded"] = [f"bm25 re-scoring unavailable: chunk_len covers {n_rows} of {n_docs} records "
-                            f"(rebuild the index); built-in k1 1.2 / b 0.75 used"]
-        rows = rows[:limit]
-    else:
-        if stats is None or any(t not in stats for t in terms):
-            stats = store.term_stats(terms)
-        rows = ftsplan.rescore(rows, terms, stats, n_docs, avgdl, k1=p["bm25_k1"], b=p["bm25_b"],
-                               weights=store.column_weights(p["bm25_weights"]), tokenizer=tok)[:limit]
+    inputs = store.exact_bm25_inputs(rows, terms)
+    rows = ftsplan.rescore(rows, terms, inputs, k1=p["bm25_k1"], b=p["bm25_b"],
+                           weights=store.column_weights(p["bm25_weights"]))
+    n_cand = len(rows)
+    rows = rows[:limit]
     for r in rows:
         r.pop("_fts", None)
-        r.pop("_len", None)
-    info["timings"] = {"rescore_ms": round((time.perf_counter() - t0) * 1000, 3)}
+        r.pop("_rid", None)
+    info["rescored"] = True
+    info["timings"] = {"rescore_ms": round((time.perf_counter() - t0) * 1000, 3), "rescore_candidates": n_cand}
     return rows, info
 
 
@@ -242,6 +250,7 @@ def search(store, query: str, *, k: int = 8, kinds: Sequence[str] | None = None,
     filters = check_filters(filters)
     if rp["pool"] is not None:
         pool = rp["pool"]
+    pool = max(1, min(int(pool), MAX_ROWS))
     tok = getattr(store, "tokenizer", None)
     q = fts_query(query, tok)
 
@@ -265,6 +274,7 @@ def search(store, query: str, *, k: int = 8, kinds: Sequence[str] | None = None,
         degraded.append("filters unavailable: no paper_attr")
         filters = None
     extra: dict = {}
+    ran_flags = {"planner_ran": False, "rescored": False}
 
     def lex_list(limit):
         rows, info = lexical(store, query, kinds=kinds, paper_id=paper_id, limit=limit, filters=filters,
@@ -272,6 +282,8 @@ def search(store, query: str, *, k: int = 8, kinds: Sequence[str] | None = None,
         for key in ("planner", "timings"):
             if key in info:
                 extra[key] = info[key]
+        for key in ran_flags:
+            ran_flags[key] = ran_flags[key] or bool(info.get(key))
         degraded.extend(d for d in info.get("degraded", []) if d not in degraded)
         return rows
 
@@ -310,6 +322,14 @@ def search(store, query: str, *, k: int = 8, kinds: Sequence[str] | None = None,
                     cos = dict(top)
                 except Exception as e:  # EmbedError, CapExceeded, dimension mismatch: degrade, say why
                     degraded.append(f"dense unavailable: {type(e).__name__}: {e}")
+        if filters and dense:  # post-filter (PKG-174 replaces it); an emptied list is unavailable dense
+            missing = [cid for cid in dense if cid not in chunks]
+            if missing:
+                chunks.update(store.get_chunks(missing))
+            keep = store.filter_papers([chunks[c]["paper_id"] for c in dense if c in chunks], filters)
+            dense = [cid for cid in dense if cid in chunks and chunks[cid]["paper_id"] in keep]
+            if not dense:
+                degraded.append("dense unavailable: no dense hit matches the filters")
         if not dense and mode == "dense" and len(degraded) == n_before:
             degraded.append("dense returned nothing")
         if len(degraded) > n_before and mode == "dense":  # dense requested but not available: lexical instead
@@ -322,9 +342,6 @@ def search(store, query: str, *, k: int = 8, kinds: Sequence[str] | None = None,
     if missing:
         chunks.update(store.get_chunks(missing))
     dense = [cid for cid in dense if cid in chunks]
-    if filters and dense:  # PKG-174 replaces this post-filter
-        keep = store.filter_papers([chunks[c]["paper_id"] for c in dense], filters)
-        dense = [cid for cid in dense if chunks[cid]["paper_id"] in keep]
 
     if lex and dense:
         ran = "hybrid"
@@ -389,6 +406,12 @@ def search(store, query: str, *, k: int = 8, kinds: Sequence[str] | None = None,
     if filters:
         out["filters"] = filters
     out.update(extra)
-    if params is not None:
-        out["params"] = {**rp, "pool": pool, "planner": planner, "tokenizer": tok}
+    if params is not None:  # the values in effect (C-rule), and what was asked for
+        eff = {**rp, "pool": pool, "planner": planner, "tokenizer": tok, "planner_ran": ran_flags["planner_ran"],
+               "bm25_rescored": ran_flags["rescored"], "requested": dict(params)}
+        if not ran_flags["rescored"]:
+            eff["bm25_k1"], eff["bm25_b"] = ftsplan.BM25_K1, ftsplan.BM25_B
+        if hasattr(store, "column_weights"):
+            eff["bm25_column_weights"] = store.column_weights(rp["bm25_weights"])
+        out["params"] = eff
     return out

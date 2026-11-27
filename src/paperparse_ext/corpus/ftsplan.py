@@ -14,10 +14,12 @@ same FTS expression (and the same scores) as the unplanned query.
 
 **Re-scoring.** FTS5's built-in ``bm25()`` takes one weight per declared column (UNINDEXED columns
 included) but hard-codes ``k1 = 1.2`` and ``b = 0.75`` (``fts5_aux.c``; there is no SQL option to
-change them). Other values are measured by ``rescore``: the BM25 of FTS5 recomputed in Python over
-the top lexical candidates, with FTS5's document frequencies (``fts5vocab``), FTS5's IDF
-(``log((N - n + 0.5) / (n + 0.5))``, at least 1e-6), per-column weighted term frequencies counted
-with the token rule above, and row lengths from ``chunk_len`` (same rule, stored at load time).
+change them). Other values are measured by ``rescore``: FTS5's own BM25 recomputed over the top
+lexical candidates from exactly the inputs ``bm25()`` reads (``SqliteStore.exact_bm25_inputs``: row
+count and average length from the averages record, row lengths from ``chunk_fts_docsize``, phrase
+counts per column from the file's own tokenizer, phrase document counts), so at 1.2 / 0.75 it equals
+the built-in scores (tests: within 1e-9 on every allowed tokenizer). IDF is FTS5's
+``log((N - n + 0.5) / (n + 0.5))``, at least 1e-6, with ``n`` clamped to ``[0, N]``.
 """
 
 from __future__ import annotations
@@ -110,46 +112,38 @@ def plan(query: str, term_stats: dict, n_docs: int, *, budget: int = DEFAULT_BUD
 
 
 def idf(n_docs: int, n_t: int) -> float:
-    """FTS5's IDF: ``log((N - n + 0.5) / (n + 0.5))``, at least 1e-6."""
+    """FTS5's IDF: ``log((N - n + 0.5) / (n + 0.5))``, at least 1e-6 (``n`` clamped to ``[0, N]``)."""
+    n_docs = max(int(n_docs), 0)
+    n_t = min(max(int(n_t), 0), n_docs)
     v = math.log((n_docs - n_t + 0.5) / (n_t + 0.5))
     return v if v > 0 else 1e-6
 
 
 def bm25_score(freqs: dict, length: float, idfs: dict, avgdl: float, k1: float, b: float) -> float:
-    """``sum_t idf(t) * f(t) * (k1 + 1) / (f(t) + k1 * (1 - b + b * D / avgdl))`` (higher = better);
-    ``freqs`` are weighted term frequencies of one row, ``length`` its token count ``D``."""
+    """``sum_t idf(t) * f(t) * (k1 + 1) / (f(t) + k1 * (1 - b + b * D / avgdl))`` over the terms in
+    query order (higher = better); ``freqs`` are weighted phrase frequencies of one row, ``length``
+    its token count ``D``."""
     norm = k1 * (1.0 - b + b * (length / avgdl if avgdl > 0 else 0.0))
     s = 0.0
     for t, w in idfs.items():
         f = freqs.get(t, 0.0)
         if f:
-            s += w * (f * (k1 + 1.0)) / (f + norm)
+            s += w * ((f * (k1 + 1.0)) / (f + norm))
     return s
 
 
-def rescore(rows: list[dict], terms: list[str], term_stats: dict, n_docs: int, avgdl: float, *, k1: float,
-            b: float, weights: dict, tokenizer: str | None = None) -> list[dict]:
-    """Re-score candidate rows. Each row carries ``_fts`` = ``{column: indexed text}`` and ``_len`` =
-    ``{column: token count}`` (from ``chunk_len``; counted here when missing). Returns new row dicts,
-    best first (ties by ``chunk_id``), with ``bm25`` = minus the new score (lower = better, as FTS5)."""
-    idfs = {t: idf(n_docs, int(term_stats[t])) for t in terms if term_stats.get(t)}
+def rescore(rows: list[dict], terms: list[str], inputs: dict, *, k1: float, b: float, weights: dict) -> list[dict]:
+    """Re-score candidate rows (each with ``_rid``) from ``inputs`` = ``exact_bm25_inputs(rows, terms)``;
+    ``weights`` = ``{fts column: weight}``. Returns new row dicts, best first (ties by ``chunk_id``),
+    with ``bm25`` = minus the new score (lower = better, as FTS5)."""
+    n, avgdl = inputs["N"], inputs["avgdl"]
+    idfs = {t: idf(n, inputs["df"][t]) for t in dict.fromkeys(terms) if t in inputs["df"]}
     out = []
     for r in rows:
-        cols = r.get("_fts") or {}
-        lens = r.get("_len") or {}
-        freqs: dict[str, float] = {}
-        length = 0
-        for col, text in cols.items():
-            toks = tokens(text, tokenizer)
-            n = lens.get(col)
-            length += n if n is not None else len(toks)
-            w = float(weights.get(col, 1.0))
-            if not w:
-                continue
-            for t in toks:
-                if t in idfs:
-                    freqs[t] = freqs.get(t, 0.0) + w
-        s = bm25_score(freqs, length, idfs, avgdl, k1, b)
+        rid = r["_rid"]
+        fr = inputs["freq"].get(rid, {})
+        freqs = {t: float(sum(float(weights.get(col, 1.0)) * k for col, k in per.items())) for t, per in fr.items()}
+        s = bm25_score(freqs, inputs["dl"].get(rid, 0), idfs, avgdl, k1, b)
         out.append({**r, "bm25": -s})
     out.sort(key=lambda r: (r["bm25"], r["chunk_id"]))
     return out

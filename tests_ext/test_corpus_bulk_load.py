@@ -29,7 +29,7 @@ def test_bulk_and_replace_give_identical_bm25_results(tmp_path):
         for kw in ({}, {"group": "paper", "k": 10}, {"k": 25}):
             assert search(a, q, mode="bm25", **kw) == search(b, q, mode="bm25", **kw), (q, kw)
     ca, cb = a.counts(), b.counts()
-    assert ca == cb and cb["vector"] == 0 and cb["chunk_len"] == cb["chunk"]
+    assert ca == cb and cb["vector"] == 0
     a.close()
     b.close()
 
@@ -68,8 +68,7 @@ def test_replace_after_bulk_keeps_meta_counts(tmp_path):
     s.replace_paper(chunk_paper(docs[3]))
     s.replace_paper(chunk_paper(docs[0]))  # re-index: no change
     assert s.n_chunks() == s.counts()["chunk"] > n0
-    rows, avg = s.len_stats()
-    assert rows == s.counts()["chunk_len"]
+    assert s.fts_totals()[0] == s.counts()["chunk"] and not s._has_df  # first change dropped chunk_df
     s.delete_paper(chunk_paper(docs[3])["paper"]["paper_id"])
     assert s.n_chunks() == s.counts()["chunk"] == n0
     s.close()
@@ -199,4 +198,42 @@ def test_kinds_and_df_follow_replace_paper(tmp_path):
         s.conn.execute("UPDATE meta SET value = '[\"paper\"]' WHERE key = 'kinds'")
     s.replace_paper(chunk_paper(docs[0]))
     assert s.kinds_present() == {"paper", "passage", "table", "equation", "figure"}
+    s.close()
+
+
+def _old_query(s, fts, kinds, paper_id, limit, filters=None):
+    """The ranking query before PKG-172's rewrite: join first, order by bm25 then chunk_id."""
+    from paperparse_ext.corpus.db import _row_to_chunk
+    sql = ("SELECT c.*, p.title AS title, bm25(chunk_fts, 0, 0, 0, 2.0, 2.0, 1.0, 1.0) AS bm25 FROM chunk_fts "
+           "JOIN chunk c ON c.chunk_id = chunk_fts.chunk_id JOIN paper p ON p.paper_id = c.paper_id "
+           f"WHERE chunk_fts MATCH ? AND chunk_fts.kind IN ({','.join('?' * len(kinds))})")
+    args = [fts, *kinds]
+    if paper_id is not None:
+        sql += " AND chunk_fts.paper_id = ?"
+        args.append(paper_id)
+    f, fa = s._filter_sql(filters, "chunk_fts.paper_id")
+    sql += f + " ORDER BY bm25, c.chunk_id LIMIT ?"
+    return [_row_to_chunk(r) for r in s.conn.execute(sql, [*args, *fa, limit])]
+
+
+def test_fast_path_with_filters_and_paper_id_equals_the_old_query(tmp_path):
+    from paperparse_ext.corpus.chunker import KINDS
+    from paperparse_ext.corpus.search import fts_query
+    s = open_db(tmp_path / "f.sqlite")
+    s.bulk_load(_copies(fixture_docs(4), 3))  # ties across copies
+    s.finish_bulk()
+    pids = [r[0] for r in s.conn.execute("SELECT paper_id FROM paper ORDER BY paper_id")]
+    s.set_attrs({"paper_id": p, "year": 2010 + i % 12, "categories": ["cs.CL"] if i % 2 else ["cs.LG"]}
+                for i, p in enumerate(pids) if i % 5)
+    n = 0
+    for q in QUERIES[:10]:
+        fts = fts_query(q)
+        for kinds in (list(KINDS), ["passage"], ["paper", "table"]):
+            for pid in (None, pids[3]):
+                for filters in (None, {"year_from": 2015}, {"categories": ["cs.LG"], "year_to": 2018}):
+                    for limit in (1, 3, 10, 50):
+                        got = s.bm25_chunks(fts, kinds=kinds, paper_id=pid, limit=limit, filters=filters)
+                        assert got == _old_query(s, fts, kinds, pid, limit, filters), (q, kinds, pid, filters, limit)
+                        n += 1
+    assert n == 720
     s.close()

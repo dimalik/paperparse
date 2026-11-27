@@ -109,11 +109,10 @@ def test_b_zero_removes_length_normalisation(three):
 
 def test_rescore_formula_matches_fts5_builtin(three):
     rows = three.bm25_chunks('"apple" OR "cherry"', kinds=["passage"], paper_id=None, limit=10, with_fts=True)
-    stats = three.term_stats(["apple", "cherry"])
-    n, avgdl = three.len_stats()
-    again = ftsplan.rescore(rows, ["apple", "cherry"], stats, n, avgdl, k1=1.2, b=0.75,
-                            weights=three.column_weights(None))
-    assert {r["chunk_id"]: r["bm25"] for r in again} == pytest.approx({r["chunk_id"]: r["bm25"] for r in rows})
+    inputs = three.exact_bm25_inputs(rows, ["apple", "cherry"])
+    again = ftsplan.rescore(rows, ["apple", "cherry"], inputs, k1=1.2, b=0.75, weights=three.column_weights(None))
+    assert {r["chunk_id"]: r["bm25"] for r in again} == pytest.approx({r["chunk_id"]: r["bm25"] for r in rows},
+                                                                       rel=1e-12)
 
 
 def test_default_k1_b_never_rescore(three, monkeypatch):
@@ -130,6 +129,48 @@ def test_nondefault_k1_reports_timings_and_echo(three):
     out = search(three, "apple cherry", mode="bm25", params={"bm25_b": 0.0})
     assert out["params"]["bm25_b"] == 0.0 and out["params"]["bm25_k1"] == 1.2
     assert out["timings"]["rescore_ms"] >= 0 and out["hits"][0]["chunk_id"] == "b-c0"
+    assert out["params"]["bm25_rescored"] is True and out["timings"]["rescore_candidates"] == 2
+    assert out["params"]["requested"] == {"bm25_b": 0.0}
+
+
+def test_echo_is_the_effective_values(three):
+    out = search(three, "apple cherry", mode="bm25", params={"pool": 7, "planner_budget": 5})
+    p = out["params"]
+    assert p["bm25_rescored"] is False and p["planner_ran"] is False and p["pool"] == 7
+    assert p["bm25_column_weights"] == {"title": 2.0, "path": 2.0, "body": 1.0, "context": 1.0}
+
+    class NoExact:  # a backend without exact inputs: re-scoring degrades and the echo says so
+        def __init__(self, s):
+            self.s = s
+
+        def __getattr__(self, name):
+            if name == "exact_bm25_inputs":
+                raise AttributeError(name)
+            return getattr(self.s, name)
+
+    out = search(NoExact(three), "apple cherry", mode="bm25", params={"bm25_b": 0.0})
+    assert out["params"]["bm25_rescored"] is False and (out["params"]["bm25_k1"], out["params"]["bm25_b"]) == (1.2, 0.75)
+    assert out["params"]["requested"] == {"bm25_b": 0.0} and "re-scoring unavailable" in out["degraded"][0]
+
+
+def test_planner_and_rescoring_together(tmp_path):
+    from lex_helpers import fixture_docs
+    from paperparse_ext.corpus.chunker import chunk_paper
+    s = open_db(tmp_path / "pr.sqlite")
+    s.bulk_load(chunk_paper(d) for d in fixture_docs(6))
+    s.finish_bulk()
+    q = "widgets gradient loss sentence"
+    out = search(s, q, mode="bm25", planner="on", params={"bm25_b": 0.2, "planner_budget": 1, "planner_max_df": 1.0})
+    assert out["params"]["planner_ran"] and out["params"]["bm25_rescored"] and len(out["planner"]["kept"]) == 2
+    rows, info = lexical(s, q, kinds=["paper", "passage", "table", "equation", "figure"], paper_id=None, limit=8,
+                         planner="on", params={"bm25_b": 0.2, "planner_budget": 1, "planner_max_df": 1.0})
+    kept = info["planner"]["kept"]
+    cand = s.bm25_chunks(ftsplan.fts_string(kept), kinds=["paper", "passage", "table", "equation", "figure"],
+                         paper_id=None, limit=1000, with_fts=True)
+    want = ftsplan.rescore(cand, kept, s.exact_bm25_inputs(cand, kept), k1=1.2, b=0.2,
+                           weights=s.column_weights(None))[:8]
+    assert [r["chunk_id"] for r in rows] == [r["chunk_id"] for r in want]  # only the kept terms are scored
+    s.close()
 
 
 # --- column weights ------------------------------------------------------------------------------
@@ -168,7 +209,9 @@ def test_params_are_validated():
     assert resolve_params(None)["planner_budget"] == 400_000
     assert resolve_params({"planner_budget": "off"})["planner_budget"] == "off"
     for bad in ({"nope": 1}, {"bm25_b": 2}, {"bm25_weights": {"abstract": 1}}, {"planner_budget": 0},
-                {"bm25_rescore_depth": 1.5}, {"bm25_k1": True}):
+                {"bm25_rescore_depth": 1.5}, {"bm25_k1": True}, {"bm25_k1": float("nan")},
+                {"bm25_k1": float("inf")}, {"bm25_weights": {"body": float("nan")}}, {"bm25_rescore_depth": 32_001},
+                {"pool": 40_000}, {"planner_max_df": float("nan")}):
         with pytest.raises(ValueError):
             resolve_params(bad)
 

@@ -24,7 +24,7 @@ class Store(Protocol):
         """Rows ordered best first; each has the chunk fields, ``title`` and ``bm25`` (lower = better).
         ``filters``: ``{year_from?, year_to?, categories?}`` against ``paper_attr`` (papers without
         attributes never match); ``weights``: ``{title, path, body, context}`` column weights;
-        ``with_fts``: rows also carry ``_fts`` (indexed column texts) and ``_len`` (token counts)."""
+        ``with_fts``: rows also carry ``_fts`` (indexed column texts) and ``_rid`` (FTS row id)."""
 
     # PKG-172: planner statistics, attributes, re-scoring.
     def term_stats(self, terms: Sequence[str]) -> dict:
@@ -32,8 +32,9 @@ class Store(Protocol):
 
     def n_chunks(self) -> int: ...
 
-    def len_stats(self) -> tuple[int, float]:
-        """``(rows with token counts, mean tokens per row)``."""
+    def exact_bm25_inputs(self, rows: list[dict], terms: Sequence[str]) -> dict:
+        """What the engine's own BM25 reads for these candidate rows (``N``, ``avgdl``, ``dl``, ``freq``,
+        ``df``); a backend that cannot give them exactly omits the method (re-scoring then degrades)."""
 
     def column_weights(self, weights: dict | None) -> dict: ...
 

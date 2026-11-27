@@ -57,9 +57,8 @@ QUALITY_FORMAT = 2
 CATALOG_FORMAT = 1
 # Bumping CORPUS_FORMAT invalidates lex (PKG-172): the corpus.sqlite content written by
 # ``corpus/db.py`` (DDL, the rows ``bulk_load`` / ``set_attrs`` insert, the header split into FTS
-# columns, ``meta`` keys), the ``chunk_len`` token rule of ``corpus/ftsplan.tokens`` and
-# ``corpus/chunker.index_text``.
-CORPUS_FORMAT = 1
+# columns, ``meta`` keys, ``chunk_df`` and its ``DF_MIN_DOC``) and ``corpus/chunker.index_text``.
+CORPUS_FORMAT = 2  # 2: chunk_len removed (exact re-scoring reads chunk_fts_docsize), chunk_df only doc >= 1000
 FORMAT_NAMES = ("SHARD_FORMAT", "INVENTORY_FORMAT", "IDS_FORMAT", "BUNDLE_FORMAT", "ARXIV_META_FORMAT",
                 "QUALITY_FORMAT", "CATALOG_FORMAT", "CORPUS_FORMAT")
 # Keys set from the command line by ``init`` that change output bytes; a second ``init`` must give the

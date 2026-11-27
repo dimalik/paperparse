@@ -63,6 +63,7 @@ EXAMPLES = 50
 MIN_HIT1, MIN_HIT10 = 0.95, 0.99
 MIN_PLANNER_RECALL, MAX_SOURCE_LOSS = 0.90, 0.01
 MAX_P50_MS, MAX_P95_MS = 300, 1500
+MAX_TIMEOUT_SHARE = 0.02  # unplanned queries over the 30 s timeout: warn above this share
 _VARIANT_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 _COUNTED = ("paper", "chunk", "reference", "chunk_fts")
 
@@ -136,6 +137,15 @@ def _load_attrs(store, path: Path, loaded: dict, log) -> tuple[int, dict]:
     return n, titles
 
 
+def _timeout_share(n: dict) -> float | None:
+    """Unplanned queries that hit the timeout, over the planner-loss and latency passes."""
+    pl, lat = n.get("planner_loss"), n.get("latency_ms")
+    if not pl or not lat:
+        return None
+    total = pl["n"] + lat["unplanned_n"]
+    return round((pl["timeouts"] + lat["unplanned_timeouts"]) / total, 4) if total else 0.0
+
+
 def _timed(fn):
     t = time.perf_counter()
     fn()
@@ -176,28 +186,32 @@ def quality(store, papers: dict, arxiv_titles: dict, *, gates=None) -> tuple[dic
     cand = [pid for pid, p in papers.items() if p["passage"] and _fold(p["passage"][1])]
     cand.sort(key=lambda pid: papers[pid]["key"])
     pq = [(papers[pid]["passage"][0], papers[pid]["passage"][1]) for pid in cand[:PLANNER_N]]
+    # Lists are compared as sets of record texts (text_sha256): equal texts are interchangeable hits,
+    # and a corpus with repeated texts (duplicates, synthetic copies) would otherwise count tie order.
+    src_sha = {c: r["text_sha256"] for c, r in store.get_chunks([c for c, _ in pq]).items()}
     recalls, src_off, src_on, timeouts, planner_ran = [], 0, 0, 0, 0
     for cid, q in pq:
         try:
             with store.deadline(TIMEOUT_S):
-                off = [r["chunk_id"] for r in lexical(store, q, kinds=DEFAULT_KINDS, paper_id=None, limit=LOSS_K,
-                                                      planner="off")[0]]
+                off = {r["text_sha256"] for r in lexical(store, q, kinds=DEFAULT_KINDS, paper_id=None, limit=LOSS_K,
+                                                         planner="off")[0]}
         except QueryTimeout:
             timeouts += 1
             continue
         rows, info = lexical(store, q, kinds=DEFAULT_KINDS, paper_id=None, limit=LOSS_K, planner="auto")
-        planner_ran += "planner" in info
-        on = {r["chunk_id"] for r in rows}
+        planner_ran += bool(info.get("planner_ran"))
+        on = {r["text_sha256"] for r in rows}
         if off:
-            recalls.append(len(on & set(off)) / len(off))
-        src_off += cid in off
-        src_on += cid in on
-        if off and len(on & set(off)) / len(off) < 0.5 and len(examples) < 2 * EXAMPLES:
-            examples.append({"check": "planner_loss", "query": q, "recall_at_50": round(len(on & set(off)) / len(off), 3),
+            recalls.append(len(on & off) / len(off))
+        src_off += src_sha.get(cid) in off
+        src_on += src_sha.get(cid) in on
+        if off and len(on & off) / len(off) < 0.5 and len(examples) < 2 * EXAMPLES:
+            examples.append({"check": "planner_loss", "query": q, "recall_at_50": round(len(on & off) / len(off), 3),
                              "dropped": [d["term"] for d in info.get("planner", {}).get("dropped", [])]})
     npq = len(pq) - timeouts
     numbers["planner_loss"] = {
-        "n": len(pq), "timeouts": timeouts, "planner_ran": planner_ran,
+        "n": len(pq), "timeouts": timeouts, "timeout_share": round(timeouts / len(pq), 4) if pq else 0.0,
+        "planner_ran": planner_ran, "compared_by": "text_sha256 (deduplicated texts)",
         "recall_at_50_mean": round(sum(recalls) / len(recalls), 4) if recalls else None,
         "source_share_unplanned": round(src_off / npq, 4) if npq else None,
         "source_share_planned": round(src_on / npq, 4) if npq else None,
@@ -225,7 +239,8 @@ def quality(store, papers: dict, arxiv_titles: dict, *, gates=None) -> tuple[dic
         return {k: round(x, 3) for k, x in d.items()}
 
     numbers["latency_ms"] = {"n": len(lat), "planned": pct(lat), "unplanned": pct(raw),
-                             "unplanned_n": len(raw), "unplanned_timeouts": raw_timeouts}
+                             "unplanned_n": len(raw), "unplanned_timeouts": raw_timeouts,
+                             "unplanned_timeout_share": round(raw_timeouts / len(raw), 4) if raw else 0.0}
     return numbers, examples
 
 
@@ -306,12 +321,16 @@ class LexStage(Stage):
             expect = {"paper": census.get("papers"), "chunk": census.get("records_total"),
                       "reference": census.get("references"), "chunk_fts": census.get("records_total")}
             mismatched = [t for t in _COUNTED if expect[t] is None or counts[t] != expect[t]]
-            n_errors = self._n_errors(L)
-            kept = len(kept_rows(ctx))
+            err_ids = self._error_ids(L)
+            kept_ids = {r["paper_id"] for r in kept_rows(ctx)}
+            loaded = set(papers)
+            missing_ids = sorted(kept_ids - loaded - err_ids)
+            extra_ids = sorted(loaded - kept_ids)
             vocab = store.vocab_summary(20)
             nums = {"counts": {t: counts[t] for t in _COUNTED}, "census": expect,
-                    "counts_mismatched": mismatched, "kept_rows": kept, "chunk_errors": n_errors,
-                    "coverage_missing": kept - counts["paper"] - n_errors, "vector_rows": counts["vector"],
+                    "counts_mismatched": mismatched, "kept_rows": len(kept_ids), "chunk_errors": len(err_ids),
+                    "coverage_missing": len(missing_ids) + len(extra_ids), "coverage_missing_ids": missing_ids[:50],
+                    "coverage_extra_ids": extra_ids[:50], "vector_rows": counts["vector"],
                     "paper_attr_rows": n_attr, "paper_cat_rows": counts["paper_cat"],
                     "meta_present": meta.is_file(), "shards": len(shards),
                     "load_seconds": ld["seconds"], "rows_per_second": round(ld["rows"] / ld["seconds"], 1)
@@ -330,6 +349,8 @@ class LexStage(Stage):
             if final.exists():
                 ctx.log(f"removing {final.name}: it no longer matches the chunk census")
                 final.unlink()
+            if (ctx.manifest.get("shards") or {}).pop(final.name, None) is not None:
+                ctx.save()  # the manifest no longer names a file that is gone
             ctx.log(f"counts differ from the census for {mismatched}: no {final.name} written")
             nums["file_bytes"] = None
         else:
@@ -348,11 +369,11 @@ class LexStage(Stage):
             return {}
 
     @staticmethod
-    def _n_errors(L: Layout) -> int:
+    def _error_ids(L: Layout) -> set:
         p = L.chunks / "errors.jsonl"
         if not p.is_file():
-            return 0
-        return sum(1 for x in p.read_text(encoding="utf-8").splitlines() if x.strip())
+            return set()
+        return {json.loads(x)["paper_id"] for x in p.read_text(encoding="utf-8").splitlines() if x.strip()}
 
     def _params(self, ctx) -> dict:
         from ..corpus.ftsplan import DEFAULT_TOKENIZER
@@ -377,7 +398,8 @@ class LexStage(Stage):
         if pl:
             good = (pl["recall_at_50_mean"] or 0) >= g("planner_recall_at_50", MIN_PLANNER_RECALL) and \
                 (pl["source_loss"] if pl["source_loss"] is not None else 1) <= g("planner_source_loss", MAX_SOURCE_LOSS)
-            lines.append(f"planner loss: {ok(good)}")
+            lines.append(f"planner loss: {ok(good)} (recall@50 {pl['recall_at_50_mean']} over deduplicated texts, "
+                         f"text_sha256; planner ran on {pl['planner_ran']} of {pl['n']} queries)")
         if lat:
             p50, p95 = g("latency_p50_ms", MAX_P50_MS), g("latency_p95_ms", MAX_P95_MS)
             lines.append(f"latency p50 ≤ {p50} ms, p95 ≤ {p95} ms: "
@@ -394,7 +416,8 @@ class LexStage(Stage):
         pl = n.get("planner_loss") or {}
         lat = (n.get("latency_ms") or {}).get("planned") or {}
         blocking = [Check("counts_mismatched_tables", len(n["counts_mismatched"]), 0, "=="),
-                    Check("coverage_missing", n["coverage_missing"], g("coverage_missing", 0), "=="),
+                    # kept inventory ids == loaded ids + chunk-error ids; not configurable (C-rule)
+                    Check("coverage_missing", n["coverage_missing"], 0, "=="),
                     Check("vector_rows", n["vector_rows"], 0, "==")]
         measured = [Check("known_item_hit_at_1", ki.get("hit_at_1"), g("known_item_hit_at_1", MIN_HIT1), ">="),
                     Check("known_item_hit_at_10", ki.get("hit_at_10"), g("known_item_hit_at_10", MIN_HIT10), ">="),
@@ -403,7 +426,8 @@ class LexStage(Stage):
                     Check("planner_source_loss", pl.get("source_loss"), g("planner_source_loss", MAX_SOURCE_LOSS),
                           "<="),
                     Check("latency_p50_ms", lat.get("p50"), g("latency_p50_ms", MAX_P50_MS), "<="),
-                    Check("latency_p95_ms", lat.get("p95"), g("latency_p95_ms", MAX_P95_MS), "<=")]
+                    Check("latency_p95_ms", lat.get("p95"), g("latency_p95_ms", MAX_P95_MS), "<="),
+                    Check("unplanned_timeout_share", _timeout_share(n), MAX_TIMEOUT_SHARE, "<=")]
         for c in measured:  # measurement proxies (addendum Part C): advisory
             c.advisory = True
         return blocking + measured

@@ -99,6 +99,23 @@ def test_dense_list_is_post_filtered(corpus):
         assert out["mode"] == mode and out["hits"] and {h["paper_id"] for h in out["hits"]} <= allowed
 
 
+def test_filter_that_empties_the_dense_list_degrades_and_dense_falls_back(corpus):
+    s, attrs, _, _ = corpus
+    s.set_attrs(attrs.values())
+    emb = StubEmbedder()
+    emb.put_all(s)
+    f = {"year_from": 2024, "year_to": 2024}
+    allowed = {p for p, r in attrs.items() if r["year"] == 2024}
+    assert allowed
+    for mode in ("dense", "hybrid"):
+        out = search(s, Q, mode=mode, embedder=emb, k=5, pool=1, filters=f)  # top-1 dense hit is filtered out
+        assert out["mode"] == "bm25" and out["requested_mode"] == mode, out.get("degraded")
+        assert "dense unavailable: no dense hit matches the filters" in out["degraded"]
+        assert out["hits"] and {h["paper_id"] for h in out["hits"]} <= allowed
+    out = search(s, Q, mode="dense", embedder=emb, k=5, filters={"categories": ["nope.XX"]})
+    assert out["hits"] == [] and "dense unavailable: no dense hit matches the filters" in out["degraded"]
+
+
 def _cli(capsys, *args):
     rc = cli.main([str(a) for a in args])
     return rc, json.loads(capsys.readouterr().out)

@@ -27,6 +27,7 @@ N_RECORDS = int(os.environ.get("PP_LEX_SCALE", "0") or 0)
 COPIES_PER_BATCH = 20
 N_QUERIES = 1300
 N_UNPLANNED = 100
+N_RESCORE = 200
 TIMEOUT_S = 30.0
 
 pytestmark = [pytest.mark.slow,
@@ -110,25 +111,38 @@ def test_scale(tmp_path):
         except QueryTimeout:
             raw.append(TIMEOUT_S * 1000)
             timeouts += 1
-    # planner loss on 100 queries at this scale (recall@50 vs unplanned), for the record
+    # planner loss on 100 queries at this scale (recall@50 vs unplanned). Compared as sets of record
+    # texts (text_sha256): the synthetic copies repeat every text, so chunk ids would measure tie order.
     from paperparse_ext.corpus.search import DEFAULT_KINDS, lexical
     rec = []
     for q in queries[N_QUERIES - 100:]:
         try:
             with s.deadline(TIMEOUT_S):
-                off = {r["chunk_id"] for r in lexical(s, q, kinds=DEFAULT_KINDS, paper_id=None, limit=50,
-                                                      planner="off")[0]}
+                off = {r["text_sha256"] for r in lexical(s, q, kinds=DEFAULT_KINDS, paper_id=None, limit=50,
+                                                         planner="off")[0]}
         except QueryTimeout:
             continue
-        on = {r["chunk_id"] for r in lexical(s, q, kinds=DEFAULT_KINDS, paper_id=None, limit=50)[0]}
+        on = {r["text_sha256"] for r in lexical(s, q, kinds=DEFAULT_KINDS, paper_id=None, limit=50)[0]}
         if off:
             rec.append(len(on & off) / len(off))
+    # what exact BM25 re-scoring (k1 / b other than FTS5's) adds, depth 1000, planner on
+    added, rescore_ms, cand = [], [], []
+    for q in queries[:N_RESCORE]:
+        base_ms, _ = run(q, "auto")
+        t = time.perf_counter()
+        r = search(s, q, mode="bm25", k=10, params={"bm25_b": 0.5})
+        ms = (time.perf_counter() - t) * 1000.0
+        added.append(ms - base_ms)
+        rescore_ms.append(r["timings"]["rescore_ms"])
+        cand.append(r["timings"]["rescore_candidates"])
     res = {"records": n, "papers": copies * len(base), "file_bytes": size, "load_seconds": round(load_s, 1),
            "rows_per_second": round(n / load_s, 1), **fin, "term_stats_4_terms_ms": round(vocab_ms, 2),
            "planned_ms": {**pct(planned), "n": len(planned)}, "unplanned_ms": {**pct(raw), "n": len(raw),
                                                                                   "timeouts": timeouts},
            "planner_postings": pct(postings), "planner_kept_terms": pct(kept),
-           "planner_recall_at_50_mean": round(sum(rec) / len(rec), 4) if rec else None, "recall_n": len(rec)}
+           "planner_recall_at_50_mean_dedup_text_sha256": round(sum(rec) / len(rec), 4) if rec else None,
+           "recall_n": len(rec), "rescore_added_ms": {**pct(added), "n": len(added)},
+           "rescore_timing_ms": pct(rescore_ms), "rescore_candidates": pct(cand)}
     s.close()
     (out_dir / "lex-scale.json").write_text(json.dumps(res, indent=1))
     print(json.dumps(res, indent=1))

@@ -9,8 +9,11 @@ scores equal the older two-column ``header, body`` layout with weights 2 / 1, wh
 
 Scale (PKG-20261127-172): ``bulk_load`` + ``finish_bulk`` fill a fresh file in one pass;
 ``chunk_vocab`` (``fts5vocab``, row type) gives document frequencies for the query planner;
-``paper_attr`` / ``paper_cat`` hold arXiv metadata for year and category filters; ``chunk_len``
-holds per-column token counts for BM25 re-scoring with other ``k1`` / ``b``.
+``chunk_df`` freezes the frequencies of common terms (doc ≥ ``DF_MIN_DOC``) at the bulk load and
+is dropped on the first later change; ``paper_attr`` / ``paper_cat`` hold arXiv metadata for year
+and category filters. BM25 re-scoring with other ``k1`` / ``b`` reads exactly what FTS5's own
+``bm25()`` reads (``exact_bm25_inputs``): row lengths from ``chunk_fts_docsize``, the row count and
+total length from the averages record, term positions from the file's own tokenizer.
 """
 
 from __future__ import annotations
@@ -23,7 +26,7 @@ from pathlib import Path
 from typing import Iterable, Sequence
 
 from .chunker import SEP, index_text
-from .ftsplan import DEFAULT_TOKENIZER, DEFAULT_WEIGHTS, TOKENIZERS, tokens
+from .ftsplan import DEFAULT_TOKENIZER, DEFAULT_WEIGHTS, TOKENIZERS
 
 __all__ = ["SCHEMA", "SqliteStore", "EmbedCache", "open_db", "index_paper", "TOKENIZERS", "FTS_COLUMNS",
            "LEGACY_FTS_COLUMNS", "split_header", "QueryTimeout"]
@@ -55,10 +58,6 @@ CREATE TABLE IF NOT EXISTS vector(
   chunk_id TEXT NOT NULL, paper_id TEXT NOT NULL, model_id TEXT NOT NULL, dim INTEGER NOT NULL,
   dtype TEXT NOT NULL, text_sha256 TEXT NOT NULL, vec BLOB NOT NULL, created TEXT,
   PRIMARY KEY(chunk_id, model_id));
--- PKG-172: token counts per FTS column (the token rule of ftsplan.tokens) for BM25 re-scoring.
-CREATE TABLE IF NOT EXISTS chunk_len(
-  chunk_id TEXT PRIMARY KEY, n_title INTEGER NOT NULL, n_path INTEGER NOT NULL, n_body INTEGER NOT NULL,
-  n_context INTEGER NOT NULL);
 -- PKG-172: arXiv metadata (meta/arxiv-meta.jsonl of PKG-171) for deterministic filters.
 CREATE TABLE IF NOT EXISTS paper_attr(
   paper_id TEXT PRIMARY KEY, arxiv_id TEXT, version TEXT, year INTEGER, published TEXT, updated TEXT,
@@ -79,14 +78,15 @@ def _fts_ddl(tokenizer: str) -> str:
 
 _VOCAB_DDL = "CREATE VIRTUAL TABLE IF NOT EXISTS chunk_vocab USING fts5vocab(chunk_fts, 'row');"
 
-_TABLES = ("paper", "section", "chunk", "reference", "vector", "chunk_fts", "reference_fts", "chunk_len",
-           "paper_attr", "paper_cat")
+_TABLES = ("paper", "section", "chunk", "reference", "vector", "chunk_fts", "reference_fts", "paper_attr",
+           "paper_cat")
 _ATTR_TABLES = ("paper_attr", "paper_cat")
 _CHUNK_COLS = ("chunk_id", "paper_id", "kind", "ordinal", "section_id", "section_path", "page_start",
                "page_end", "bbox", "object_id", "block_ids", "header", "body", "text_embed", "text_sha256",
                "n_tokens_est", "meta")
 _JSON_COLS = {"section_path", "bbox", "block_ids", "meta"}
-_LEN_COLS = ("n_title", "n_path", "n_body", "n_context")
+DF_MIN_DOC = 1000  # chunk_df keeps terms in at least this many records (rarer ones: chunk_vocab, cheap)
+MAX_ROWS = 32_000  # bound of every caller-given size (SQLite variable limit)
 _BULK_PRAGMAS = ("PRAGMA journal_mode=OFF", "PRAGMA synchronous=OFF", "PRAGMA cache_size=-2000000",
                  "PRAGMA temp_store=MEMORY")
 
@@ -148,7 +148,7 @@ class SqliteStore:
                                   (self.tokenizer,))
         self._bulk = False
         self._tok_ready = False
-        self._len_cache: tuple[int, float] | None = None
+        self._ct_ready = False
         self._deadline: float | None = None
         self._has_df = self.conn.execute("SELECT 1 FROM sqlite_master WHERE name = 'chunk_df'").fetchone() is not None
 
@@ -163,12 +163,16 @@ class SqliteStore:
         r = self._execute("SELECT value FROM meta WHERE key = ?", (key,))
         return r[0][0] if r else None
 
-    def _bump_meta(self, d_chunks: int, d_len: int) -> None:
-        for key, d in (("n_chunks", d_chunks), ("chunk_len_sum", d_len)):
-            if d:
-                self.conn.execute("UPDATE meta SET value = CAST(CAST(value AS INTEGER) + ? AS TEXT) WHERE key = ?",
-                                  (d, key))
-        self._len_cache = None
+    def _bump_meta(self, d_chunks: int) -> None:
+        if d_chunks:
+            self.conn.execute("UPDATE meta SET value = CAST(CAST(value AS INTEGER) + ? AS TEXT) WHERE key = 'n_chunks'",
+                              (d_chunks,))
+
+    def _drop_df(self) -> None:
+        """Frozen statistics go on the first change of the file (C-rule): later lookups use chunk_vocab."""
+        if self._has_df:
+            self.conn.execute("DROP TABLE IF EXISTS chunk_df")
+            self._has_df = False
 
     def kinds_present(self) -> set | None:
         """Record kinds in the file (``meta.kinds``, written by ``finish_bulk`` and kept up to date by
@@ -184,21 +188,13 @@ class SqliteStore:
         return self.conn.execute("SELECT count(*) FROM chunk").fetchone()[0]
 
     # ------------------------------------------------------------------ writes
-    def _paper_len(self, paper_id: str) -> tuple[int, int]:
-        r = self.conn.execute(f"SELECT count(*), coalesce(sum({'+'.join('l.' + c for c in _LEN_COLS)}), 0) "
-                              "FROM chunk c JOIN chunk_len l ON l.chunk_id = c.chunk_id WHERE c.paper_id = ?",
-                              (paper_id,)).fetchone()
-        n = self.conn.execute("SELECT count(*) FROM chunk WHERE paper_id = ?", (paper_id,)).fetchone()[0]
-        return n, int(r[1])
-
     def _delete(self, paper_id: str, *, keep_vectors: bool = False, keep_attrs: bool = False) -> None:
+        self._drop_df()
         if self._meta("n_chunks") is not None:
-            n, ln = self._paper_len(paper_id)
-            self._bump_meta(-n, -ln)
-        self.conn.execute("DELETE FROM chunk_len WHERE chunk_id IN (SELECT chunk_id FROM chunk WHERE paper_id = ?)",
-                          (paper_id,))
+            n = self.conn.execute("SELECT count(*) FROM chunk WHERE paper_id = ?", (paper_id,)).fetchone()[0]
+            self._bump_meta(-n)
         for t in _TABLES:
-            if t == "chunk_len" or (keep_vectors and t == "vector") or (keep_attrs and t in _ATTR_TABLES):
+            if (keep_vectors and t == "vector") or (keep_attrs and t in _ATTR_TABLES):
                 continue
             self.conn.execute(f"DELETE FROM {t} WHERE paper_id = ?", (paper_id,))
 
@@ -213,15 +209,8 @@ class SqliteStore:
         t, p = split_header(ch["header"] or "", title)
         return (ch["chunk_id"], pid, ch["kind"], t, p, body, "")
 
-    def _len_row(self, fts_row: tuple) -> tuple:
-        cols = fts_row[3:]
-        if self.legacy_fts:  # header counts as path
-            h, b = cols
-            return (fts_row[0], 0, len(tokens(h, self.tokenizer)), len(tokens(b, self.tokenizer)), 0)
-        return (fts_row[0], *(len(tokens(x, self.tokenizer)) for x in cols))
-
-    def _insert(self, chunked: dict, now: str | None) -> tuple[int, int]:
-        """The inserts of one chunked paper (no delete, no vector step). Returns (chunks, length sum)."""
+    def _insert(self, chunked: dict, now: str | None) -> int:
+        """The inserts of one chunked paper (no delete, no vector step). Returns the record count."""
         p = chunked["paper"]
         pid = p["paper_id"]
         c = self.conn
@@ -238,14 +227,12 @@ class SqliteStore:
         fts = [self._fts_row(ch, pid, p.get("title") or "") for ch in chunked["chunks"]]
         cols = ", ".join(("chunk_id", "paper_id", "kind", *self.fts_columns))
         c.executemany(f"INSERT INTO chunk_fts({cols}) VALUES ({','.join('?' * (3 + len(self.fts_columns)))})", fts)
-        lens = [self._len_row(r) for r in fts]
-        c.executemany("INSERT INTO chunk_len VALUES (?,?,?,?,?)", lens)
         c.executemany("INSERT INTO reference VALUES (?,?,?,?,?,?)",
                       [(pid, r["ref_id"], r["ordinal"], r["text"], r["page"], r["block_id"])
                        for r in chunked["references"]])
         c.executemany("INSERT INTO reference_fts(paper_id, ref_id, text) VALUES (?,?,?)",
                       [(pid, r["ref_id"], r["text"]) for r in chunked["references"]])
-        return len(rows), sum(sum(x[1:]) for x in lens)
+        return len(rows)
 
     def replace_paper(self, chunked: dict) -> dict:
         p = chunked["paper"]
@@ -260,14 +247,13 @@ class SqliteStore:
                           [(ch["chunk_id"], ch["text_sha256"]) for ch in chunked["chunks"]])
             c.execute("DELETE FROM vector WHERE paper_id = ? AND NOT EXISTS (SELECT 1 FROM _keep k "
                       "WHERE k.chunk_id = vector.chunk_id AND k.text_sha256 = vector.text_sha256)", (pid,))
-            n, ln = self._insert(chunked, time.strftime("%Y-%m-%dT%H:%M:%S"))
+            n = self._insert(chunked, time.strftime("%Y-%m-%dT%H:%M:%S"))
             if self._meta("n_chunks") is not None:
-                self._bump_meta(n, ln)
+                self._bump_meta(n)
             kinds = self.kinds_present()
             new = {ch["kind"] for ch in chunked["chunks"]}
             if kinds is not None and not new <= kinds:  # a superset is always safe (see bm25_chunks)
                 c.execute("UPDATE meta SET value = ? WHERE key = 'kinds'", (json.dumps(sorted(kinds | new)),))
-        self._len_cache = None
         return {"paper": 1, "section": len(chunked["sections"]), "chunk": len(chunked["chunks"]),
                 "reference": len(chunked["references"])}
 
@@ -291,7 +277,6 @@ class SqliteStore:
                 out["chunk"] += len(ch["chunks"])
                 out["reference"] += len(ch["references"])
                 out["section"] += len(ch["sections"])
-        self._len_cache = None
         return out
 
     def finish_bulk(self, *, loaded_at: str | None = None) -> dict:
@@ -307,18 +292,16 @@ class SqliteStore:
         t1 = time.monotonic()
         c.executescript(_VOCAB_DDL)
         n = c.execute("SELECT count(*) FROM chunk").fetchone()[0]
-        ln = c.execute(f"SELECT coalesce(sum({'+'.join(_LEN_COLS)}), 0) FROM chunk_len").fetchone()[0]
         kinds = [r[0] for r in c.execute("SELECT DISTINCT kind FROM chunk ORDER BY kind")]
         t3 = time.monotonic()
         with c:  # document frequencies as a table: fts5vocab counts a term by reading its whole doclist
             c.execute("DROP TABLE IF EXISTS chunk_df")
             c.execute("CREATE TABLE chunk_df(term TEXT PRIMARY KEY, doc INTEGER NOT NULL) WITHOUT ROWID")
-            c.execute("INSERT INTO chunk_df SELECT term, doc FROM chunk_vocab")
+            c.execute("INSERT INTO chunk_df SELECT term, doc FROM chunk_vocab WHERE doc >= ?", (DF_MIN_DOC,))
         df_s = time.monotonic() - t3
         self._has_df = True
         with c:
             c.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('n_chunks', ?)", (str(n),))
-            c.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('chunk_len_sum', ?)", (str(int(ln)),))
             c.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('kinds', ?)", (json.dumps(kinds),))
             if loaded_at is not None:
                 c.execute("INSERT OR REPLACE INTO meta(key, value) VALUES ('bulk_loaded_at', ?)", (loaded_at,))
@@ -328,7 +311,6 @@ class SqliteStore:
         c.execute("ANALYZE")
         c.commit()
         self._bulk = False
-        self._len_cache = None
         return {"optimize_seconds": round(t1 - t0, 3), "analyze_seconds": round(time.monotonic() - t2, 3),
                 "df_seconds": round(df_s, 3), "n_chunks": n}
 
@@ -466,43 +448,116 @@ class SqliteStore:
             return []
         score = dict(top)
         sel = "f.rowid AS _rid, c.*, p.title AS title"
-        join = ""
         if with_fts:
             sel += "".join(f", f.{col} AS _fts_{col}" for col in self.fts_columns)
-            sel += "".join(f", l.{col} AS _len_{col}" for col in _LEN_COLS)
-            join = " LEFT JOIN chunk_len l ON l.chunk_id = c.chunk_id"
-        sql = (f"SELECT {sel} FROM chunk_fts f JOIN chunk c ON c.chunk_id = f.chunk_id "
-               f"JOIN paper p ON p.paper_id = c.paper_id{join} WHERE f.rowid IN ({','.join('?' * len(score))})")
         rows = []
-        for r in self._execute(sql, list(score)):
-            d = _row_to_chunk(r)
-            d["bm25"] = score[d.pop("_rid")]
-            rows.append(d)
-        rows.sort(key=lambda d: (d["bm25"], d["chunk_id"]))
-        out = []
-        for d in rows:
-            if with_fts:
-                d["_fts"] = {col: d.pop(f"_fts_{col}") or "" for col in self.fts_columns}
-                ln = {col: d.pop(f"_len_{col}") for col in _LEN_COLS}
-                if self.legacy_fts:
-                    d["_len"] = {"header": ln["n_path"], "body": ln["n_body"]}
+        rids = list(score)
+        for i in range(0, len(rids), 500):
+            part = rids[i:i + 500]
+            for r in self._execute(f"SELECT {sel} FROM chunk_fts f JOIN chunk c ON c.chunk_id = f.chunk_id "
+                                   f"JOIN paper p ON p.paper_id = c.paper_id WHERE f.rowid IN "
+                                   f"({','.join('?' * len(part))})", part):
+                d = _row_to_chunk(r)
+                d["bm25"] = score[d["_rid"]]
+                if with_fts:
+                    d["_fts"] = {col: d.pop(f"_fts_{col}") or "" for col in self.fts_columns}
                 else:
-                    d["_len"] = {col: ln[f"n_{col}"] for col in FTS_COLUMNS}
-            out.append(d)
+                    d.pop("_rid")
+                rows.append(d)
+        rows.sort(key=lambda d: (d["bm25"], d["chunk_id"]))
+        return rows
+
+    # ------------------------------------------------------------------ exact BM25 inputs
+    @staticmethod
+    def _varints(blob: bytes) -> list[int]:
+        out, v = [], 0
+        for x in blob or b"":
+            v = (v << 7) | (x & 0x7F)
+            if not x & 0x80:
+                out.append(v)
+                v = 0
         return out
 
-    def len_stats(self) -> tuple[int, float]:
-        """``(rows with chunk_len, mean tokens per row)`` for BM25 re-scoring (cached per connection)."""
-        if self._len_cache is None:
-            n, s = self._meta("n_chunks"), self._meta("chunk_len_sum")
-            if n is not None and s is not None:
-                n, s = int(n), int(s)
-            else:
-                r = self.conn.execute(f"SELECT count(*), coalesce(sum({'+'.join(_LEN_COLS)}), 0) "
-                                      "FROM chunk_len").fetchone()
-                n, s = int(r[0]), int(r[1])
-            self._len_cache = (n, s / n if n else 0.0)
-        return self._len_cache
+    def fts_totals(self) -> tuple[int, int]:
+        """``(rows, tokens over all columns)`` of ``chunk_fts`` as FTS5's ``bm25()`` sees them: the
+        averages record (``chunk_fts_data`` id 1: row count, then the total size of each column)."""
+        r = self._execute("SELECT block FROM chunk_fts_data WHERE id = 1", ())
+        v = self._varints(r[0][0]) if r else []
+        return (v[0], sum(v[1:])) if v else (0, 0)
+
+    def _phrase_doc(self, toks: list[str]) -> int:
+        """Records containing the phrase (tokens adjacent, in one column), as FTS5 counts it for IDF."""
+        q = '"' + " ".join(t.replace('"', '""') for t in toks) + '"'
+        return self._execute("SELECT count(*) FROM chunk_fts WHERE chunk_fts MATCH ?", (q,))[0][0]
+
+    def _token_doc(self, tok: str) -> int | None:
+        r = None
+        if self._has_df:  # frozen at finish_bulk for terms in >= DF_MIN_DOC records; dropped on any change
+            r = self._execute("SELECT doc FROM chunk_df WHERE term = ?", (tok,))
+        if not r:
+            r = self._execute("SELECT doc FROM chunk_vocab WHERE term = ?", (tok,))
+        return r[0][0] if r else None
+
+    def exact_bm25_inputs(self, rows: list[dict], terms: Sequence[str]) -> dict:
+        """What FTS5's ``bm25()`` reads, for candidate ``rows`` (from ``bm25_chunks(with_fts=True)``) and
+        query ``terms`` (each one phrase of the FTS query): ``N`` and ``avgdl`` from the averages record,
+        ``dl`` = ``{rowid: tokens}`` from ``chunk_fts_docsize``, ``freq`` = ``{rowid: {term: {column:
+        phrase count}}}`` from the rows' indexed text put through this file's tokenizer (a temporary FTS5
+        table and its ``fts5vocab`` instance table; several tokens count only when adjacent), and ``df``
+        = ``{term: records with the phrase}``."""
+        c = self.conn
+        terms = list(terms)
+        qt = self._tokenize_terms(list(dict.fromkeys(terms)))
+        n, total = self.fts_totals()
+        cols = self.fts_columns
+        if not self._ct_ready:
+            tok = self.tokenizer.replace("'", "''")
+            c.execute(f"CREATE VIRTUAL TABLE IF NOT EXISTS temp._ct USING fts5({', '.join(cols)}, tokenize='{tok}')")
+            c.execute("CREATE VIRTUAL TABLE IF NOT EXISTS temp._ctv USING fts5vocab(temp, _ct, 'instance')")
+            self._ct_ready = True
+        rids = [r["_rid"] for r in rows]
+        dl: dict = {}
+        for i in range(0, len(rids), 500):
+            part = rids[i:i + 500]
+            for rid, sz in self._execute(f"SELECT id, sz FROM chunk_fts_docsize WHERE id IN "
+                                         f"({','.join('?' * len(part))})", part):
+                dl[rid] = sum(self._varints(sz))
+        want = sorted({t for ts in qt.values() for t in ts})
+        pos: dict = {}
+        with c:
+            c.execute("DELETE FROM temp._ct")
+            c.executemany(f"INSERT INTO temp._ct(rowid, {', '.join(cols)}) VALUES (?{',?' * len(cols)})",
+                          [(r["_rid"], *(r["_fts"][col] for col in cols)) for r in rows])
+            for i in range(0, len(want), 500):
+                part = want[i:i + 500]
+                for term, doc, col, off in c.execute(
+                        f"SELECT term, doc, col, offset FROM temp._ctv WHERE term IN ({','.join('?' * len(part))})",
+                        part):
+                    pos.setdefault((doc, col, term), set()).add(off)
+            c.execute("DELETE FROM temp._ct")
+        freq: dict = {}
+        for rid in rids:
+            fr = {}
+            for term in dict.fromkeys(terms):
+                ts = qt.get(term) or []
+                if not ts:
+                    continue
+                per = {}
+                for col in cols:
+                    first = pos.get((rid, col, ts[0]), ())
+                    k = sum(1 for o in first if all((o + j) in pos.get((rid, col, ts[j]), ()) for j in range(1, len(ts))))
+                    if k:
+                        per[col] = k
+                if per:
+                    fr[term] = per
+            freq[rid] = fr
+        df: dict = {}
+        for term in dict.fromkeys(terms):
+            ts = qt.get(term) or []
+            if ts:
+                d = self._token_doc(ts[0]) if len(ts) == 1 else self._phrase_doc(ts)
+                df[term] = min(max(int(d or 0), 0), n)
+        return {"N": n, "avgdl": (total / n) if n else 0.0, "dl": dl, "freq": freq, "df": df}
 
     def _tokenize_terms(self, terms: Sequence[str]) -> dict:
         """``{term: [FTS tokens]}``: each term put through this file's FTS5 tokenizer."""
@@ -521,30 +576,28 @@ class SqliteStore:
         return out
 
     def term_stats(self, terms: Sequence[str]) -> dict:
-        """``{term: doc}`` = records containing the term (``chunk_df`` of the bulk load, else ``chunk_vocab``), after the file's tokenizer;
-        a term that splits into several tokens (a phrase) gets the smallest of their counts; terms
-        not in the vocabulary are absent."""
+        """``{term: doc}`` = records containing the term after the file's tokenizer (``chunk_df`` while
+        valid, else ``chunk_vocab``); a term the tokenizer splits into several tokens is a phrase and
+        gets the records containing the phrase. Clamped to the record count; unknown terms absent."""
         terms = list(dict.fromkeys(terms))
         if not terms:
             return {}
         toks = self._tokenize_terms(terms)
+        n = self.n_chunks()
         cache: dict = {}
         out: dict = {}
         for t in terms:
-            docs = []
-            for tok in toks[t]:
-                if tok not in cache:
-                    r = None
-                    if self._has_df:  # frozen at finish_bulk; a term added later is found in the vocabulary
-                        r = self._execute("SELECT doc FROM chunk_df WHERE term = ?", (tok,))
-                        r = r[0] if r else None
-                    if r is None:
-                        r = self._execute("SELECT doc FROM chunk_vocab WHERE term = ?", (tok,))
-                        r = r[0] if r else None
-                    cache[tok] = r[0] if r else None
-                docs.append(cache[tok])
-            if docs and all(d for d in docs):
-                out[t] = min(docs)
+            ts = toks[t]
+            if not ts:
+                continue
+            if len(ts) == 1:
+                if ts[0] not in cache:
+                    cache[ts[0]] = self._token_doc(ts[0])
+                d = cache[ts[0]]
+            else:
+                d = self._phrase_doc(ts)
+            if d:
+                out[t] = min(int(d), n)
         return out
 
     def vocab_summary(self, top: int = 20) -> dict:
@@ -633,7 +686,7 @@ class SqliteStore:
                                    "ORDER BY name"):
             yield json.dumps(["schema", *r], ensure_ascii=False)
         order = {"meta": "key", "paper": "paper_id", "section": "paper_id, section_id", "chunk": "chunk_id",
-                 "reference": "paper_id, ref_id", "vector": "chunk_id, model_id", "chunk_len": "chunk_id",
+                 "reference": "paper_id, ref_id", "vector": "chunk_id, model_id",
                  "paper_attr": "paper_id", "paper_cat": "paper_id, category", "chunk_fts": "rowid",
                  "reference_fts": "rowid"}
         if self._has_df:

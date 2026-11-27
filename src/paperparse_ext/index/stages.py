@@ -55,7 +55,7 @@ except ImportError:  # pragma: no cover - not Linux / macOS
 
 __all__ = ["EXIT_OK", "EXIT_GATE", "EXIT_USAGE", "EXIT_NOT_FOUND", "EXIT_LOCKED", "EXIT_SERVICE", "Check",
            "StageResult", "StageError", "Locked", "Lock", "Context", "Stage", "StageInfo", "registry",
-           "get_stage", "run_stage", "load_config", "load_manifest", "manifest_passes", "stage_current",
+           "get_stage", "variant_names", "run_stage", "load_config", "load_manifest", "manifest_passes", "stage_current",
            "lock_holder", "cleanup_tmp", "file_sha256", "code_sha256", "stage_code_sha256", "verify_stage",
            "parallel", "WorkerDied", "registry_errors",
            "percentiles", "now"]
@@ -502,8 +502,18 @@ def get_info(name: str) -> StageInfo:
     raise StageError("usage", f"unknown stage {name!r}; known: {[s.name for s in registry()]}", EXIT_USAGE)
 
 
-def get_stage(name: str) -> Stage:
+def get_stage(name: str, cfg: dict | None = None) -> Stage:
+    """A registered stage, or a variant ``<stage>.<NAME>`` of one (built from ``cfg``)."""
+    if "." in name and name not in {s.name for s in registry()}:
+        base, variant = name.split(".", 1)
+        return get_info(base).load().with_variant(variant, cfg or {})
     return get_info(name).load()
+
+
+def variant_names(layout: Layout, stage: str) -> list[str]:
+    """``<stage>.<NAME>`` of every variant of ``stage`` that has a manifest, sorted."""
+    return sorted(p.name[:-len(".json")] for p in layout.state.glob(f"{stage}.*.json")
+                  if not p.name.startswith("."))
 
 
 def ancestors(name: str) -> list[str]:
@@ -542,7 +552,7 @@ def stage_current(layout: Layout, cfg: dict, name: str) -> tuple[bool, str]:
     if not manifest_passes(man):
         st = (man or {}).get("status", "not run")
         return False, f"{name} has not passed (status {st}, gate {(man or {}).get('gate')})"
-    stage = get_stage(name)
+    stage = get_stage(name, cfg)
     ins, code = stage_hashes(layout, cfg, stage)
     if man.get("code_sha256") != code:
         return False, f"{name} is out of date with its code; run {name} --redo first"
@@ -704,7 +714,7 @@ def write_report(layout: Layout, report: dict, checks: list[Check], result: Stag
 
 def verify_stage(layout: Layout, name: str) -> dict:
     cfg = load_config(layout)
-    stage = get_stage(name)
+    stage = get_stage(name, cfg)
     man = load_manifest(layout, name)
     if man is None:
         raise StageError("not_found", f"no manifest for stage {name}", EXIT_NOT_FOUND)

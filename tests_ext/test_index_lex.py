@@ -16,10 +16,11 @@ from paperparse_ext.index import layout
 
 N = 30
 # sha256 over SqliteStore.canonical_lines() of the 30-paper fixture build with metadata.
-GOLDEN = {1: "b05b7b508e719c73607db319751cbdc2bd54f9451e040bf1e118b73635a0ed4c"}
-GOLDEN_NO_META = {1: "a488d405d28b4c93c725034238cb55f079ab7cc50a17870acf9406294119ca45"}
+GOLDEN = {2: "56c4966f0673c60923fd505c7f26dd416831afc9b8610d6de77598226698bd2d"}
+GOLDEN_NO_META = {2: "9bd59c2b0c44dbc49f0623d56ab3ad4e37ea90b3711ccd9b649090e52c98ca98"}
 CHECKS = ["counts_mismatched_tables", "coverage_missing", "vector_rows", "known_item_hit_at_1",
-          "known_item_hit_at_10", "planner_recall_at_50", "planner_source_loss", "latency_p50_ms", "latency_p95_ms"]
+          "known_item_hit_at_10", "planner_recall_at_50", "planner_source_loss", "latency_p50_ms", "latency_p95_ms",
+          "unplanned_timeout_share"]
 
 
 def _tree(base, n=N):
@@ -158,6 +159,47 @@ def test_variant_builds_its_own_file(tmp_path):
         assert rc == code and out["error"]["code"] == "usage", v
     rc, out, _ = run("run", "chunk", "--index", idx, "--variant", "porter")
     assert rc == 2 and "has no variants" in out["error"]["message"]
+    # variants are visible to verify and status, and checked for currency
+    rc, out, _ = run("verify", "--stage", "lex.porter", "--index", idx)
+    assert rc == 0 and out["shards_ok"] == 1 and out["status"] == "done"
+    rc, out, _ = run("status", "--index", idx)
+    row = {r["stage"]: r for r in out["stages"]}["lex.porter"]
+    assert row["variant_of"] == "lex" and row["current"] is True and row["gate"] == "pass"
+    cfg["lex_variants"]["porter"] = {"tokenizer": "unicode61 remove_diacritics 2 tokenchars '-_'"}
+    (idx / "index.json").write_text(json.dumps(cfg))
+    rc, out, _ = run("status", "--index", idx)
+    row = {r["stage"]: r for r in out["stages"]}["lex.porter"]
+    assert row["current"] is False and "out of date" in row["why"]
+    rc, out, _ = run("gate", "pilot", "--index", idx)
+    assert {"stage": "lex.porter", "warnings": [f"variant not current: {row['why']}"]} in out["warnings"]
+    assert "lex.porter" not in [f["stage"] for f in out["failing"]]  # never blocks
+    (idx / "corpus.porter.sqlite").write_bytes(b"changed")
+    rc, out, _ = run("verify", "--stage", "lex.porter", "--index", idx)
+    assert rc == 1 and out["shards_bad"][0]["shard"] == "corpus.porter.sqlite"
+
+
+def test_planner_on_in_the_stage(tmp_path, monkeypatch):
+    from paperparse_ext.corpus import search as search_mod
+    monkeypatch.setitem(search_mod.PARAM_DEFAULTS, "planner_min_records", 0)  # auto = on at this size
+    idx, _ = _index(tmp_path)
+    rc, out, err = run("run", "lex", "--index", idx)
+    assert rc == 0, (out, err)
+    pl = out["numbers"]["planner_loss"]
+    assert pl["planner_ran"] == pl["n"] == N and pl["compared_by"].startswith("text_sha256")
+    assert pl["recall_at_50_mean"] is not None and 0 < pl["recall_at_50_mean"] <= 1
+    assert out["numbers"]["latency_ms"]["unplanned_timeout_share"] == 0.0
+    assert {c["name"]: c for c in out["checks"]}["unplanned_timeout_share"]["advisory"] is True
+
+
+def test_mismatch_after_a_pass_clears_the_manifest_entry(tmp_path):
+    idx, _ = _index(tmp_path, shard_papers=10)
+    assert run("run", "lex", "--index", idx)[0] == 0
+    assert "corpus.sqlite" in json.loads((idx / "state" / "lex.json").read_text())["shards"]
+    (idx / "chunks" / "shard-0002.jsonl.gz").unlink()
+    rc, out, _ = run("run", "lex", "--index", idx)
+    assert rc == 1 and not (idx / "corpus.sqlite").exists()
+    assert "corpus.sqlite" not in json.loads((idx / "state" / "lex.json").read_text())["shards"]
+    assert len(out["numbers"]["coverage_missing_ids"]) == 10 and out["numbers"]["coverage_extra_ids"] == []
 
 
 def test_golden_bytes(tmp_path):

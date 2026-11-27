@@ -31,7 +31,8 @@ from pathlib import Path
 from .layout import (DEFAULT_SEED, DEFAULT_SHARD_PAPERS, UPDATABLE_KEYS, Layout, config_diff, new_config,
                      write_bytes_atomic, write_json_atomic)
 from .stages import (EXIT_GATE, EXIT_OK, EXIT_USAGE, Check, StageError, load_config, load_manifest, lock_holder,
-                     manifest_passes, now, registry, registry_errors, run_stage, stage_current, verify_stage)
+                     manifest_passes, now, registry, registry_errors, run_stage, stage_current, variant_names,
+                     verify_stage)
 
 __all__ = ["main", "preflight"]
 
@@ -325,11 +326,27 @@ def _status(a) -> int:
              + (f" warnings {len(row['warnings'])}" if row["warnings"] else ""))
         for w in row["warnings"]:
             _say(f"  WARN {w}")
+        for v in variant_names(L, s.name):  # variants (run <stage> --variant NAME): own manifest, own currency
+            vman = load_manifest(L, v) or {}
+            ok, why = _variant_current(L, cfg, v)
+            rows.append({"stage": v, "variant_of": s.name, "order": s.order, "status": vman.get("status", "not run"),
+                         "gate": vman.get("gate"), "current": ok, "why": why or None,
+                         "seconds": vman.get("seconds"), "ended": vman.get("ended"),
+                         "warnings": list(vman.get("warnings") or [])})
+            _say(f"  variant {v}: {vman.get('status', 'not run')}, gate {vman.get('gate') or '-'}, "
+                 + ("current" if ok else f"NOT current: {why}"))
     if any(r["status"] == "interrupted" for r in rows):
         _say("interrupted: a run stopped without finishing; run the same command again to resume")
     _print({"index": str(L.root), "build_id": cfg.get("build_id"), "lock": holder, "stages": rows,
             "unreadable_stages": registry_errors()})
     return EXIT_OK
+
+
+def _variant_current(L: Layout, cfg: dict, name: str) -> tuple[bool, str]:
+    try:
+        return stage_current(L, cfg, name)
+    except Exception as e:  # noqa: BLE001 - a variant that cannot even be built from index.json
+        return False, f"{name} cannot be loaded: {type(e).__name__}: {e}"
 
 
 def _gate(a) -> int:
@@ -342,6 +359,10 @@ def _gate(a) -> int:
         man = load_manifest(L, s.name)
         if manifest_passes(man) and man.get("warnings"):
             warnings.append({"stage": s.name, "warnings": list(man["warnings"])})
+        for v in variant_names(L, s.name):  # a variant never blocks the pilot gate; a stale one is reported
+            ok, why = _variant_current(L, cfg, v)
+            if not ok:
+                warnings.append({"stage": v, "warnings": [f"variant not current: {why}"]})
         item = {"stage": s.name, "status": (man or {}).get("status", "not run"), "gate": (man or {}).get("gate")}
         if manifest_passes(man):
             try:
