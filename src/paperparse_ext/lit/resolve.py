@@ -22,7 +22,8 @@ from . import events
 from .catalog import Catalog, now_iso
 from .ids import STRONG_SCHEMES, norm_ids, surname, title_key
 
-__all__ = ["MIN_TITLE_KEY", "Upsert", "upsert", "upsert_record", "new_work_id", "merge_fields"]
+__all__ = ["MIN_TITLE_KEY", "Upsert", "upsert", "upsert_record", "new_work_id", "merge_fields", "year_of",
+           "author_names"]
 
 MIN_TITLE_KEY = 25
 
@@ -39,14 +40,16 @@ def _empty(v) -> bool:
     return v is None or (isinstance(v, (str, list, dict)) and not (v.strip() if isinstance(v, str) else v))
 
 
-def _year(v) -> int | None:
+def year_of(v) -> int | None:
+    """The year as an int, or None."""
     try:
         return int(v) if v not in (None, "") else None
     except (TypeError, ValueError):
         return None
 
 
-def _authors(v) -> list:
+def author_names(v) -> list:
+    """Author names (strings, or dicts with ``name`` / ``display_name``), stripped, empties dropped."""
     out = []
     for a in v or []:
         if isinstance(a, dict):
@@ -54,6 +57,9 @@ def _authors(v) -> list:
         if isinstance(a, str) and a.strip():
             out.append(a.strip())
     return out
+
+
+_year, _authors = year_of, author_names  # the former private names
 
 
 def _oa(v, default_source: str | None) -> list[dict]:

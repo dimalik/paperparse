@@ -6,10 +6,10 @@ Three sources, one record shape (``index.arxivmeta``), one line per kept row sor
   1. every kept id (``arxiv_id`` + parsed version) that no cached response was asked for is asked in
      batches of ``batch_size`` (inventory order), spaced ≥ ``min_interval_s`` from the end of the
      previous response; one added paper costs one request;
-  2. a batch the API *rejects* (4xx: one malformed id makes arXiv refuse the whole batch) sends its
-     ids to the singles pass and does not count as a failure; a *failed* batch (429 / 5xx / network
-     after ``retry_waits_s``) does, and ``max_failed_in_a_row`` failures in a row stop the stage
-     with exit 5;
+  2. a batch the API *rejects* (HTTP 400: one malformed id makes arXiv refuse the whole batch; or a
+     feed answering none of its ids after all retries) sends its ids to the singles pass and does not
+     count as a failure; a *failed* batch (429 / 5xx / other 4xx / network after ``retry_waits_s``)
+     does, is never cached, and ``max_failed_in_a_row`` failures in a row stop the stage with exit 5;
   3. singles: every id asked but not answered is asked alone (a refused single is cached as a
      negative answer); a versioned id that is still unanswered (arXiv silently omits a version that
      does not exist) falls back to the unversioned id, which shows as a version mismatch.

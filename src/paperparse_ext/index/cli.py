@@ -296,7 +296,7 @@ def _run(a) -> int:
         _say(f"WARN {w}")
     _say(f"gate: {report['gate']}")
     for c in report["checks"]:
-        _say(f"  {Check(c['name'], c['value'], c['threshold'], c['op']).line()}")
+        _say(f"  {Check(c['name'], c['value'], c['threshold'], c['op'], advisory=c.get('advisory', False)).line()}")
     _say(f"next: {report['next']}")
     return code
 

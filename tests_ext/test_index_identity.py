@@ -468,6 +468,8 @@ def test_advisory_failure_lets_the_next_stage_run_and_the_pilot_gate_go(tmp_path
         rc, out, err = run("status", "--index", idx)
         st = {s["stage"]: s for s in out["stages"]}
         assert st["identity"]["warnings"] and st["meta"]["warnings"] == [] and "WARN title_sim_share" in err
+        rc, out, err = run("run", "identity", "--index", idx)  # the run's check lines print WARN, not FAIL
+        assert rc == 0 and "  title_sim_share ≥ 0.97: WARN (value 0.8)" in err and "FAIL" not in err
     finally:
         monkeypatch.undo()
         sys.modules.pop("paperparse_ext.index.stage_after", None)

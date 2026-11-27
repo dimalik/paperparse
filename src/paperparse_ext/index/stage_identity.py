@@ -158,7 +158,7 @@ def _guard(cat, r: dict, rec: dict, titles: dict, pairs: dict) -> dict:
     """The record to upsert with the DOI dropped when another arXiv id's work holds it; candidate
     pairs (title rule and DOI) recorded in ``pairs``."""
     from ..lit.ids import norm_doi, surname, title_key
-    from ..lit.resolve import MIN_TITLE_KEY, _authors, _year
+    from ..lit.resolve import MIN_TITLE_KEY, author_names, year_of
 
     me = r["arxiv_id"]
 
@@ -178,8 +178,8 @@ def _guard(cat, r: dict, rec: dict, titles: dict, pairs: dict) -> dict:
         if wid and me not in _arxiv_of(cat, wid) and _arxiv_of(cat, wid):
             note(wid, "doi", doi)
             ids.pop("doi")
-    tkey, year = title_key(rec.get("title")), _year(rec.get("year"))
-    sname = surname(_authors(rec.get("authors")))
+    tkey, year = title_key(rec.get("title")), year_of(rec.get("year"))
+    sname = surname(author_names(rec.get("authors")))
     if len(tkey) >= MIN_TITLE_KEY and year is not None and sname:  # the conditions of lit.resolve rule 2
         for w in cat.title_candidates(tkey):
             if (not w.get("merged_into") and w.get("year") is not None and abs(w["year"] - year) <= 1

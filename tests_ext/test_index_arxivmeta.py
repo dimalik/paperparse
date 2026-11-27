@@ -287,11 +287,16 @@ def test_retries_wait_30_then_60_then_succeed():
     c = am.Client(tr, clock=clock, sleep=clock.sleep)
     assert tuple(c.fetch(["2401.00001"], 100)) == (None, "HTTP 502", "failed")
     assert clock.sleeps == [30.0, 60.0, 120.0]
-    # another 4xx is rejected at once; an HTML body with 200 is retried
+    # HTTP 400 is rejected at once; any other 4xx is a failure, retried; an HTML body with 200 is retried
     clock = FakeClock()
     tr = FakeTransport(clock, script=[400])
     assert tuple(am.Client(tr, clock=clock, sleep=clock.sleep).fetch(["x"], 1)) == (None, "HTTP 400", "rejected")
     assert not clock.sleeps
+    for status in (401, 403, 404, 407, 408):
+        clock = FakeClock()
+        tr = FakeTransport(clock, script=[status] * 4)
+        res = am.Client(tr, clock=clock, sleep=clock.sleep).fetch(["x"], 1)
+        assert tuple(res) == (None, f"HTTP {status}", "failed") and clock.sleeps == [30.0, 60.0, 120.0]
     clock = FakeClock()
     tr = FakeTransport(clock, body=b"<html/>")
     res = am.Client(tr, clock=clock, sleep=clock.sleep).fetch(["x"], 1)
@@ -325,6 +330,18 @@ def test_truncated_body_is_a_network_error_then_success(monkeypatch):
     assert res.kind == "ok" and clock.sleeps == [30.0] and len(tr.calls) == 2
 
 
+def test_403_everywhere_ends_in_exit_5_without_cache(tmp_path, monkeypatch):
+    idx = fixture_index(tmp_path, papers=[(f"2401.{i:05d}", "0123456"[i]) for i in range(1, 7)],
+                        api={"batch_size": 1})
+    clock = FakeClock()
+    use_fake(monkeypatch, FakeTransport(clock, script=[403] * 100), clock)
+    rc, out, _ = run("run", "meta", "--index", idx)
+    assert rc == 5 and out["error"]["code"] == "service_unreachable"
+    assert [f["error"] for f in out["error"]["failed"]] == ["HTTP 403"] * 5
+    assert clock.sleeps.count(120.0) == 5
+    assert cache_files(idx / "meta" / "cache") == []
+
+
 def test_rejected_batch_goes_to_singles_and_is_not_a_failure(tmp_path, monkeypatch):
     clock = FakeClock()
     tr = FakeTransport(clock, bad={"foo/0301001"})
@@ -336,7 +353,10 @@ def test_rejected_batch_goes_to_singles_and_is_not_a_failure(tmp_path, monkeypat
     assert len(tr.calls) == 7 and [c["ids"] for c in tr.calls[1:]] == [[r["arxiv_id"]] for r in rs]
     assert len(found) == 5 and "f" * 16 not in found
     assert all(s <= 3.0 for s in clock.sleeps)  # pacing only, no retry waits
-    # the refused single is cached as a negative answer: a rerun asks nothing
+    # the refused (400) single is cached as a negative answer: a rerun asks nothing
+    neg = tmp_path / "meta" / "cache" / f"{am.cache_name(['foo/0301001'])}.xml"
+    assert neg.read_bytes() == am.NEGATIVE_BODY
+    assert "foo/0301001" in am.Cache(tmp_path / "meta" / "cache").negative
     stage_meta.fetch_api(fake_ctx(tmp_path), rs, params)
     assert len(tr.calls) == 7
 
@@ -348,14 +368,18 @@ def test_multi_id_feed_answering_none_is_retried_and_not_cached(tmp_path, monkey
     found, n = stage_meta.fetch_api(fake_ctx(tmp_path), rows(3), am.api_params({}))
     assert len(found) == 3 and clock.sleeps[0] == 30.0 and len(tr.calls) == 2
     assert len(cache_files(tmp_path / "meta" / "cache")) == 2  # only the good answer
-    # persistently empty: failed after the retries, nothing cached
+    # persistently empty: after all retries the batch is rejected (not cached, not a failure) and its
+    # ids are asked singly; the single answers (also empty) are cached as negatives
     clock = FakeClock()
     tr = FakeTransport(clock, body=feed([]))
     use_fake(monkeypatch, tr, clock)
     d = tmp_path / "other"
-    found, n = stage_meta.fetch_api(fake_ctx(d), rows(3), am.api_params({}))
-    assert found == {} and n["failed_requests"] == 1 and cache_files(d / "meta" / "cache") == []
-    assert n["failed"][0]["error"] == "HTTP 200 but none of the 3 ids answered"
+    found, n = stage_meta.fetch_api(fake_ctx(d), rows(3), {**am.api_params({}), "max_failed_in_a_row": 1})
+    assert found == {} and n["failed_requests"] == 0 and n["batches_rejected"] == 1 and n["singles"] == 3
+    assert clock.sleeps.count(30.0) == 1 and len(tr.calls) == 4 + 3
+    assert [c["ids"] for c in tr.calls[4:]] == [[r["arxiv_id"]] for r in rows(3)]
+    assert sorted(cache_files(d / "meta" / "cache")) == sorted(
+        f"{am.cache_name([r['arxiv_id']])}.{x}" for r in rows(3) for x in ("ids", "xml"))
 
 
 def test_missing_ids_retried_singly_once_at_the_end(tmp_path, monkeypatch):

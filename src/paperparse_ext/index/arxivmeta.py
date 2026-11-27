@@ -17,8 +17,10 @@ on a network error (also a truncated body), so tests never open a socket. ``Clie
 requests at least ``min_interval_s`` from the end of the previous response (``clock``, injectable)
 and retries 429 / 5xx / network errors / unreadable bodies / a multi-id feed that answers none of
 its ids after each of ``retry_waits_s`` (or ``Retry-After`` when longer, at most
-``RETRY_AFTER_MAX_S``); then the request counts as ``failed``. Another 4xx is ``rejected`` (arXiv
-answers a batch holding one malformed id with 400): not retried.
+``RETRY_AFTER_MAX_S``); then the request counts as ``failed`` — also every 4xx other than 400.
+HTTP 400 is ``rejected`` at once (arXiv answers a batch holding one malformed id with 400), and so
+is a multi-id batch still answering none of its ids after all retries: the caller asks its ids
+singly.
 
 ``Cache`` is indexed by id, not by position: each response is ``resp-<sha256(ids)[:16]>.xml`` with
 ``.ids`` (the ids it was asked for); a cache directory can be copied between index directories.
@@ -268,7 +270,8 @@ def retry_after(headers: dict | None, wall: float) -> float | None:
 
 
 class Fetch(tuple):
-    """``(body, error, kind)``; kind ``ok`` | ``rejected`` (4xx, not retried) | ``failed``."""
+    """``(body, error, kind)``; kind ``ok`` | ``rejected`` (HTTP 400, not retried; or a multi-id
+    batch answering none of its ids after the retries) | ``failed`` (never cached)."""
 
     def __new__(cls, body, error, kind):
         return super().__new__(cls, (body, error, kind))
@@ -305,9 +308,11 @@ class Client:
         headers = {"User-Agent": USER_AGENT, "Accept": "application/atom+xml"}
         bases = {norm_arxiv(i)[0] for i in ids}
         err = None
+        empty = False
         for wait in [*self.retry_waits_s, None]:
             self._pace()
             resp_headers: dict = {}
+            empty = False
             try:
                 res = self.transport(url, headers, self.timeout_s)
                 status, body = res[0], res[1]
@@ -325,11 +330,12 @@ class Client:
                 else:
                     if len(ids) > 1 and not bases & set(entries):
                         err = f"HTTP 200 but none of the {len(ids)} ids answered"
+                        empty = True
                     else:
                         return Fetch(body, None, "ok")
             elif status is not None:
                 err = f"HTTP {status}"
-                if status != 429 and 400 <= status < 500:
+                if status == 400:
                     return Fetch(None, err, "rejected")
                 if status < 400:  # a redirect or other non-200 success: treat as a failure to retry
                     err = f"HTTP {status} (expected 200)"
@@ -340,7 +346,7 @@ class Client:
                 wait = max(wait, min(ra, RETRY_AFTER_MAX_S))
             self.log(f"{err}; waiting {wait:g} s")
             self.sleep(wait)
-        return Fetch(None, err, "failed")
+        return Fetch(None, err, "rejected" if empty else "failed")
 
 
 # --- cache --------------------------------------------------------------------------------------
