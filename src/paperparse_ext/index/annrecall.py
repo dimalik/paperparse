@@ -16,7 +16,8 @@ only when it is smaller (``rescore_recall``).
 
 **Latency** is a separate call at production depth (``limit`` 100, plus the own row), one query at a
 time with FAISS on one thread; ``candidates_mean`` is the mean number of ids FAISS actually returned
-(``efSearch`` below ``k`` returns fewer good ones). **Open cost** per build: ``open_ms`` (open the
+(``efSearch`` below ``k`` returns fewer good ones). **Open cost** per build, measured in-process with a
+warm page cache (a lower bound for a cold query process): ``open_ms`` (open the
 index files, build the in-memory index) and ``open_rss_mb`` (resident memory added by opening).
 
 **Choice** (``choose``): a combination passes when recall@100 ≥ 0.95, recall@10 ≥ 0.97 and p95 ≤ 120

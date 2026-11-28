@@ -232,6 +232,10 @@ def _open_vectors(path: Path):
 def rows_for_records(records: list[dict]) -> np.ndarray:
     """``ROWS_DTYPE`` facts (8-byte text hash, kind, paper) of records as they are embedded now."""
     r = np.zeros(len(records), dtype=ROWS_DTYPE)
+    for x in records:
+        for f, w in (("kind", 16), ("paper_id", 64)):
+            if len(str(x.get(f) or "").encode()) > w:
+                raise ValueError(f"record {x.get('chunk_id')}: {f} {x.get(f)!r} is longer than {w} bytes")
     if records:
         r["sha8"] = _sha8([x.get("text_sha256") or "" for x in records])
         r["kind"] = [str(x.get("kind") or "").encode() for x in records]
@@ -1383,7 +1387,8 @@ def dense_search(di: DenseIndex, store, qvec, *, kinds, paper_id=None, filters=N
             keep.append((c, s))
         if len(keep) >= limit or len(hits) < fetch or fetch >= MAX_FETCH:
             break
-        fetch = min(MAX_FETCH, 2 * fetch + (limit - len(keep)))
+        est = -(-fetch * limit // max(1, len(keep))) * 2  # the depth the valid share seen so far needs, × 2
+        fetch = min(MAX_FETCH, max(4 * fetch, est))
     info.update(sinfo)
     info.update(stale_dropped=stale, duplicate_dropped=dup, fetched=fetch)
     if stale:

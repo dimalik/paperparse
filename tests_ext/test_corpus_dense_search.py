@@ -296,7 +296,7 @@ def test_stale_rows_are_refilled_before_the_cut_with_a_note(small):
     before = search(s, Q, mode="dense", embedder=emb, k=10)
     top = [h["chunk_id"] for h in before["hits"]]
     with s.conn:  # the 4 best records were re-parsed after they were embedded
-        s.conn.executemany("UPDATE chunk SET text_sha256 = 'e' || substr(text_sha256, 2) WHERE chunk_id = ?",
+        s.conn.executemany("UPDATE chunk SET text_sha256 = 'deadbeef' || substr(text_sha256, 9) WHERE chunk_id = ?",
                            [(c,) for c in top[:4]])
     out = search(s, Q, mode="dense", embedder=emb, k=10, params={})
     got = [h["chunk_id"] for h in out["hits"]]

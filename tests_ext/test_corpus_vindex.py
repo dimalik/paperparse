@@ -108,33 +108,48 @@ def test_search_rows_in_bounded_blocks_equals_one_block(small, monkeypatch):
     assert di.flat.search_rows(q, rows, 30) == one
 
 
-def test_order_is_byte_stable_across_blas_and_scan_threads(small):
-    root = small[0]
+def test_order_is_byte_stable_across_blas_threads_and_matches_a_float64_reference(tmp_path):
+    """4 000 × 1024 (near-ties from 40 near-copies): BLAS 1 thread, 4 threads and unset (all cores), scan 1 / 8
+    threads give the same bytes, and the order equals an independent float64 reference."""
+    rng = np.random.default_rng(11)
+    recs = records(4000)
+    vecs = rng.standard_normal((4000, 1024)).astype(np.float32)
+    vecs[100:140] = vecs[100] + 1e-3 * rng.standard_normal((40, 1024)).astype(np.float32)
+    vecs /= np.linalg.norm(vecs, axis=1, keepdims=True)
+    (tmp_path / "c").mkdir()
+    write_db(tmp_path / "c" / "corpus.sqlite", recs).close()
+    write_vectors(tmp_path / "c" / "vectors" / "test--syn", recs, vecs, shard_rows=1500)
+    Q = np.concatenate([vecs[[100, 7, 3999]], rng.standard_normal((5, 1024)).astype(np.float32)])
+    Q /= np.linalg.norm(Q, axis=1, keepdims=True)
+    np.save(tmp_path / "q.npy", Q)
     code = """
-import hashlib, sys, numpy as np
+import json, sys, numpy as np
 from ann_helpers import MODEL
 from paperparse_ext.corpus import vindex
 from paperparse_ext.corpus.db import open_db
 vindex.SCAN_THREADS = int(sys.argv[1])
 s = open_db("c/corpus.sqlite")
 di = vindex.open_index("c", MODEL, store=s)
-rng = np.random.default_rng(0)
-h = hashlib.sha256()
-for q in rng.standard_normal((20, 16)).astype(np.float32):
-    q /= np.linalg.norm(q)
-    got, _ = di.search(q, 50)
-    h.update(np.asarray([r for r, _ in got], np.int64).tobytes()); h.update(np.asarray([x for _, x in got]).tobytes())
-print(h.hexdigest())
+print(json.dumps([di.search(q, 60)[0] for q in np.load("q.npy")]))
 """
-    out = set()
-    for blas, scan in (("1", "1"), ("4", "8")):
-        env = {**os.environ, "PYTHONPATH": f"{ROOT / 'src'}{os.pathsep}{ROOT / 'tests_ext'}",
-               "OPENBLAS_NUM_THREADS": blas, "OMP_NUM_THREADS": blas}
-        r = subprocess.run([sys.executable, "-c", code, scan], capture_output=True, text=True, cwd=root.parent, env=env,
+    runs = []
+    for blas, scan in (("1", "1"), ("4", "8"), (None, "8")):
+        env = {k: v for k, v in os.environ.items() if k not in ("OPENBLAS_NUM_THREADS", "OMP_NUM_THREADS",
+                                                                "MKL_NUM_THREADS")}
+        env["PYTHONPATH"] = f"{ROOT / 'src'}{os.pathsep}{ROOT / 'tests_ext'}"
+        if blas:
+            env.update(OPENBLAS_NUM_THREADS=blas, OMP_NUM_THREADS=blas)
+        r = subprocess.run([sys.executable, "-c", code, scan], capture_output=True, text=True, cwd=tmp_path, env=env,
                            timeout=300)
         assert r.returncode == 0, r.stderr
-        out.add(r.stdout.strip())
-    assert len(out) == 1
+        runs.append(r.stdout.strip())
+    assert len(set(runs)) == 1
+    m = vecs.astype(np.float16).astype(np.float64)  # the stored rows, exactly
+    for got, q in zip(json.loads(runs[0]), Q):
+        sc = np.einsum("ij,j->i", m, q.astype(np.float64))  # an independent float64 computation
+        want = np.lexsort((np.arange(len(sc)), -sc))[:60]
+        assert [r for r, _ in got] == want.tolist()
+        assert np.allclose([x for _, x in got], sc[want], rtol=0, atol=1e-12)
 
 
 @pytest.mark.parametrize("kind", vindex.TYPES)
@@ -326,3 +341,30 @@ def test_module_imports_without_faiss():
 def test_json_helpers_are_canonical(tmp_path):
     vindex.write_json(tmp_path / "x.json", {"b": 1, "a": [1, 2]})
     assert json.loads((tmp_path / "x.json").read_text()) == {"a": [1, 2], "b": 1}
+
+
+def test_rows_facts_longer_than_their_fields_are_refused(tmp_path):
+    recs = records(3)
+    vecs = np.eye(3, 8, dtype=np.float32)
+    vs = write_vectors(tmp_path, recs, vecs)
+    bad = [dict(recs[0], kind="k" * 17)]
+    with pytest.raises(ValueError, match="longer than 16"):
+        vindex.rows_for_records(bad)
+    rows = np.zeros(1, dtype=[("sha8", "<u8"), ("kind", "S16"), ("paper", "S80")])
+    rows["paper"] = b"p" * 70
+    with pytest.raises(ValueError, match="paper longer than 64"):
+        vs.write_part("deltas", "delta-0001", [recs[0]["chunk_id"]], vecs[:1], rows)
+    assert "deltas" not in vs.meta()
+
+
+def test_refill_grows_the_depth_fast_when_most_rows_are_stale(small):
+    root, s, recs, vecs = small
+    q = vecs[50] / np.linalg.norm(vecs[50])
+    order = [r for r, _ in vindex.open_index(root, MODEL, store=s).search(q, 400)[0]]
+    with s.conn:  # 300 of the nearest 400 rows are stale
+        s.conn.executemany("UPDATE chunk SET text_sha256 = 'deadbeef' || substr(text_sha256, 9) WHERE chunk_id = ?",
+                           [(recs[r]["chunk_id"],) for r in order[:300]])
+    info = {}
+    got = s.dense_search(MODEL, q, kinds=None, limit=10, info=info)
+    assert info["stale_dropped"] == 300 and info["fetched"] >= 310
+    assert [c for c, _ in got] == [recs[r]["chunk_id"] for r in order[300:310]]

@@ -399,6 +399,9 @@ def _build_sha(d: Path) -> str | None:
     return _file_sha(mp)
 
 
+_READ: dict = {}  # (file, size, recorded sha256) → (ntotal, width, error): one read per build per process
+
+
 def _intact(t: str, d: Path, meta: dict) -> str | None:
     """Why a build cannot be reused or opened (cheap: sizes and row counts, no file hashing), or None."""
     from ..corpus import vindex
@@ -409,12 +412,19 @@ def _intact(t: str, d: Path, meta: dict) -> str | None:
     if t == "binary":
         nb = (int(meta["dim"]) + 7) // 8
         return None if f.stat().st_size == int(meta["n"]) * nb else "codes.bin size does not match n"
-    import faiss
-    try:
-        ix = faiss.read_index(str(f), faiss.IO_FLAG_MMAP)
-    except RuntimeError as e:  # FAISS validates what it reads (e.g. HNSW neighbour ids)
-        return f"unreadable: {str(e)[:200]}"
-    return None if int(ix.ntotal) == int(meta["n"]) and int(ix.d) == int(meta["dim"]) else "ntotal / width mismatch"
+    key = (str(f), f.stat().st_size, (meta.get("files") or {}).get(f.name, {}).get("sha256"))
+    if key not in _READ:  # read once per run (an HNSW file is read whole): reuse check, then checks()
+        import faiss
+        try:
+            ix = faiss.read_index(str(f), faiss.IO_FLAG_MMAP)
+            _READ[key] = (int(ix.ntotal), int(ix.d), None)
+            del ix
+        except RuntimeError as e:  # FAISS validates what it reads (e.g. HNSW neighbour ids)
+            _READ[key] = (None, None, f"unreadable: {str(e)[:200]}")
+    nt, d, err = _READ[key]
+    if err:
+        return err
+    return None if nt == int(meta["n"]) and d == int(meta["dim"]) else "ntotal / width mismatch"
 
 
 def _build(t, shards, d, params, seed, log, workers) -> tuple[dict, float]:
@@ -578,6 +588,8 @@ def _summary(top, pick, sweep, rows) -> str:
              f"open = {best.get('open_ms') or 0:g} ms)")
     if sweep:
         s += f"\n\nranking rule: {top['gate']['rule']}"
+        s += ("\n\nopen_ms / open_rss_mb: measured in this process with a warm page cache (a cold query process "
+              "on the server pays more; mmap'd pages are counted only once touched)")
         s += "\n\nG-ANN: " + ("ok" if pick["gate_ok"] else
                               "fail (advisory: no type passes; search uses the best-recall type)")
     return s

@@ -237,6 +237,12 @@ class VecStore:
             raise ValueError("chunk ids are 1 to 24 bytes")
         idarr = np.asarray(raw, dtype=ID_DTYPE).reshape(len(raw))
         v = np.ascontiguousarray(np.asarray(vecs, dtype=np.float16))
+        if isinstance(rows, np.ndarray) and rows.dtype.names:
+            for f, w in (("kind", 16), ("paper", 64)):
+                src = rows[f]
+                if src.dtype.kind in "SU" and src.dtype.itemsize // (4 if src.dtype.kind == "U" else 1) > w:
+                    if any(len(x.encode() if isinstance(x, str) else x) > w for x in src.tolist()):
+                        raise ValueError(f"rows: a {f} longer than {w} bytes would be cut")
         r = np.ascontiguousarray(np.asarray(rows, dtype=ROWS_DTYPE).reshape(-1))
         m = self.meta()
         dim = int(m.get("dim") or 0)

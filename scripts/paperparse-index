@@ -5,4 +5,8 @@
 #   scripts/paperparse-index run inventory|bundle|chunk --index DIR [--redo]
 #   scripts/paperparse-index status | gate pilot | report --tar | verify --stage NAME  (--index DIR)
 R=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+# One BLAS thread unless the caller says otherwise (PKG-174): the exact scan runs its own threads and
+# orders in float64, so results never depend on it; threadpoolctl (index extra) pins it in-process too.
+# OMP is left alone: FAISS builds use OpenMP.
+export OPENBLAS_NUM_THREADS="${OPENBLAS_NUM_THREADS:-1}" MKL_NUM_THREADS="${MKL_NUM_THREADS:-1}"
 exec "$R/.venv/bin/python" -m paperparse_ext.index "$@"
