@@ -3,6 +3,13 @@
 A run line is ``{qid, variant, mode, latency_ms, hits: [{rank, chunk_id, paper_id, section_id, kind,
 object_id, score, text}]}``. Grades: 2 = chunk gold, 1 = same section as gold; a judged grade for
 (qid, chunk_id) raises a grade, never lowers it.
+
+PKG-20261127-181: ``recall_at`` (Recall@n over a ranked unit list against the gold units; both lists deduped
+by the same key at the same depth, denominator min(n, |gold|): a perfect system scores 1.0 on a duplicated
+corpus), ``fail_at_20`` (no relevant result in the top 20), ``paper_recall_at`` (Recall@n of gold papers
+over the distinct papers of a hit list), ``unit_components`` / ``compare_units`` (the paired bootstrap
+resamples split units — connected components of the queries' papers — not queries; addendum C-rules
+PKG-180). ``primary_level`` of a query whose type is not a T-code follows its ``target``.
 """
 
 from __future__ import annotations
@@ -14,7 +21,8 @@ from typing import Callable, Iterable, Sequence
 import numpy as np
 
 __all__ = ["norm_text", "value_in", "primary_level", "record_grade", "score_query", "aggregate",
-           "compare", "cohen_kappa", "BOOT_N", "BOOT_SEED", "DEEP", "overlap_band"]
+           "compare", "cohen_kappa", "BOOT_N", "BOOT_SEED", "DEEP", "overlap_band", "recall_at", "fail_at_20",
+           "paper_recall_at", "unit_components", "compare_units", "cohen_kappa_graded", "mean_ci"]
 
 BOOT_N = 2000
 BOOT_SEED = 20261125
@@ -23,7 +31,7 @@ HIT_KS = (1, 3, 5, 10)
 LEVELS = ("chunk", "section", "paper")
 
 _TARGET_LEVEL = {"passage": "chunk", "result": "chunk", "figure": "chunk", "equation": "chunk",
-                 "section": "section", "paper": "paper"}
+                 "table": "chunk", "section": "section", "paper": "paper"}
 _TYPE_LEVEL = {"T1": "chunk", "T2": "chunk", "T3": "chunk", "T4": "chunk", "T7": "chunk",
                "T5": "section", "T6": "paper"}
 
@@ -55,9 +63,9 @@ def value_in(value: str, text: str) -> bool:
 
 def primary_level(q: dict) -> str:
     t = q.get("type")
-    if t == "T8":
+    if t == "T8" or t not in _TYPE_LEVEL:  # T8, and any type that is not a T-code: by target
         return _TARGET_LEVEL.get(q.get("target") or "passage", "chunk")
-    return _TYPE_LEVEL.get(t, "chunk")
+    return _TYPE_LEVEL[t]
 
 
 def _gold_sets(q: dict) -> tuple[set, set, set]:
@@ -230,6 +238,144 @@ def cohen_kappa(a: Sequence[int], b: Sequence[int]) -> float | None:
     pa = sum(x for x, _ in pairs) / n
     pb = sum(y for _, y in pairs) / n
     pe = pa * pb + (1 - pa) * (1 - pb)
+    if pe >= 1.0:
+        return 1.0 if po == 1.0 else 0.0
+    return (po - pe) / (1 - pe)
+
+
+def recall_at(ranked: Sequence, gold: Iterable, n: int, *, key: Callable | None = None) -> float | None:
+    """Recall@n: the share of the gold units found among the first ``n`` distinct units of ``ranked``.
+    ``key`` maps a unit to its identity (e.g. a text hash) and is applied to both lists; the denominator
+    is min(n, |distinct gold|). None when there is no gold."""
+    kf = key or (lambda x: x)
+    truth = {kf(g) for g in gold}
+    truth.discard(None)
+    if not truth or n <= 0:
+        return None
+    seen: list = []
+    for u in ranked:
+        x = kf(u)
+        if x is None or x in seen:
+            continue
+        seen.append(x)
+        if len(seen) >= n:
+            break
+    return len(truth & set(seen)) / min(n, len(truth))
+
+
+def paper_recall_at(q: dict, hits: Sequence[dict], n: int = 20, judged: dict | None = None, *,
+                    relevant: Iterable[str] | None = None) -> float | None:
+    """Recall@n of the query's relevant papers over the distinct papers of the hit list. ``relevant``: the
+    query's relevant papers, the same for every variant (gold papers and the papers of records judged 2
+    in any variant's list: ``report.score_runs_v3``); without it, the gold papers and the papers of this
+    list's records judged 2."""
+    rel = set((q.get("gold") or {}).get("paper_ids") or [])
+    if relevant is not None:
+        rel |= set(relevant)
+    elif judged:
+        for h in hits:
+            if int(judged.get(h.get("chunk_id"), 0)) >= 2:
+                rel.add(h.get("paper_id"))
+    hits = sorted(hits, key=lambda h: h.get("rank", 0))
+    return recall_at([h.get("paper_id") for h in hits], rel, n)
+
+
+def fail_at_20(q: dict, hits: Sequence[dict], judged: dict | None = None) -> float:
+    """1.0 when none of the first 20 results is relevant at the query's primary level (gold, or a record
+    judged 2), else 0.0 (the top-20 failure rate is its mean)."""
+    judged = judged or {}
+    gchunks, gsections, gpapers = _gold_sets(q)
+    level = primary_level(q)
+    hits = sorted(hits, key=lambda h: h.get("rank", 0))[:20]
+    for h in hits:
+        if int(judged.get(h.get("chunk_id"), 0)) >= 2:
+            return 0.0
+        if level == "paper" and h.get("paper_id") in gpapers:
+            return 0.0
+        if level == "section" and (h.get("paper_id"), h.get("section_id")) in gsections:
+            return 0.0
+        if level == "chunk" and h.get("chunk_id") in gchunks:
+            return 0.0
+    return 1.0
+
+
+def unit_components(queries: Iterable[dict], links: Iterable[Sequence[str]] = ()) -> dict[str, str]:
+    """``{qid: unit}``: connected components over each query's papers (source ∪ gold ∪ excluded citing
+    papers, ``sets_common.query_papers``) and ``links``; a query without papers is its own unit."""
+    from .sets_common import query_papers
+    parent: dict = {}
+
+    def find(x):
+        parent.setdefault(x, x)
+        while parent[x] != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    def union(a, b):
+        ra, rb = find(a), find(b)
+        if ra != rb:
+            if rb < ra:
+                ra, rb = rb, ra
+            parent[rb] = ra
+
+    for a, b in links:
+        union(a, b)
+    qs = list(queries)
+    for q in qs:
+        ps = query_papers(q)
+        for p in ps[1:]:
+            union(ps[0], p)
+    out = {}
+    for q in qs:
+        ps = query_papers(q)
+        out[q["qid"]] = f"c:{find(ps[0])}" if ps else f"q:{q['qid']}"
+    return out
+
+
+def compare_units(a: dict, b: dict, metric: str, units: dict[str, str] | None = None, *, n_boot: int = BOOT_N,
+                  seed: int = BOOT_SEED, qids: Iterable[str] | None = None) -> dict:
+    """Paired bootstrap of ``mean(A - B)`` over the queries both scored, resampling split units
+    (``units``: ``{qid: unit}``; a qid without a unit is its own unit) with replacement; a resample's
+    statistic is the mean over all queries of the drawn units. Returns ``{diff, lo, hi, n, n_units,
+    excludes_zero}`` like ``compare``."""
+    shared = sorted(set(a) & set(b) if qids is None else set(a) & set(b) & set(qids))
+    shared = [q for q in shared if a[q].get(metric) is not None and b[q].get(metric) is not None]
+    n = len(shared)
+    if n == 0:
+        return {"diff": None, "lo": None, "hi": None, "n": 0, "n_units": 0, "excludes_zero": False}
+    units = units or {}
+    groups: dict[str, list[float]] = {}
+    for q in shared:
+        groups.setdefault(units.get(q) or f"q:{q}", []).append(float(a[q][metric]) - float(b[q][metric]))
+    keys = sorted(groups)
+    sums = np.array([sum(groups[k]) for k in keys], dtype=np.float64)
+    cnts = np.array([len(groups[k]) for k in keys], dtype=np.float64)
+    m = len(keys)
+    rng = np.random.default_rng(seed)
+    idx = rng.integers(0, m, size=(n_boot, m))
+    means = sums[idx].sum(axis=1) / cnts[idx].sum(axis=1)
+    lo, hi = (float(x) for x in np.percentile(means, [2.5, 97.5]))
+    diff = float(sums.sum() / cnts.sum())
+    return {"diff": diff, "lo": lo, "hi": hi, "n": n, "n_units": m, "excludes_zero": bool(lo > 0 or hi < 0)}
+
+
+def mean_ci(scores: dict, metric: str, units: dict[str, str] | None = None, *, n_boot: int = BOOT_N,
+            seed: int = BOOT_SEED, qids: Iterable[str] | None = None) -> dict:
+    """Mean of ``metric`` with a 95 % bootstrap interval over split units: ``{mean, lo, hi, n, n_units}``."""
+    zero = {q: {metric: 0.0} for q in scores}
+    c = compare_units(scores, zero, metric, units, n_boot=n_boot, seed=seed, qids=qids)
+    return {"mean": c["diff"], "lo": c["lo"], "hi": c["hi"], "n": c["n"], "n_units": c["n_units"]}
+
+
+def cohen_kappa_graded(a: Sequence[int], b: Sequence[int]) -> float | None:
+    """Unweighted kappa over the three grades 0 / 1 / 2 (the audit's agreement)."""
+    pairs = [(int(x), int(y)) for x, y in zip(a, b)]
+    n = len(pairs)
+    if n == 0:
+        return None
+    po = sum(x == y for x, y in pairs) / n
+    pe = sum((sum(x == g for x, _ in pairs) / n) * (sum(y == g for _, y in pairs) / n) for g in (0, 1, 2))
     if pe >= 1.0:
         return 1.0 if po == 1.0 else 0.0
     return (po - pe) / (1 - pe)

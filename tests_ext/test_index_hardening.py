@@ -343,7 +343,9 @@ def test_framework_code_is_hashed_and_manifests_record_git(tmp_path, monkeypatch
                                "set_litsearch.py", "set_generated.py", "set_evidence.py", "set_spiqa.py",
                                "set_results.py", "set_user.py", "set_probe.py", "gold_core.py"},
                               ("QUALITY_FORMAT", "REFS_FORMAT", "SHARD_FORMAT", "TABLE_GRID_FORMAT", "FILTER_FORMAT",
-                               "SETS_FORMAT"))}  # PKG-180: private builders whole; shared modules via SETS_FORMAT
+                               "SETS_FORMAT")),  # PKG-180: private builders whole; shared modules via SETS_FORMAT
+                "bench": ({"stage_bench.py", "ladder.py", "gates.py", "run.py", "metrics.py", "report.py", "judge.py",
+                           "regress.py"}, ())}  # PKG-181: the ladder modules whole
     for s in stages.registry(reload=True):
         st = s.load()
         files = {p.name for p in st.code_files()}

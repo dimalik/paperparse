@@ -127,6 +127,9 @@ def _build() -> argparse.ArgumentParser:
     p.add_argument("--smoke", action="store_true",
                    help="enrich: the first 5 papers only, no manifest (exit 0 when all give valid records)")
     p.add_argument("--allow-full", action="store_true", help="ctx: run the pilot-only context pass on a full index")
+    p.add_argument("--steps", metavar="S", help="bench: comma list of qvecs, 1-10 (ranges like 1-9), judge, report "
+                                               "(default 1-9,report)")
+    p.add_argument("--rerank-profile", metavar="P", help="bench step 10: the rerank serve profile, e.g. rerank-qwen3-4b")
     cmd("status", "every stage: status, gate, shard progress, seconds")
     p = cmd("compact", "fold the delta of a vector set into it and into its first-stage indexes (ann)")
     p.add_argument("--model", required=True, metavar="ID")
@@ -377,7 +380,8 @@ def _run(a) -> int:
                              options={"snapshot": a.snapshot, "adopt": a.adopt,
                                       "refetch_missing": a.refetch_missing,
                                       "model": a.model, "text_form": a.text_form, "endpoint": a.endpoint,
-                                      "max_usd": a.max_usd, "types": a.types, "allow_full": a.allow_full},
+                                      "max_usd": a.max_usd, "types": a.types, "allow_full": a.allow_full,
+                                      "steps": a.steps, "rerank_profile": a.rerank_profile},
                              variant=a.variant)
     _print(report)
     for w in report.get("warnings") or []:

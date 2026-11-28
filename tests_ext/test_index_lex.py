@@ -113,7 +113,7 @@ def test_metadata_change_makes_lex_stale(tmp_path):
     rc, out, _ = run("gate", "pilot", "--index", idx)
     assert rc == 1 and [f["stage"] for f in out["failing"] if f["stage"] not in ("meta", "identity", "refs",
                                                                       "embed", "ann", "enrich", "benchsets",
-                                                                      "cards")] == ["lex"]
+                                                                      "cards", "bench")] == ["lex"]
     rc, out, _ = run("run", "lex", "--index", idx)
     assert rc == 2 and out["error"]["changed"] == ["inputs"]
 

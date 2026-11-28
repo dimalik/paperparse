@@ -6,6 +6,11 @@
   the judgments file; resumable. Writes ``flags.tsv`` beside it: gold graded 0 (suspect gold) and
   non-gold graded 2 at rank 1 (probable second answer).
 - ``sample_agreement``: a seeded sheet of judged pairs with an empty ``human_grade`` column.
+
+PKG-20261127-181: ``build_pool(…, depths={qid: depth})`` (the ladder pools the top 5 of the wider sets and
+the top 20 of G150); ``judge_pool(…, endpoints=[URL, …])`` judges with one worker per endpoint (default:
+the laptop's Qwen, ``QWEN_URL``); each judged pair is appended and flushed under one lock; a worker that
+fails records the error and stops the others, and the main thread re-raises it after joining them.
 """
 
 from __future__ import annotations
@@ -13,12 +18,14 @@ from __future__ import annotations
 import hashlib
 import json
 import random
+import threading
 import urllib.request
 from pathlib import Path
 from typing import Callable, Sequence
 
 __all__ = ["JUDGE_PROMPT", "JUDGE_SCHEMA", "QWEN_URL", "load_runs", "load_judgments", "judge_query",
-           "build_pool", "judge_pool", "write_flags", "sample_agreement", "read_agreement", "http_transport"]
+           "build_pool", "judge_pool", "write_flags", "sample_agreement", "read_agreement", "http_transport",
+           "load_all_judgments", "HUMAN_FILE"]
 
 QWEN_URL = "http://localhost:9931/v1/chat/completions"
 BODY_CHARS = 1500
@@ -77,6 +84,18 @@ def load_judgments(path: Path | None) -> dict[str, dict[str, int]]:
     return out
 
 
+HUMAN_FILE = "judgments.human.jsonl"
+
+
+def load_all_judgments(bench_dir: Path) -> dict[str, dict[str, int]]:
+    """``<bench>/judgments.jsonl`` with the human corrections of ``audit-apply`` (``judgments.human.jsonl``)
+    laid over it: a human grade replaces the judge's for the same pair."""
+    out = load_judgments(Path(bench_dir) / "judgments.jsonl")
+    for qid, m in load_judgments(Path(bench_dir) / HUMAN_FILE).items():
+        out.setdefault(qid, {}).update(m)
+    return out
+
+
 def judge_query(q: dict) -> str:
     """The text the judge sees: the query, for T8 the ``oracle`` variant."""
     if q.get("type") == "T8":
@@ -84,9 +103,11 @@ def judge_query(q: dict) -> str:
     return q.get("query") or ""
 
 
-def build_pool(runs: Path, queries: Sequence[dict], *, depth: int = 5, judgments: Path | None = None) -> list[dict]:
+def build_pool(runs: Path, queries: Sequence[dict], *, depth: int = 5, judgments: Path | None = None,
+               depths: dict | None = None) -> list[dict]:
     judged = load_judgments(judgments)
     by_variant = load_runs(runs)
+    depths = depths or {}
     rows: list[dict] = []
     for q in sorted((q for q in queries if q.get("status") != "dropped"), key=lambda q: q["qid"]):
         qid = q["qid"]
@@ -95,7 +116,7 @@ def build_pool(runs: Path, queries: Sequence[dict], *, depth: int = 5, judgments
             line = by_variant[vname].get(qid)
             if not line:
                 continue
-            for h in line["hits"][:depth]:
+            for h in line["hits"][:depths.get(qid, depth)]:
                 c = cand.setdefault(h["chunk_id"], {"best_rank": h["rank"], "variants": []})
                 c["best_rank"] = min(c["best_rank"], h["rank"])
                 c["variants"].append(vname)
@@ -127,8 +148,15 @@ def _grade(resp: dict) -> int:
 
 def judge_pool(pool: Sequence[dict], store, out: Path, *, max_pairs: int = 2000,
                transport: Transport | None = None, prompt: str = JUDGE_PROMPT, judge: str = "qwen-local",
-               log=None) -> dict:
-    """Grade unjudged pool pairs; append to ``out``; write ``flags.tsv`` beside it."""
+               log=None, endpoints: Sequence[str] | None = None) -> dict:
+    """Grade unjudged pool pairs; append to ``out``; write ``flags.tsv`` beside it. ``endpoints``: chat
+    completion URLs, one worker each (more than one: concurrent)."""
+    if endpoints and len(endpoints) > 1:
+        return _judge_concurrent(pool, store, out, max_pairs=max_pairs, transport=transport, prompt=prompt,
+                                 judge=judge, log=log, endpoints=list(endpoints))
+    if endpoints and transport is None:
+        url = endpoints[0]
+        transport = lambda body: http_transport(body, url)  # noqa: E731
     send = transport or http_transport
     out = Path(out)
     done = {(j["qid"], j["chunk_id"]) for j in _jsonl(out)}
@@ -161,6 +189,71 @@ def judge_pool(pool: Sequence[dict], store, out: Path, *, max_pairs: int = 2000,
         n_new += 1
     flags = write_flags(out, out.parent / "flags.tsv")
     return {"judged": n_new, "errors": n_err, "flags": flags}
+
+
+def _judge_concurrent(pool, store, out: Path, *, max_pairs, transport, prompt, judge, log, endpoints) -> dict:
+    out = Path(out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    done = {(j["qid"], j["chunk_id"]) for j in _jsonl(out)}
+    todo = []
+    for row in pool:
+        key = (row["qid"], row["chunk_id"])
+        if key not in done:
+            todo.append(row)
+            done.add(key)
+    todo = todo[:max_pairs]
+    chunks = {r["chunk_id"]: store.get_chunk(r["chunk_id"]) for r in todo}  # the store stays on this thread
+    lock = threading.Lock()
+    stop = threading.Event()
+    counts = {"judged": 0, "errors": 0}
+    failure: list = []
+    it = iter(todo)
+
+    def worker(url: str) -> None:
+        send = transport or (lambda body: http_transport(body, url))
+        try:
+            while not stop.is_set():
+                with lock:
+                    row = next(it, None)
+                if row is None:
+                    return
+                c = chunks.get(row["chunk_id"])
+                if c is None:
+                    with lock:
+                        counts["errors"] += 1
+                    continue
+                text = prompt.format(query=row["query"], header=c.get("header") or "",
+                                     body=(c.get("body") or "")[:BODY_CHARS])
+                try:
+                    grade = _grade(send(_body(text)))
+                except (OSError, ValueError, KeyError, IndexError, TypeError) as e:
+                    with lock:
+                        counts["errors"] += 1
+                    if log:
+                        log(f"judge failed for {(row['qid'], row['chunk_id'])} at {url}: {type(e).__name__}: {e}")
+                    continue
+                line = json.dumps({"qid": row["qid"], "chunk_id": row["chunk_id"], "grade": grade, "judge": judge,
+                                   "prompt_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+                                   "gold": bool(row.get("gold")), "best_rank": row.get("best_rank"),
+                                   "query": row["query"], "endpoint": url}, ensure_ascii=False)
+                with lock:
+                    with out.open("a", encoding="utf-8") as f:
+                        f.write(line + "\n")
+                        f.flush()
+                    counts["judged"] += 1
+        except BaseException as e:  # noqa: BLE001 - recorded, the others stop, the main thread re-raises
+            failure.append(e)
+            stop.set()
+
+    threads = [threading.Thread(target=worker, args=(u,), daemon=True) for u in endpoints]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    if failure:
+        raise failure[0]
+    flags = write_flags(out, out.parent / "flags.tsv")
+    return {**counts, "flags": flags, "endpoints": len(endpoints)}
 
 
 def _tsv(s) -> str:

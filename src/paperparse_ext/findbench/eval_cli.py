@@ -9,6 +9,18 @@
 - ``report``: Markdown + JSON with tables, gates, rerank comparison and validity.
 
 The queries file and db default to those recorded in ``<runs>/run-meta.json``.
+
+PKG-20261127-181 (on an index directory; also ``scripts/paperparse-findbench <command>``):
+
+- ``ladder --index DIR [--steps S] [--rerank-profile P] [--model ID] [--endpoint URL]…``: the index stage
+  ``bench`` (same as ``paperparse-index run bench``); its exit code.
+- ``bakeoff --index DIR [--max-usd 1]``: the embedder bake-off → ``reports/bakeoff.{json,md}``.
+- ``regress --index DIR [--update]``: the regression pack against its baseline (exit 0 / 1; 2 no baseline or
+  another build's).
+- ``audit-apply --index DIR --pools SHEET --agreement SHEET``: the user's audit (kappa, corrections,
+  ``reviewed``, flipped choices).
+- ``add-set --index DIR --file FILE --name QS-U [--endpoint URL]… [--judge-endpoint URL]…``: a new query set,
+  frozen, run, judged, gates side by side.
 """
 
 from __future__ import annotations
@@ -135,6 +147,76 @@ def cmd_report(a) -> int:
     return 0
 
 
+def _open_index(index) -> tuple[Path, object]:
+    from paperparse_ext.corpus.db import open_db
+    root = Path(index)
+    if not (root / "corpus.sqlite").is_file():
+        raise SystemExit(f"not an index with corpus.sqlite: {root}")
+    return root, open_db(root / "corpus.sqlite")
+
+
+def cmd_ladder(a) -> int:
+    from paperparse_ext.index.layout import Layout
+    from paperparse_ext.index.stages import StageError, run_stage
+    try:
+        code, rep = run_stage(Layout(a.index), "bench", redo=a.redo,
+                              options={"steps": a.steps, "rerank_profile": a.rerank_profile, "model": a.model,
+                                       "endpoint": a.endpoint})
+    except StageError as e:
+        print(json.dumps({"error": {"code": e.code, "message": str(e)}}))
+        return e.exit_code
+    print(json.dumps({"gate": rep["gate"], "warnings": rep["warnings"], "next": rep["next"]}, ensure_ascii=False))
+    return code
+
+
+def cmd_bakeoff(a) -> int:
+    from .bakeoff import bakeoff
+    root, store = _open_index(a.index)
+    try:
+        code, rep = bakeoff(root, store, max_usd=a.max_usd, log=_err)
+    finally:
+        store.close()
+    print(json.dumps({k: rep.get(k) for k in ("first_line", "choice", "cost_usd", "notes", "error")}, ensure_ascii=False))
+    return code
+
+
+def cmd_regress(a) -> int:
+    from .regress import regress
+    root, store = _open_index(a.index)
+    try:
+        code, rep = regress(root, store, update=a.update, log=_err)
+    finally:
+        store.close()
+    out = {k: v for k, v in rep.items() if k not in ("now", "baseline")}
+    print(json.dumps(out, ensure_ascii=False, indent=1))
+    for f in rep.get("failures") or []:
+        _err(f"REGRESSION {f}")
+    return code
+
+
+def cmd_audit_apply(a) -> int:
+    from .report import audit_apply
+    root, store = _open_index(a.index)
+    try:
+        rep = audit_apply(root, Path(a.pools), Path(a.agreement), store=store)
+    finally:
+        store.close()
+    print(json.dumps(rep, ensure_ascii=False, indent=1))
+    return 2 if rep.get("error") else 0
+
+
+def cmd_add_set(a) -> int:
+    from .ladder import add_set
+    root, store = _open_index(a.index)
+    try:
+        code, rep = add_set(root, store, Path(a.file), a.name, embed_endpoints=a.endpoint,
+                            judge_endpoints=a.judge_endpoint, log=_err)
+    finally:
+        store.close()
+    print(json.dumps(rep, ensure_ascii=False, indent=1))
+    return code
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="findbench-eval", description=__doc__.split("\n")[0])
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -182,6 +264,34 @@ def build_parser() -> argparse.ArgumentParser:
     rp.add_argument("--db", default=None)
     rp.add_argument("--agreement", default=None)
     rp.set_defaults(fn=cmd_report)
+    la = sub.add_parser("ladder", help="the bench stage: ladder steps, judging, report")
+    la.add_argument("--index", required=True)
+    la.add_argument("--steps", default=None)
+    la.add_argument("--rerank-profile", default=None)
+    la.add_argument("--model", default=None)
+    la.add_argument("--endpoint", action="append", default=None)
+    la.add_argument("--redo", action="store_true")
+    la.set_defaults(fn=cmd_ladder)
+    bo = sub.add_parser("bakeoff", help="embedder bake-off (hosted arms' query vectors under --max-usd)")
+    bo.add_argument("--index", required=True)
+    bo.add_argument("--max-usd", type=float, default=1.0)
+    bo.set_defaults(fn=cmd_bakeoff)
+    rg = sub.add_parser("regress", help="the regression pack against its baseline")
+    rg.add_argument("--index", required=True)
+    rg.add_argument("--update", action="store_true", help="rewrite the baseline (explicit)")
+    rg.set_defaults(fn=cmd_regress)
+    au = sub.add_parser("audit-apply", help="apply the user's audit sheets")
+    au.add_argument("--index", required=True)
+    au.add_argument("--pools", required=True)
+    au.add_argument("--agreement", required=True)
+    au.set_defaults(fn=cmd_audit_apply)
+    ad = sub.add_parser("add-set", help="add a user query set (e.g. QS-U)")
+    ad.add_argument("--index", required=True)
+    ad.add_argument("--file", required=True)
+    ad.add_argument("--name", required=True)
+    ad.add_argument("--endpoint", action="append", default=None, help="local embed endpoint for the arms in use")
+    ad.add_argument("--judge-endpoint", action="append", default=None, help="local chat endpoint(s) for judging")
+    ad.set_defaults(fn=cmd_add_set)
     return p
 
 

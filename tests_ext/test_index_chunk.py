@@ -183,15 +183,16 @@ def test_gate_pilot_and_report_tar(tmp_path):
     idx = tmp_path / "idx"
     init(idx, root, "--sample", 3)
     rc, out, _ = run("gate", "pilot", "--index", idx)
-    assert rc == 1 and out["decision"] == "NO-GO" and len(out["failing"]) == 12
+    assert rc == 1 and out["decision"] == "NO-GO" and len(out["failing"]) == 13  # PKG-181: + bench
     for s in ("inventory", "bundle"):
         assert run("run", s, "--index", idx)[0] == 0
     rc, out, _ = run("gate", "pilot", "--index", idx)
     assert rc == 1 and [f["stage"] for f in out["failing"]] == ["meta", "identity", "refs", "chunk", "lex", "embed", "ann",
-                                                                "enrich", "benchsets", "cards"]
+                                                                "enrich", "benchsets", "cards", "bench"]
     for s in ("meta", "identity", "refs", "chunk", "lex", "embed", "ann", "enrich", "cards"):
         assert run_stage_offline(idx, s)[0] == 0
     assert run_stage_offline(idx, "benchsets")[0] in (0, 1)  # PKG-180: G150 cannot be complete on 3 papers
+    assert run_stage_offline(idx, "bench")[0] == 0  # PKG-181
     rc, out, err = run("gate", "pilot", "--index", idx)
     assert rc == 0 and out["decision"] == "GO" and err.strip().endswith("GO")
     rc, out, _ = run("status", "--index", idx)

@@ -41,6 +41,12 @@ values stay under ``requested``) and ``pool_raised``. When a rerank ran every hi
 beside ``score``; the output gains ``rerank_pool`` when it was set, ``rerank_source`` and
 ``rerank_requested_model`` for rerankers from ``query_reranker``; a hosted fallback's note and a pool the
 candidates did not fill go into ``degraded``.
+
+PKG-20261127-181: ``timings=True`` adds ``timings`` to the output: milliseconds per stage (``planner``,
+``fts``, ``embed``, ``dense``, ``rescore``, ``lists``, ``fusion``, ``rerank``, ``other``) and ``total``,
+measured with ``_clock`` (exclusive: a stage nested in another — the query embedding inside the dense
+search — is not counted twice, so the stages sum to ``total``); the keys the lexical re-score already
+reported (``rescore_ms``, ``rescore_candidates``) are kept beside them. Without it the output is unchanged.
 """
 
 from __future__ import annotations
@@ -48,6 +54,7 @@ from __future__ import annotations
 import math
 import re
 import time
+from contextlib import contextmanager, nullcontext
 from typing import Sequence
 
 from . import ftsplan
@@ -129,6 +136,44 @@ _FACET_KINDS = ("task", "dataset", "method", "metric", "model_family", "language
 FIRST_STAGES = ("auto", "flat", "hnsw", "binary", "ivfpq")  # = vindex.FIRST_STAGES (no NumPy import here)
 DENSE_KEYS = ("first_stage", "ann_key", "ef_search", "nprobe", "rescore", "vector_set")
 _NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.=@+~-]{0,127}$")
+TIMING_STAGES = ("planner", "fts", "embed", "dense", "rescore", "lists", "fusion", "rerank", "other")
+_clock = time.perf_counter  # the timings' clock (a fake one in tests)
+
+
+class _Timer:
+    """Exclusive milliseconds per stage: entering a nested stage pauses the enclosing one."""
+
+    def __init__(self):
+        self.ms = {k: 0.0 for k in TIMING_STAGES}
+        self.stack: list[list] = []
+        self.t0 = _clock()
+
+    @contextmanager
+    def __call__(self, name: str):
+        now = _clock()
+        if self.stack:
+            self.ms[self.stack[-1][0]] += (now - self.stack[-1][1]) * 1000.0
+        self.stack.append([name, now])
+        try:
+            yield
+        finally:
+            now = _clock()
+            n, start = self.stack.pop()
+            self.ms[n] += (now - start) * 1000.0
+            if self.stack:
+                self.stack[-1][1] = now
+
+    def result(self, extra: dict | None = None) -> dict:
+        total = (_clock() - self.t0) * 1000.0
+        named = sum(v for k, v in self.ms.items() if k != "other")
+        out = {k: round(v, 3) for k, v in self.ms.items()}
+        out["other"] = round(max(0.0, total - named), 3)
+        out["total"] = round(total, 3)
+        return {**(extra or {}), **out}
+
+
+def _no_timer(name: str):
+    return nullcontext()
 
 
 def fts_query(query: str, tokenizer: str | None = None) -> str:
@@ -323,11 +368,13 @@ def check_filters(filters: dict | None) -> dict | None:
 
 def lexical(store, query: str, *, kinds: Sequence[str], paper_id: str | None, limit: int,
             filters: dict | None = None, planner: str = "auto", params: dict | None = None,
-            resolved: dict | None = None) -> tuple[list[dict], dict]:
+            resolved: dict | None = None, timer=None) -> tuple[list[dict], dict]:
     """The lexical (BM25) list: planner, FTS5 query, optional re-scoring with other ``k1`` / ``b``.
     Returns ``(rows best first, info)``; ``info`` has ``planner_ran`` and ``rescored`` and may hold
     ``planner``, ``timings``, ``degraded``.
-    ``filters`` must already be checked (``check_filters``) and available."""
+    ``filters`` must already be checked (``check_filters``) and available. ``timer``: the stage timer of
+    ``search(timings=True)`` (planner, fts, rescore)."""
+    tm = timer or _no_timer
     if planner not in PLANNERS:
         raise ValueError(f"unknown planner {planner!r}; expected one of {PLANNERS}")
     p = resolved if resolved is not None else resolve_params(params)
@@ -346,10 +393,11 @@ def lexical(store, query: str, *, kinds: Sequence[str], paper_id: str | None, li
     stats = None
     terms = toks
     if on:
-        n_docs = store.n_chunks() if n_docs is None else n_docs
-        stats = store.term_stats(toks)
-        pl = ftsplan.plan(query, stats, n_docs, budget=p["planner_budget"], max_df_share=p["planner_max_df"],
-                          min_terms=p["planner_min_terms"], tokenizer=tok)
+        with tm("planner"):
+            n_docs = store.n_chunks() if n_docs is None else n_docs
+            stats = store.term_stats(toks)
+            pl = ftsplan.plan(query, stats, n_docs, budget=p["planner_budget"], max_df_share=p["planner_max_df"],
+                              min_terms=p["planner_min_terms"], tokenizer=tok)
         info["planner"] = {"kept": pl.kept, "dropped": pl.dropped, "postings": pl.postings}
         info["planner_ran"] = True
         if not pl.kept:
@@ -363,17 +411,21 @@ def lexical(store, query: str, *, kinds: Sequence[str], paper_id: str | None, li
     if p["bm25_weights"] != PARAM_DEFAULTS["bm25_weights"]:
         kw["weights"] = p["bm25_weights"]
     if (p["bm25_k1"], p["bm25_b"]) == (ftsplan.BM25_K1, ftsplan.BM25_B):  # FTS5's own constants: no re-score
-        return store.bm25_chunks(fts, kinds=kinds, paper_id=paper_id, limit=limit, **kw), info
+        with tm("fts"):
+            return store.bm25_chunks(fts, kinds=kinds, paper_id=paper_id, limit=limit, **kw), info
     if not hasattr(store, "exact_bm25_inputs"):
         info["degraded"] = ["bm25 re-scoring unavailable: the store has no exact BM25 inputs; built-in "
                             "k1 1.2 / b 0.75 used"]
-        return store.bm25_chunks(fts, kinds=kinds, paper_id=paper_id, limit=limit, **kw), info
+        with tm("fts"):
+            return store.bm25_chunks(fts, kinds=kinds, paper_id=paper_id, limit=limit, **kw), info
     t0 = time.perf_counter()
-    rows = store.bm25_chunks(fts, kinds=kinds, paper_id=paper_id, limit=max(limit, p["bm25_rescore_depth"]),
-                             with_fts=True, **kw)
-    inputs = store.exact_bm25_inputs(rows, terms)
-    rows = ftsplan.rescore(rows, terms, inputs, k1=p["bm25_k1"], b=p["bm25_b"],
-                           weights=store.column_weights(p["bm25_weights"]))
+    with tm("fts"):
+        rows = store.bm25_chunks(fts, kinds=kinds, paper_id=paper_id, limit=max(limit, p["bm25_rescore_depth"]),
+                                 with_fts=True, **kw)
+    with tm("rescore"):
+        inputs = store.exact_bm25_inputs(rows, terms)
+        rows = ftsplan.rescore(rows, terms, inputs, k1=p["bm25_k1"], b=p["bm25_b"],
+                               weights=store.column_weights(p["bm25_weights"]))
     n_cand = len(rows)
     rows = rows[:limit]
     for r in rows:
@@ -440,7 +492,7 @@ def search(store, query: str, *, k: int = 8, kinds: Sequence[str] | None = None,
            filters: dict | None = None, planner: str = "auto", params: dict | None = None,
            lists: Sequence[str] | None = None, target: str | None = None, card_profile: str | None = None,
            exclude: dict | None = None, return_pool: bool = False, agg: str | None = None,
-           rerank_pool: int | None = None) -> dict:
+           rerank_pool: int | None = None, timings: bool = False) -> dict:
     """``embedder``: object with ``model_id`` and ``embed_query(text) -> unit vector`` (None: dense
     unavailable, reason in ``embedder_error``). ``reranker``: ``Reranker`` or None (no rerank).
     ``filters``: see ``check_filters``; ``planner``: ``auto`` | ``on`` | ``off``; ``params``: see
@@ -449,7 +501,23 @@ def search(store, query: str, *, k: int = 8, kinds: Sequence[str] | None = None,
     ``card1``), ``exclude`` (``{"paper_ids": [...], "citing_paper_ids": [...]}``), ``return_pool``
     (the fused unit order beyond ``k``), ``agg`` (``best`` = ``max`` | ``sum3`` | ``mean3`` | ``sumlog``;
     an alias of ``params.agg``): any of them, or a fusion knob in ``params``, runs the list path
-    (``_fused_search``). PKG-179: ``rerank_pool`` (alias of ``params.rerank_pool``; None = ``pool``)."""
+    (``_fused_search``). PKG-179: ``rerank_pool`` (alias of ``params.rerank_pool``; None = ``pool``).
+    PKG-181: ``timings`` (milliseconds per stage in the output; see the module notes)."""
+    tm = _Timer() if timings else None
+    out = _search(store, query, k=k, kinds=kinds, paper_id=paper_id, pool=pool, max_chars=max_chars, mode=mode,
+                  embedder=embedder, embedder_error=embedder_error, reranker=reranker, group=group, filters=filters,
+                  planner=planner, params=params, lists=lists, target=target, card_profile=card_profile,
+                  exclude=exclude, return_pool=return_pool, agg=agg, rerank_pool=rerank_pool, tm=tm)
+    if tm is not None:
+        out["timings"] = tm.result(out.get("timings"))
+    return out
+
+
+def _search(store, query: str, *, k, kinds, paper_id, pool, max_chars, mode, embedder, embedder_error, reranker,
+            group, filters, planner, params, lists, target, card_profile, exclude, return_pool, agg, rerank_pool,
+            tm) -> dict:
+    timer = tm
+    tm = tm or _no_timer
     fusion_asked = bool(params) and isinstance(params, dict) and any(key in params for key in FUSION_KEYS)
     if (lists is not None or target is not None or card_profile is not None or exclude is not None or return_pool
             or (agg is not None and agg not in ("best", "max")) or fusion_asked):
@@ -457,7 +525,7 @@ def search(store, query: str, *, k: int = 8, kinds: Sequence[str] | None = None,
                              mode=mode, embedder=embedder, embedder_error=embedder_error, reranker=reranker,
                              group=group, filters=filters, planner=planner, params=params, lists=lists,
                              target=target, card_profile=card_profile, exclude=exclude, return_pool=return_pool,
-                             agg=agg, rerank_pool=rerank_pool)
+                             agg=agg, rerank_pool=rerank_pool, timer=timer)
     kinds = _check_kinds(kinds)
     if mode not in MODES:
         raise ValueError(f"unknown mode {mode!r}; expected one of {MODES}")
@@ -499,7 +567,7 @@ def search(store, query: str, *, k: int = 8, kinds: Sequence[str] | None = None,
 
     def lex_list(limit):
         rows, info = lexical(store, query, kinds=kinds, paper_id=paper_id, limit=limit, filters=filters,
-                             planner=planner, resolved=rp)
+                             planner=planner, resolved=rp, timer=timer)
         for key in ("planner", "timings"):
             if key in info:
                 extra[key] = info[key]
@@ -540,13 +608,15 @@ def search(store, query: str, *, k: int = 8, kinds: Sequence[str] | None = None,
 
                 def qvec():  # embedded only when the store has something to search
                     if "v" not in qcache:
-                        qcache["v"] = embedder.embed_query(query)
+                        with tm("embed"):
+                            qcache["v"] = embedder.embed_query(query)
                     return qcache["v"]
 
                 dp = {key: rp[key] for key in DENSE_KEYS}
                 try:
-                    top = store.dense_search(model_id, qvec, kinds=kinds, paper_id=paper_id, filters=filters,
-                                             limit=dlimit, params=dp, info=dense_info)
+                    with tm("dense"):
+                        top = store.dense_search(model_id, qvec, kinds=kinds, paper_id=paper_id, filters=filters,
+                                                 limit=dlimit, params=dp, info=dense_info)
                     if dense_info.get("unavailable"):
                         degraded.append(f"dense unavailable: {dense_info['unavailable']}")
                     else:
@@ -563,9 +633,11 @@ def search(store, query: str, *, k: int = 8, kinds: Sequence[str] | None = None,
                     degraded.append(f"dense unavailable: no vectors for {model_id}")
                 else:
                     try:
-                        qv = embedder.embed_query(query)
+                        with tm("embed"):
+                            qv = embedder.embed_query(query)
                         from .vectors import dense_top
-                        top = dense_top(rows, qv, dlimit)
+                        with tm("dense"):
+                            top = dense_top(rows, qv, dlimit)
                         dense = [cid for cid, _ in top]
                         cos = dict(top)
                     except Exception as e:  # EmbedError, CapExceeded, dimension mismatch: degrade, say why
@@ -597,7 +669,8 @@ def search(store, query: str, *, k: int = 8, kinds: Sequence[str] | None = None,
 
     if lex and dense:
         ran = "hybrid"
-        fused = rrf([lex, dense])
+        with tm("fusion"):
+            fused = rrf([lex, dense])
         order = [cid for cid, _ in fused][:pool]
         score = dict(fused)
     elif dense:
@@ -616,7 +689,8 @@ def search(store, query: str, *, k: int = 8, kinds: Sequence[str] | None = None,
         _rerank_notes(degraded, reranker, rpool, len(cand))
         docs = [f"{chunks[c]['header'] or ''}\n{chunks[c]['body'] or ''}" for c in cand]
         try:
-            s, eff_chars = _run_rerank(reranker, query, docs, rp["rerank_doc_chars"])
+            with tm("rerank"):
+                s, eff_chars = _run_rerank(reranker, query, docs, rp["rerank_doc_chars"])
             rr_score = dict(zip(cand, s))
             ranked = sorted(cand, key=lambda c: (-rr_score[c], cand.index(c)))
             order = ranked if rpool is None else ranked + order[rcut:]  # beyond the rerank pool: fused order
@@ -844,7 +918,7 @@ def _refill(fetch, pid_of, depth: int, allowed, post=None) -> tuple[list, bool]:
 
 def _fused_search(store, query: str, *, k, kinds, paper_id, pool, max_chars, mode, embedder, embedder_error,
                   reranker, group, filters, planner, params, lists, target, card_profile, exclude, return_pool,
-                  agg, rerank_pool=None) -> dict:
+                  agg, rerank_pool=None, timer=None) -> dict:
     """Every requested list is fetched to its depth (``params.list_depth``; default ``pool``, and for
     record units today's depths: ``k`` for a lone lexical / non-dense list, ``pool`` when fused,
     grouped or reranked) with every restriction applied before the cut (filters, ``paper_id``,
@@ -865,6 +939,7 @@ def _fused_search(store, query: str, *, k, kinds, paper_id, pool, max_chars, mod
     (per list) and, for papers, ``card`` (text cut to ``max_chars``, ``fidelity``: model-written card text
     is never put in ``text``) and ``facets_matched``. The facet list boosts only: it scores papers some
     other list returned, and its tied scores share one rank."""
+    tm = timer or _no_timer
     if planner not in PLANNERS:
         raise ValueError(f"unknown planner {planner!r}; expected one of {PLANNERS}")
     if mode not in MODES:
@@ -964,7 +1039,8 @@ def _fused_search(store, query: str, *, k, kinds, paper_id, pool, max_chars, mod
     def qvec():
         if "v" not in qcache:
             try:
-                qcache["v"] = embedder.embed_query(query)
+                with tm("embed"):
+                    qcache["v"] = embedder.embed_query(query)
             except Exception as e:  # EmbedError, CapExceeded: every dense list degrades, says why
                 qcache["e"] = e
                 qcache["v"] = None
@@ -1089,7 +1165,7 @@ def _fused_search(store, query: str, *, k, kinds, paper_id, pool, max_chars, mod
 
     def lex_rows(lim):
         rows, info = lexical(store, query, kinds=kinds, paper_id=paper_id, limit=lim, filters=filters,
-                             planner=planner, resolved=rp)
+                             planner=planner, resolved=rp, timer=timer)
         for key in ("planner", "timings"):
             if key in info:
                 extra[key] = info[key]
@@ -1132,78 +1208,80 @@ def _fused_search(store, query: str, *, k, kinds, paper_id, pool, max_chars, mod
             depth_eff[name] = int(rp["list_depth"].get(name, pool))
             continue
         depth = depth_of(name)
+        stage_name = "dense" if name == "chunk-dense" else ("fts" if name == "chunk-bm25" else "lists")
         try:
-            if name == "chunk-bm25":
-                items = chunk_bm25(depth)
-            elif name == "chunk-dense":
-                items = dense_records(name, kinds, depth)
-                cosine.update(dict(items))
-            elif name == "cited-bm25":
-                if not store.has_kind("cite_context"):
-                    raise _Absent("no citation contexts in the index")
-                items = own_fts(name, lambda lim: store.context_search(q, limit=lim, exclude_citing=ex_citing or None),
-                                depth)
-            elif name == "row-bm25":
-                if not store.has_kind("table_row"):
-                    raise _Absent("no table rows in the index")
-                items = own_fts(name, lambda lim: store.row_search(q, limit=lim, paper_id=paper_id), depth)
-            elif name == "cited-dense":
-                items = dense_records(name, ["cite_context"], depth)
-            elif name == "row-dense":
-                items = dense_records(name, ["table_row"], depth)
-            elif name == "card-bm25":
-                if card_store_profile not in have_cards:
-                    raise _Absent(f"no {card_store_profile} cards")
-                cq = ftsplan.fts_string(ftsplan.query_tokens(query, ftsplan.DEFAULT_TOKENIZER))
-                rows, capped = _refill(lambda lim: store.card_search(cq, profile=card_store_profile, limit=lim,
-                                                                     paper_id=paper_id),
-                                       lambda r: r["paper_id"], depth, allowed_paper)
-                if capped:
-                    capped_note(name, len(rows), depth)
-                items = [(r["paper_id"], -r["bm25"]) for r in rows]
-            elif name == "card-dense":
-                if embedder is None:
-                    raise _Unavailable(embedder_error or "no embedder")
-                if card_store_profile not in have_cards or store.cards_dir() is None:
-                    raise _Absent(f"no {card_store_profile} cards")
-                from .cards import DenseCardsUnavailable, card_vector_dir, dense_cards
-                vdir = card_vector_dir(store.path.parent, card_store_profile, model_id)
-                if not vdir.is_dir():
-                    raise _Absent(f"no {card_store_profile} card vectors for {model_id}")
-                keep = None
-                if restricted:
-                    ok_set = set(store.papers_matching(filters)) if filters else None
+            with tm(stage_name):
+                if name == "chunk-bm25":
+                    items = chunk_bm25(depth)
+                elif name == "chunk-dense":
+                    items = dense_records(name, kinds, depth)
+                    cosine.update(dict(items))
+                elif name == "cited-bm25":
+                    if not store.has_kind("cite_context"):
+                        raise _Absent("no citation contexts in the index")
+                    items = own_fts(name, lambda lim: store.context_search(q, limit=lim, exclude_citing=ex_citing or None),
+                                    depth)
+                elif name == "row-bm25":
+                    if not store.has_kind("table_row"):
+                        raise _Absent("no table rows in the index")
+                    items = own_fts(name, lambda lim: store.row_search(q, limit=lim, paper_id=paper_id), depth)
+                elif name == "cited-dense":
+                    items = dense_records(name, ["cite_context"], depth)
+                elif name == "row-dense":
+                    items = dense_records(name, ["table_row"], depth)
+                elif name == "card-bm25":
+                    if card_store_profile not in have_cards:
+                        raise _Absent(f"no {card_store_profile} cards")
+                    cq = ftsplan.fts_string(ftsplan.query_tokens(query, ftsplan.DEFAULT_TOKENIZER))
+                    rows, capped = _refill(lambda lim: store.card_search(cq, profile=card_store_profile, limit=lim,
+                                                                         paper_id=paper_id),
+                                           lambda r: r["paper_id"], depth, allowed_paper)
+                    if capped:
+                        capped_note(name, len(rows), depth)
+                    items = [(r["paper_id"], -r["bm25"]) for r in rows]
+                elif name == "card-dense":
+                    if embedder is None:
+                        raise _Unavailable(embedder_error or "no embedder")
+                    if card_store_profile not in have_cards or store.cards_dir() is None:
+                        raise _Absent(f"no {card_store_profile} cards")
+                    from .cards import DenseCardsUnavailable, card_vector_dir, dense_cards
+                    vdir = card_vector_dir(store.path.parent, card_store_profile, model_id)
+                    if not vdir.is_dir():
+                        raise _Absent(f"no {card_store_profile} card vectors for {model_id}")
+                    keep = None
+                    if restricted:
+                        ok_set = set(store.papers_matching(filters)) if filters else None
 
-                    def keep(p, ok_set=ok_set):
-                        return p not in ex_papers and (paper_id is None or p == paper_id) and \
-                            (ok_set is None or p in ok_set)
-                digest = store.card_digest(card_store_profile)
-                try:
-                    items, capped = _refill(lambda lim: dense_cards(vdir, qvec, lim, digest=digest, keep=keep),
-                                            lambda x: x[0], depth, allowed_paper)
-                except DenseCardsUnavailable as e:
-                    raise _Unavailable(str(e))
-                if capped:
-                    capped_note(name, len(items), depth)
-            else:  # facet: boost-only, over the papers the other lists found
-                from . import facetmatch
-                m = facetmatch.match(store, query)
-                if m is None:
-                    raise _Absent("no facet table (no enrich profile)")
-                cands = {unit_of(n, raw) for n, its in ranked.items() for raw, _ in its}
-                cands.discard(None)
-                cands = allowed_paper(sorted(cands))
-                ranked_p, notes = facetmatch.rank(store, m, cands, score=rp["facet_score"],
-                                                  kind_weights=rp["facet_kind_weights"],
-                                                  keywords=rp["facet_keywords"])
-                degraded.extend(x for x in notes if x not in degraded)
-                if want == ["facet"]:
-                    degraded.append("facet list is boost-only; combine with another list")
-                # not cut at a depth: the candidates bound it, and a cut would split a block of tied scores
-                depth_eff[name] = len(ranked_p)
-                for p, _, why in ranked_p:
-                    facet_why[p] = [dict(w, fidelity=f"enrich:{m.get('profile_id')}") for w in why]
-                items = [(p, s) for p, s, _ in ranked_p]
+                        def keep(p, ok_set=ok_set):
+                            return p not in ex_papers and (paper_id is None or p == paper_id) and \
+                                (ok_set is None or p in ok_set)
+                    digest = store.card_digest(card_store_profile)
+                    try:
+                        items, capped = _refill(lambda lim: dense_cards(vdir, qvec, lim, digest=digest, keep=keep),
+                                                lambda x: x[0], depth, allowed_paper)
+                    except DenseCardsUnavailable as e:
+                        raise _Unavailable(str(e))
+                    if capped:
+                        capped_note(name, len(items), depth)
+                else:  # facet: boost-only, over the papers the other lists found
+                    from . import facetmatch
+                    m = facetmatch.match(store, query)
+                    if m is None:
+                        raise _Absent("no facet table (no enrich profile)")
+                    cands = {unit_of(n, raw) for n, its in ranked.items() for raw, _ in its}
+                    cands.discard(None)
+                    cands = allowed_paper(sorted(cands))
+                    ranked_p, notes = facetmatch.rank(store, m, cands, score=rp["facet_score"],
+                                                      kind_weights=rp["facet_kind_weights"],
+                                                      keywords=rp["facet_keywords"])
+                    degraded.extend(x for x in notes if x not in degraded)
+                    if want == ["facet"]:
+                        degraded.append("facet list is boost-only; combine with another list")
+                    # not cut at a depth: the candidates bound it, and a cut would split a block of tied scores
+                    depth_eff[name] = len(ranked_p)
+                    for p, _, why in ranked_p:
+                        facet_why[p] = [dict(w, fidelity=f"enrich:{m.get('profile_id')}") for w in why]
+                    items = [(p, s) for p, s, _ in ranked_p]
         except CardsUnavailable as e:
             degraded.append(f"{name} unavailable: {e}")
             continue
@@ -1238,8 +1316,9 @@ def _fused_search(store, query: str, *, k, kinds, paper_id, pool, max_chars, mod
                 by_unit.setdefault(u, []).append((r, raw))
         unit_ranked[name] = out_items
     weights = {name: rp["list_weights"].get(name, 1.0) for name in unit_ranked}
-    fused, list_ranks = fuse(unit_ranked, form=rp["fusion"], k=rp["rrf_k"], weights=weights, agg=rp["agg"],
-                             tied=("facet",))
+    with tm("fusion"):
+        fused, list_ranks = fuse(unit_ranked, form=rp["fusion"], k=rp["rrf_k"], weights=weights, agg=rp["agg"],
+                                 tied=("facet",))
     order = [u for u, _ in fused]
     pool_order = order[:pool * max(1, len(unit_ranked))]
     if sum(1 for x in unit_ranked if unit_ranked[x]) > 1:
@@ -1316,7 +1395,8 @@ def _fused_search(store, query: str, *, k, kinds, paper_id, pool, max_chars, mod
             else:
                 docs.append(f"{b['header'] or ''}\n{b['body'] or ''}")
         try:
-            sc, eff_chars = _run_rerank(reranker, query, docs, rp["rerank_doc_chars"])
+            with tm("rerank"):
+                sc, eff_chars = _run_rerank(reranker, query, docs, rp["rerank_doc_chars"])
             rr_score = dict(zip(cand, sc))
             pos = {u: i for i, u in enumerate(cand)}
             order = sorted(cand, key=lambda u: (-rr_score[u], pos[u]))

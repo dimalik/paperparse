@@ -3,21 +3,42 @@
 Sequential and deterministic: every variant sees the non-dropped queries in the same seeded
 order, so a variant that stops early has scored an unbiased subset. Resumable per (variant, qid).
 A result whose mode differs from the requested one (degraded) is never written.
+
+PKG-20261127-181: variants files ``findbench-variants/3`` (``findbench-variants/2`` still loads and runs
+exactly as before through ``run``). A v3 variant is ``{name, step, target_from_query, lists, mode, embedder,
+vector_form: {dims, dtype} | null, text_form, first_stage, card_profile, agg, rerank: {model,
+endpoint_profile | hosted, pool, input} | null, sets, baseline}`` plus the optional sweep hooks ``params``
+(passed to ``search()`` unchanged), ``db``, ``chunk_variant``, ``vector_set``, ``pool``, ``add_kinds`` and
+``paper_mode`` (the derived ``<name>@paper`` variant: evidence queries searched inside their gold paper).
+``run_variants`` runs them over the queries: the query's ``exclude`` is passed to ``search()`` (citation
+hold-out), the target comes from the query (``LADDER_TARGETS``), ``k`` = 25 hits are scored and
+``return_pool`` gives the fused unit order for Recall@pool / Recall@100 (with ``gold_units``: the gold
+expressed as this variant's units), ``timings`` gives the per-stage milliseconds. Query vectors come from
+``QvecCache`` (``bench/sets/qvecs/<slug>.npy`` + ``<slug>.ids.json``, keyed by the sha256 of the text
+sent), so no embedder is needed once they are cached. A variant whose effective embedder or reranker is
+not the requested local model, or whose result degrades (a requested list unavailable, another mode),
+is a failed variant: its lines stop there and ``run-meta.json`` says why.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import os
 import random
 import time
 from pathlib import Path
 from typing import Callable, Sequence
 
+import numpy as np
+
 __all__ = ["load_queries", "load_variants", "kinds_for", "query_text", "query_order", "run",
-           "missing_gold", "BY_TARGET", "RETRIES", "RETRY_PAUSE_S", "VARIANTS_SCHEMA"]
+           "missing_gold", "BY_TARGET", "RETRIES", "RETRY_PAUSE_S", "VARIANTS_SCHEMA", "VARIANTS_SCHEMA_V3",
+           "run_variants", "check_variant_v3", "LADDER_TARGETS", "QvecCache", "CachedEmbedder", "vector_set_of",
+           "lists_for", "target_for", "SCORE_K", "POOL_KEEP"]
 
 VARIANTS_SCHEMA = "findbench-variants/2"
+VARIANTS_SCHEMA_V3 = "findbench-variants/3"
 RETRIES = 3
 RETRY_PAUSE_S = 20.0
 BY_TARGET = {
@@ -48,8 +69,13 @@ def load_queries(path: Path) -> list[dict]:
 def load_variants(path: Path) -> list[dict]:
     data = json.loads(Path(path).read_text(encoding="utf-8"))
     rows = data["variants"] if isinstance(data, dict) else data
+    if isinstance(data, dict) and data.get("schema") == VARIANTS_SCHEMA_V3:
+        names = [v["name"] for v in rows]
+        if len(set(names)) != len(names):
+            raise ValueError("duplicate variant names")
+        return [check_variant_v3(v) for v in rows]
     if isinstance(data, dict) and data.get("schema") not in (None, VARIANTS_SCHEMA):
-        raise ValueError(f"variants schema {data.get('schema')!r}, expected {VARIANTS_SCHEMA}")
+        raise ValueError(f"variants schema {data.get('schema')!r}, expected {VARIANTS_SCHEMA} or {VARIANTS_SCHEMA_V3}")
     names = [v["name"] for v in rows]
     if len(set(names)) != len(names):
         raise ValueError("duplicate variant names")
@@ -127,6 +153,34 @@ def _embed_cfg(store):
     return embed_config()
 
 
+def _is_v3(path: Path) -> bool:
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    return isinstance(data, dict) and data.get("schema") == VARIANTS_SCHEMA_V3
+
+
+def _run_v3_file(*, db, queries, vrows, out, only, max_chars, order_seed, log) -> int:
+    """``run`` with a v3 file: cached query vectors (``<db dir>/bench/sets/qvecs``) and local rerankers only."""
+    from paperparse_ext.corpus.db import open_db
+    from paperparse_ext.corpus.rerank import query_reranker
+    if only:
+        vrows = [v for v in vrows if v["name"] in set(only)]
+    store = open_db(db)
+    try:
+        cache = QvecCache(Path(db).parent / "bench" / "sets" / "qvecs")
+        embs = {v["name"]: (CachedEmbedder(cache, v["embedder"], dims=(v.get("vector_form") or {}).get("dims")), "")
+                for v in vrows if v.get("embedder")}
+        rrs = {}
+        for v in vrows:
+            if v.get("rerank"):
+                rr, src, why = query_reranker(v["rerank"]["model"], allow_fallback=False)
+                rrs[v["name"]] = (rr, src, why)
+        run_variants(store, load_queries(queries), vrows, Path(out), embedders=embs, rerankers=rrs,
+                     max_chars=max_chars, order_seed=order_seed, log=log)
+        return 0
+    finally:
+        store.close()
+
+
 def run(*, db: Path, queries: Path, variants: Path, out: Path, only: Sequence[str] | None = None,
         k: int = 25, max_chars: int = 1200, max_usd: float = 0.50, order_seed: int = 20261125,
         transport=None, ledger: Path | None = None, log=None) -> int:
@@ -145,6 +199,9 @@ def run(*, db: Path, queries: Path, variants: Path, out: Path, only: Sequence[st
 
     out = Path(out)
     vrows = load_variants(variants)
+    if _is_v3(variants):
+        return _run_v3_file(db=db, queries=queries, vrows=vrows, out=out, only=only, max_chars=max_chars,
+                            order_seed=order_seed, log=log)
     if only:
         unknown = [n for n in only if n not in {v["name"] for v in vrows}]
         if unknown:
@@ -258,3 +315,444 @@ def run(*, db: Path, queries: Path, variants: Path, out: Path, only: Sequence[st
         return 0
     finally:
         store.close()
+
+
+# --- findbench-variants/3 (PKG-20261127-181) ---------------------------------------------------------
+
+SCORE_K = 25          # hits scored per query
+POOL_KEEP = 200       # fused units kept per line for Recall@pool / Recall@100
+V3_MODES = ("bm25", "dense", "hybrid")
+V3_KEYS = {"name", "step", "target_from_query", "target", "lists", "mode", "embedder", "vector_form", "text_form",
+           "first_stage", "card_profile", "agg", "rerank", "sets", "baseline", "params", "db", "chunk_variant",
+           "vector_set", "pool", "add_kinds", "paper_mode", "planner", "query_field", "note", "derived_from"}
+TEXT_FORMS = ("hdr", "nohdr", "hdr_llm", "hdr_ctx")
+FIRST_STAGE_TYPES = (None, "exact", "flat", "hnsw", "binary", "ivfpq")
+# query target -> (search target, kinds); kinds None = the target's own (corpus.search.TARGET_KINDS)
+LADDER_TARGETS = {
+    "passage": (None, ("paper", "passage", "table", "equation", "figure")),
+    "result": ("table", None),
+    "table": ("table", None),
+    "figure": ("figure", None),
+    "equation": ("equation", None),
+    "section": ("section", ("passage", "table", "equation", "figure")),
+    "paper": ("paper", None),
+}
+_LEXICAL_LISTS = {"chunk-bm25", "card-bm25", "cited-bm25", "row-bm25", "facet"}
+_ROW_LISTS = {"row-bm25", "row-dense"}
+
+
+def check_variant_v3(v: dict) -> dict:
+    """A v3 variant, validated (ValueError naming the field)."""
+    from paperparse_ext.corpus.search import AGGS, LISTS
+    name = v.get("name")
+    if not isinstance(name, str) or not name:
+        raise ValueError("a variant needs a name")
+    bad = set(v) - V3_KEYS
+    if bad:
+        raise ValueError(f"{name}: unknown field(s) {sorted(bad)}")
+    if v.get("mode") not in V3_MODES:
+        raise ValueError(f"{name}: unknown mode {v.get('mode')!r}")
+    lists = v.get("lists")
+    if not isinstance(lists, list) or not lists or any(x not in LISTS for x in lists):
+        raise ValueError(f"{name}: lists must be a non-empty list of {list(LISTS)}")
+    if any(x not in _LEXICAL_LISTS for x in lists) and not v.get("embedder"):
+        raise ValueError(f"{name}: dense lists need an embedder")
+    vf = v.get("vector_form")
+    if vf is not None:
+        if not isinstance(vf, dict) or set(vf) - {"dims", "dtype"} or vf.get("dtype", "float16") not in ("float16", "int8"):
+            raise ValueError(f"{name}: vector_form must be {{dims, dtype: float16 | int8}} or null")
+        if vf.get("dims") is not None and (not isinstance(vf["dims"], int) or vf["dims"] <= 0):
+            raise ValueError(f"{name}: vector_form.dims must be a positive integer")
+    if v.get("text_form", "hdr") not in TEXT_FORMS:
+        raise ValueError(f"{name}: text_form must be one of {TEXT_FORMS}")
+    if v.get("first_stage") not in FIRST_STAGE_TYPES:
+        raise ValueError(f"{name}: first_stage must be one of {FIRST_STAGE_TYPES}")
+    if v.get("card_profile") not in (None, "card0", "card1"):
+        raise ValueError(f"{name}: card_profile must be card0, card1 or null")
+    if v.get("agg") not in (None, "best", *AGGS):
+        raise ValueError(f"{name}: agg must be one of {AGGS}")
+    rr = v.get("rerank")
+    if rr is not None:
+        if not isinstance(rr, dict) or not rr.get("model"):
+            raise ValueError(f"{name}: rerank needs a model")
+        if rr.get("input", "plain") not in ("plain", "labelled", "alex"):
+            raise ValueError(f"{name}: unknown rerank input {rr.get('input')!r}")
+        if not isinstance(rr.get("pool", 100), int) or rr.get("pool", 100) <= 0:
+            raise ValueError(f"{name}: rerank.pool must be a positive integer")
+    if v.get("params") is not None and not isinstance(v["params"], dict):
+        raise ValueError(f"{name}: params must be an object")
+    if v.get("sets") is not None and not (isinstance(v["sets"], list) and all(isinstance(x, str) for x in v["sets"])):
+        raise ValueError(f"{name}: sets must be a list of set names or null")
+    return dict(v)
+
+
+def vector_set_of(v: dict) -> str | None:
+    """The vector set a v3 variant searches: ``vector_set`` when given, else ``<slug>[~form][@dims][.i8]``."""
+    if v.get("vector_set"):
+        return v["vector_set"]
+    if not v.get("embedder"):
+        return None
+    from paperparse_ext.corpus.vectors import slug
+    name = slug(v["embedder"])
+    form = v.get("text_form") or "hdr"
+    if form != "hdr":
+        name += f"~{form}"
+    if v.get("chunk_variant"):
+        name += f"+{v['chunk_variant']}"
+    vf = v.get("vector_form") or {}
+    if vf.get("dims"):
+        name += f"@{vf['dims']}"
+    if vf.get("dtype") == "int8":
+        name += ".i8"
+    return name
+
+
+def target_for(v: dict, q: dict) -> tuple[str | None, list[str] | None]:
+    """``(search target, kinds)`` for a query under a v3 variant."""
+    if v.get("target_from_query", True):
+        t = q.get("target") or "passage"
+        if t not in LADDER_TARGETS:
+            raise ValueError(f"{q.get('qid')}: unknown target {t!r}")
+        target, kinds = LADDER_TARGETS[t]
+    else:
+        target, kinds = v.get("target"), None
+    if kinds is not None or v.get("add_kinds"):
+        from paperparse_ext.corpus.search import DEFAULT_KINDS, TARGET_KINDS
+        base = list(kinds) if kinds is not None else list(TARGET_KINDS.get(target) or DEFAULT_KINDS)
+        if target in (None, "section", "paper"):
+            base += [k for k in (v.get("add_kinds") or []) if k not in base]
+        kinds = base
+    return target, kinds
+
+
+def lists_for(v: dict, target: str | None, kinds: list[str] | None) -> list[str]:
+    """The variant's lists that apply to this target (``corpus.search``'s rules)."""
+    from paperparse_ext.corpus.search import _APPLIES
+    ok = set(_APPLIES[target])
+    if kinds is not None and "table" not in kinds:
+        ok -= _ROW_LISTS
+    return [x for x in v["lists"] if x in ok]
+
+
+def _expected_mode(lists: Sequence[str]) -> str:
+    lex = any(x in _LEXICAL_LISTS for x in lists)
+    dense = any(x not in _LEXICAL_LISTS for x in lists)
+    return "hybrid" if lex and dense else ("dense" if dense else "bm25")
+
+
+def _gold_units(store, q: dict, target: str | None, cache: dict) -> list[str]:
+    """The query's gold as unit ids of ``target`` (records, ``pid#sid``, ``pid#oid`` or papers)."""
+    g = q.get("gold") or {}
+    if target == "paper":
+        return list(g.get("paper_ids") or [])
+    if target == "section":
+        return [f"{p}#{s}" for p, s in (g.get("sections") or [])]
+    if target == "table":
+        out = []
+        for cid in g.get("chunk_ids") or []:
+            if cid not in cache:
+                cache[cid] = store.get_chunk(cid)
+            c = cache[cid]
+            if c and c.get("kind") == "table" and c.get("object_id"):
+                out.append(f"{c['paper_id']}#{c['object_id']}")
+            elif c and c.get("kind") == "table_row":
+                oid = (c.get("meta") or {}).get("table_object_id")
+                if oid:
+                    out.append(f"{c['paper_id']}#{oid}")
+        return list(dict.fromkeys(out))
+    return list(g.get("chunk_ids") or [])
+
+
+class QvecCache:
+    """Query vectors per model: ``<dir>/<slug>.npy`` (float32 [n, dim], unit rows) and ``<slug>.ids.json``
+    (``{model_id, keys: [sha256 of "query\\n" + the text sent]}``). Keyed by content, never by position."""
+
+    def __init__(self, dir: Path):
+        self.dir = Path(dir)
+        self._sets: dict[str, tuple[dict, np.ndarray]] = {}
+
+    @staticmethod
+    def key(text_sent: str) -> str:
+        return hashlib.sha256(("query\n" + text_sent).encode("utf-8")).hexdigest()
+
+    def _paths(self, model_id: str) -> tuple[Path, Path]:
+        from paperparse_ext.corpus.vectors import slug
+        return self.dir / f"{slug(model_id)}.npy", self.dir / f"{slug(model_id)}.ids.json"
+
+    def load(self, model_id: str) -> tuple[dict, np.ndarray]:
+        if model_id not in self._sets:
+            from .sets_common import guard_path, read_text
+            vp, ip = self._paths(model_id)
+            if vp.is_file() and ip.is_file():
+                ids = json.loads(read_text(ip))
+                m = np.load(guard_path(vp), allow_pickle=False)
+                if m.shape[0] != len(ids.get("keys") or []):
+                    raise ValueError(f"{vp}: {m.shape[0]} vectors for {len(ids.get('keys') or [])} keys")
+                self._sets[model_id] = ({k: i for i, k in enumerate(ids["keys"])}, m)
+            else:
+                self._sets[model_id] = ({}, np.zeros((0, 0), dtype=np.float32))
+        return self._sets[model_id]
+
+    def text_sent(self, model_id: str, text: str, template: str | None = None) -> str:
+        from paperparse_ext.corpus import models
+        return models.spec(model_id).query_text(text, template)
+
+    def get(self, model_id: str, text: str, template: str | None = None) -> np.ndarray | None:
+        idx, m = self.load(model_id)
+        i = idx.get(self.key(self.text_sent(model_id, text, template)))
+        return None if i is None else np.asarray(m[i], dtype=np.float32)
+
+    def has(self, model_id: str) -> int:
+        return len(self.load(model_id)[0])
+
+    def add(self, model_id: str, vecs: dict[str, np.ndarray]) -> int:
+        """Add ``{key: vector}`` (rows normalised); rewrites both files atomically. Returns the new count."""
+        from paperparse_ext.index.layout import write_bytes_atomic
+
+        from .sets_common import guard_path
+        idx, m = self.load(model_id)
+        new = [(k, np.asarray(v, dtype=np.float32)) for k, v in sorted(vecs.items()) if k not in idx]
+        if not new:
+            return 0
+        keys = sorted(idx, key=idx.get) + [k for k, _ in new]
+        add = np.stack([v / max(float(np.linalg.norm(v)), 1e-12) for _, v in new])
+        mm = add if m.size == 0 else np.concatenate([m, add.astype(m.dtype)])
+        vp, ip = self._paths(model_id)
+        self.dir.mkdir(parents=True, exist_ok=True)
+        import io
+        buf = io.BytesIO()
+        np.save(buf, mm.astype(np.float32), allow_pickle=False)
+        write_bytes_atomic(guard_path(vp), buf.getvalue())
+        write_bytes_atomic(guard_path(ip), (json.dumps({"model_id": model_id, "keys": keys}) + "\n").encode())
+        self._sets[model_id] = ({k: i for i, k in enumerate(keys)}, mm)
+        return len(new)
+
+
+class CachedEmbedder:
+    """The query embedder of a dense variant: cached vectors of ``base_model`` (optionally a ``live``
+    embedder for misses), cut to ``dims`` and renormalised for a derived set. ``model_id`` is the base
+    model (the store finds the vector set through ``params.vector_set``)."""
+
+    def __init__(self, cache: QvecCache, base_model: str, *, dims: int | None = None, live=None,
+                 template: str | None = None):
+        self.cache, self.model_id, self.dims, self.live, self.template = cache, base_model, dims, live, template
+        self.misses = 0
+
+    def embed_query(self, text: str, **_kw) -> np.ndarray:
+        v = self.cache.get(self.model_id, text, self.template)
+        if v is None:
+            if self.live is None:
+                self.misses += 1
+                from paperparse_ext.corpus.embed import EmbedError
+                raise EmbedError(f"no cached query vector for {self.model_id} (run bench --steps qvecs)")
+            v = np.asarray(self.live.embed_query(text, template=self.template), dtype=np.float32)
+            self.cache.add(self.model_id, {self.cache.key(self.cache.text_sent(self.model_id, text, self.template)): v})
+        if self.dims and v.shape[0] > self.dims:
+            v = v[:self.dims]
+        return v / max(float(np.linalg.norm(v)), 1e-12)
+
+
+def _repair_tail(path: Path) -> None:
+    """Cut a torn last line (a run killed mid-write) so the next append starts on a fresh line."""
+    if not path.is_file():
+        return
+    data = path.read_bytes()
+    if data and not data.endswith(b"\n"):
+        cut = data.rfind(b"\n") + 1
+        with path.open("r+b") as f:
+            f.truncate(cut)
+
+
+def _degraded_reason(res: dict, lists: Sequence[str], expected: str) -> str | None:
+    """Why a result is not what the variant asked for (None: it is)."""
+    mode = res.get("mode") or ""
+    if mode != expected:
+        return f"returned {mode!r} instead of {expected!r}: " + "; ".join(res.get("degraded") or [])
+    for note in res.get("degraded") or []:
+        head = note.split(" ", 1)[0].rstrip(":")
+        if head in lists and " unavailable" in note:
+            return note
+        if note.startswith("card1 not built") or note.startswith("rerank unavailable") or "hosted fallback" in note:
+            return note
+    return None
+
+
+def _wrap_reranker(inner, form: str):
+    if form == "plain":
+        return inner
+    from .rerank_input import InputFormReranker
+    w = InputFormReranker(inner, form)
+    for attr in ("source", "requested_model", "doc_chars"):
+        if hasattr(inner, attr):
+            setattr(w, attr, getattr(inner, attr))
+    return w
+
+
+def run_variants(store, queries: Sequence[dict], variants: Sequence[dict], out: Path, *,
+                 embedders: dict | None = None, rerankers: dict | None = None, stores: dict | None = None,
+                 k: int = SCORE_K, max_chars: int = 600, order_seed: int = 20261125, log=None,
+                 clock: Callable[[], float] | None = None, only_qids: set | None = None) -> dict:
+    """Run v3 variants; one ``<out>/<variant>.jsonl`` each, resumable per (variant, qid). ``embedders``:
+    ``{variant name: (embedder | None, reason)}``; ``rerankers``: ``{variant name: (reranker | None,
+    source, reason)}``; ``stores``: ``{db name: store}`` for variants with ``db``. Returns the per-variant
+    meta (also merged into ``run-meta.json``)."""
+    from paperparse_ext.corpus.search import search
+
+    clock = clock or time.perf_counter
+    embedders, rerankers, stores = embedders or {}, rerankers or {}, stores or {}
+
+    def say(msg: str) -> None:
+        if log:
+            log(msg)
+
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    meta_path = out / "run-meta.json"
+    meta = json.loads(meta_path.read_text(encoding="utf-8")) if meta_path.is_file() else {}
+    meta.update({"schema": "findbench-run/2", "k": k, "max_chars": max_chars, "order_seed": order_seed})
+    meta.setdefault("variants", {})
+    order = query_order(queries, order_seed)
+    chunk_cache: dict = {}
+    sections: dict = {}
+    result: dict = {}
+    for v in variants:
+        name = v["name"]
+        st = stores.get(v["db"]) if v.get("db") else store
+        vm = {"status": "ok", "n_done": 0, "n_planned": 0, "reason": None, "step": v.get("step"),
+              "baseline": v.get("baseline"), "embedder": None, "rerank": None}
+        meta["variants"][name] = vm
+        result[name] = vm
+        if st is None:
+            vm.update(status="skipped", reason=f"no store for db {v.get('db')!r}")
+            continue
+        emb = None
+        if v.get("embedder"):
+            emb, why = embedders.get(name, (None, "no query embedder given"))
+            vm["embedder"] = {"requested": v["embedder"], "model": getattr(emb, "model_id", None),
+                              "source": "cache" if isinstance(emb, CachedEmbedder) else getattr(emb, "source", None),
+                              "vector_set": vector_set_of(v)}
+            if emb is None:
+                vm.update(status="failed", reason=f"embedder: {why}")
+                say(f"{name}: failed ({vm['reason']})")
+                continue
+            if getattr(emb, "model_id", None) != v["embedder"]:
+                vm.update(status="failed", reason=f"embedder {getattr(emb, 'model_id', None)!r} is not the requested "
+                                                  f"{v['embedder']!r} (no substituted model)")
+                continue
+        rr = v.get("rerank")
+        reranker = None
+        if rr:
+            got = rerankers.get(name, (None, None, "no reranker given"))
+            reranker, source, why = got
+            vm["rerank"] = {"requested": rr["model"], "model": getattr(reranker, "model_id", None), "source": source,
+                            "pool": rr.get("pool", 100), "doc_chars": None, "input": rr.get("input", "plain"),
+                            "ran": False}
+            if reranker is None or source != "local" or getattr(reranker, "model_id", None) != rr["model"]:
+                vm.update(status="failed", reason=f"reranker: {why or ''} (source {source!r}, model "
+                                                  f"{getattr(reranker, 'model_id', None)!r}; a local "
+                                                  f"{rr['model']} is required)")
+                say(f"{name}: failed ({vm['reason']})")
+                continue
+            reranker = _wrap_reranker(reranker, rr.get("input", "plain"))
+        path = out / f"{name}.jsonl"
+        _repair_tail(path)
+        done = _done_qids(path)
+        vm["n_done"] = len(done)
+        sets = set(v["sets"]) if v.get("sets") else None
+        params = dict(v.get("params") or {})
+        if v.get("vector_set") or v.get("embedder"):
+            vs = vector_set_of(v)
+            if vs and vs != (vector_set_of({"embedder": v["embedder"]}) if v.get("embedder") else None):
+                params["vector_set"] = vs
+        if v.get("first_stage") and v["first_stage"] != "exact":
+            params["first_stage"] = v["first_stage"]
+        elif v.get("first_stage") == "exact":
+            params["first_stage"] = "flat"
+        if v.get("agg"):
+            params["agg"] = "max" if v["agg"] == "best" else v["agg"]
+        if v.get("pool"):
+            params.setdefault("pool", int(v["pool"]))
+        for q in order:
+            if sets is not None and not (set(q.get("_sets") or [q.get("set")]) & sets):
+                continue
+            if only_qids is not None and q["qid"] not in only_qids:
+                continue
+            g = q.get("gold") or {}
+            paper_id = None
+            if v.get("paper_mode"):
+                gp = g.get("paper_ids") or []
+                if len(gp) != 1 or q.get("target") == "paper":
+                    continue
+                paper_id = gp[0]
+            text = query_text(v, q)
+            if not text:
+                continue
+            target, kinds = target_for(v, q)
+            lists = lists_for(v, target, kinds)
+            if not lists:  # none of the variant's lists applies to this target
+                continue
+            vm["n_planned"] += 1
+            if q["qid"] in done:
+                continue
+            expected = _expected_mode(lists) + ("+rerank" if reranker else "")
+            ex = q.get("exclude") or {}
+            exclude = ({key: list(ex.get(key) or []) for key in ("paper_ids", "citing_paper_ids") if ex.get(key)}
+                       or None)
+            kw = dict(k=k, max_chars=max_chars, kinds=kinds, target=target, lists=lists, mode=_expected_mode(lists),
+                      embedder=emb, embedder_error=None if emb else "no embedder", reranker=reranker,
+                      card_profile=v.get("card_profile"), exclude=exclude, return_pool=True, timings=True,
+                      paper_id=paper_id, planner=v.get("planner") or "auto", params=params or None,
+                      pool=int(v.get("pool") or 100))
+            if rr:
+                kw["rerank_pool"] = int(rr.get("pool", 100))
+            t0 = clock()
+            try:
+                res = search(st, text, **kw)
+                err = None
+            except ValueError as e:  # e.g. a query without searchable words: an empty, scored result
+                res, err = {"mode": expected, "hits": [], "pool": []}, str(e)
+            latency = (clock() - t0) * 1000.0
+            why = None if err else _degraded_reason(res, lists, expected)
+            if why is None and rr and err is None:
+                pe = res.get("params") or {}
+                if pe.get("rerank_source") != "local" or pe.get("rerank_model") != rr["model"]:
+                    why = (f"rerank ran as {pe.get('rerank_model')!r} from {pe.get('rerank_source')!r}, not the local "
+                           f"{rr['model']}")
+                else:
+                    vm["rerank"].update(ran=True, doc_chars=pe.get("rerank_doc_chars"), pool=pe.get("rerank_pool"))
+            if why is not None:
+                vm.update(status="failed" if vm["n_done"] == 0 else "partial", reason=f"{q['qid']}: {why}")
+                say(f"{name}: {vm['status']} after {vm['n_done']} ({vm['reason']})")
+                break
+            hits = []
+            for i, h in enumerate(res.get("hits") or [], 1):
+                cid = h.get("chunk_id")
+                if cid not in sections:
+                    c = st.get_chunk(cid) if cid else None
+                    sections[cid] = c.get("section_id") if c else None
+                hits.append({"rank": i, "chunk_id": cid, "paper_id": h.get("paper_id"),
+                             "section_id": h.get("section_id") or sections[cid], "kind": h.get("kind"),
+                             "object_id": h.get("object_id"), "unit_id": h.get("unit_id"),
+                             "support": h.get("support"),
+                             "score": h.get("score"), "fused_score": h.get("fused_score", h.get("score")),
+                             "text": (h.get("text") or "")[:max_chars]})
+            line = {"qid": q["qid"], "variant": name, "mode": res.get("mode"), "latency_ms": round(latency, 3),
+                    "timings": res.get("timings"), "target": target, "hits": hits,
+                    "pool": list((res.get("pool") or [])[:POOL_KEEP]),
+                    "gold_units": _gold_units(st, q, target, chunk_cache)}
+            if res.get("degraded"):
+                line["degraded"] = res["degraded"]
+            if v.get("params"):  # the effective values of the variant's own knobs (search()'s echo)
+                eff = res.get("params") or {}
+                line["params"] = {key: eff.get(key) for key in sorted(v["params"])}
+            if err:
+                line["error"] = err
+            with path.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(line, ensure_ascii=False) + "\n")
+                f.flush()
+            vm["n_done"] += 1
+        say(f"{name}: {vm['status']} n={vm['n_done']}/{vm['n_planned']}")
+    tmp = meta_path.with_name(f".{meta_path.name}.tmp-{os.getpid()}")
+    tmp.write_text(json.dumps(meta, indent=1, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, meta_path)
+    return result

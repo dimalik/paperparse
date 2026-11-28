@@ -176,7 +176,7 @@ def test_gate_pilot_enrich_failure_warns_and_ctx_is_optional(tmp_path):
     idx = _index(tmp_path, 3, "--sample", "3", stages=("inventory", "bundle", "meta", "identity", "refs", "chunk",
                                                        "lex", "embed", "ann"))
     rc, out, _ = run("gate", "pilot", "--index", idx)
-    assert rc == 1 and [f["stage"] for f in out["failing"]] == ["enrich", "benchsets", "cards"]
+    assert rc == 1 and [f["stage"] for f in out["failing"]] == ["enrich", "benchsets", "cards", "bench"]
     cfg = json.loads((idx / "index.json").read_text())
     cfg["gates"] = {}
     (idx / "index.json").write_text(json.dumps(cfg))
@@ -184,6 +184,8 @@ def test_gate_pilot_enrich_failure_warns_and_ctx_is_optional(tmp_path):
     assert rc == 1
     assert run_stage_offline(idx, "cards")[0] == 0  # PKG-178: cards use the finished (failed-gate) enrich
     assert run_stage_offline(idx, "benchsets")[0] in (0, 1)  # PKG-180: ran (G150 incomplete on 3 papers warns)
+    rcb, outb, errb = run_stage_offline(idx, "bench")
+    assert rcb == 0, (outb, errb)  # PKG-181: the ladder ran (gates choose; they never block)
     rc, out, err = run("gate", "pilot", "--index", idx)
     assert rc == 0 and out["decision"] == "GO", (out, err)
     assert any(w["stage"] == "enrich" for w in out["warnings"])
