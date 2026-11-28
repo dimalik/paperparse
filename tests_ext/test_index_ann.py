@@ -80,7 +80,7 @@ def test_three_types_sweep_rerun_redo_and_binary_bytes(idx, monkeypatch):
     assert rc == 0 and len(redo["numbers"]["built_now"]) == 3 and _sha(codes) == first
     assert rowmap.read_bytes() == rm_bytes  # rebuilt from the parts: the same bytes
     rc, v, _ = run("verify", "--index", idx, "--stage", INST)
-    assert rc == 0 and v["shards_ok"] == 3
+    assert rc == 0 and v["shards_ok"] == 3 + 3  # PKG-188: + rowmap.npz, recall.json, meta.json
     rc, st, _ = run("status", "--index", idx)
     assert {r["stage"]: r["status"] for r in st["stages"]}[INST] == "done"
     rc, changed, _ = _run_ann(idx, "--types", "hnsw")  # other types: other inputs
@@ -239,7 +239,7 @@ def test_compact_command_on_an_index_without_delta(idx):
     assert rc == 0, err
     assert res["folded_rows"] == 0 and res["builds"][0]["action"] == "current" and res["delta_rows_after"] == 0
     rc, v, _ = run("verify", "--index", idx, "--stage", INST)
-    assert rc == 0 and v["shards_ok"] == 1
+    assert rc == 0 and v["shards_ok"] == 1 + 3  # PKG-188: + rowmap.npz, recall.json, meta.json
 
 
 def test_verify_rehashes_index_files_and_reuse_catches_truncation(idx):
@@ -258,7 +258,7 @@ def test_verify_rehashes_index_files_and_reuse_catches_truncation(idx):
     rc, again, _ = _run_ann(idx, "--types", "hnsw,binary")  # the flipped HNSW byte makes FAISS refuse it too
     assert rc == 0 and sorted(again["numbers"]["built_now"]) == ["binary/sign", "hnsw/M32-efc200"]
     rc, v, _ = run("verify", "--index", idx, "--stage", INST)
-    assert rc == 0 and v["shards_ok"] == 2
+    assert rc == 0 and v["shards_ok"] == 2 + 3  # PKG-188: + rowmap.npz, recall.json, meta.json
 
 
 def test_recall_cache_is_keyed_by_content(idx):

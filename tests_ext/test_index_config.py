@@ -333,3 +333,13 @@ def test_sweeps_next_line_carries_the_layout_prefix(tmp_path, parsed):
     assert _gpu_next(tmp_path / "idx", "S-B2: scripts/paperparse-index run lex --index X") == \
         "S-B2: scripts/paperparse-index run lex --index X"
     assert _gpu_next(tmp_path / "nowhere", "x: scripts/serve-model.sh a start") == "x: scripts/serve-model.sh a start"
+
+
+def test_a_full_build_refuses_an_adopted_embedder_outside_embedders(tmp_path, parsed):
+    """Review item 6: without a sample the build embeds only its embedders."""
+    bad = write_cfg(tmp_path, {"rich": True, "embedders": ["qwen3-embedding-0.6b"],
+                               "sweeps_adopted": {"values": {"embedder": "qwen3-embedding-4b"}, "params": {}}})
+    rc, out, _ = main("init", "--index", tmp_path / "full", "--config", bad, "--parsed", parsed)
+    assert rc == 2 and "not in embedders" in out["error"]["message"]
+    rc, out, _ = main("init", "--index", tmp_path / "s", "--config", bad, "--parsed", parsed, "--sample", "2")
+    assert rc == 0, out  # a sample (the pilot) may carry several arms

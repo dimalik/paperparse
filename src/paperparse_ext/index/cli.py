@@ -134,6 +134,8 @@ def _build() -> argparse.ArgumentParser:
                    help="derive / ann: the adopted model, text form, width and int8 of index.json sweeps_adopted")
     p.add_argument("--dims", type=_positive, metavar="N", help="derive / ann: the Matryoshka width of a derived set")
     p.add_argument("--int8", action="store_true", help="derive / ann: the int8 form of a derived set")
+    p.add_argument("--sweep-grid", metavar="JSON", help="ann: a first-stage sweep's grid (S-N), run as the instance "
+                                                        "ann.<set>+sn; index.json ann_grid is not touched")
     p.add_argument("--smoke", action="store_true",
                    help="enrich: the first 5 papers only, no manifest (exit 0 when all give valid records)")
     p.add_argument("--allow-full", action="store_true", help="ctx: run the pilot-only context pass on a full index")
@@ -454,7 +456,8 @@ def _run(a) -> int:
                                       "max_usd": a.max_usd, "types": a.types, "allow_full": a.allow_full,
                                       "steps": a.steps, "rerank_profile": a.rerank_profile,
                                       "allow_incomplete_sweeps": a.allow_incomplete_sweeps,
-                                      "adopted": a.adopted, "dims": a.dims, "int8": a.int8},
+                                      "adopted": a.adopted, "dims": a.dims, "int8": a.int8,
+                                      "sweep_grid": a.sweep_grid},
                              variant=a.variant)
     _print(report)
     for w in report.get("warnings") or []:

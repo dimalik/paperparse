@@ -13,8 +13,14 @@ float vectors; R4).
 Kept apart from ``embed`` so that a changed vector form never forces a GPU re-embed (C-173): the embed instances'
 inputs are unchanged. The derivation is idempotent on ``derived_from`` (the source's shard hashes and the
 parameters): a set the sweeps derived already is adopted without rewriting a shard. Not resumable inside: a restart
-begins again (the result is the same bytes). ``--redo`` removes the derived directory, including the ``rowmap.npz``
-``ann`` wrote there (``verify --stage ann.<set>`` then reports it).
+begins again (the result is the same bytes). ``--redo`` removes only the files derive owns — the shard files, its
+``meta.json`` and ``int8-scales.npy`` — never the directory: the ``rowmap.npz`` that ``ann`` writes there stays (it is
+a recorded shard of the ``ann`` instance; review ruling).
+
+Recorded shards: every vector shard (``_pair_sha`` of its vector and id files), ``int8-scales.npy`` (an int8 set: the
+scales the vectors were quantised with) and ``meta.json`` (ruling: recorded — it is written once by the derivation,
+holds no wall-clock value and is never rewritten while ``derived_from`` matches; ``ann``'s row map and ``compact``
+do not touch it), so ``verify`` hashes every file derive writes.
 
 Input hash: the source ``embed.<set>`` shards and ``{source, dims, int8, sample, seed}``. Code hash: this module plus
 ``VECTORS_FORMAT`` and ``DERIVE_FORMAT`` (the computation of ``ladder.derive_vector_set``). Checks (all blocking):
@@ -170,13 +176,26 @@ class DeriveStage(Stage):
                                "sample": INT8_SAMPLE, "seed": INT8_SEED}
         return ins
 
+    OWN_FILES = ("meta.json", "int8-scales.npy")
+
     def outputs(self, ctx):
-        return [ctx.layout.vectors / self.vecdir] if self.model_id else []
+        """The files derive writes (never the directory: ``ann``'s ``rowmap.npz`` lives there too)."""
+        if not self.model_id:
+            return []
+        d = ctx.layout.vectors / self.vecdir
+        out = [d / f for f in self.OWN_FILES]
+        for p in sorted(d.glob("*.npy")) if d.is_dir() else []:
+            if p.name.startswith("shard-"):  # shard-NNNN.{f16,ids}.npy (and their rows files)
+                out.append(p)
+        return out
 
     def shard_sha256(self, ctx, name):
         from ..corpus.vecstore import VecStore
         from .stage_embed import _pair_sha
         from .stages import file_sha256
+        if name in self.OWN_FILES:
+            p = ctx.layout.vectors / self.vecdir / name
+            return file_sha256(p) if p.is_file() else None
         vs = VecStore(ctx.layout.vectors / self.vecdir)
         if vs.shard(name) is None:
             return None
@@ -205,7 +224,7 @@ class DeriveStage(Stage):
             raise StageError("needs", f"no vector shards in vectors/{self.src_set}", EXIT_USAGE)
         dst_dir = L.vectors / self.vecdir
         before = {p.name: p.stat().st_mtime_ns for p in dst_dir.iterdir()} if dst_dir.is_dir() else {}
-        ctx.set_shards_total(len(sm["shards"]))
+        ctx.set_shards_total(len(sm["shards"]) + 1 + int(self.int8))  # + meta.json (+ int8-scales.npy)
         ctx.log(f"{self.src_set} -> {self.vecdir} (dims {self.dims or 'native'}, int8 {self.int8})")
         name = derive_vectors(L.root, self.src_set, dims=self.dims, int8=self.int8)
         if name != self.vecdir:  # pragma: no cover - one naming rule
@@ -216,6 +235,10 @@ class DeriveStage(Stage):
         adopted = bool(before) and not rewritten
         for s in sorted(dst.meta().get("shards") or [], key=lambda s: s["name"]):
             ctx.record_shard(s["name"], self.shard_sha256(ctx, s["name"]), int(s["n"]))
+        for f in self.OWN_FILES:  # the scales of an int8 set and the set's meta.json (module notes)
+            sha = self.shard_sha256(ctx, f)
+            if sha is not None:
+                ctx.record_shard(f, sha, int(dst.meta().get("n") or 0))
         dm = dst.meta()
         ctx.log(f"{len(dm.get('shards') or [])} shards, {dm.get('n')} rows, dim {dm.get('dim')}"
                 + (" (existing set adopted, nothing rewritten)" if adopted else ""))

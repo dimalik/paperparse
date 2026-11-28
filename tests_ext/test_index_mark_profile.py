@@ -163,3 +163,18 @@ def test_b9_init_config_checks_unsupported_profiles(tmp_path):
                         ({P: {"reason": ""}}, P), ({P: "x"}, P)):
         with pytest.raises(ConfigError, match=needle):
             validate_config({"unsupported_profiles": bad})
+
+
+def test_r10_reads_the_adopted_embedder_and_the_reranker_of_index_json(idx):
+    """Review item 5: the build's adopted embedder (``index.adopted``: values.embedder, else embedders[0]) and
+    ``index.json: reranker`` are refused; the check runs under the lock on the index.json being written."""
+    p = idx / "index.json"
+    cfg = json.loads(p.read_text())
+    cfg.update(embedders=["qwen3-embedding-4b"], reranker="qwen3-reranker-8b")
+    p.write_text(json.dumps(cfg))
+    for prof, needle in (("embed-qwen3-4b", "adopted embedder"), (P, "reranker = qwen3-reranker-8b")):
+        rc, out, _ = run("mark-profile", "--index", idx, "--profile", prof, "--unsupported", "--reason", "x")
+        assert rc == 2 and out["error"]["code"] == "default_arm" and needle in out["error"]["message"], out
+    assert "unsupported_profiles" not in json.loads(p.read_text())
+    rc, out, _ = run("mark-profile", "--index", idx, "--profile", "embed-qwen3-8b", "--unsupported", "--reason", "x")
+    assert rc == 0 and out["changed"]

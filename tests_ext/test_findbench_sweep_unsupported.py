@@ -113,7 +113,7 @@ def test_a7_s_n_on_a_derived_set_queues_derive_then_ann_and_reads_its_table(idx,
              "recall_at_100": 0.99, "p95_ms": p, "rank_ms": p}
             for k, ef, p in (("M16-efc200", 64, 3.0), ("M16-efc200", 128, 4.0), ("M32-efc200", 64, 2.0),
                              ("M32-efc200", 128, 2.5))]
-    (d / "recall.json").write_text(json.dumps({"rows": rows}))
+    (d / "recall.sn.json").write_text(json.dumps({"rows": rows}))
     monkeypatch.setattr(SR, "_stage_current", lambda root, name: True)
     SR.drive(idx, sweeps_file=f, where="L", judge="off", check_preflight=False, rounds=1)
     st = S.load_state(idx)["sweeps"]["S-N"]
@@ -308,3 +308,14 @@ def test_b10_release_lists_dropped_blocked_and_marks(idx, tmp_path, monkeypatch)
     assert got["dropped_arms"] == cfg["sweeps_adopted"]["dropped_arms"] and got["blocked"] == {}
     assert got["unsupported_profiles"] == {P: {"reason": REASON, "source": "index.json"}}
     assert RL.sweeps_record(other, {}) is None
+
+
+def test_a_two_pass_sweep_keeps_pass_one_dropped_arms(idx, tmp_path, monkeypatch):
+    """Review nit: S-F2 (passes 2) keeps pass 1's ``dropped`` in its final record."""
+    _mark(monkeypatch, MARK)
+    force(monkeypatch, by_values({"S-X": [{"agg": "sum3"}]}))
+    SR.drive(idx, sweeps_file=_file(tmp_path, [dict(SX, passes=2)]), where="L", judge="off", check_preflight=False)
+    rec = S.load_state(idx)["sweeps"]["S-X"]
+    assert rec["status"] == "adopted" and len(rec["passes"]) == 2, rec
+    assert rec["dropped"][ARM_RR] == {"profile": P, "reason": REASON}
+    assert rec["not_applicable"][ARM_RR] == f"not applicable (profile {P} unsupported: {REASON})"

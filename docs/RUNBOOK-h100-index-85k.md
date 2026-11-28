@@ -422,8 +422,9 @@ once; a second exit 1: stop and send both. Exit 2: preflight (3.15). A rerank ar
 other sweep is final, `run sweeps` keeps exiting 5 with `next:` naming that profile (S-R waits for it): do not start it;
 mark it unsupported with the next block, then run the first line above again.
 
-A rerank or embed server that does not come up after two `start` attempts (3.4 / 3.4b), while `run sweeps` keeps
-naming it under `next:`: mark it unsupported, with its reason in one line, then run the sweeps again. Its arms are
+A rerank server that does not come up after two `start` attempts (3.4 / 3.4b), or an embed server that fails that way
+during this step (3.17) only, while `run sweeps` keeps naming it under `next:`: mark it unsupported, with its reason in
+one line, then run the sweeps again (an embed profile that fails in 3.4 still stops the visit there, as 3.4 says). Its arms are
 dropped ("not applicable (profile … unsupported: …)") and the sweeps finish on the others. The first line waits for
 you to type the profile name `next:` printed (e.g. `rerank-nemotron-8b`) and Enter.
 

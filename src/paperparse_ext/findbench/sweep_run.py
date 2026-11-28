@@ -959,10 +959,10 @@ def _eval_first_stage(ctx: _Ctx, sweep: dict, base: dict, inv: dict, acc: dict, 
     combos = _combos(grid, types)
     rows = SI.ann_table(ctx.root, vset)
     found = [(_row_of(rows, c), c) for c in combos]
-    inst = f"ann.{vset}"
+    inst = f"ann.{vset}+sn"  # the sweep instance (review E12): the plain ann.<set> is never invalidated
     current = _stage_current(ctx.root, inst)
     key = _key(kind="ann", sweep=S.sweep_sha256(sweep), vset=vset, grid=grid,
-               table=_file_digest(ctx.root / "ann" / vset / "recall.json"), current=current,
+               table=_file_digest(ctx.root / "ann" / vset / SI.SWEEP_TABLE), current=current,
                vectors=vector_content_signature(ctx.root / "vectors" / vset))
     if old is not None and old.get("key") == key and old.get("status") in S.FINAL:
         return {**old, "_current": True}
@@ -973,8 +973,9 @@ def _eval_first_stage(ctx: _Ctx, sweep: dict, base: dict, inv: dict, acc: dict, 
                            "where": sweep["where"], "sweep": sweep["id"]})
         opt = (f" --text-form {form}" if form != "hdr" else "") + (f" --variant {cv}" if cv else "") + \
             (f" --dims {dims}" if dims else "") + (" --int8" if int8 else "")
-        cmds = [f"paperparse-index run ann --model {base['embedder']} --types {','.join(types)}{opt}"
-                f" --index {shlex_index(ctx.root)} (index.json ann_grid = the sweep's grid)"]
+        import shlex as _sh
+        cmds = [f"paperparse-index run ann --model {base['embedder']} --types {','.join(types)}{opt} --sweep-grid "
+                f"{_sh.quote(json.dumps(grid, sort_keys=True))} --index {shlex_index(ctx.root)}"]
         if derived and not _stage_current(ctx.root, f"derive.{vset}"):
             cmds.insert(0, f"paperparse-index run derive --model {base['embedder']}{opt} --index "
                            f"{shlex_index(ctx.root)}")
@@ -1169,6 +1170,9 @@ def _run_one(ctx: _Ctx, sweep: dict, base: dict, inv: dict, acc: dict, old: dict
                             adoption=rec["adoption"], why=f"pass 1: {rec.get('why')}; pass 2: {rec2.get('why')}")
             rec2["passes"] = [{k: first.get(k) for k in ("status", "adopted_arm", "why")},
                               {k: rec2.get(k) for k in ("status", "adopted_arm", "why")}]
+            if first.get("dropped"):  # review: pass 1's dropped arms stay in the final record (S-F2)
+                rec2["dropped"] = {**first["dropped"], **(rec2.get("dropped") or {})}
+                rec2["not_applicable"] = {**(first.get("not_applicable") or {}), **(rec2.get("not_applicable") or {})}
             rec2["key"] = first["key"]
             return rec2
         rec["passes"] = [{k: rec.get(k) for k in ("status", "adopted_arm", "why")}]

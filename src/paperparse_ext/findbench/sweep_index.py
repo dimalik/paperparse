@@ -15,12 +15,16 @@ content it is made from, and reused (a second call builds nothing).
   ``corpus.chunks.<name>.sqlite`` (``findbench.run.space_db`` convention, keyed by the ``chunk.<name>``
   manifest); ``chunk_vectors`` runs ``run embed --model M --variant NAME`` (an embed server) →
   ``vectors/<slug>+<name>/``.
-- **First-stage grids** (S-N, CPU): ``ann_grid`` writes ``index.json: ann_grid`` (the sweep's grid) and runs the
-  ``ann`` stage for the set (``--types``); its recall table (``ann/<set>/recall.json``) is the sweep's table.
+- **First-stage grids** (S-N, CPU): ``ann_grid`` runs the ``ann`` stage's sweep instance ``ann.<set>+sn`` with the
+  sweep's grid as an option (``--sweep-grid``, ``--types``; PKG-188 review E12): ``index.json: ann_grid`` and the
+  plain instance ``ann.<set>`` are never touched, so a ``run ann`` done before stays current. Builds are shared under
+  ``ann/<set>/<type>/<key>/`` (an intact one is reused); the sweep's table is ``ann/<set>/recall.sn.json``. When the
+  sweep's grid or types differ from the instance's recorded ones, the instance is rerun with ``--redo`` (which removes
+  only its table and decision file: deterministic, nothing else is rebuilt).
 - **Citation expansion** (S-X): ``GraphAdapter`` maps papers ↔ works of the catalog and calls ``Graph.expand``.
 
 ``index.json`` edits only add ``lex_variants`` / ``chunk_variants`` entries (keys no stage hashes for its
-default output) and set ``ann_grid`` (hashed by ``ann``: the ``ann`` instance is rerun by the same call).
+default output).
 """
 
 from __future__ import annotations
@@ -241,28 +245,38 @@ def chunk_vectors(root: Path, model_id: str, name: str | None, *, endpoints=None
 
 def ann_grid(root: Path, model_id: str, grid: dict, *, types=None, text_form: str = "hdr", variant: str | None = None,
              dims: int | None = None, int8: bool = False, run_stage: Callable | None = None) -> dict:
-    """Write ``index.json: ann_grid = grid`` and run the ``ann`` stage of ``model_id`` (``--types``; a derived set:
-    ``--dims`` / ``--int8``); returns ``{rows, vector_set}`` (``ann/<set>/recall.json``)."""
+    """Run the ``ann`` sweep instance ``ann.<set>+sn`` of ``model_id`` with ``grid`` (``--sweep-grid``, ``--types``;
+    a derived set: ``--dims`` / ``--int8``); returns ``{rows, vector_set}`` (``ann/<set>/recall.sn.json``)."""
     from paperparse_ext.index.adopted import set_name
     from paperparse_ext.index.stages import StageError
     root = Path(root)
-    set_config_entry(root, "ann_grid", None, grid)
+    vset = set_name(model_id, text_form, dims or None, bool(int8), variant)
     opts = {"model": model_id, "types": ",".join(types) if types else None,
-            "text_form": None if text_form == "hdr" else text_form, "variant": variant}
+            "text_form": None if text_form == "hdr" else text_form, "variant": variant,
+            "sweep_grid": json.loads(json.dumps(grid, sort_keys=True))}
     if dims or int8:  # a derived set (S-N on the adopted vector form; PKG-188)
         opts.update(dims=dims or None, int8=bool(int8))
+    man_p = root / "state" / f"ann.{vset}+sn.json"
+    redo = False
+    if man_p.is_file():  # another grid or types than the instance ran with: rerun it (its own files only)
+        inst = (json.loads(man_p.read_text(encoding="utf-8")).get("instance") or {})
+        redo = inst.get("sweep_grid") != opts["sweep_grid"] or (inst.get("types") or None) != opts["types"]
     try:
-        code, _ = (run_stage or _run_stage)(root, "ann", options=opts)
+        code, _ = (run_stage or _run_stage)(root, "ann", options=opts, redo=redo) if redo else \
+            (run_stage or _run_stage)(root, "ann", options=opts)
     except StageError as e:
         raise BuildRefused(f"run ann --model {model_id}: {e}") from None
     if code not in (0,):
         raise BuildRefused(f"run ann --model {model_id} ended with exit {code}")
-    vset = set_name(model_id, text_form, dims or None, bool(int8), variant)
     return {"vector_set": vset, "rows": ann_table(root, vset)}
 
 
+SWEEP_TABLE = "recall.sn.json"
+
+
 def ann_table(root: Path, vset: str) -> list[dict]:
-    p = Path(root) / "ann" / vset / "recall.json"
+    """The sweep instance's recall table of ``vectors/<vset>`` (``ann/<vset>/recall.sn.json``)."""
+    p = Path(root) / "ann" / vset / SWEEP_TABLE
     if not p.is_file():
         return []
     return list(json.loads(p.read_text(encoding="utf-8")).get("rows") or [])

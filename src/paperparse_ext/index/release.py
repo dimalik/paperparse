@@ -549,11 +549,16 @@ def _build_facts(root: Path, out: dict, vals: dict) -> tuple[dict, list]:
     vmeta = _json(root / "vectors" / vset / "meta.json") if vset else None
     have_set = bool(isinstance(vmeta, dict) and vmeta.get("shards"))
     fs = out.get("first_stage")
-    fs_type = fs.partition("/")[0] if isinstance(fs, str) else None
+    fs_type, _, fs_key = fs.partition("/") if isinstance(fs, str) else (None, "", "")
+    fs_key = fs_key or (out.get("params") or {}).get("ann_key") or None  # the tuned build, when the params name it
     fs_build = None
     if vset and fs_type in ("hnsw", "binary", "ivfpq"):
-        metas = sorted((root / "ann" / vset / fs_type).glob("*/meta.json"))
-        fs_build = f"{fs_type}/{metas[0].parent.name}" if metas else None
+        if fs_key:  # that exact build, never another of the same type (review item 1)
+            fs_build = f"{fs_type}/{fs_key}" if (root / "ann" / vset / fs_type / fs_key / "meta.json").is_file() \
+                else None
+        else:
+            metas = sorted((root / "ann" / vset / fs_type).glob("*/meta.json"))
+            fs_build = f"{fs_type}/{metas[0].parent.name}" if metas else None
     build = {"tokenizer": tok, "chunking": chunking, "vector_set": vset if have_set else None,
              "first_stage_build": fs_build}
     miss: list = []
@@ -571,8 +576,17 @@ def _build_facts(root: Path, out: dict, vals: dict) -> tuple[dict, list]:
         miss.append({"field": "vector_set", "adopted": vset, "effective": None,
                      "why": f"vectors/{vset}/ is missing or has no shards (run derive / embed)"})
     if vset and fs_type in ("hnsw", "binary", "ivfpq") and fs_build is None:
-        miss.append({"field": "first_stage", "adopted": fs, "effective": None,
-                     "why": f"no build under ann/{vset}/{fs_type}/ (run ann --adopted --types {fs_type})"})
+        where = f"ann/{vset}/{fs_type}/{fs_key}/" if fs_key else f"ann/{vset}/{fs_type}/"
+        miss.append({"field": "first_stage", "adopted": f"{fs_type}/{fs_key}" if fs_key else fs, "effective": None,
+                     "why": f"no build {where} (run ann --adopted --types {fs_type}"
+                            + (", or the S-N sweep that tuned it" if fs_key else "") + ")"})
+    lists = out.get("lists") or {}
+    flat = lists if isinstance(lists, list) else [x for v in lists.values() for x in (v or [])]
+    if "card-dense" in flat and (out.get("vector_form") or {}).get("dims"):
+        miss.append({"field": "lists", "adopted": "card-dense", "effective": None,
+                     "why": f"card vectors are stored at the model's native width; the query is cut to "
+                            f"{out['vector_form']['dims']} dimensions for vectors/{vset}, so card-dense would be "
+                            f"degraded (a follow-up package derives card vectors)"})
     return build, miss
 
 

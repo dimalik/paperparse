@@ -159,3 +159,38 @@ def test_resolver_is_pure_and_light():
     r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
     assert r.returncode == 0 and r.stdout.strip() == f"{M}@256", r.stderr
     assert json.dumps(A.DEFAULT_CHUNKING) == '{"max_tokens": 400, "overlap": 0.0}'
+
+
+# the input digests of chunk / lex / embed.<M> / ann.<M> on a fixed synthetic layout, computed with the code before
+# PKG-188 (main 7f98e6d): the default case (and an adoption of today's defaults) must reproduce them exactly (A1)
+PINNED_DEFAULT_INPUTS = {"ann": "add289c2daf70161d261fd2af699d2f4283d08c47f13806c32eaf32adb746565",
+                         "chunk": "e2752465b870057e87e022b2c6c480a2f73020a7515c073cf244daa83749732d",
+                         "embed": "0fd3eee14ed5638e58ada2d909444ab669c45c53e692154ad8ac14a15840aca2",
+                         "lex": "343159674b1513c8241f5c76de0b9998cddecd6fa223d3dbc96592bdd0a86568"}
+
+
+@pytest.mark.parametrize("adopt_defaults", [False, True])
+def test_a1_pinned_input_digests_of_the_default_case(tmp_path, adopt_defaults):
+    from paperparse_ext.index.layout import Layout, write_json_atomic
+    from paperparse_ext.index.stages import Context, _hash, get_stage
+
+    def man(stage, n):
+        return {"stage": stage, "status": "done", "gate": "pass",
+                "shards": {f"shard-{i:04d}": {"status": "done", "sha256": f"{i:x}" * 64, "n": 10 + i}
+                           for i in range(n)}}
+    c = {"schema": "paperparse-index/1", "build_id": "pin", "seed": 20261127, "shard_papers": 1000, "embedders": [M],
+         "rich": False}
+    if adopt_defaults:
+        c["sweeps_adopted"] = {"values": {"tokenizer": "unicode61 remove_diacritics 2", "chunk.max_tokens": 400,
+                                          "chunk.overlap": 0.0, "embedder": M, "text_form": "hdr", "dims": 1024,
+                                          "precision": "float16"}, "params": {}}
+    write_json_atomic(tmp_path / "index.json", c)
+    for st, n in (("bundle", 2), ("chunk", 2), (f"embed.{M}", 2)):
+        write_json_atomic(tmp_path / "state" / f"{st}.json", man(st, n))
+    got = {}
+    for name in ("chunk", "lex", "embed", "ann"):
+        s = get_stage(name)
+        if name in ("embed", "ann"):
+            s = s.instance({"model": M}, c)
+        got[name] = _hash(s.inputs(Context(Layout(tmp_path), c, s, {})))
+    assert got == PINNED_DEFAULT_INPUTS

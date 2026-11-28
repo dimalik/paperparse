@@ -33,8 +33,9 @@ commands, the model server it needs, why a stage is left out, its status, and ti
 ``reports/chunk.json``). The ``lex`` / ``chunk`` rows note an adopted tokenizer / chunking; the ``derive`` row runs
 ``run derive --adopted`` (or is ``skip derive``: "the adopted vector form is the native float16 set"); the adopted
 embedder's ``embed`` / ``ann`` rows name the adopted text form and ``--adopted``. A row whose serve profile is marked
-unsupported (``index.unsupported``) is not run, with the reason. Warnings (an adopted value the resolver refuses, the
-adopted embedder's or reranker's profile marked unsupported) make it exit 2. ``--vars`` prints ``export`` lines for
+unsupported (``index.unsupported``) is not run, with the reason. Warnings (an adopted value the resolver refuses, an
+adopted embedder outside ``embedders`` on a build without a sample, the adopted embedder's or reranker's profile marked
+unsupported, ``card-dense`` adopted with a cut vector form) make it exit 2. ``--vars`` prints ``export`` lines for
 the shell (the runbook's visit 2). Exit 0; 2 with warnings; 3 when the directory has no ``index.json``.
 """
 
@@ -370,15 +371,30 @@ def validate_config(cfg: dict, *, name: str = "config") -> dict:
     return cfg
 
 
-def unappliable(cfg: dict) -> list[str]:
+def unappliable(cfg: dict, *, full: bool | None = None) -> list[str]:
     """What ``sweeps_adopted`` asks for that this build cannot produce. Since PKG-20261128-188 the build applies the
     tokenizer, the chunking, the text form and the vector form (``index.adopted``); what remains is a value the
-    resolver refuses."""
+    resolver refuses and, on a build without a sample (``full``; default: ``cfg`` has no ``sample``), an adopted
+    embedder that ``embedders`` does not list (the build would embed another model)."""
+    from ..corpus import models
     from .adopted import build_settings
     try:
         build_settings(cfg)
     except ValueError as e:
         return [str(e)]
+    full = (not cfg.get("sample")) if full is None else full
+    vals = ((cfg.get("sweeps_adopted") or {}).get("values") or {}) if isinstance(cfg.get("sweeps_adopted"), dict) else {}
+    emb = vals.get("embedder")
+    if full and emb:
+        listed = set()
+        for m in cfg.get("embedders") or []:
+            try:
+                listed.add(models.spec(m).model_id)
+            except ValueError:
+                listed.add(m)
+        if models.spec(emb).model_id not in listed:
+            return [f"the adopted embedder {emb} (sweeps_adopted.values.embedder) is not in embedders "
+                    f"{list(cfg.get('embedders') or [])}: a build without a sample embeds only its embedders"]
     return []
 
 
@@ -425,9 +441,9 @@ def init_with_config(a) -> tuple[int, dict]:
             if len(fc.get("embedders") or []) != 1:
                 raise ConfigError(f"a build without a sample has exactly one embedder (the committed one); "
                                   f"{cfile.name} lists {len(fc.get('embedders') or [])}")
-            bad = unappliable(fc)
+            bad = unappliable(fc, full=True)
             if bad:
-                raise ConfigError("; ".join(bad) + " — the full build cannot apply it yet; send the configuration back")
+                raise ConfigError("; ".join(bad) + " — the full build cannot apply it; send the configuration back")
         if a.sample_of and not sample:
             raise ConfigError("--sample-of needs --sample N")
     except ConfigError as e:
@@ -805,6 +821,10 @@ def plan(root: str | Path, *, gpus: int | None = None) -> dict:
     if rr_prof in marked:
         warnings.append(f"the adopted reranker {rr_model} is served by profile {rr_prof}, which is marked unsupported "
                         f"({marked[rr_prof]['source']}): {marked[rr_prof]['reason']}")
+    if vals.get("lists.card-dense") is True and ad["dims"]:  # review ruling: never ship a silently degraded default
+        warnings.append(f"the sweeps adopted card-dense with a {ad['dims']}-dimension vector form: card vectors stay "
+                        f"at the native width, so the release's card-dense list would be degraded (not applied; a "
+                        f"follow-up package derives card vectors)")
     run_rows = [r for r in rows if r["run"]]
     vec_gb = sum(dense_rows * models.spec(m).out_dim * 2 / 1e9 for m in local)
     shell_vars = {"PP_EMBEDDER": local[0] if local else "none",

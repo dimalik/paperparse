@@ -166,11 +166,11 @@ def test_s_n_uses_the_whole_grid_on_the_adopted_vector_set(idx, tmp_path, monkey
     d = idx / "ann" / M
     d.mkdir(parents=True)
     rows = [_row("M16-efc200", 64, 0.97, 3.0), _row("M16-efc200", 128, 0.99, 4.0), _row("M32-efc200", 64, 0.99, 2.0)]
-    (d / "recall.json").write_text(json.dumps({"rows": rows}))
+    (d / "recall.sn.json").write_text(json.dumps({"rows": rows}))
     SR.drive(idx, sweeps_file=f, where="L", judge="off", check_preflight=False, rounds=1)
     assert "1 of 4 missing" in S.load_state(idx)["sweeps"]["S-N"]["why"]  # every combination, not one per type
     rows += [_row("M32-efc200", 128, 0.995, 2.5), _row("M48-efc400", 64, 0.999, 0.1)]  # the last: outside the grid
-    (d / "recall.json").write_text(json.dumps({"rows": rows}))
+    (d / "recall.sn.json").write_text(json.dumps({"rows": rows}))
     code, out = SR.drive(idx, sweeps_file=f, where="L", judge="off", check_preflight=False, rounds=1)
     st = S.load_state(idx)["sweeps"]["S-N"]
     assert st["status"] == "adopted" and st["adopted_arm"] == "hnsw/M32-efc200" and len(st["table"]) == 4

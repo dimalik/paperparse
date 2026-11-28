@@ -238,7 +238,7 @@ def test_a_clamped_nlist_is_never_emitted_and_the_full_build_resweeps_around_the
     nl = SR._clamp_nlist(4096, 300)
     d = idx / "ann" / "qwen3-embedding-0.6b"
     d.mkdir(parents=True)
-    (d / "recall.json").write_text(json.dumps({"rows": [
+    (d / "recall.sn.json").write_text(json.dumps({"rows": [
         {"type": "ivfpq", "key": f"nlist{nl}-m64", "ef_search": None, "nprobe": 16, "rescore": None,
          "recall_at_10": 0.99, "recall_at_100": 0.99, "p95_ms": 1.0, "rank_ms": 1.0}]}))
     f = _file(tmp_path, [sn])

@@ -55,8 +55,21 @@ rewritten). Then the recall check runs again over the whole grid, tuned paramete
 are refreshed (a build whose best combination now fails the recall floors is rebuilt once and
 measured again), and the instance manifest is updated.
 
-Input hash: the ``embed.<dir>`` shards, ``ann_grid``, ``ann`` and the instance options (model, form,
-variant, types). Code hash: this module plus ``VECTORS_FORMAT`` and ``ANN_FORMAT`` (``corpus/vindex.py``,
+**Sweep grids (S-N, PKG-188 review E12).** ``sweep_index.ann_grid`` runs the grid of a first-stage sweep as its own
+instance ``ann.<dir>+sn`` (option ``sweep_grid``, CLI ``--sweep-grid JSON``): the grid comes from the option, never
+from ``index.json: ann_grid``, so the plain instance ``ann.<dir>`` (3.7 / 5.7) stays current. Both write their builds
+into the same ``ann/<dir>/<type>/<key>/`` directories (a build is a pure function of the vectors and its parameters;
+an existing intact one is reused, never rewritten); the sweep instance's table and decision go to
+``ann/<dir>/recall.sn.json`` and ``ann/<dir>/meta.sn.json``, so search's default (``ann/<dir>/meta.json``) stays the
+plain instance's. ``--redo`` of the sweep instance removes only those two files.
+
+**Recorded files.** Besides every build (``<type>/<key>``), an instance records ``rowmap.npz``
+(``vectors/<dir>/rowmap.npz``), its recall table and its decision file (``recall.json`` / ``meta.json``, or the
+``.sn`` pair) as shards, so ``verify`` notices a removed or changed row map (``run derive --redo`` no longer removes
+it: derive's outputs are its own files).
+
+Input hash: the ``embed.<dir>`` shards, ``ann_grid`` (the plain instance) or the sweep grid, ``ann`` and the instance
+options (model, form, variant, types). Code hash: this module plus ``VECTORS_FORMAT`` and ``ANN_FORMAT`` (``corpus/vindex.py``,
 ``index/annrecall.py``). FAISS and NumPy are imported inside functions.
 """
 
@@ -160,7 +173,9 @@ class AnnStage(Stage):
     needs = NEEDS
     config_keys = ("ann_grid", "ann")
     formats = ("VECTORS_FORMAT", "ANN_FORMAT")
-    options = ("model", "types", "text_form", "variant", "dims", "int8", "adopted")
+    options = ("model", "types", "text_form", "variant", "dims", "int8", "adopted", "sweep_grid")
+    sweep_grid: dict | None = None
+    SWEEP_TAG = "sn"
 
     model_id: str | None = None
     text_form = "hdr"
@@ -191,10 +206,33 @@ class AnnStage(Stage):
         model = self._model(options, cfg)
         return resolve({**options, "model": model}, cfg)
 
+    @staticmethod
+    def _sweep_grid(v) -> dict | None:
+        """The ``sweep_grid`` option (a dict, or its JSON text from the command line), checked as an ``ann_grid``."""
+        if v in (None, "", {}):
+            return None
+        if isinstance(v, str):
+            try:
+                v = json.loads(v)
+            except ValueError as e:
+                raise StageError("usage", f"--sweep-grid is not JSON: {e}", EXIT_USAGE)
+        resolve_grid({"ann_grid": v})
+        return json.loads(json.dumps(v, sort_keys=True))
+
+    def grid(self, cfg: dict) -> dict:
+        """The effective grid: the sweep grid of a ``+sn`` instance, else ``index.json: ann_grid``."""
+        return resolve_grid({"ann_grid": self.sweep_grid}) if self.sweep_grid else resolve_grid(cfg)
+
+    @property
+    def files(self) -> tuple[str, str]:
+        """``(recall table, decision)`` file names under ``ann/<dir>/``."""
+        return ("recall.sn.json", "meta.sn.json") if self.sweep_grid else ("recall.json", "meta.json")
+
     def validate_options(self, options: dict, cfg: dict) -> None:
         self._resolve(options, cfg)
         _types_option(options.get("types"))
-        resolve_grid(cfg)
+        if self._sweep_grid(options.get("sweep_grid")) is None:
+            resolve_grid(cfg)
         _ann_cfg(cfg)
 
     def instance(self, options: dict, cfg: dict) -> "AnnStage":
@@ -207,12 +245,15 @@ class AnnStage(Stage):
         st.types = _types_option(options.get("types"))
         st.vecdir = _vdir_name(st.model_id, st.text_form, st.variant) + (f"@{st.dims}" if st.dims else "") + \
             (".i8" if st.int8 else "")
-        st.name = f"{NAME}.{st.vecdir}"
+        st.sweep_grid = self._sweep_grid(options.get("sweep_grid"))
+        st.name = f"{NAME}.{st.vecdir}" + (f"+{self.SWEEP_TAG}" if st.sweep_grid else "")
         st.variant_of = NAME
         st.instance_options = {"model": st.model_id, "text_form": st.text_form, "variant": st.variant,
                                "types": ",".join(st.types) or None}
         if st.derived:  # the resolved form (never the flag ``adopted``): load_stage rebuilds the same instance
             st.instance_options.update(dims=st.dims, int8=st.int8 or None)
+        if st.sweep_grid:
+            st.instance_options["sweep_grid"] = st.sweep_grid
         return st
 
     @property
@@ -220,7 +261,13 @@ class AnnStage(Stage):
         return bool(self.dims or self.int8)
 
     def config_needs(self, cfg: dict) -> list[str]:
-        return ["derive"] if self.derived else []
+        """``derive`` only when ``index.json`` requires this set's derive instance (the adopted form); any other
+        derived set is checked by ``preflight`` against its own ``derive.<dir>`` alone, so an unrelated stale or
+        failed derive instance never blocks it (review E3)."""
+        if not self.derived:
+            return []
+        from .stage_derive import STAGE as DERIVE
+        return ["derive"] if f"derive.{self.vecdir}" in DERIVE.required_instances(cfg) else []
 
     def required_instances(self, cfg: dict) -> list[str]:
         """One ``ann.<dir>`` per ``index.json: embedders`` entry (as for ``embed``): the adopted embedder's on the
@@ -259,6 +306,9 @@ class AnnStage(Stage):
                                "types": list(self.types)}
             if self.derived:  # absent for an embedded set (R2)
                 ins["instance"]["vector_form"] = {"dims": self.dims, "int8": self.int8}
+        if self.sweep_grid:  # the sweep instance: its own grid, never index.json's
+            ins["config"]["ann_grid"] = None
+            ins["instance"]["sweep_grid"] = self.sweep_grid
         return ins
 
     def preflight(self, layout, cfg: dict, options: dict) -> None:
@@ -278,12 +328,21 @@ class AnnStage(Stage):
     def outputs(self, ctx):
         if not self.model_id:
             return []
+        if self.sweep_grid:  # the shared builds and row map belong to the plain instance's redo
+            return [ctx.layout.root / "ann" / self.vecdir / f for f in self.files]
         return [ctx.layout.root / "ann" / self.vecdir, ctx.layout.vectors / self.vecdir / "rowmap.npz"]
 
     def shard_sha256(self, ctx, name):
         """A build ``<type>/<key>``: the sha256 of its ``meta.json`` when every file it lists still has
-        the recorded sha256 and size; else a ``mismatch:`` value naming the file (verify fails)."""
-        return _build_sha(ctx.layout.root / "ann" / self.vecdir / name)
+        the recorded sha256 and size; else a ``mismatch:`` value naming the file (verify fails). ``rowmap.npz``,
+        the recall table and the decision file: their own sha256 (None when missing)."""
+        if name == "rowmap.npz":
+            p = ctx.layout.vectors / self.vecdir / name
+        elif "/" not in name:
+            p = ctx.layout.root / "ann" / self.vecdir / name
+        else:
+            return _build_sha(ctx.layout.root / "ann" / self.vecdir / name)
+        return _file_sha(p) if p.is_file() else None
 
     # --- helpers ------------------------------------------------------------------------------
 
@@ -319,7 +378,7 @@ class AnnStage(Stage):
         vs = VecStore(vdir)
         if not vs.meta().get("shards"):
             raise StageError("needs", f"no vector shards in {vdir}", EXIT_USAGE)
-        grid = resolve_grid(ctx.cfg)
+        grid = self.grid(ctx.cfg)
         seed = int(ctx.cfg.get("seed") or DEFAULT_SEED)
         paths = self._chunk_paths(L)
         rm = _load_rowmap(L, vs, base_paths=paths)
@@ -354,7 +413,11 @@ class AnnStage(Stage):
                 ctx.record_shard(f"{t}/{key}", self.shard_sha256(ctx, f"{t}/{key}"), int(meta["n"]))
                 builds.append({"type": t, "key": key, "dir": d, "meta": meta, "build_seconds": secs})
         top, pick, sweep, qinfo = _measure_and_choose(L.root, self.vecdir, self.model_id, ctx.cfg, vs, rm, shards,
-                                                      builds, types, grid, seed, ctx.log)
+                                                      builds, types, grid, seed, ctx.log, files=self.files)
+        for f in ("rowmap.npz", *self.files):  # the row map, the table and the decision travel with the builds
+            sha = self.shard_sha256(ctx, f)
+            if sha is not None:
+                ctx.record_shard(f, sha, rows)
         numbers.update(sweep=sweep, queries=qinfo, default=top["default"], best_first_stage=top.get("best_first_stage"),
                        g_ann=top["gate"]["g_ann"], rule=top["gate"]["rule"],
                        delta_rows=rows - min((int(b["meta"]["n"]) for b in builds), default=rows))
@@ -396,7 +459,7 @@ class AnnStage(Stage):
                   Check("builds_not_covering_a_prefix", bad_cov, 0, "=="),
                   Check("builds_damaged_or_row_count_mismatch", bad_rows, 0, "==")]
         want = [(t, vindex.build_key(t, vindex._check_build(t, bp, shards.n, shards.dim)))
-                for t in self._types_for(ctx.cfg, shards.n) for bp in _build_combos(t, resolve_grid(ctx.cfg))]
+                for t in self._types_for(ctx.cfg, shards.n) for bp in _build_combos(t, self.grid(ctx.cfg))]
         have = {(b["type"], b["key"]) for b in builds}
         checks.append(Check("builds_missing", len(set(want) - have), 0, "=="))
         pick, thr = ex.get("pick") or {}, ex.get("thr") or _thresholds()
@@ -544,7 +607,7 @@ def _digest_file(p: Path) -> str | None:
 
 
 def _sweep(root: Path, vset: str, vs, rm, shards, builds: list[dict], grid: dict, seed: int, fp: list, log,
-           record_count: int | None = None) -> tuple[list[dict], dict]:
+           record_count: int | None = None, recall_file: str = "recall.json") -> tuple[list[dict], dict]:
     """Measure every (build, search combination); reuse ``ann/<set>/recall.json`` only when its content
     signature is unchanged (vectors, tombstones, row-map text hashes, real queries, builds, combinations)."""
     import numpy as np
@@ -561,9 +624,9 @@ def _sweep(root: Path, vset: str, vs, rm, shards, builds: list[dict], grid: dict
            "qvecs": _digest_file(qpath),
            "builds": sorted([b["type"], b["key"], (b["meta"].get("files") or {}), _search_combos(b["type"], grid)]
                             for b in builds)}
-    old = vindex._read_json(adir / "recall.json")
+    old = vindex._read_json(adir / recall_file)
     if annrecall.LATENCY_HOOK is None and annrecall.OPEN_HOOK is None and old.get("signature") == json.loads(json.dumps(sig)) and old.get("rows"):
-        log("recall check: reusing ann/%s/recall.json (same signature)" % vset)
+        log("recall check: reusing ann/%s/%s (same signature)" % (vset, recall_file))
         return old["rows"], old.get("queries") or {}
     di = vindex.DenseIndex(root, vset, vs, shards.n, vindex.FlatShards(shards), [], rm, shards, tomb)
     qrows = annrecall.record_queries(shards.n, di.live, record_count, seed)
@@ -591,13 +654,13 @@ def _sweep(root: Path, vset: str, vs, rm, shards, builds: list[dict], grid: dict
             r.update(ram_bytes=ram, build_seconds=b.get("build_seconds"), open_ms=open_ms, open_rss_mb=open_rss)
         rows += got
         del stage
-    vindex.write_json(adir / "recall.json", {"signature": sig, "rows": rows, "queries": qinfo,
+    vindex.write_json(adir / recall_file, {"signature": sig, "rows": rows, "queries": qinfo,
                                              "recall_rule": annrecall.RECALL_RULE})
     return rows, qinfo
 
 
 def _measure_and_choose(root: Path, vset: str, model_id: str, cfg: dict, vs, rm, shards, builds, types, grid, seed,
-                        log, record_count=None):
+                        log, record_count=None, files: tuple[str, str] = ("recall.json", "meta.json")):
     """Sweep, choose, write ``ann/<set>/meta.json``. Returns ``(top, pick, sweep, qinfo)``."""
     from ..corpus import vindex
     from .annrecall import choose, rule_name
@@ -605,7 +668,8 @@ def _measure_and_choose(root: Path, vset: str, model_id: str, cfg: dict, vs, rm,
     fp = vindex.fingerprint(shards.parts)
     thr = _gate_thresholds(cfg)
     resident = bool(_ann_cfg(cfg).get("resident", False))
-    sweep, qinfo = _sweep(root, vset, vs, rm, shards, builds, grid, seed, fp, log, record_count) if builds else ([], {})
+    sweep, qinfo = _sweep(root, vset, vs, rm, shards, builds, grid, seed, fp, log, record_count,
+                          recall_file=files[0]) if builds else ([], {})
     pick = choose(sweep, thr, resident=resident) if sweep else {"default": None, "per_type": {}, "gate_ok": False,
                                                               "rule": None}
     rule = pick.get("rule") or rule_name(resident)
@@ -632,7 +696,7 @@ def _measure_and_choose(root: Path, vset: str, model_id: str, cfg: dict, vs, rm,
         top["default"] = {"type": "none", "key": None}
     top["gate"] = {"g_ann": "ok" if pick["gate_ok"] else ("fail" if sweep else "n.a."), "rule": rule,
                    "choice": "lowest rank_ms among passing types, ties to the smaller RAM; none passing: best recall"}
-    vindex.write_json(vindex.ann_dir(root, vset) / "meta.json", top)  # the decision is recorded even without builds
+    vindex.write_json(vindex.ann_dir(root, vset) / files[1], top)  # the decision is recorded even without builds
     vindex.clear_cache()
     return top, pick, sweep, qinfo
 
@@ -782,6 +846,10 @@ def compact(index: str | Path, model: str, *, text_form: str = "hdr", variant: s
             for b in builds:
                 man.setdefault("shards", {})[f"{b['type']}/{b['key']}"] = {
                     "status": "done", "sha256": _build_sha(b["dir"]), "n": int(b["meta"]["n"])}
+            for f, p in (("rowmap.npz", vs.dir / "rowmap.npz"), ("recall.json", adir / "recall.json"),
+                         ("meta.json", adir / "meta.json")):  # rewritten by the compaction: recorded again
+                if p.is_file():
+                    man.setdefault("shards", {})[f] = {"status": "done", "sha256": _file_sha(p), "n": vs.rows_total()}
             write_json_atomic(L.manifest(man_name), man)
         vindex.clear_cache()
         out["rows_after"] = vs.rows_total()

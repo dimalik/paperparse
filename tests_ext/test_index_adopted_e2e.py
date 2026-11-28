@@ -266,3 +266,176 @@ def test_a12_the_sample_of_the_adopted_build_holds_every_assertion(tmp_path_fact
     rc, res = corpus_cli("search", "widgets", "--corpus", sidx)
     assert rc == 0 and res["release_defaults"]["applied"]["vector_set"] == ASET and res["mode"].startswith("hybrid")
     assert not [x for x in res.get("degraded") or [] if "vector" in x or "dense" in x]
+
+
+# --- review follow-ups (PKG-188 CHANGES REQUIRED) ---------------------------------------------------------------
+
+def _binary_build(tmp_path_factory, tmp_path) -> Path:
+    """A copy of the A11 build adopting the sign-bit first stage, with a real ``binary`` build on the derived set."""
+    idx = _copy(adopted_build(tmp_path_factory), tmp_path / "bin")
+    p = idx / "index.json"
+    cfg = json.loads(p.read_text())
+    cfg["sweeps_adopted"]["values"]["ann.type"] = "binary"
+    p.write_text(json.dumps(cfg))
+    rc, out, err = run("run", "ann", "--index", idx, "--adopted", "--types", "binary", "--redo")
+    assert rc == 0 and out["numbers"]["built_now"] == ["binary/sign"], (out, err[-2000:])
+    rc, out, err = run("run", "release", "--index", idx, "--redo")
+    assert rc == 0, (out, err[-2000:])
+    return idx
+
+
+def test_a_real_first_stage_on_the_derived_set_is_released_and_searched(tmp_path_factory, tmp_path, qe):
+    idx = _binary_build(tmp_path_factory, tmp_path)
+    d = json.loads((idx / "release.json").read_text())["defaults"]
+    assert d["first_stage"] == "binary" and d["build"]["first_stage_build"] == "binary/sign" and d["not_applied"] == []
+    assert (idx / "ann" / ASET / "binary" / "sign" / "meta.json").is_file()
+    rc, res = corpus_cli("search", "widgets", "--corpus", idx)
+    assert rc == 0 and res["hits"] and res["mode"].startswith("hybrid"), res
+    assert res["release_defaults"]["applied"]["first_stage"] == "binary"
+    assert res["release_defaults"]["applied"]["vector_set"] == ASET
+    assert not [x for x in res.get("degraded") or [] if "vector" in x or "dense" in x or "first stage" in x]
+
+
+def test_release_requires_the_exact_tuned_build_of_ann_key(tmp_path_factory, tmp_path):
+    """Review item 1: params naming ``ann_key`` need ``ann/<set>/<type>/<ann_key>/``; another build of the type is not
+    enough."""
+    from paperparse_ext.index import release as RL
+    idx = _binary_build(tmp_path_factory, tmp_path)
+    cfg = json.loads((idx / "index.json").read_text())
+    st = {"schema": "paperparse-sweeps-state/1", "sweeps": {"S-N": {"status": "adopted"}},
+          "adopted": {"values": {**VALUES, "ann.type": "binary"}, "params": {"ann_key": "sign"}}}
+    (idx / "bench" / "sweeps").mkdir(parents=True, exist_ok=True)
+    (idx / "bench" / "sweeps" / "state.json").write_text(json.dumps(st))
+    d = RL.release_defaults(idx, cfg)
+    assert d["build"]["first_stage_build"] == "binary/sign" and d["not_applied"] == []
+    st["adopted"]["params"]["ann_key"] = "tuned-elsewhere"
+    (idx / "bench" / "sweeps" / "state.json").write_text(json.dumps(st))
+    d = RL.release_defaults(idx, cfg)
+    assert d["build"]["first_stage_build"] is None
+    assert [x for x in d["not_applied"] if x["field"] == "first_stage"] == [{
+        "field": "first_stage", "adopted": "binary/tuned-elsewhere", "effective": None,
+        "why": f"no build ann/{ASET}/binary/tuned-elsewhere/ (run ann --adopted --types binary, or the S-N sweep "
+               f"that tuned it)"}]
+
+
+def test_the_width_cut_follows_an_explicit_vector_set_too(tmp_path_factory, qe):
+    idx = adopted_build(tmp_path_factory)
+    rc, res = corpus_cli("search", "widgets", "--corpus", idx, "--model", M, "--params",
+                         json.dumps({"vector_set": ASET}))
+    assert rc == 0 and res["mode"].startswith("hybrid") and res["hits"], res
+    assert "vector_set" not in res["release_defaults"]["applied"]  # not from the release: the explicit one
+    assert not [x for x in res.get("degraded") or [] if "dimension" in x or "dense" in x]
+
+
+def test_width_cut_numerics():
+    import numpy as np
+
+    from paperparse_ext.corpus.cli import _WidthCut
+
+    class Inner:
+        model_id = M
+
+        def embed_query(self, text, **kw):
+            return np.arange(1, 9, dtype=np.float32)
+    v = _WidthCut(Inner(), 3).embed_query("q")
+    want = np.array([1, 2, 3], np.float32) / np.linalg.norm([1, 2, 3])
+    assert v.shape == (3,) and np.allclose(v, want, atol=1e-7) and abs(float(np.linalg.norm(v)) - 1) < 1e-6
+    assert _WidthCut(Inner(), 3).model_id == M
+    assert np.array_equal(_WidthCut(Inner(), 16).embed_query("q"), np.arange(1, 9, dtype=np.float32))  # never widened
+
+
+def test_card_dense_under_a_cut_set_is_not_applied_warned_and_degraded(tmp_path_factory, tmp_path, qe):
+    """Review ruling: card vectors stay at the native width. The release lists it as not applied (blocking with
+    sweeps_adopted), plan warns, and a search that asks for card-dense names the degradation."""
+    idx = _copy(adopted_build(tmp_path_factory), tmp_path / "cards")
+    rc, out, err = run_stage_offline(idx, "cards")
+    assert rc == 0, (out, err[-2000:])
+    rc, res = corpus_cli("search", "widgets", "--corpus", idx, "--target", "paper", "--lists",
+                         "chunk-bm25,card-dense", "--card-profile", "card0")
+    assert rc == 0, res
+    notes = [x for x in res.get("degraded") or [] if "card-dense" in x]
+    assert notes and "vector dimension mismatch: card vectors [1024], query 256" in notes[0], res.get("degraded")
+    p = idx / "index.json"
+    cfg = json.loads(p.read_text())
+    cfg["sweeps_adopted"]["values"]["lists.card-dense"] = True
+    p.write_text(json.dumps(cfg))
+    rc, plan, err = _index_main("plan", "--index", idx)
+    assert rc == 2 and any("card-dense" in w for w in plan["warnings"]) and "WARN" in err
+    rc, out, err = run("run", "release", "--index", idx, "--redo")
+    assert rc == 1, (out, err[-1500:])
+    rel = json.loads((idx / "release.json").read_text())
+    assert [x["field"] for x in rel["defaults"]["not_applied"]] == ["lists"]
+    assert rel["defaults"]["not_applied"][0]["adopted"] == "card-dense"
+
+
+def test_derive_and_ann_on_a_chunk_variant_set(tmp_path_factory, tmp_path):
+    idx = _copy(adopted_build(tmp_path_factory), tmp_path / "var")
+    p = idx / "index.json"
+    cfg = json.loads(p.read_text())
+    cfg["chunk_variants"] = {"c300-o0": {"max_tokens": 300, "overlap": 0.0}}
+    p.write_text(json.dumps(cfg))
+    assert run("run", "chunk", "--index", idx, "--variant", "c300-o0")[0] == 0
+    rc, out, err = run_stage_offline(idx, "embed", "--variant", "c300-o0")
+    assert rc == 0, (out, err[-1500:])
+    rc, out, err = run("run", "derive", "--index", idx, "--model", M, "--variant", "c300-o0", "--dims", "128")
+    vset = f"{M}+c300-o0@128"
+    assert rc == 0 and out["stage"] == f"derive.{vset}", (out, err[-1500:])
+    man = json.loads((idx / "state" / f"derive.{vset}.json").read_text())
+    assert man["instance"] == {"model": M, "text_form": "hdr", "dims": 128, "int8": False, "variant": "c300-o0"}
+    assert json.loads((idx / "vectors" / vset / "meta.json").read_text())["dim"] == 128
+    rc, out, err = run("run", "ann", "--index", idx, "--model", M, "--variant", "c300-o0", "--dims", "128")
+    assert rc == 0 and out["stage"] == f"ann.{vset}", (out, err[-1500:])
+
+
+def test_e3_an_unrelated_failed_derive_instance_never_blocks_ann_on_another_set(tmp_path_factory, tmp_path):
+    idx = _copy(adopted_build(tmp_path_factory), tmp_path / "e3")
+    for dims in ("128", "512"):
+        rc, out, err = run("run", "derive", "--index", idx, "--model", M, "--text-form", "nohdr", "--dims", dims)
+        assert rc == 0, (out, err[-1500:])
+    bad = idx / "state" / f"derive.{M}~nohdr@512.json"
+    m = json.loads(bad.read_text())
+    m.update(status="failed", gate=None)
+    bad.write_text(json.dumps(m))
+    rc, out, err = run("run", "ann", "--index", idx, "--model", M, "--text-form", "nohdr", "--dims", "128")
+    assert rc == 0 and out["stage"] == f"ann.{M}~nohdr@128", (out, err[-1500:])
+
+
+def test_e12_s_n_after_run_ann_on_the_same_set_and_run_sweeps(tmp_path_factory, tmp_path):
+    """Review E12: `run ann` (3.7 / 5.7) and then S-N's grid on the same set: the grid runs as ann.<set>+sn, the plain
+    instance stays current, and the sweeps finish."""
+    from paperparse_ext.findbench import sweep as S
+    from paperparse_ext.findbench import sweep_run as SR
+    from paperparse_ext.index.layout import Layout, read_config
+    from paperparse_ext.index.stages import stage_current
+    from bench_helpers import bench_index  # lex + benchsets passed (the sweeps stage needs them)
+    idx = _copy(bench_index(tmp_path_factory), tmp_path / "e12")
+    p = idx / "index.json"
+    cfg = json.loads(p.read_text())
+    cfg["sweeps_adopted"] = {"values": {"embedder": M, "dims": 256, "lists.chunk-dense": True}, "params": {}}
+    p.write_text(json.dumps(cfg))
+    vset = f"{M}@256"
+    rc, out, err = run_stage_offline(idx, "embed")
+    assert rc == 0, (out, err[-1500:])
+    assert run("run", "derive", "--index", idx, "--adopted")[0] == 0
+    rc, out, err = run("run", "ann", "--index", idx, "--adopted", "--types", "binary")  # 3.7 / 5.7
+    assert rc == 0, (out, err[-1500:])
+    sn = {"id": "S-N", "title": "ann", "kind": "first_stage", "rule": "first_stage",
+          "params": {"ann.type": ["hnsw"], "ann.hnsw.M": [16], "ann.hnsw.efConstruction": [100],
+                     "ann.hnsw.efSearch": [32, 64]},
+          "default": {"ann.type": "hnsw", "ann.hnsw.M": 16, "ann.hnsw.efConstruction": 100, "ann.hnsw.efSearch": 32},
+          "joint": False, "sets": {"primary": [], "must_not_lose": []}, "primary_metric": "ann_recall@100",
+          "secondary": [], "min_gain": 0, "tiebreak": [], "needs": "rebuild:ann", "where": "L", "depends_on": [],
+          "floors": {"recall_at_100": 0.0, "recall_at_10": 0.0}}
+    f = tmp_path / "sweeps.json"
+    f.write_text(json.dumps({"schema": S.SCHEMA, "sweeps": [sn]}))
+    code, res = SR.drive(idx, sweeps_file=f, where="L", judge="off", check_preflight=False)
+    rec = S.load_state(idx)["sweeps"].get("S-N")
+    assert rec, (code, res)
+    assert code == S.EXIT_OK and rec["status"] == "adopted" and rec["vector_set"] == vset, (res, rec)
+    assert res["builds_failed"] == [] and any(b.startswith("ann ") for b in res["built"])
+    cfg = read_config(idx)
+    assert cfg.get("ann_grid") is None  # index.json untouched
+    assert stage_current(Layout(idx), cfg, f"ann.{vset}")[0] and stage_current(Layout(idx), cfg, f"ann.{vset}+sn")[0]
+    assert (idx / "ann" / vset / "recall.sn.json").is_file() and (idx / "ann" / vset / "binary" / "sign").is_dir()
+    code, res = SR.drive(idx, sweeps_file=f, where="L", judge="off", check_preflight=False)  # again: nothing to do
+    assert code == S.EXIT_OK and res["built"] == []

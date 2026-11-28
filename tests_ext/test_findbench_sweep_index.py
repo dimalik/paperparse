@@ -106,11 +106,13 @@ def test_first_stage_grid_calls_the_ann_stage_with_the_grid(tmp_path):
         calls.append((name, options, json.loads((Path(root) / "index.json").read_text()).get("ann_grid")))
         d = Path(root) / "ann" / M
         d.mkdir(parents=True, exist_ok=True)
-        (d / "recall.json").write_text(json.dumps({"rows": [{"type": "hnsw", "key": "M16-efc100"}]}))
+        (d / "recall.sn.json").write_text(json.dumps({"rows": [{"type": "hnsw", "key": "M16-efc100"}]}))
         return 0, {}
     grid = {"hnsw": {"M": [16, 32], "efConstruction": [100], "efSearch": [64, 128]}}
     out = SI.ann_grid(tmp_path, M, grid, types=["hnsw"], run_stage=spy)
-    assert calls == [("ann", {"model": M, "types": "hnsw", "text_form": None, "variant": None}, grid)]
+    # PKG-188 review E12: the grid is the sweep instance's option (ann.<set>+sn); index.json ann_grid is not touched
+    assert calls == [("ann", {"model": M, "types": "hnsw", "text_form": None, "variant": None,
+                              "sweep_grid": grid}, None)]
     assert out["rows"] == [{"type": "hnsw", "key": "M16-efc100"}] and out["vector_set"] == M
 
 

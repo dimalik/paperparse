@@ -18,8 +18,10 @@
    they are recorded ``not run`` and ``next`` names the two commands. A sample's gates are measured on the laptop.
 
 ``defaults`` also records ``build`` (what the default output really is: the tokenizer and chunking of the ``lex`` /
-``chunk`` reports, the default vector set when it has shards, the first stage built for it) and ``not_applied`` (every
-adopted value the build does not apply; PKG-20261128-188, R8). ``release.json: sweeps`` (only with content) lists the
+``chunk`` reports, the default vector set when it has shards, the first stage built for it — the exact
+``<type>/<ann_key>`` build when the params name one) and ``not_applied`` (every adopted value the build does not
+apply, and ``card-dense`` in the default lists with a cut vector form: card vectors stay at the native width;
+PKG-20261128-188, R8 and review). ``release.json: sweeps`` (only with content) lists the
 sweeps' dropped arms, blocked sweeps and unsupported profiles (``release.sweeps_record``); the report prints them.
 
 Blocking checks: ``defaults_not_applied`` = 0 when ``index.json`` carries ``sweeps_adopted`` (a full build, the sample

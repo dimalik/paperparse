@@ -147,14 +147,19 @@ def default_profiles(cfg: dict, sweeps_file: Path | None = None) -> dict:
             out.setdefault(emb_prof(e), f"the default embedder of sweep {s['id']} ({e})")
         if isinstance(r, str) and r not in (S.BASE_DEFAULT, "none") and rr_prof(r):
             out.setdefault(rr_prof(r), f"the default rerank_model of sweep {s['id']} ({r})")
+    from .adopted import build_settings
+    try:  # the build's adopted embedder: sweeps_adopted.values.embedder, else embedders[0] (index.adopted)
+        emb = build_settings(cfg or {})["embedder"]
+    except ValueError:
+        emb = None
+    if emb and emb_prof(emb):
+        out[emb_prof(emb)] = f"the adopted embedder of this build ({emb}; sweeps_adopted / embedders)"
     vals = (((cfg or {}).get("sweeps_adopted") or {}).get("values") or {}) \
         if isinstance((cfg or {}).get("sweeps_adopted"), dict) else {}
-    if vals.get("embedder") and emb_prof(vals["embedder"]):
-        out[emb_prof(vals["embedder"])] = f"the adopted embedder of this build (sweeps_adopted.values.embedder = " \
-                                          f"{vals['embedder']})"
-    if vals.get("rerank_model") not in (None, "none") and rr_prof(vals.get("rerank_model")):
-        out[rr_prof(vals["rerank_model"])] = f"the adopted reranker of this build (sweeps_adopted.values.rerank_model " \
-                                             f"= {vals['rerank_model']})"
+    for key, rr in (("reranker", (cfg or {}).get("reranker")), ("sweeps_adopted.values.rerank_model",
+                                                                vals.get("rerank_model"))):
+        if rr not in (None, "none") and rr_prof(rr):
+            out.setdefault(rr_prof(rr), f"the adopted reranker of this build ({key} = {rr})")
     return out
 
 
@@ -173,19 +178,17 @@ def _write(root: Path, fn) -> tuple[dict, bool]:
 
 def mark(root: Path, profile: str, reason: str, *, sweeps_file: Path | None = None) -> dict:
     """Mark ``profile`` unsupported in ``index.json`` (module notes). MarkError on a refusal."""
-    from .layout import read_config
     r = check_reason(reason)
     _role_check(profile, _profiles())
-    cfg0 = read_config(Path(root))
-    try:
-        dflt = default_profiles(cfg0, sweeps_file)
-    except (OSError, ValueError) as e:
-        raise MarkError("usage", f"cannot read the sweeps file: {e}") from None
-    if profile in dflt:
-        raise MarkError("default_arm", f"{profile} serves {dflt[profile]}: a default arm is never dropped; it cannot "
-                                       f"be marked unsupported")
 
-    def put(cfg):
+    def put(cfg):  # under the lock: the default-arm check reads the index.json that is written
+        try:
+            dflt = default_profiles(cfg, sweeps_file)
+        except (OSError, ValueError) as e:
+            raise MarkError("usage", f"cannot read the sweeps file: {e}") from None
+        if profile in dflt:
+            raise MarkError("default_arm", f"{profile} serves {dflt[profile]}: a default arm is never dropped; it "
+                                           f"cannot be marked unsupported")
         cur = dict(cfg.get("unsupported_profiles") or {})
         if (cur.get(profile) or {}).get("reason") == r:
             return False

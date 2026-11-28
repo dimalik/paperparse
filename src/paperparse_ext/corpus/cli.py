@@ -570,11 +570,16 @@ def _local_first_embedder(a, corpus: Path, store, budget, *, model: str | None =
     return qe.embedder, None, a.mode, note, echo
 
 
-def _set_width(vset: str | None) -> int | None:
-    """The width of a derived vector set name ``…@<dims>[.i8]`` (None for a stored set)."""
-    import re
-    m = re.search(r"@(\d+)(?:\.i8)?$", vset or "")
-    return int(m.group(1)) if m else None
+def _set_width(corpus: Path, vset: str | None) -> int | None:
+    """The width (``meta.json: dim``) of the vector set ``vectors/<vset>/`` the search reads (None: no set named, or
+    none here). ``_WidthCut`` only cuts a query that is wider, so a stored set at its own width is unchanged."""
+    if not vset or "/" in vset or vset.startswith("."):
+        return None
+    try:
+        d = json.loads((Path(corpus) / "vectors" / vset / "meta.json").read_text(encoding="utf-8")).get("dim")
+    except (OSError, ValueError):
+        return None
+    return int(d) if isinstance(d, int) and d > 0 else None
 
 
 class _WidthCut:
@@ -688,8 +693,8 @@ def _search(a, corpus: Path) -> int:
             emb, why, _ = _embedder(a, budget, store)
         if a.mode == "bm25":
             emb, why = None, None
-        cut = _set_width(applied.get("vector_set"))
-        if emb is not None and cut:  # a derived default set (@dims): the query vector is cut the same way
+        cut = _set_width(corpus, (params or {}).get("vector_set"))
+        if emb is not None and cut:  # the effective set (release default or --params): the query is cut to its width
             emb = _WidthCut(emb, cut)
         rerank_why = "no OpenRouter key"
         requested_rerank = None

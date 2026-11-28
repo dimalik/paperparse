@@ -46,7 +46,14 @@ def test_a4_derive_writes_checks_and_is_seen_by_status_and_verify(idx):
     rc, st, _ = run("status", "--index", idx)
     assert f"derive.{SET}" in {r["stage"] for r in st["stages"]}
     rc, v, _ = run("verify", "--index", idx, "--stage", f"derive.{SET}")
-    assert rc == 0 and v["shards_ok"] == len(meta["shards"]) and not v["shards_bad"]
+    assert rc == 0 and v["shards_ok"] == len(meta["shards"]) + 2 and not v["shards_bad"]  # + meta.json, int8-scales
+    man = json.loads((idx / "state" / f"derive.{SET}.json").read_text())
+    assert {"meta.json", "int8-scales.npy"} <= set(man["shards"])
+    (idx / "vectors" / SET / "int8-scales.npy").write_bytes(b"x")  # the scales are verified too
+    rc, v, _ = run("verify", "--index", idx, "--stage", f"derive.{SET}")
+    assert rc == 1 and [b["shard"] for b in v["shards_bad"]] == ["int8-scales.npy"]
+    rc, out, _ = run("run", "derive", "--index", idx, "--adopted", "--redo")
+    assert rc == 0
     # a second run does no work (same bytes, nothing rewritten)
     before = _mtimes(idx / "vectors" / SET)
     rc, out, _ = run("run", "derive", "--index", idx, "--adopted")
@@ -94,7 +101,8 @@ def test_a5_ann_on_the_adopted_set_needs_a_current_derive_and_rebuilds_from_its_
     man = json.loads((idx / "state" / f"ann.{SET}.json").read_text())
     assert man["instance"]["dims"] == 256 and man["instance"]["int8"] is True and "adopted" not in man["instance"]
     st = load_stage(Layout(idx), read_config(idx), f"ann.{SET}")
-    assert st.name == f"ann.{SET}" and st.vecdir == SET and st.config_needs({}) == ["derive"]
+    assert st.name == f"ann.{SET}" and st.vecdir == SET and st.config_needs(read_config(idx)) == ["derive"]
+    assert st.config_needs({}) == []  # not required by index.json: its own derive is checked in preflight
     rc, out, _ = run("run", "ann", "--index", idx, "--dims", "256", "--int8", "--model", M)
     assert rc == 0 and out["stage"] == f"ann.{SET}"  # the explicit form names the same instance
     # the embedded set changes (a re-embed): derive is not current, so ann refuses until derive runs again
@@ -122,21 +130,23 @@ def test_derive_check_fails_on_a_tampered_id_list(idx):
     assert next(c for c in out["checks"] if c["name"] == "shards_id_mismatch")["value"] >= 1
 
 
-def test_redo_of_derive_removes_the_ann_row_map_known_gap(idx):
-    """The package's gotcha, as found (PKG-188 report): ``run derive --redo`` deletes the derived directory with the
-    ``rowmap.npz`` that ``ann`` wrote there; the redo rewrites the same bytes, so ``ann.<set>`` stays current by its
-    inputs and ``verify --stage ann.<set>`` (which hashes the builds under ``ann/<set>/``) passes. Not patched here
-    (``AnnStage.inputs`` is not changed): when this is fixed, this test changes with it."""
+def test_redo_of_derive_keeps_the_ann_row_map_and_verify_covers_it(idx):
+    """Review ruling: derive's outputs are its own files (``--redo`` keeps ``ann``'s ``rowmap.npz``), and ``ann``
+    records the row map, its recall table and its decision file, so ``verify`` sees them."""
     from paperparse_ext.index.layout import Layout, read_config
     from paperparse_ext.index.stages import stage_current
     assert run("run", "derive", "--index", idx, "--adopted")[0] == 0
     assert run("run", "ann", "--index", idx, "--adopted")[0] == 0
-    assert (idx / "vectors" / SET / "rowmap.npz").is_file()
+    man = json.loads((idx / "state" / f"ann.{SET}.json").read_text())
+    assert {"rowmap.npz", "meta.json"} <= set(man["shards"])  # (no build on 4 papers: no recall table)
     rc, out, _ = run("run", "derive", "--index", idx, "--adopted", "--redo")
-    assert rc == 0 and not (idx / "vectors" / SET / "rowmap.npz").is_file()
+    assert rc == 0 and (idx / "vectors" / SET / "rowmap.npz").is_file()
     rc, v, _ = run("verify", "--index", idx, "--stage", f"ann.{SET}")
-    assert rc == 0 and not v["shards_bad"]  # silent (reported)
-    assert stage_current(Layout(idx), read_config(idx), f"ann.{SET}")[0]  # silent (reported)
+    assert rc == 0 and not v["shards_bad"]
+    assert stage_current(Layout(idx), read_config(idx), f"ann.{SET}")[0]
+    (idx / "vectors" / SET / "rowmap.npz").unlink()
+    rc, v, _ = run("verify", "--index", idx, "--stage", f"ann.{SET}")
+    assert rc == 1 and [b["shard"] for b in v["shards_bad"]] == ["rowmap.npz"]
 
 
 def test_g2_status_gate_plan_and_the_stage_modules_without_numpy_or_faiss(idx):
