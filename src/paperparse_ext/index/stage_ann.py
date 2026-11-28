@@ -251,6 +251,7 @@ class AnnStage(Stage):
         from ..corpus.vecstore import VecStore
 
         L = ctx.layout
+        _READ.clear()  # one read per build per run, never across runs
         emb = load_manifest(L, self.embed_instance)
         if not manifest_passes(emb):
             raise StageError("needs", f"{self.embed_instance} has not passed; run embed --model {self.model_id} first",
@@ -399,7 +400,7 @@ def _build_sha(d: Path) -> str | None:
     return _file_sha(mp)
 
 
-_READ: dict = {}  # (file, size, recorded sha256) → (ntotal, width, error): one read per build per process
+_READ: dict = {}  # (file, size, recorded sha256) → (ntotal, width, error): one read per build per run
 
 
 def _intact(t: str, d: Path, meta: dict) -> str | None:
@@ -430,6 +431,8 @@ def _intact(t: str, d: Path, meta: dict) -> str | None:
 def _build(t, shards, d, params, seed, log, workers) -> tuple[dict, float]:
     from ..corpus import vindex
     t0 = time.monotonic()
+    for k in [k for k in _READ if Path(k[0]).parent == Path(d)]:  # this build's file is about to change
+        del _READ[k]
     meta = vindex.build_first_stage(t, shards, d, params, seed=seed, log=log)
     secs = round(time.monotonic() - t0, 3)
     vindex.write_json(d / "build-info.json", {"seconds": secs, "workers": workers})
@@ -619,6 +622,7 @@ def compact(index: str | Path, model: str, *, text_form: str = "hdr", variant: s
         raise StageError("not_found", f"no vector shards in {vs.dir}", 3)
     lock = Lock(L, "compact")
     lock.acquire()
+    _READ.clear()
     try:
         rm = _load_rowmap(L, vs)
         parts = vs.parts()
@@ -674,6 +678,8 @@ def compact(index: str | Path, model: str, *, text_form: str = "hdr", variant: s
                 m, secs = _build(t, shards, d, m.get("params") or {}, seed, log, workers)
                 action = "rebuilt"
             elif int(m["n"]) < shards.n:
+                for k in [k for k in _READ if Path(k[0]).parent == Path(d)]:
+                    del _READ[k]
                 m = vindex.add_rows(t, d, shards)
                 action = "added"
             else:
