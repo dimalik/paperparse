@@ -64,13 +64,17 @@ class StubEmbedder:
         return store.put_vectors(rows)
 
 
-def _doc(key: str) -> dict:
+CITING = {"A": "QUOKKAWORD sampling [1] is fast.", "B": "QUOKKAWORD tuning [1] helps a lot.",
+          "D": "QUOKKAWORD QUOKKAWORD sampling sampling [1] again."}
+
+
+def _doc(key: str, citers=("A",)) -> dict:
     d = make_enrich_doc(SHAS[key])
     for b in d["blocks"]:
         if b["role"] == "title":
             b["text"] = b["md"] = TITLES[key]
-        if key == "A" and b["id"] == "p000-b005":
-            b["text"] = b["md"] = "QUOKKAWORD sampling [1] is fast."
+        if key in citers and b["id"] == "p000-b005":
+            b["text"] = b["md"] = CITING[key]
         if key == "D" and b["id"] == "p001-b008":
             rows = "\n".join(f"| row{i} | {i} |" for i in range(39))
             b["text"] = b["md"] = f"| name | value |\n|---|---|\n{rows}"
@@ -100,22 +104,26 @@ def _record(key: str) -> dict:
     return r
 
 
-def build_corpus(tmp_path: Path, *, cards: bool = True, vectors: bool = True, enrich: bool = True) -> Path:
+def build_corpus(tmp_path: Path, *, cards: bool = True, vectors: bool = True, enrich: bool = True,
+                 citers=("A",)) -> Path:
+    """``citers``: the papers whose sentence cites ``C`` (``A``; also ``B`` and ``D`` for the hold-out tests)."""
     corpus = tmp_path / "corpus"
-    docs = {k: _doc(k) for k in SHAS}
+    docs = {k: _doc(k, citers) for k in SHAS}
     for k, d in docs.items():
         add_paper(corpus, write_parse_dir(tmp_path / f"parse-{k}", doc=copy.deepcopy(d)))
     db = corpus / "corpus.sqlite"
     db.unlink()  # rebuilt with the rich records (add_paper indexes the base kinds only)
     s = open_db(db)
     rich = RichConfig()
-    refs = {"paper_id": PID["A"], "entries": [{"ordinal": 0, "ref_id": "r001", "status": "in_corpus",
-                                                "paper_id": PID["C"]}],
-            "mentions": [{"block_id": "p000-b005", "ordinal": 0, "sentence_index": 0}]}
-    chunked = {k: chunk_paper(d, rich=rich, refs=refs if k == "A" else None,
+    def refs(k):
+        return {"paper_id": PID[k], "entries": [{"ordinal": 0, "ref_id": "r001", "status": "in_corpus",
+                                                 "paper_id": PID["C"]}],
+                "mentions": [{"block_id": "p000-b005", "ordinal": 0, "sentence_index": 0}]}
+    chunked = {k: chunk_paper(d, rich=rich, refs=refs(k) if k in citers else None,
                               cited_titles={PID["C"]: TITLES["C"]}) for k, d in docs.items()}
     s.bulk_load(chunked[k] for k in sorted(chunked, key=lambda x: PID[x]))
-    s.bulk_load_cites(chunked["A"]["cite_contexts"])
+    for k in citers:
+        s.bulk_load_cites(chunked[k]["cite_contexts"])
     s.finish_bulk()
     emb = StubEmbedder()
     emb.put_all(s)
@@ -130,8 +138,22 @@ def build_corpus(tmp_path: Path, *, cards: bool = True, vectors: bool = True, en
     return corpus
 
 
+def current(corpus: Path, store) -> tuple[str | None, dict]:
+    """``(enrich profile id, {paper_id: record})`` through ``enrich.run.current_records``."""
+    from paperparse_ext.enrich.run import current_records
+    prof_id = enrich_store.current_profile(corpus)
+    if not prof_id:
+        return None, {}
+    prof = _record("A")["profile"]
+    pids = [p["paper_id"] for p in store.papers_for_cards()]
+    return prof_id, {p: r for p, (r, _) in current_records(corpus, prof, pids).items()}
+
+
 def write_cards(corpus: Path, store, *, vectors: bool = True) -> dict:
-    rows = list(build_cards(corpus, papers=store.papers_for_cards()))
+    from paperparse_ext.corpus.cards import keyword_flags
+    prof_id, recs = current(corpus, store)
+    rows = list(build_cards(corpus, prof_id, papers=store.papers_for_cards(), records=recs if prof_id else None))
+    kw = keyword_flags(recs, enrich_store.load_aliases(corpus))
     by: dict = {}
     for r in rows:
         by.setdefault(r["profile"], []).append(r)
@@ -141,7 +163,7 @@ def write_cards(corpus: Path, store, *, vectors: bool = True) -> dict:
         if p.parent.exists():
             shutil.rmtree(p.parent)
         p.parent.mkdir(parents=True)
-        write_card_db(p, prof, rs)
+        write_card_db(p, prof, rs, keywords=kw if prof == "card1" else None)
         if vectors:
             ids = [r["paper_id"] for r in sorted(rs, key=lambda r: r["paper_id"])]
             texts = {r["paper_id"]: r["text"] for r in rs}

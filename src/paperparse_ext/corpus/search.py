@@ -71,15 +71,16 @@ PARAM_DEFAULTS = {
     # PKG-178 fusion over named lists (echoed only when one of them is given or the list path runs)
     "fusion": "rrf",        # rrf | wrrf | convex_minmax | convex_z
     "rrf_k": RRF_K,
-    "list_weights": {},     # {list: weight}; missing = 1 (rrf: only 0 counts, it removes the list)
+    "list_weights": {},     # {list: weight}; missing = 1 (every form multiplies; 0 removes the list)
     "list_depth": {},       # {list: depth}; missing = pool
     "agg": "max",           # record -> unit: max | sum3 | mean3 | sumlog
     "facet_score": "idf",   # idf | count | idf_kind
     "facet_kind_weights": {},  # {kind: weight} for idf_kind; missing = task / dataset 2, others 1
     "card_keywords": "all",  # card1 keywords: all | in_text (card profile card1-intext)
+    "facet_keywords": "in_text",  # facet list keywords: in_text (found in the paper's text) | all
 }
 FUSION_KEYS = ("fusion", "rrf_k", "list_weights", "list_depth", "agg", "facet_score", "facet_kind_weights",
-               "card_keywords")
+               "card_keywords", "facet_keywords")
 LISTS = ("chunk-bm25", "chunk-dense", "card-bm25", "card-dense", "cited-bm25", "cited-dense", "row-bm25",
          "row-dense", "facet")
 _LEXICAL = {"chunk-bm25", "card-bm25", "cited-bm25", "row-bm25", "facet"}
@@ -200,6 +201,10 @@ def resolve_params(params: dict | None) -> dict:
                 raise ValueError(f"params.facet_kind_weights must be an object with keys from {list(_FACET_KINDS)}")
             for kind, w in v.items():
                 p[k][kind] = float(_num(w, f"facet_kind_weights.{kind}", lo=0, hi=1e6))
+        elif k == "facet_keywords":
+            if v not in ("in_text", "all"):
+                raise ValueError(f"params.facet_keywords must be in_text or all, not {v!r}")
+            p[k] = v
         elif k == "card_keywords":
             if v not in CARD_KEYWORDS:
                 raise ValueError(f"params.card_keywords must be one of {list(CARD_KEYWORDS)}, not {v!r}")
@@ -586,16 +591,21 @@ def search(store, query: str, *, k: int = 8, kinds: Sequence[str] | None = None,
 # --- PKG-178: fusion over named lists, grouped for a target -------------------------------------------
 
 def _normalise(scores: list[float], form: str) -> list[float]:
-    """Convex forms: each list's scores over its fetched depth; a list with one score (or all equal) maps to 1."""
+    """Convex forms: each list's scores over its fetched depth. One score maps to 1; more than one
+    score, all equal (no information), map to 0."""
     if not scores:
         return []
+    n = len(scores)
     if form == "convex_minmax":
         lo, hi = min(scores), max(scores)
-        return [1.0] * len(scores) if hi == lo else [(x - lo) / (hi - lo) for x in scores]
-    n = len(scores)
+        if hi == lo:
+            return [1.0] if n == 1 else [0.0] * n
+        return [(x - lo) / (hi - lo) for x in scores]
     mean = math.fsum(scores) / n
     sd = math.sqrt(math.fsum((x - mean) ** 2 for x in scores) / n)
-    return [1.0] * n if n == 1 or sd == 0 else [(x - mean) / sd for x in scores]
+    if n == 1:
+        return [1.0]
+    return [0.0] * n if sd == 0 else [(x - mean) / sd for x in scores]
 
 
 def _agg_terms(terms: list[float], agg: str) -> float:
@@ -609,16 +619,32 @@ def _agg_terms(terms: list[float], agg: str) -> float:
     return math.fsum(t / math.log2(i + 2) for i, t in enumerate(terms))  # sumlog: DCG-style discount
 
 
+def _tie_ranks(scores: list[float]) -> list[float]:
+    """1-based ranks where equal scores (a block of consecutive equal values) share the block's mean rank."""
+    out: list[float] = []
+    i = 0
+    while i < len(scores):
+        j = i
+        while j + 1 < len(scores) and scores[j + 1] == scores[i]:
+            j += 1
+        out += [(i + 1 + j + 1) / 2.0] * (j - i + 1)
+        i = j + 1
+    return out
+
+
 def fuse(ranked: dict, *, form: str = "rrf", k: float = RRF_K, weights: dict | None = None,
-         agg: str = "max") -> tuple[list[tuple[str, float]], dict]:
+         agg: str = "max", tied=()) -> tuple[list[tuple[str, float]], dict]:
     """Fuse named lists. ``ranked``: ``{list: [(unit, raw score), …]}`` best first, one entry per raw
     item (a unit repeats when several records of it are in the list). Per list and unit: ``rrf`` /
     ``wrrf`` terms ``1 / (k + rank)`` — with ``agg = max`` the rank is the unit's first occurrence among
     the list's units (a collapsed list), otherwise the raw ranks of its records; convex forms use the
-    list's normalised raw scores. ``agg`` combines a unit's terms in one list (``max`` the best, ``sum3`` /
-    ``mean3`` its three best, ``sumlog`` all with a ``1 / log2(i + 1)`` discount). Weights: ``rrf``
-    honours only 0 (the list is left out); ``wrrf`` and the convex forms multiply. Returns
-    ``([(unit, score)] best first — float64, ties by unit id), {list: {unit: rank in the collapsed list}}``."""
+    list's normalised raw scores; with ``convex_z`` a unit absent from a list of several items gets that
+    list's lowest z (0 would rank it above the list's own weaker items).
+    ``agg`` combines a unit's terms in one list (``max`` the best, ``sum3`` / ``mean3`` its three best,
+    ``sumlog`` all with a ``1 / log2(i + 1)`` discount). Every form multiplies a list's terms by its
+    weight (1: bit-identical to no weight; 0: the list is left out). ``tied``: lists whose equal raw
+    scores share one rank, the block's mean (the facet list). Returns ``([(unit, score)] best first —
+    float64, ties by unit id), {list: {unit: rank in the collapsed list}}``."""
     if form not in FUSIONS:
         raise ValueError(f"unknown fusion {form!r}")
     if agg not in AGGS:
@@ -626,23 +652,24 @@ def fuse(ranked: dict, *, form: str = "rrf", k: float = RRF_K, weights: dict | N
     weights = weights or {}
     score: dict[str, float] = {}
     ranks: dict[str, dict] = {}
+    floors: list[tuple[set, float]] = []
     for name, items in ranked.items():
         w = float(weights.get(name, 1.0))
-        lr: dict[str, int] = {}
-        for u, _ in items:
+        tr = _tie_ranks([float(sc) for _, sc in items]) if name in tied else None
+        lr: dict = {}
+        for i, (u, _) in enumerate(items):
             if u not in lr:
-                lr[u] = len(lr) + 1
+                lr[u] = tr[i] if tr is not None else len(lr) + 1
         ranks[name] = lr
         if w == 0.0:
             continue
-        mult = 1.0 if form == "rrf" else w
         if form in ("rrf", "wrrf"):
             if agg == "max":
                 contrib = {u: 1.0 / (k + r) for u, r in lr.items()}
             else:
                 per: dict[str, list] = {}
-                for r, (u, _) in enumerate(items, 1):
-                    per.setdefault(u, []).append(1.0 / (k + r))
+                for i, (u, _) in enumerate(items):
+                    per.setdefault(u, []).append(1.0 / (k + (tr[i] if tr is not None else i + 1)))
                 contrib = {u: _agg_terms(t, agg) for u, t in per.items()}
         else:
             norm = _normalise([float(sc) for _, sc in items], form)
@@ -650,8 +677,15 @@ def fuse(ranked: dict, *, form: str = "rrf", k: float = RRF_K, weights: dict | N
             for (u, _), x in zip(items, norm):
                 per.setdefault(u, []).append(x)
             contrib = {u: _agg_terms(t, agg) for u, t in per.items()}
+            if form == "convex_z" and len(norm) > 1:  # a unit the list did not return: its lowest z, not 0
+                floors.append((set(lr), w * min(norm)))
         for u in lr:
-            score[u] = score.get(u, 0.0) + (contrib[u] if mult == 1.0 else mult * contrib[u])
+            score[u] = score.get(u, 0.0) + (contrib[u] if w == 1.0 else w * contrib[u])
+    for present, floor in floors:  # convex: a unit a list did not return gets the list's minimum
+        if floor != 0.0:
+            for u in score:
+                if u not in present:
+                    score[u] += floor
     return sorted(score.items(), key=lambda x: (-x[1], x[0])), ranks
 
 
@@ -671,35 +705,46 @@ def _check_exclude(exclude) -> tuple[set, list]:
     return set(out[0]), out[1]
 
 
-def _refill(fetch, pid_of, depth: int, allowed) -> tuple[list, int]:
+def _refill(fetch, pid_of, depth: int, allowed, post=None) -> tuple[list, bool]:
     """Restrictions applied before the cut: ``fetch(limit)`` deeper (× 4, up to ``MAX_ROWS``) until
-    ``depth`` items survive ``allowed(paper ids) -> set`` or the source runs out. ``(kept, dropped)``."""
+    ``depth`` items survive ``post(raw items)`` and ``allowed(paper ids) -> set``, or the source runs out
+    (it returned fewer than asked; the survivors never decide that). ``(kept, capped)``: ``capped`` when
+    ``MAX_ROWS`` candidates still left fewer than ``depth``."""
     lim = depth
     while True:
         raw = fetch(lim)
-        ok = allowed([pid_of(x) for x in raw]) if allowed is not None else None
-        kept = raw if ok is None else [x for x in raw if pid_of(x) in ok]
-        if len(kept) >= depth or len(raw) < lim or lim >= MAX_ROWS:
-            return kept[:depth], len(raw) - len(kept)
+        items = post(raw) if post is not None else raw
+        if allowed is not None:
+            ok = allowed([pid_of(x) for x in items])
+            items = [x for x in items if pid_of(x) in ok]
+        if len(items) >= depth or len(raw) < lim:
+            return items[:depth], False
+        if lim >= MAX_ROWS:
+            return items[:depth], True
         lim = min(MAX_ROWS, lim * 4)
 
 
 def _fused_search(store, query: str, *, k, kinds, paper_id, pool, max_chars, mode, embedder, embedder_error,
                   reranker, group, filters, planner, params, lists, target, card_profile, exclude, return_pool,
                   agg) -> dict:
-    """Every requested list is fetched to its depth (``params.list_depth``, default ``pool``) with every
-    restriction applied before the cut (filters, ``paper_id``, ``exclude``; deeper fetches when a source
-    cannot apply them itself); a list that cannot run is skipped with a ``degraded`` note (requested
-    lists) or listed under ``skipped`` (lists a target adds by default when their data is absent); the
-    others are fused (``fuse``) into units of the target, optionally reranked, cut to ``k`` (≤ 25).
+    """Every requested list is fetched to its depth (``params.list_depth``; default ``pool``, and for
+    record units today's depths: ``k`` for a lone lexical / non-dense list, ``pool`` when fused,
+    grouped or reranked) with every restriction applied before the cut (filters, ``paper_id``,
+    ``exclude``, papers of this file; deeper fetches when a source cannot apply them itself); a list that
+    cannot run is skipped with a ``degraded`` note (requested lists) or listed under ``skipped`` (lists a
+    target adds by default when their data is absent); the others are fused (``fuse``) into units of the
+    target, cut to ``pool`` when several lists ran (as today), optionally reranked, cut to ``k`` (≤ 25).
+    Scores are the fused (RRF / convex) scores, also when a single list ran.
 
     Units: ``target`` None / passage / figure / equation → records (only ``chunk-*``; paper-level and row
     lists do not apply); ``section`` → ``(paper, section_id)``; ``table`` → ``(paper, table id)`` from
-    ``row-*`` and ``table`` records; ``paper`` → papers (every list). A hit is the unit's best supporting
-    record (today's hit fields; for a paper without one of its own records in the lists, its ``paper``
-    record) plus ``unit``, ``support`` (≤ 3 record ids), ``ranks`` (per list) and, for papers, ``card``
-    (text cut to ``max_chars``, ``fidelity``: model-written card text is never put in ``text``) and
-    ``facets_matched``."""
+    ``row-*`` and ``table`` records; ``paper`` → papers (every list). ``group="paper"`` without a target or
+    lists keeps today's meaning: the record lists fused per record, then the best record per paper. A
+    hit is the unit's best supporting record (today's hit fields; for a paper without one of its own
+    records in the lists, its ``paper`` record) plus ``unit``, ``support`` (≤ 3 record ids), ``ranks``
+    (per list) and, for papers, ``card`` (text cut to ``max_chars``, ``fidelity``: model-written card text
+    is never put in ``text``) and ``facets_matched``. The facet list boosts only: it scores papers some
+    other list returned, and its tied scores share one rank."""
     if planner not in PLANNERS:
         raise ValueError(f"unknown planner {planner!r}; expected one of {PLANNERS}")
     if mode not in MODES:
@@ -708,7 +753,8 @@ def _fused_search(store, query: str, *, k, kinds, paper_id, pool, max_chars, mod
         raise ValueError(f"unknown target {target!r}; expected one of {TARGETS}")
     if group not in (None, "paper"):
         raise ValueError(f"unknown group {group!r}")
-    if group == "paper":
+    legacy_group = group == "paper" and target is None and lists is None
+    if group == "paper" and not legacy_group:
         if target not in (None, "paper"):
             raise ValueError(f"group 'paper' conflicts with target {target!r}")
         target = "paper"
@@ -729,7 +775,8 @@ def _fused_search(store, query: str, *, k, kinds, paper_id, pool, max_chars, mod
         bad = [x for x in lists if x not in LISTS]
         if bad or not lists:
             raise ValueError(f"unknown list(s) {bad}; known: {list(LISTS)}" if bad else "lists is empty")
-    if kinds is not None:
+    kinds_given = kinds is not None
+    if kinds_given:
         kinds = _check_kinds(kinds)
         if kinds == ["reference"]:
             raise ValueError("references are searched without lists or a target")
@@ -744,6 +791,7 @@ def _fused_search(store, query: str, *, k, kinds, paper_id, pool, max_chars, mod
     pool = max(1, min(int(pool), MAX_ROWS))
     tok = getattr(store, "tokenizer", None)
     q = fts_query(query, tok)
+    record_units = target is None or target in ("passage", "figure", "equation")
 
     degraded: list[str] = []
     skipped: dict[str, str] = {}
@@ -756,28 +804,36 @@ def _fused_search(store, query: str, *, k, kinds, paper_id, pool, max_chars, mod
     else:
         allowed_modes = {"bm25": _LEXICAL, "dense": set(LISTS) - _LEXICAL, "hybrid": set(LISTS)}[mode]
         want = [x for x in TARGET_LISTS[target] if x in allowed_modes]
-    applies = _APPLIES[target]
+    applies = set(_APPLIES[target])
+    if kinds_given and "table" not in kinds:  # table rows belong to tables: the caller's kinds exclude them
+        applies -= _ROW_LISTS
     for name in [x for x in want if x not in applies]:
-        degraded.append(f"{name} unavailable: it does not apply to target {target or 'record'}")
+        degraded.append(f"{name} unavailable: it does not apply to target {target or 'record'}"
+                        + (" and these kinds" if name in _ROW_LISTS and kinds_given else ""))
     want = [x for x in want if x in applies]
+    if "facet" in want:  # the facet list scores the papers the other lists found: it comes last
+        want = [x for x in want if x != "facet"] + ["facet"]
 
     # --- restrictions -------------------------------------------------------------------------------
     restricted = bool(ex_papers) or paper_id is not None or bool(filters)
     fcache: dict = {}
+    pcache: dict = {}
 
     def allowed(pids):
-        out = set()
         todo = [p for p in dict.fromkeys(pids) if p not in fcache]
         if todo:
             ok = store.filter_papers(todo, filters) if filters else set(todo)
             for p in todo:
                 fcache[p] = p in ok and p not in ex_papers and (paper_id is None or p == paper_id)
-        for p in pids:
-            if fcache[p]:
-                out.add(p)
-        return out
+        return {p for p in pids if fcache[p]}
 
-    gate = allowed if restricted else None
+    def allowed_paper(pids):  # paper-level lists: also only papers of this file
+        todo = [p for p in dict.fromkeys(pids) if p not in pcache]
+        if todo:
+            here = store.papers_present(todo) if hasattr(store, "papers_present") else set(todo)
+            for p in todo:
+                pcache[p] = p in here
+        return {p for p in allowed(pids) if pcache[p]}
 
     # --- the query vector, embedded at most once ------------------------------------------------------
     qcache: dict = {}
@@ -797,9 +853,8 @@ def _fused_search(store, query: str, *, k, kinds, paper_id, pool, max_chars, mod
     have_cards = store.card_profiles() if hasattr(store, "card_profiles") else []
     if card_profile is None:
         cp = "card1" if "card1" in have_cards else "card0"
-        if "card0" in have_cards and any(x in ("card-bm25", "card-dense") for x in want):
-            if cp == "card0":
-                degraded.append("card1 not built: card0 used")
+        if "card0" in have_cards and cp == "card0" and any(x in ("card-bm25", "card-dense") for x in want):
+            degraded.append("card1 not built: card0 used")
     else:
         cp = card_profile
     card_store_profile = "card1-intext" if (cp == "card1" and rp["card_keywords"] == "in_text") else cp
@@ -812,23 +867,37 @@ def _fused_search(store, query: str, *, k, kinds, paper_id, pool, max_chars, mod
     dense_info: dict = {}
     cosine: dict[str, float] = {}
     facet_why: dict[str, list] = {}
-    card_fidelity: dict[str, str] = {}
     depth_eff: dict[str, int] = {}
     model_id = embedder.model_id if embedder is not None else None
+    wide = legacy_group or reranker is not None or mode == "hybrid" or not record_units or return_pool
 
     def depth_of(name):
-        d = int(rp["list_depth"].get(name, pool))
+        if name in rp["list_depth"]:
+            d = int(rp["list_depth"][name])
+        elif record_units or legacy_group:  # today's depths (search() before PKG-178)
+            d = pool if (wide or (name == "chunk-dense" and mode == "dense")) else k
+        else:
+            d = pool
         depth_eff[name] = d
         return d
+
+    def capped_note(name, n, depth):
+        degraded.append(f"{name}: the restrictions left {n} of {depth} after {MAX_ROWS} candidates")
+
+    def take_chunks(items):
+        missing = [c for c, _ in items if c not in chunks]
+        if missing:
+            chunks.update(store.get_chunks(missing))
+        return [(c, s) for c, s in items if c in chunks]
 
     def dense_records(name, kind_sel, depth):
         if embedder is None:
             raise _Unavailable(embedder_error or "no embedder")
-        info: dict = {}
         own_kind = kind_sel in (["cite_context"], ["table_row"])
         if hasattr(store, "dense_search"):
             from .store import DenseRefused
             dp = {key: rp[key] for key in DENSE_KEYS}
+            info: dict = {}
 
             def fetch(lim):
                 inf: dict = {}
@@ -849,79 +918,100 @@ def _fused_search(store, query: str, *, k, kinds, paper_id, pool, max_chars, mod
                     raise _Absent(f"no {kind_sel[0]} vectors for {model_id}")
                 return got
 
-            need_pid = name in _CITED_LISTS and bool(ex_citing)
-            if need_pid or restricted:  # every restriction before the cut (stored vectors: filters too)
-                def fetch2(lim):
-                    got = fetch(lim)
-                    missing = [c for c, _ in got if c not in chunks]
-                    if missing:
-                        chunks.update(store.get_chunks(missing))
-                    got = [(c, s) for c, s in got if c in chunks]
-                    if need_pid:
-                        exc = set(ex_citing)
-                        got = [(c, s) for c, s in got
-                               if (chunks[c].get("meta") or {}).get("citing_paper_id") not in exc]
-                    return got
-                items, _ = _refill(fetch2, lambda x: chunks[x[0]]["paper_id"], depth, allowed if restricted else None)
-            else:
-                items = fetch(depth)
+            hold = set(ex_citing) if name in _CITED_LISTS else set()
+
+            def post(got):
+                got = take_chunks(got)
+                if hold:
+                    got = [(c, s) for c, s in got if (chunks[c].get("meta") or {}).get("citing_paper_id") not in hold]
+                return got
+
+            items, capped = _refill(fetch, lambda x: chunks[x[0]]["paper_id"], depth,
+                                    allowed if restricted else None, post=post)
+            if capped:
+                capped_note(name, len(items), depth)
             for n in info.get("notes") or []:
                 if n not in degraded:
                     degraded.append(n)
             if name == "chunk-dense":
                 dense_info.update(info)
-        else:  # a store without dense_search: the stored vectors, exactly; restrictions before the cut
-            rows = store.load_vectors(model_id, kinds=kind_sel, paper_id=paper_id)
-            if not rows:
-                if own_kind:
-                    raise _Absent(f"no {kind_sel[0]} vectors for {model_id}")
-                raise _Unavailable(f"no vectors for {model_id}")
-            if restricted:
-                ok = allowed([r["paper_id"] for r in rows])
-                rows = [r for r in rows if r["paper_id"] in ok]
-            from .vectors import dense_top
-            try:
-                items = dense_top(rows, qvec(), depth) if rows else []
-            except _Unavailable:
-                raise
-            except Exception as e:
-                raise _Unavailable(f"{type(e).__name__}: {e}")
-            if name in _CITED_LISTS and ex_citing:  # pragma: no cover - such stores have no cite records
-                raise _Unavailable("citing-paper hold-out needs dense_search")
-        missing = [c for c, _ in items if c not in chunks]
-        if missing:
-            chunks.update(store.get_chunks(missing))
-        return [(c, s) for c, s in items if c in chunks]
+            return items
+        # a store without dense_search: the stored vectors, exactly; restrictions before the cut
+        rows = store.load_vectors(model_id, kinds=kind_sel, paper_id=paper_id)
+        if not rows:
+            if own_kind:
+                raise _Absent(f"no {kind_sel[0]} vectors for {model_id}")
+            raise _Unavailable(f"no vectors for {model_id}")
+        if restricted:
+            ok = allowed([r["paper_id"] for r in rows])
+            rows = [r for r in rows if r["paper_id"] in ok]
+        if name in _CITED_LISTS and ex_citing:
+            raise _Unavailable("the citing-paper hold-out needs dense_search")
+        from .vectors import dense_top
+        try:
+            items = dense_top(rows, qvec(), depth) if rows else []
+        except _Unavailable:
+            raise
+        except Exception as e:
+            raise _Unavailable(f"{type(e).__name__}: {e}")
+        return take_chunks(items)
 
     def own_fts(name, search_fn, depth):
-        rows, _ = _refill(search_fn, lambda r: r["paper_id"], depth, gate)
+        rows, capped = _refill(search_fn, lambda r: r["paper_id"], depth, allowed if restricted else None)
+        if capped:
+            capped_note(name, len(rows), depth)
         for r in rows:
             chunks.setdefault(r["chunk_id"], r)
         return [(r["chunk_id"], -r["bm25"]) for r in rows]
 
+    def lex_rows(lim):
+        rows, info = lexical(store, query, kinds=kinds, paper_id=paper_id, limit=lim, filters=filters,
+                             planner=planner, resolved=rp)
+        for key in ("planner", "timings"):
+            if key in info:
+                extra[key] = info[key]
+        for key in ran_flags:
+            ran_flags[key] = ran_flags[key] or bool(info.get(key))
+        degraded.extend(d for d in info.get("degraded", []) if d not in degraded)
+        return rows
+
+    def chunk_bm25(depth):
+        rows, capped = _refill(lex_rows, lambda r: r["paper_id"], depth, allowed if ex_papers else None)
+        if capped:
+            capped_note("chunk-bm25", len(rows), depth)
+        for r in rows:
+            chunks[r["chunk_id"]] = r
+        return [(r["chunk_id"], -r["bm25"]) for r in rows]
+
+    def unit_of(name, raw):
+        if name in _PAPER_LISTS:
+            return raw
+        c = chunks[raw]
+        pid = c["paper_id"]
+        if target == "paper":
+            return pid
+        if target == "section":
+            return f"{pid}#{c['section_id']}" if c.get("section_id") else None
+        if target == "table":
+            if c["kind"] == "table_row":
+                oid = (c.get("meta") or {}).get("table_object_id")
+            elif c["kind"] == "table":
+                oid = c.get("object_id")
+            else:
+                oid = None
+            return f"{pid}#{oid}" if oid else None
+        return raw
+
+    from .db import CardsUnavailable
     for name in want:
         if rp["list_weights"].get(name, 1.0) == 0.0:  # weight 0: the list is off (not fetched)
-            ranked[name] = []
             counts[name] = 0
             depth_eff[name] = int(rp["list_depth"].get(name, pool))
             continue
         depth = depth_of(name)
         try:
             if name == "chunk-bm25":
-                def fetch_lex(lim):
-                    rows, info = lexical(store, query, kinds=kinds, paper_id=paper_id, limit=lim, filters=filters,
-                                         planner=planner, resolved=rp)
-                    for key in ("planner", "timings"):
-                        if key in info:
-                            extra[key] = info[key]
-                    for key in ran_flags:
-                        ran_flags[key] = ran_flags[key] or bool(info.get(key))
-                    degraded.extend(d for d in info.get("degraded", []) if d not in degraded)
-                    return rows
-                rows, _ = _refill(fetch_lex, lambda r: r["paper_id"], depth, allowed if ex_papers else None)
-                for r in rows:
-                    chunks[r["chunk_id"]] = r
-                items = [(r["chunk_id"], -r["bm25"]) for r in rows]
+                items = chunk_bm25(depth)
             elif name == "chunk-dense":
                 items = dense_records(name, kinds, depth)
                 cosine.update(dict(items))
@@ -942,11 +1032,11 @@ def _fused_search(store, query: str, *, k, kinds, paper_id, pool, max_chars, mod
                 if card_store_profile not in have_cards:
                     raise _Absent(f"no {card_store_profile} cards")
                 cq = ftsplan.fts_string(ftsplan.query_tokens(query, ftsplan.DEFAULT_TOKENIZER))
-                rows, _ = _refill(lambda lim: store.card_search(cq, profile=card_store_profile, limit=lim,
-                                                                filters=filters),
-                                  lambda r: r["paper_id"], depth, allowed if (ex_papers or paper_id) else None)
-                for r in rows:
-                    card_fidelity[r["paper_id"]] = r["fidelity"]
+                rows, capped = _refill(lambda lim: store.card_search(cq, profile=card_store_profile, limit=lim,
+                                                                     paper_id=paper_id),
+                                       lambda r: r["paper_id"], depth, allowed_paper)
+                if capped:
+                    capped_note(name, len(rows), depth)
                 items = [(r["paper_id"], -r["bm25"]) for r in rows]
             elif name == "card-dense":
                 if embedder is None:
@@ -964,23 +1054,33 @@ def _fused_search(store, query: str, *, k, kinds, paper_id, pool, max_chars, mod
                     def keep(p, ok_set=ok_set):
                         return p not in ex_papers and (paper_id is None or p == paper_id) and \
                             (ok_set is None or p in ok_set)
+                digest = store.card_digest(card_store_profile)
                 try:
-                    items = dense_cards(vdir, qvec, depth, digest=store.card_digest(card_store_profile), keep=keep)
+                    items, capped = _refill(lambda lim: dense_cards(vdir, qvec, lim, digest=digest, keep=keep),
+                                            lambda x: x[0], depth, allowed_paper)
                 except DenseCardsUnavailable as e:
                     raise _Unavailable(str(e))
-            else:  # facet
+                if capped:
+                    capped_note(name, len(items), depth)
+            else:  # facet: boost-only, over the papers the other lists found
                 from . import facetmatch
                 m = facetmatch.match(store, query)
                 if m is None:
                     raise _Absent("no facet table (no enrich profile)")
-                ranked_p = facetmatch.rank(m, score=rp["facet_score"], kind_weights=rp["facet_kind_weights"])
-                if restricted:
-                    ok = allowed([p for p, _, _ in ranked_p])
-                    ranked_p = [x for x in ranked_p if x[0] in ok]
+                cands = {unit_of(n, raw) for n, its in ranked.items() for raw, _ in its}
+                cands.discard(None)
+                cands = allowed_paper(sorted(cands))
+                ranked_p, notes = facetmatch.rank(store, m, cands, score=rp["facet_score"],
+                                                  kind_weights=rp["facet_kind_weights"],
+                                                  keywords=rp["facet_keywords"])
+                degraded.extend(x for x in notes if x not in degraded)
                 ranked_p = ranked_p[:depth]
                 for p, _, why in ranked_p:
                     facet_why[p] = [dict(w, fidelity=f"enrich:{m.get('profile_id')}") for w in why]
                 items = [(p, s) for p, s, _ in ranked_p]
+        except CardsUnavailable as e:
+            degraded.append(f"{name} unavailable: {e}")
+            continue
         except (_Unavailable, _Absent) as e:
             note = f"{name} unavailable: {e}"
             if explicit or isinstance(e, _Unavailable):
@@ -991,44 +1091,20 @@ def _fused_search(store, query: str, *, k, kinds, paper_id, pool, max_chars, mod
         ranked[name] = items
         counts[name] = len(items)
 
-    if mode == "dense" and not explicit and not any(counts.get(x) for x in counts if x not in _LEXICAL):
-        fallback = [x for x in TARGET_LISTS[target] if x in _LEXICAL and x in applies and x not in ranked]
-        if fallback and "chunk-bm25" in fallback:
+    if mode == "dense" and not explicit and not any(counts.get(x) for x in ranked if x not in _LEXICAL):
+        if "chunk-bm25" in applies and "chunk-bm25" not in ranked:
             degraded.append("dense lists returned nothing: lexical lists instead")
-            rows, info = lexical(store, query, kinds=kinds, paper_id=paper_id, limit=depth_of("chunk-bm25"),
-                                 filters=filters, planner=planner, resolved=rp)
-            rows = [r for r in rows if not ex_papers or r["paper_id"] not in ex_papers]
-            for r in rows:
-                chunks[r["chunk_id"]] = r
-            ranked["chunk-bm25"] = [(r["chunk_id"], -r["bm25"]) for r in rows]
-            counts["chunk-bm25"] = len(rows)
+            depth_eff["chunk-bm25"] = pool
+            ranked["chunk-bm25"] = chunk_bm25(pool)
+            counts["chunk-bm25"] = len(ranked["chunk-bm25"])
 
     # --- units of the target -----------------------------------------------------------------------
-    def unit_of(name, raw):
-        if name in _PAPER_LISTS:
-            return raw
-        c = chunks[raw]
-        pid = c["paper_id"]
-        if target == "paper":
-            return pid
-        if target == "section":
-            return f"{pid}#{c['section_id']}" if c.get("section_id") else None
-        if target == "table":
-            if c["kind"] == "table_row":
-                oid = (c.get("meta") or {}).get("table_object_id")
-            elif c["kind"] == "table":
-                oid = c.get("object_id")
-            else:
-                oid = None
-            return f"{pid}#{oid}" if oid else None
-        return raw
-
-    by_unit: dict[str, list] = {}  # unit -> [(best raw rank over lists, record id)]
+    by_unit: dict[str, list] = {}  # unit -> [(raw rank in a list, record id)]
     unit_ranked: dict[str, list] = {}
     for name, items in ranked.items():
         out_items = []
         for r, (raw, sc) in enumerate(items, 1):
-            u = unit_of(name, raw)
+            u = unit_of(name, raw) if not legacy_group else raw
             if u is None:
                 continue
             out_items.append((u, sc))
@@ -1036,9 +1112,12 @@ def _fused_search(store, query: str, *, k, kinds, paper_id, pool, max_chars, mod
                 by_unit.setdefault(u, []).append((r, raw))
         unit_ranked[name] = out_items
     weights = {name: rp["list_weights"].get(name, 1.0) for name in unit_ranked}
-    fused, list_ranks = fuse(unit_ranked, form=rp["fusion"], k=rp["rrf_k"], weights=weights, agg=rp["agg"])
-    pool_order = [u for u, _ in fused][:pool * max(1, len(unit_ranked))]
+    fused, list_ranks = fuse(unit_ranked, form=rp["fusion"], k=rp["rrf_k"], weights=weights, agg=rp["agg"],
+                             tied=("facet",))
     order = [u for u, _ in fused]
+    pool_order = order[:pool * max(1, len(unit_ranked))]
+    if sum(1 for x in unit_ranked if unit_ranked[x]) > 1:
+        order = order[:pool]  # as today's hybrid: the fused pool
     score = dict(fused)
 
     # --- the best record of each unit ----------------------------------------------------------------
@@ -1047,6 +1126,8 @@ def _fused_search(store, query: str, *, k, kinds, paper_id, pool, max_chars, mod
         return list(dict.fromkeys(cid for _, cid in recs))
 
     def best_record(u, sup):
+        if legacy_group or record_units:
+            return chunks.get(u)
         own = [c for c in sup if chunks[c]["kind"] != "cite_context"]
         if target == "table":
             pid, oid = u.split("#", 1)
@@ -1076,7 +1157,13 @@ def _fused_search(store, query: str, *, k, kinds, paper_id, pool, max_chars, mod
         prof = card_store_profile if card_store_profile in have_cards else ("card0" if "card0" in have_cards else None)
         if prof is None or not pids:
             return {}
-        got = store.get_cards(pids, prof)
+        try:
+            got = store.get_cards(pids, prof)
+        except CardsUnavailable as e:
+            note = f"cards unavailable: {e}"
+            if note not in degraded:
+                degraded.append(note)
+            return {}
         cards_shown.update({p: prof for p in got})
         return got
 
@@ -1107,6 +1194,9 @@ def _fused_search(store, query: str, *, k, kinds, paper_id, pool, max_chars, mod
             degraded.append(f"rerank unavailable: {type(e).__name__}: {e}")
             rr_score = {}
 
+    paper_count: dict[str, int] = {}
+    if legacy_group:
+        order, paper_count = _group([u for u in order if u in chunks], chunks, k)
     top = order[:k]
     recs = {u: recs_cache[u] for u in top if u in recs_cache}
     recs.update(unit_records([u for u in top if u not in recs]))
@@ -1118,9 +1208,11 @@ def _fused_search(store, query: str, *, k, kinds, paper_id, pool, max_chars, mod
         h = _chunk_hit(b, max_chars)
         h["score"] = rr_score[u] if rr_score else score.get(u)
         h["ranks"] = {name: list_ranks[name][u] for name in unit_ranked if u in list_ranks[name]}
-        if target is None or target in ("passage", "figure", "equation"):
+        if record_units or legacy_group:
             if u in cosine:
                 h["ranks"]["cosine"] = round(cosine[u], 5)
+            if legacy_group:
+                h["paper_hits"] = paper_count[chunks[u]["paper_id"]]
         else:
             h["unit"] = target
             h["unit_id"] = u
@@ -1139,8 +1231,9 @@ def _fused_search(store, query: str, *, k, kinds, paper_id, pool, max_chars, mod
                 h["facets_matched"] = facet_why[u]
         hits.append(h)
 
-    ran_lex = any(x in _LEXICAL for x in ranked)
-    ran_dense = any(x not in _LEXICAL for x in ranked)
+    ran_names = [x for x in ranked if rp["list_weights"].get(x, 1.0) > 0 and ranked[x]]  # fetched, weighted, non-empty
+    ran_lex = any(x in _LEXICAL for x in ran_names)
+    ran_dense = any(x not in _LEXICAL for x in ran_names)
     ran = "hybrid" if ran_lex and ran_dense else ("dense" if ran_dense else "bm25")
     if rerank_model:
         ran += "+rerank"
@@ -1170,8 +1263,9 @@ def _fused_search(store, query: str, *, k, kinds, paper_id, pool, max_chars, mod
            "bm25_rescored": ran_flags["rescored"], "requested": dict(params or {}), "lists": list(want),
            "target": target, "card_profile": card_store_profile,
            "card_keywords": rp["card_keywords"] if cp == "card1" else None,
-           "list_weights": {name: rp["list_weights"].get(name, 1.0) for name in want},
-           "list_weights_applied": rp["fusion"] != "rrf", "list_depth": {name: depth_eff.get(name, pool) for name in want},
+           "facet_keywords": rp["facet_keywords"] if "facet" in want else None,
+           "list_weights": {name: float(rp["list_weights"].get(name, 1.0)) for name in want},
+           "list_depth": {name: depth_eff.get(name, pool) for name in want},
            "facet_kind_weights": ({**_facet_weights(), **rp["facet_kind_weights"]}
                                   if rp["facet_score"] == "idf_kind" else None)}
     if not ran_flags["rescored"]:

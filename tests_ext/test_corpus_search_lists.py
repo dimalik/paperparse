@@ -71,10 +71,13 @@ def test_table_only_through_a_row(s):
     assert s.get_chunk(h["support"][0])["kind"] == "table_row"
 
 
-def test_facet_alias_only_through_the_facet_list(s):
+def test_facet_alias_boosts_and_never_brings_a_paper_in(s):
     assert search(s, "gec", mode="bm25", k=5)["hits"] == []
-    out = search(s, "gec", target="paper", lists=["facet"], k=5)
-    assert _pids(out) == [A]
+    alone = search(s, "gec", target="paper", lists=["facet"], k=5)
+    assert alone["hits"] == [] and alone["lists"] == {"facet": 0}  # boost-only: no other list, nothing scored
+    base = search(s, "gec abstractword", target="paper", lists=["card-bm25"], k=5)
+    out = search(s, "gec abstractword", target="paper", lists=["card-bm25", "facet"], k=5)
+    assert out["lists"]["facet"] == 1 and _pids(out)[0] == A and set(_pids(out)) == set(_pids(base))
     fm = out["hits"][0]["facets_matched"]
     assert fm[0]["kind"] == "task" and fm[0]["value"] == "grammatical error correction"
     assert fm[0]["fidelity"].startswith("enrich:")
@@ -198,26 +201,32 @@ def test_list_weight_zero_removes_a_list(s):
     assert off["params"]["list_weights"] == {"chunk-bm25": 1.0, "cited-bm25": 0.0}
 
 
-def test_weighted_forms_follow_the_weights(s):
+def test_every_form_follows_the_weights(s):
     q, lists = "QUOKKAWORD", ["chunk-bm25", "cited-bm25"]
-    for form in ("wrrf", "convex_minmax", "convex_z"):
+    for form in ("rrf", "wrrf", "convex_minmax", "convex_z"):
         up = search(s, q, target="paper", lists=lists, k=5, params={"fusion": form,
                                                                     "list_weights": {"cited-bm25": 3.0}})
         down = search(s, q, target="paper", lists=lists, k=5, params={"fusion": form,
                                                                       "list_weights": {"chunk-bm25": 3.0}})
         assert _pids(up)[0] == C and _pids(down)[0] == A, form
-        assert up["params"]["fusion"] == form and up["params"]["list_weights_applied"] is True
-    rrf = search(s, q, target="paper", lists=lists, k=5, params={"list_weights": {"cited-bm25": 3.0}})
-    assert rrf["params"]["list_weights_applied"] is False  # rrf: only 0 counts
-    assert _pids(rrf) == _pids(search(s, q, target="paper", lists=lists, k=5))
+        assert up["params"]["fusion"] == form and up["params"]["list_weights"] == {"chunk-bm25": 1.0, "cited-bm25": 3.0}
+    one = fuse({"x": [("P", 1.0)], "y": [("Q", 1.0)]}, weights={"x": 1.0, "y": 1.0})[0]
+    assert one == [("P", 1 / 61), ("Q", 1 / 61)]  # weight 1: exactly the unweighted terms
 
 
-def test_convex_normalisation_maps_a_single_score_to_one():
+def test_convex_normalisation_single_equal_and_absent():
     one, _ = fuse({"a": [("X", 5.0)], "b": [("Y", 2.0), ("Z", 1.0)]}, form="convex_minmax")
-    assert dict(one) == {"X": 1.0, "Y": 1.0, "Z": 0.0}
-    z, _ = fuse({"a": [("X", 5.0)], "b": [("Y", 3.0), ("Z", 1.0)]}, form="convex_z")
-    assert dict(z) == {"X": 1.0, "Y": 1.0, "Z": -1.0}
+    assert dict(one) == {"X": 1.0, "Y": 1.0, "Z": 0.0}  # one score maps to 1
     assert [u for u, _ in one] == ["X", "Y", "Z"]  # ties by unit id
+    flat, _ = fuse({"a": [("X", 0.7), ("Y", 0.7), ("Z", 0.7)], "b": [("Z", 3.0), ("W", 1.0)]}, form="convex_minmax")
+    assert dict(flat) == {"Z": 1.0, "W": 0.0, "X": 0.0, "Y": 0.0}  # all equal (> 1 item): 0, no information
+    z, _ = fuse({"a": [("X", 5.0)], "b": [("Y", 3.0), ("Z", 1.0)]}, form="convex_z")
+    # X is absent from b: it gets b's lowest z (-1), not 0; a list of one item lifts nobody
+    assert dict(z) == {"X": 0.0, "Y": 1.0, "Z": -1.0}
+    z2, _ = fuse({"a": [("P", 10.0), ("Q", 9.0), ("R", 1.0)], "b": [("P", 5.0), ("Q", 4.0), ("X", 3.0), ("Y", 2.9)]},
+                 form="convex_z")
+    d = dict(z2)
+    assert d["X"] < d["Q"] and d["R"] < d["Q"]  # absent units are not lifted to the list's mean
 
 
 def test_rrf_k_and_list_depth_change_the_result(s):
@@ -231,11 +240,18 @@ def test_rrf_k_and_list_depth_change_the_result(s):
 
 def test_facet_score_knob_reorders(s):
     q = "Italian error correction widgets"
-    idf = search(s, q, target="paper", lists=["facet"], k=5)
-    kind = search(s, q, target="paper", lists=["facet"], k=5,
-                  params={"facet_score": "idf_kind", "facet_kind_weights": {"language": 5}})
+    lists = ["card-bm25", "facet"]
+    w = {"list_weights": {"card-bm25": 0.001}}  # the facet list decides the order
+    idf = search(s, q, target="paper", lists=lists, k=5, params=w)
+    kind = search(s, q, target="paper", lists=lists, k=5,
+                  params={**w, "facet_score": "idf_kind", "facet_kind_weights": {"language": 5}})
     assert _pids(idf)[0] == B and _pids(kind)[0] == A
     assert kind["params"]["facet_kind_weights"]["language"] == 5.0 and kind["params"]["facet_kind_weights"]["task"] == 2.0
+    kw = search(s, "ZEBRAFINCH widgets", target="paper", lists=lists, k=5)
+    assert all(m["value"] != "zebrafinch" for h in kw["hits"] for m in h.get("facets_matched", []))
+    assert kw["params"]["facet_keywords"] == "in_text"
+    allk = search(s, "ZEBRAFINCH widgets", target="paper", lists=lists, k=5, params={"facet_keywords": "all"})
+    assert any(m["value"] == "zebrafinch" for h in allk["hits"] for m in h.get("facets_matched", []))
 
 
 def test_params_echo_and_validation(s):
@@ -245,7 +261,7 @@ def test_params_echo_and_validation(s):
         assert key in p
     assert p["fusion"] == "convex_z" and p["rrf_k"] == 60 and p["target"] == "paper"
     assert p["requested"] == {"fusion": "convex_z"} and p["card_profile"] == "card1"
-    for bad in ({"fusion": "max"}, {"list_weights": {"nope": 1}}, {"list_weights": {"facet": -1}},
+    for bad in ({"fusion": "max"}, {"facet_keywords": "some"}, {"list_weights": {"nope": 1}}, {"list_weights": {"facet": -1}},
                 {"list_depth": {"facet": 0}}, {"agg": "sum"}, {"facet_score": "x"}, {"card_keywords": "x"},
                 {"facet_kind_weights": {"colour": 1}}):
         with pytest.raises(ValueError):
@@ -358,3 +374,151 @@ def test_cited_and_row_dense_with_the_hold_out(tmp_path):
     tab = search(st, "WOMBATWORD 39", target="table", lists=["row-dense"], embedder=EMB, k=3)
     assert tab["hits"][0]["paper_id"] == D and tab["hits"][0]["unit"] == "table"
     st.close()
+
+
+# --- review fixes (PKG-178 review) -------------------------------------------------------------------
+
+def _embed_rich(st):
+    import numpy as np
+    rows = [{"chunk_id": r["chunk_id"], "paper_id": r["paper_id"], "model_id": MODEL, "dim": EMB.dim,
+             "dtype": "float16", "text_sha256": r["text_sha256"], "vec": EMB.vec(r["text_embed"]).astype(np.float16).tobytes()}
+            for r in st.chunks_for_embedding(MODEL, kinds=["cite_context", "table_row"])]
+    return st.put_vectors(rows)
+
+
+def test_refill_counts_fetched_items_not_survivors():
+    from paperparse_ext.corpus.search import _refill
+    src = [(f"x{i}", i < 9) for i in range(100)]  # the first 9 are held out by the post-filter
+    calls = []
+
+    def fetch(lim):
+        calls.append(lim)
+        return src[:lim]
+
+    kept, capped = _refill(fetch, lambda x: "p", 10, None, post=lambda raw: [x for x in raw if not x[1]])
+    assert len(kept) == 10 and kept[0][0] == "x9" and not capped and calls == [10, 40]
+
+
+def test_refill_cap_sets_a_degraded_note(s, monkeypatch):
+    import paperparse_ext.corpus.search as S
+    kept, capped = S._refill(lambda lim: [("x", 1)] * lim, lambda x: "p", 5, lambda pids: set(), post=None)
+    assert kept == [] and capped
+    monkeypatch.setattr(S, "MAX_ROWS", 4)
+    out = search(s, "widgets", target="paper", lists=["card-bm25"], k=5, params={"list_depth": {"card-bm25": 2}},
+                 exclude={"paper_ids": [A, B, C]})
+    assert any("restrictions left" in d for d in out.get("degraded", []))
+
+
+def test_cited_dense_refills_past_held_out_top_contexts(tmp_path):
+    corpus = build_corpus(tmp_path, citers=("A", "B", "D"))
+    st = open_db(corpus / "corpus.sqlite")
+    _embed_rich(st)
+    q = "QUOKKAWORD sampling"
+    full = st.dense_search(MODEL, EMB.vec(q), kinds=["cite_context"], limit=10)
+    order = [st.get_chunk(c)["meta"]["citing_paper_id"] for c, _ in full]
+    assert len(order) == 3
+    for lists in (["cited-dense"], ["cited-bm25"]):
+        out = search(st, q, target="paper", lists=lists, embedder=EMB, k=5, params={"list_depth": {lists[0]: 1}},
+                     exclude={"citing_paper_ids": order[:2]})
+        assert out["lists"] == {lists[0]: 1} and _pids(out) == [C], lists  # the third context, refilled
+        h = out["hits"][0]
+        assert st.get_chunk(h["support"][0])["meta"]["citing_paper_id"] == order[2] or lists[0] == "cited-bm25"
+    gone = search(st, q, target="paper", lists=["cited-dense"], embedder=EMB, k=5, exclude={"citing_paper_ids": order})
+    assert gone["lists"] == {"cited-dense": 0} and "degraded" not in gone
+    st.close()
+
+
+def test_facet_ties_share_one_rank_and_boost_only():
+    tied = [(f"p{i:04d}", 0.69) for i in range(1000)]  # 85k-style: one common value, every paper tied
+    ranked = {"chunk-bm25": [("z1", 9.0), ("z2", 5.0), ("p0999", 1.0)], "facet": tied}
+    fused, ranks = fuse(ranked, tied=("facet",))
+    assert set(ranks["facet"].values()) == {500.5}
+    d = dict(fused)
+    assert d["p0000"] == pytest.approx(1 / 560.5) and d["p0999"] == pytest.approx(1 / 63 + 1 / 560.5)
+    assert [u for u, _ in fused][:3] == ["p0999", "z1", "z2"]  # a tied facet value adds 1/560.5, not 1/61
+    conv, _ = fuse(ranked, form="convex_minmax", tied=("facet",))
+    assert dict(conv)["p0000"] == 0.0  # all-equal list: no information
+
+
+def test_paper_lists_only_return_papers_of_this_file(tmp_path):
+    import sqlite3
+    corpus = build_corpus(tmp_path)
+    ghost = "0" * 16
+    con = sqlite3.connect(corpus / "enrich.sqlite")
+    con.execute("INSERT INTO facet VALUES(?,?,?,?)", (ghost, "task", "grammatical error correction", "GEC"))
+    con.commit()
+    con.close()
+    st = open_db(corpus / "corpus.sqlite")
+    st.put_cards([__import__("paperparse_ext.corpus.cards", fromlist=["x"]).card_row(ghost, "card0", "ghost widgets GHOSTWORD",
+                                                                                     "parse")])
+    st.close()
+    st = open_db(corpus / "corpus.sqlite")
+    for lists, q in ((["card-bm25"], "GHOSTWORD widgets"), (["card-bm25", "facet"], "gec widgets")):
+        out = search(st, q, target="paper", lists=lists, k=1, card_profile="card0", return_pool=True)
+        assert ghost not in out["pool"] and len(out["hits"]) == 1, lists
+    st.close()
+
+
+def test_weight_zero_list_is_not_in_mode_or_model(s):
+    o = search(s, "widgets", embedder=EMB, k=3, lists=["chunk-bm25", "chunk-dense"],
+               params={"list_weights": {"chunk-dense": 0}})
+    assert o["mode"] == "bm25" and "model" not in o and o["lists"]["chunk-dense"] == 0
+
+
+def test_card_search_paper_id_and_kinds_restrict_row_lists(s):
+    from paperparse_ext.corpus.search import fts_query
+    assert [h["paper_id"] for h in s.card_search(fts_query("widgets"), profile="card0", limit=5, paper_id=B)] == [B]
+    out = search(s, "WOMBATWORD", target="table", lists=["row-bm25"], kinds=["passage"], k=3)
+    assert out["hits"] == [] and any("row-bm25 unavailable" in d for d in out["degraded"])
+
+
+def test_dense_fallback_excludes_before_the_cut(s):
+    out = search(s, "widgets", mode="dense", embedder=None, k=3, exclude={"paper_ids": [A]},
+                 params={"pool": 3})
+    assert "dense lists returned nothing: lexical lists instead" in out["degraded"]
+    assert len(out["hits"]) == 3 and A not in _pids(out)
+
+
+@pytest.mark.parametrize("bad", ["empty", "garbage", "schema"])
+def test_a_damaged_card_file_degrades_and_is_never_written(tmp_path, bad):
+    import sqlite3
+    from paperparse_ext.corpus.db import card_db_path
+    corpus = build_corpus(tmp_path, vectors=False)
+    p = card_db_path(corpus, "card1")
+    if bad == "empty":
+        p.write_bytes(b"")
+    elif bad == "garbage":
+        p.write_bytes(b"not a database, just garbage" * 200)
+    else:
+        con = sqlite3.connect(p)
+        con.execute("UPDATE card_meta SET value = 'other/9' WHERE key = 'schema'")
+        con.commit()
+        con.close()
+    before = p.read_bytes()
+    st = open_db(corpus / "corpus.sqlite")
+    out = search(st, "ZEBRAFINCH widgets", target="paper", lists=["card-bm25", "chunk-bm25"], k=5, card_profile="card1")
+    assert any(d.startswith("card-bm25 unavailable") for d in out["degraded"]) and "card-bm25" not in out["lists"]
+    assert out["hits"] and p.read_bytes() == before
+    st.close()
+
+
+def test_a_read_only_tree_is_searched_without_writes(tmp_path):
+    import os
+    corpus = build_corpus(tmp_path)
+    files = sorted(x for x in corpus.rglob("*") if x.is_file())
+    stamp = {x: x.read_bytes() for x in files}
+    for x in files:
+        os.chmod(x, 0o444)
+    for d in sorted({x.parent for x in files}, key=lambda d: -len(d.parts)):
+        os.chmod(d, 0o555)
+    try:
+        st = open_db(corpus / "corpus.sqlite")
+        out = search(st, "ZEBRAFINCH gec widgets", target="paper", embedder=EMB, k=5)
+        assert out["lists"]["card-bm25"] >= 1 and "card-dense" in out["lists"]
+        st.close()
+    finally:
+        for d in sorted({x.parent for x in files}):
+            os.chmod(d, 0o755)
+        for x in files:
+            os.chmod(x, 0o644)
+    assert {x: x.read_bytes() for x in files} == stamp and sorted(x for x in corpus.rglob("*") if x.is_file()) == files

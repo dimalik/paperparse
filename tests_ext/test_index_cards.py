@@ -95,12 +95,12 @@ def test_card0_only_without_enrich_then_card1_after_it(idx):
     rc, out, err = _cards(idx, fake)
     assert rc == 0 and out["gate"] == "pass", (out, err)
     n = out["numbers"]
-    assert n["cards"] == {"card0": N} and n["enrich"] == {"used": False, "why": "not run"}
+    assert n["cards"] == {"card0": N} and n["enrich"] == {"state": "absent", "profile_id": None}
     assert n["card0_arxiv_abstract_share"] == round(1 / N, 4) and n["card0_arxiv_title_share"] == 0.0
     assert n["vectors"] == {MODEL: {"card0": {"vectors": N, "embedded_now": True, "empty": 0}}}
     c = {x["name"]: x for x in out["checks"]}
     assert c["card0_coverage_id_mismatch"]["value"] == 0 and c["card_vectors_id_mismatch"]["value"] == 0
-    assert "card1_coverage_id_mismatch" not in c and c["enrich_current"]["ok"]
+    assert "card1_coverage_id_mismatch" not in c and "enrich_records_mismatch" not in c
     f = read_card_db(idx / "cards" / "card0" / "cards.sqlite")
     assert [r["paper_id"] for r in f["rows"]] == sorted(_pids(idx)) and f["fts_rows"] == N
     assert {r["fidelity"] for r in f["rows"]} == {"parse", "parse+arxiv"}
@@ -128,7 +128,8 @@ def test_card0_only_without_enrich_then_card1_after_it(idx):
     assert n["vectors"][MODEL]["card0"]["embedded_now"] is False  # card0 unchanged: its vectors kept
     assert n["vectors"][MODEL]["card1"]["embedded_now"] is True
     c = {x["name"]: x for x in out["checks"]}
-    for name in ("card1_coverage_id_mismatch", "card1_enriched_id_mismatch", "card_fts_id_mismatch"):
+    for name in ("card1_coverage_id_mismatch", "card1_enriched_id_mismatch", "card_fts_id_mismatch",
+                 "enrich_records_mismatch", "enrich_table_mismatch"):
         assert c[name]["value"] == 0, name
     assert c["facet_rows"]["value"] > 0
     f1 = read_card_db(idx / "cards" / "card1" / "cards.sqlite")
@@ -186,3 +187,76 @@ def test_no_banned_strings_in_new_files():
                 "tests_ext/test_corpus_search_lists.py", "tests_ext/test_corpus_search_snapshot.py"):
         t = (root / rel).read_text()
         assert not [b for b in banned if b in t], rel
+
+
+def _enriched(idx):
+    with fake_llm(FakeChat()):
+        rc, _, err = run("run", "enrich", "--index", idx, "--endpoint", URL)
+    assert rc == 0, err
+    rc, out, err = _cards(idx, FakeEndpoint())
+    assert rc == 0 and out["gate"] == "pass", (out, err)
+    return out
+
+
+def test_a_record_edited_outside_the_stage_is_detected(idx):
+    _enriched(idx)
+    pid = _pids(idx)[0]
+    f = next((idx / "enrich" / pid).glob("*.json"))
+    rec = json.loads(f.read_text())
+    rec["keywords"] = [{"term": "INJECTEDKEYWORD", "norm": "injectedkeyword", "in_text": True}]
+    f.write_text(json.dumps(rec))  # profile and bundle sha unchanged: still "current" for enrich.run
+    rc, out, err = _cards(idx, FakeEndpoint())
+    assert rc == 1 and out["gate"] == "fail", err
+    c = {x["name"]: x for x in out["checks"]}
+    assert c["enrich_records_mismatch"]["value"] == 1 and not c["enrich_records_mismatch"]["advisory"]
+    assert c["enrich_table_mismatch"]["value"] == 0
+
+
+def test_an_edited_facet_table_is_detected(idx):
+    import sqlite3
+    _enriched(idx)
+    con = sqlite3.connect(idx / "enrich.sqlite")
+    con.execute("INSERT INTO facet VALUES('0000000000000000', 'task', 'x', 'x')")
+    con.commit()
+    con.close()
+    rc, out, _ = _cards(idx, FakeEndpoint())
+    c = {x["name"]: x for x in out["checks"]}
+    assert rc == 1 and c["enrich_table_mismatch"]["value"] == 1 and c["enrich_records_mismatch"]["value"] == 0
+
+
+def test_stale_or_unfinished_enrich_refuses_and_leftover_card1_is_kept(idx):
+    _enriched(idx)
+    mp = idx / "state" / "enrich.json"
+    m = json.loads(mp.read_text())
+    stale = dict(m, code_sha256="0" * 64)
+    mp.write_text(json.dumps(stale))
+    for extra in ((), ("--redo",)):
+        rc, out, _ = _cards(idx, FakeEndpoint(), *extra)
+        assert rc == 2 and "run enrich first" in out["error"]["message"], extra
+    assert (idx / "cards" / "card1" / "cards.sqlite").is_file()
+    mp.write_text(json.dumps(dict(m, status="running")))
+    rc, out, _ = _cards(idx, FakeEndpoint())
+    assert rc == 2 and "run enrich first" in out["error"]["message"]
+    mp.unlink()  # enrich never ran (no manifest) but card1 sets exist: refused, never deleted
+    rc, out, _ = _cards(idx, FakeEndpoint(), "--redo")
+    assert rc == 2 and out["error"]["profiles"] == ["card1", "card1-intext"]
+    assert (idx / "cards" / "card1" / "cards.sqlite").is_file() and (idx / "cards" / "card1-intext").is_dir()
+
+
+def test_vector_sets_are_swept_and_a_tampered_set_is_made_again(idx):
+    rc, out, err = _cards(idx, FakeEndpoint())
+    assert rc == 0, err
+    junk = idx / "cards" / "card0" / "some-old-model"
+    junk.mkdir()
+    (junk / "meta.json").write_text("{}")
+    vdir = idx / "cards" / "card0" / "qwen3-embedding-0.6b"
+    meta = json.loads((vdir / "meta.json").read_text())
+    (vdir / "meta.json").write_text(json.dumps(dict(meta, note="edited")))
+    fake = FakeEndpoint()
+    rc, out, err = _cards(idx, fake)
+    assert rc == 0 and out["numbers"]["vectors"][MODEL]["card0"]["embedded_now"] is True, err
+    assert fake.embed_calls and not junk.exists()
+    man = json.loads((idx / "state" / "cards.json").read_text())
+    assert sorted(man["shards"]) == ["cards/card0/cards.sqlite", "cards/card0/qwen3-embedding-0.6b"]
+    rc, v, _ = run("verify", "--index", idx, "--stage", "cards")
+    assert rc == 0 and v["shards_ok"] == 2

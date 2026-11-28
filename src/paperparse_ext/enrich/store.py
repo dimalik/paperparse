@@ -23,7 +23,8 @@ from .schema import lang_norm, norm_term, profile_id, validate
 
 __all__ = ["INDEX_SCHEMA", "DB_NAME", "StoreError", "enrich_dir", "db_path", "load_doc", "load_aliases",
            "alias", "query_norm", "current_profile", "record_path", "compute", "put", "get", "records",
-           "rebuild", "use", "status", "facets", "papers", "facts", "FACET_KINDS", "facet_postings", "facet_rows", "facet_values"]
+           "rebuild", "use", "status", "facets", "papers", "facts", "FACET_KINDS", "facet_postings", "facet_rows", "facet_values",
+           "facet_paper_scores", "facet_paper_rows"]
 
 INDEX_SCHEMA = "paperparse-enrich-index/1"
 DB_NAME = "enrich.sqlite"
@@ -401,19 +402,39 @@ def _open_ro(corpus: Path) -> sqlite3.Connection | None:
     return con
 
 
+_CODE_LIKE = __import__("re").compile(r"^[a-z]{2,3}$")
+
+
 def facet_postings(corpus: Path, pairs, limit: int | None = None) -> dict | None:
-    """For ``(kind, value)`` pairs (query n-grams, as typed): the value in the form the index stores
-    (``query_norm``: normalised, alias applied) and the papers holding it. Returns ``{"profile_id",
-    "n_papers" (indexed records), "values": {(kind, value): {"norm", "name", "papers": [paper ids
-    sorted]}}}`` with only the pairs that match; ``limit`` caps the papers per value (None: all).
-    None when there is no ``enrich.sqlite``. Read-only."""
+    """For ``(kind, value)`` pairs (query n-grams, as typed): the stored value they name and its
+    document frequency. Kinds other than ``language``: ``query_norm`` (normalised, alias applied).
+    ``language``: by name only — ``norm_term`` then the alias, or the normalised name of a stored
+    language; a bare 2–3 letter token (``it``, ``to``) never matches (free text is full of them).
+    Returns ``{"profile_id", "n_papers" (indexed records), "values": {(kind, value): {"norm", "name",
+    "df"}}}`` with only the pairs that match; None when there is no ``enrich.sqlite``. Read-only;
+    ``df`` is counted in SQL. ``limit`` is accepted for compatibility and unused."""
     con = _open_ro(corpus)
     if con is None:
         return None
     try:
         aliases = load_aliases(corpus)
+        lang_names: dict | None = None
         want: dict = {}
         for kind, value in pairs:
+            if kind == "language":
+                v = norm_term(value)
+                if not v or _CODE_LIKE.match(v):
+                    continue
+                if lang_names is None:
+                    lang_names = {}
+                    for r in con.execute("SELECT DISTINCT norm, name FROM facet WHERE kind = 'language'"):
+                        lang_names.setdefault(norm_term(r["name"]), r["norm"])
+                cands = {alias(aliases, "language", v)}
+                if v in lang_names:
+                    cands.add(lang_names[v])
+                for n in cands:
+                    want.setdefault((kind, n), []).append((kind, value))
+                continue
             n = query_norm(aliases, kind, value)
             if n:
                 want.setdefault((kind, n), []).append((kind, value))
@@ -423,21 +444,65 @@ def facet_postings(corpus: Path, pairs, limit: int | None = None) -> dict | None
         for i in range(0, len(keys), 400):
             part = keys[i:i + 400]
             cond = " OR ".join("(kind = ? AND norm = ?)" for _ in part)
-            got: dict = {}
-            for r in con.execute(f"SELECT kind, norm, paper_id, name FROM facet WHERE {cond} "
-                                 "ORDER BY kind, norm, paper_id", [x for kn in part for x in kn]):
-                g = got.setdefault((r["kind"], r["norm"]), {"papers": [], "names": set()})
-                g["papers"].append(r["paper_id"])
-                if r["name"]:
-                    g["names"].add(r["name"])
-            for kn, g in got.items():
-                papers = sorted(set(g["papers"]))
-                if limit is not None:
-                    papers = papers[:max(0, int(limit))]
-                for pair in want[kn]:
-                    out[pair] = {"norm": kn[1], "name": min(g["names"]) if g["names"] else kn[1], "papers": papers,
-                                 "df": len(set(g["papers"]))}
+            for r in con.execute(f"SELECT kind, norm, MIN(name) AS name, COUNT(DISTINCT paper_id) AS df FROM facet "
+                                 f"WHERE {cond} GROUP BY kind, norm", [x for kn in part for x in kn]):
+                for pair in want[(r["kind"], r["norm"])]:
+                    if pair not in out or out[pair]["df"] < r["df"]:
+                        out[pair] = {"norm": r["norm"], "name": r["name"] or r["norm"], "df": r["df"]}
         return {"profile_id": current_profile(corpus), "n_papers": n_papers, "values": out}
+    finally:
+        con.close()
+
+
+def facet_paper_scores(corpus: Path, weights: dict, paper_ids) -> dict | None:
+    """``{paper_id: Σ weight}`` over the given ``{(kind, norm): weight}`` values each paper holds,
+    summed in SQL, for ``paper_ids`` only. None when there is no ``enrich.sqlite``. Read-only."""
+    con = _open_ro(corpus)
+    if con is None:
+        return None
+    try:
+        keys = sorted(weights)
+        ids = list(dict.fromkeys(paper_ids))
+        out: dict = {}
+        if not keys or not ids:
+            return out
+        for i in range(0, len(keys), 200):
+            kpart = keys[i:i + 200]
+            case = " ".join("WHEN kind = ? AND norm = ? THEN ?" for _ in kpart)
+            cargs = [x for kn in kpart for x in (*kn, float(weights[kn]))]
+            cond = " OR ".join("(kind = ? AND norm = ?)" for _ in kpart)
+            kargs = [x for kn in kpart for x in kn]
+            for j in range(0, len(ids), 500):
+                ipart = ids[j:j + 500]
+                for r in con.execute(f"SELECT paper_id, SUM(CASE {case} ELSE 0 END) FROM "
+                                     f"(SELECT DISTINCT paper_id, kind, norm FROM facet WHERE ({cond}) AND paper_id IN "
+                                     f"({','.join('?' * len(ipart))})) GROUP BY paper_id",
+                                     [*cargs, *kargs, *ipart]):
+                    out[r[0]] = out.get(r[0], 0.0) + float(r[1])
+        return out
+    finally:
+        con.close()
+
+
+def facet_paper_rows(corpus: Path, values, paper_ids) -> list[tuple] | None:
+    """``(paper_id, kind, norm, name)`` of the given ``(kind, norm)`` values held by ``paper_ids``,
+    sorted. None when there is no ``enrich.sqlite``. Read-only."""
+    con = _open_ro(corpus)
+    if con is None:
+        return None
+    try:
+        keys = sorted(set(values))
+        ids = list(dict.fromkeys(paper_ids))
+        out: list = []
+        for i in range(0, len(keys), 200):
+            kpart = keys[i:i + 200]
+            cond = " OR ".join("(kind = ? AND norm = ?)" for _ in kpart)
+            for j in range(0, len(ids), 500):
+                ipart = ids[j:j + 500]
+                out += [tuple(r) for r in con.execute(
+                    f"SELECT DISTINCT paper_id, kind, norm, name FROM facet WHERE ({cond}) AND paper_id IN "
+                    f"({','.join('?' * len(ipart))})", [x for kn in kpart for x in kn] + ipart)]
+        return sorted(out)
     finally:
         con.close()
 

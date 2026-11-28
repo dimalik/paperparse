@@ -46,7 +46,7 @@ from .ftsplan import DEFAULT_TOKENIZER, DEFAULT_WEIGHTS, TOKENIZERS
 
 __all__ = ["SCHEMA", "SqliteStore", "EmbedCache", "open_db", "index_paper", "TOKENIZERS", "FTS_COLUMNS",
            "LEGACY_FTS_COLUMNS", "split_header", "QueryTimeout", "CARDS_DIR", "CARD_DB", "CARD_SCHEMA",
-           "card_db_path", "check_card_profile", "card_rows_digest", "write_card_db", "read_card_db", "read_card_texts"]
+           "card_db_path", "check_card_profile", "CardsUnavailable", "keywords_digest", "card_rows_digest", "write_card_db", "read_card_db", "read_card_texts"]
 
 SCHEMA = "paperparse-corpus/1"
 FTS_COLUMNS = ("title", "path", "body", "context")
@@ -117,6 +117,10 @@ MAX_ROWS = 32_000  # bound of every caller-given size (SQLite variable limit)
 _OWN_SQL = "(" + ",".join(f"'{k}'" for k in OWN_FTS_KINDS) + ")"  # kinds outside chunk_fts
 _BULK_PRAGMAS = ("PRAGMA journal_mode=OFF", "PRAGMA synchronous=OFF", "PRAGMA cache_size=-2000000",
                  "PRAGMA temp_store=MEMORY")
+
+
+class CardsUnavailable(Exception):
+    """A card file that cannot be read as one (not SQLite, wrong schema, damaged): the card lists degrade."""
 
 
 class QueryTimeout(Exception):
@@ -992,37 +996,72 @@ class SqliteStore:
         return out
 
     # ------------------------------------------------------------------ paper cards (PKG-178)
+    # A profile's card file (``cards/<profile>/cards.sqlite`` beside this file) is read through its own
+    # read-only connection (``file:…?mode=ro``, no DDL, ``card_meta.schema`` checked; reopened when the
+    # file is replaced). ``put_cards`` writes through a separate writable connection (in memory for an
+    # in-memory store). A file that is not a card file raises ``CardsUnavailable``.
     def cards_dir(self) -> Path | None:
         """``<dir of this file>/cards`` (None for an in-memory store)."""
         return None if self.path is None else self.path.parent / CARDS_DIR
 
-    def _card_schema(self, profile: str, *, create: bool = False) -> str | None:
-        """The attached schema holding ``profile``'s ``card`` / ``card_fts`` (``cards/<profile>/cards.sqlite``
-        beside this file; in memory for an in-memory store); None when it does not exist and not ``create``."""
+    def _card_conn(self, profile: str, *, create: bool = False) -> sqlite3.Connection | None:
         check_card_profile(profile)
-        att = self.__dict__.setdefault("_card_att", {})
-        if profile in att:
-            return att[profile]
-        if self.path is None:
-            if not create:
-                return None
-            target = ":memory:"
-        else:
-            p = card_db_path(self.path.parent, profile)
-            if not p.is_file():
-                if not create:
-                    return None
+        rw = self.__dict__.setdefault("_card_rw", {})
+        if profile in rw:
+            return rw[profile]
+        if create:
+            if self.path is None:
+                con = sqlite3.connect(":memory:")
+            else:
+                p = card_db_path(self.path.parent, profile)
                 p.parent.mkdir(parents=True, exist_ok=True)
-            target = str(p)
-        schema = f"cards{len(att)}"
-        self.conn.execute("ATTACH DATABASE ? AS " + schema, (target,))
-        self.conn.executescript(_card_ddl(schema, DEFAULT_TOKENIZER))
-        att[profile] = schema
-        return schema
+                con = sqlite3.connect(str(p))
+            con.executescript(_card_ddl("main", DEFAULT_TOKENIZER))
+            with con:
+                con.execute("INSERT OR REPLACE INTO card_meta(key, value) VALUES ('schema', ?)", (CARD_SCHEMA,))
+                con.execute("INSERT OR REPLACE INTO card_meta(key, value) VALUES ('profile', ?)", (profile,))
+            rw[profile] = con
+            return con
+        if self.path is None:
+            return None
+        p = card_db_path(self.path.parent, profile)
+        ro = self.__dict__.setdefault("_card_ro", {})
+        try:
+            st = p.stat()
+        except FileNotFoundError:
+            old = ro.pop(profile, None)
+            if old is not None:
+                old[0].close()
+            return None
+        key = (st.st_ino, st.st_size, st.st_mtime_ns)
+        if profile in ro and ro[profile][1] == key:
+            return ro[profile][0]
+        if profile in ro:
+            ro.pop(profile)[0].close()
+        try:
+            con = sqlite3.connect(f"file:{p}?mode=ro", uri=True)
+            got = con.execute("SELECT value FROM card_meta WHERE key = 'schema'").fetchone()
+        except sqlite3.DatabaseError as e:
+            raise CardsUnavailable(f"cards/{profile}/{CARD_DB} is not a card file ({e})") from e
+        if not got or got[0] != CARD_SCHEMA:
+            con.close()
+            raise CardsUnavailable(f"cards/{profile}/{CARD_DB}: schema {got[0] if got else None!r}, "
+                                   f"expected {CARD_SCHEMA}")
+        ro[profile] = (con, key)
+        return con
+
+    def _card_query(self, profile: str, sql: str, args) -> list | None:
+        con = self._card_conn(profile)
+        if con is None:
+            return None
+        try:
+            return con.execute(sql, args).fetchall()
+        except sqlite3.DatabaseError as e:
+            raise CardsUnavailable(f"cards/{profile}/{CARD_DB}: {e}") from e
 
     def card_profiles(self) -> list[str]:
-        """Card profiles present (files under ``cards/``, or attached in memory), sorted."""
-        out = set(self.__dict__.get("_card_att", {}))
+        """Card profiles present (files under ``cards/``, or written in memory), sorted."""
+        out = set(self.__dict__.get("_card_rw", {}))
         d = self.cards_dir()
         if d is not None and d.is_dir():
             out |= {p.parent.name for p in d.glob(f"*/{CARD_DB}") if CARD_PROFILE_RE.match(p.parent.name)}
@@ -1036,57 +1075,80 @@ class SqliteStore:
             by.setdefault(r["profile"], []).append(r)
         n = 0
         for prof, rs in sorted(by.items()):
-            s = self._card_schema(prof, create=True)
-            with self.conn:
+            con = self._card_conn(prof, create=True)
+            with con:
                 for r in rs:
-                    old = self.conn.execute(f"SELECT rowid FROM {s}.card WHERE paper_id = ?", (r["paper_id"],)).fetchone()
+                    old = con.execute("SELECT rowid FROM card WHERE paper_id = ?", (r["paper_id"],)).fetchone()
                     if old is not None:
-                        self.conn.execute(f"DELETE FROM {s}.card_fts WHERE rowid = ?", (old[0],))
-                        self.conn.execute(f"DELETE FROM {s}.card WHERE rowid = ?", (old[0],))
-                    cur = self.conn.execute(f"INSERT INTO {s}.card(paper_id, profile, text, text_sha256, fidelity) "
-                                            "VALUES (?,?,?,?,?)", (r["paper_id"], prof, r["text"], r["text_sha256"],
-                                                                   r["fidelity"]))
-                    self.conn.execute(f"INSERT INTO {s}.card_fts(rowid, paper_id, profile, text) VALUES (?,?,?,?)",
-                                      (cur.lastrowid, r["paper_id"], prof, r["text"]))
+                        con.execute("DELETE FROM card_fts WHERE rowid = ?", (old[0],))
+                        con.execute("DELETE FROM card WHERE rowid = ?", (old[0],))
+                    cur = con.execute("INSERT INTO card(paper_id, profile, text, text_sha256, fidelity) VALUES (?,?,?,?,?)",
+                                      (r["paper_id"], prof, r["text"], r["text_sha256"], r["fidelity"]))
+                    con.execute("INSERT INTO card_fts(rowid, paper_id, profile, text) VALUES (?,?,?,?)",
+                                (cur.lastrowid, r["paper_id"], prof, r["text"]))
                     n += 1
-                self.conn.execute(f"DELETE FROM {s}.card_meta WHERE key = 'digest'")  # no longer the stage's set
+                con.execute("DELETE FROM card_meta WHERE key = 'digest'")  # no longer the stage's set
         return n
 
-    def card_search(self, fts_query: str, *, profile: str, limit: int, filters: dict | None = None) -> list[dict]:
+    def card_search(self, fts_query: str, *, profile: str, limit: int, paper_id: str | None = None) -> list[dict]:
         """Cards of ``profile`` matching ``fts_query`` best first: ``{paper_id, bm25, fidelity}`` ordered by
         ``bm25`` then ``paper_id`` (every match is ranked, so a tie at the cut is decided by paper id).
-        Only papers of this file; ``filters`` as ``bm25_chunks``. ``[]`` when the profile has no cards."""
-        s = self._card_schema(profile)
-        if s is None:
-            return []
+        Filters and the papers of this file are the caller's (the card file is separate). ``[]`` when the
+        profile has no cards."""
         limit = max(1, min(int(limit), MAX_ROWS))
-        fsql, fargs = self._filter_sql(filters, "c.paper_id")
-        return [dict(r) for r in self._execute(
-            f"SELECT c.paper_id AS paper_id, bm25(card_fts) AS bm25, c.fidelity AS fidelity "
-            f"FROM {s}.card_fts JOIN {s}.card c ON c.rowid = card_fts.rowid JOIN paper p ON p.paper_id = c.paper_id "
-            f"WHERE card_fts MATCH ?{fsql} ORDER BY bm25, c.paper_id LIMIT ?", [fts_query, *fargs, limit])]
+        where, args = ("", [fts_query])
+        if paper_id is not None:
+            where, args = " AND c.paper_id = ?", [fts_query, paper_id]
+        got = self._card_query(profile, "SELECT c.paper_id, bm25(card_fts) AS b, c.fidelity FROM card_fts JOIN card c "
+                                        f"ON c.rowid = card_fts.rowid WHERE card_fts MATCH ?{where} "
+                                        "ORDER BY b, c.paper_id LIMIT ?", [*args, limit])
+        return [{"paper_id": r[0], "bm25": r[1], "fidelity": r[2]} for r in got or []]
 
     def get_cards(self, paper_ids: Sequence[str], profile: str) -> dict:
         """``{paper_id: {text, text_sha256, fidelity}}`` of the given papers' cards of ``profile``."""
-        s = self._card_schema(profile)
         out: dict = {}
-        if s is None:
-            return out
         ids = list(dict.fromkeys(paper_ids))
         for i in range(0, len(ids), 500):
             part = ids[i:i + 500]
-            for r in self.conn.execute(f"SELECT paper_id, text, text_sha256, fidelity FROM {s}.card WHERE paper_id "
-                                       f"IN ({','.join('?' * len(part))})", part):
+            got = self._card_query(profile, "SELECT paper_id, text, text_sha256, fidelity FROM card WHERE paper_id "
+                                            f"IN ({','.join('?' * len(part))})", part)
+            for r in got or []:
                 out[r[0]] = {"text": r[1], "text_sha256": r[2], "fidelity": r[3]}
         return out
 
     def card_digest(self, profile: str) -> str | None:
         """The card set's digest written by ``write_card_db`` (None: no cards, or changed by ``put_cards``)."""
-        s = self._card_schema(profile)
-        if s is None:
+        got = self._card_query(profile, "SELECT value FROM card_meta WHERE key = 'digest'", [])
+        return got[0][0] if got else None
+
+    def keywords_in_text(self, pairs: Sequence[tuple[str, str]]) -> set | None:
+        """The ``(paper_id, keyword norm)`` pairs whose keyword occurs in the paper's text (the ``card1``
+        file's ``keyword_in_text`` table, written by the cards stage from the enrich records); None when
+        there is no such table."""
+        try:
+            con = self._card_conn("card1")
+        except CardsUnavailable:
             return None
-        r = self.conn.execute(f"SELECT value FROM {s}.card_meta WHERE key = 'digest'").fetchone()
-        return r[0] if r else None
+        if con is None or con.execute("SELECT 1 FROM sqlite_master WHERE name = 'keyword_in_text'").fetchone() is None:
+            return None
+        out: set = set()
+        want = list(dict.fromkeys(pairs))
+        for i in range(0, len(want), 400):
+            part = want[i:i + 400]
+            cond = " OR ".join("(paper_id = ? AND norm = ?)" for _ in part)
+            out |= {(r[0], r[1]) for r in con.execute(f"SELECT paper_id, norm FROM keyword_in_text WHERE {cond}",
+                                                      [x for pn in part for x in pn])}
+        return out
+
+    def papers_present(self, paper_ids: Sequence[str]) -> set:
+        """The subset of ``paper_ids`` that are papers of this file."""
+        out: set = set()
+        ids = list(dict.fromkeys(paper_ids))
+        for i in range(0, len(ids), 500):
+            part = ids[i:i + 500]
+            out |= {r[0] for r in self.conn.execute(
+                f"SELECT paper_id FROM paper WHERE paper_id IN ({','.join('?' * len(part))})", part)}
+        return out
 
     def papers_for_cards(self) -> list[dict]:
         """``{paper_id, title, abstract}`` of every paper, by paper id (the parsed title and abstract)."""
@@ -1133,13 +1195,27 @@ class SqliteStore:
 
     # ------------------------------------------------------------------ facets (PKG-178)
     def facet_papers(self, pairs: Sequence[tuple[str, str]], limit: int | None = None) -> dict | None:
-        """Facet postings of ``(kind, value)`` pairs from ``enrich.sqlite`` beside this file, through
-        ``enrich.store.facet_postings`` (values normalised and aliased as the index stores them). None
-        when there is no facet table (no enrich profile)."""
+        """Matched facet values (stored form, document frequency) of ``(kind, value)`` pairs from
+        ``enrich.sqlite`` beside this file, through ``enrich.store.facet_postings``. None when there is no
+        facet table (no enrich profile)."""
         if self.path is None:
             return None
         from ..enrich import store as enrich_store
         return enrich_store.facet_postings(self.path.parent, pairs, limit=limit)
+
+    def facet_scores(self, weights: dict, paper_ids: Sequence[str]) -> dict | None:
+        """``{paper_id: Σ weight of the values it holds}`` (summed in SQL), ``paper_ids`` only."""
+        if self.path is None:
+            return None
+        from ..enrich import store as enrich_store
+        return enrich_store.facet_paper_scores(self.path.parent, weights, paper_ids)
+
+    def facet_holdings(self, values, paper_ids: Sequence[str]) -> list | None:
+        """``(paper_id, kind, norm, name)`` of the values held by ``paper_ids``."""
+        if self.path is None:
+            return None
+        from ..enrich import store as enrich_store
+        return enrich_store.facet_paper_rows(self.path.parent, values, paper_ids)
 
 
 # --- paper cards (PKG-20261127-178) ----------------------------------------------------------------
@@ -1181,11 +1257,18 @@ def card_rows_digest(rows: Iterable[dict]) -> str:
     return h.hexdigest()
 
 
+def keywords_digest(pairs) -> str:
+    import hashlib
+    return hashlib.sha256("".join(f"{p}\t{n}\n" for p, n in sorted(set(pairs))).encode("utf-8")).hexdigest()
+
+
 def write_card_db(path: str | Path, profile: str, rows: Iterable[dict], *,
-                  tokenizer: str = DEFAULT_TOKENIZER) -> dict:
+                  tokenizer: str = DEFAULT_TOKENIZER, keywords=None) -> dict:
     """A fresh card file for one profile (``path`` must not exist): rows in paper-id order, the FTS
     index optimised, ``card_meta`` = schema, profile, tokenizer, n, digest. Equal rows give equal
-    bytes (no wall-clock value). Returns ``{n, digest}``."""
+    bytes (no wall-clock value). ``keywords``: ``(paper_id, keyword norm)`` pairs found in the paper's
+    text, stored as ``keyword_in_text`` (``keywords_digest`` in ``card_meta``; the facet list's
+    ``facet_keywords = in_text`` reads it). Returns ``{n, digest}``."""
     path = Path(path)
     if path.exists():
         raise ValueError(f"{path} exists; write_card_db makes a fresh file")
@@ -1203,9 +1286,15 @@ def write_card_db(path: str | Path, profile: str, rows: Iterable[dict], *,
                 con.execute("INSERT INTO card_fts(rowid, paper_id, profile, text) VALUES (?,?,?,?)",
                             (i, r["paper_id"], profile, r["text"]))
             con.execute("INSERT INTO card_fts(card_fts) VALUES ('optimize')")
-            con.executemany("INSERT INTO card_meta(key, value) VALUES (?, ?)",
-                            [("schema", CARD_SCHEMA), ("profile", profile), ("tokenizer", tokenizer),
-                             ("n", str(len(rows))), ("digest", digest)])
+            meta = [("schema", CARD_SCHEMA), ("profile", profile), ("tokenizer", tokenizer),
+                    ("n", str(len(rows))), ("digest", digest)]
+            if keywords is not None:
+                kw = sorted(set(keywords))
+                con.execute("CREATE TABLE keyword_in_text(paper_id TEXT NOT NULL, norm TEXT NOT NULL, "
+                            "PRIMARY KEY(paper_id, norm)) WITHOUT ROWID")
+                con.executemany("INSERT INTO keyword_in_text VALUES (?, ?)", kw)
+                meta.append(("keywords_digest", keywords_digest(kw)))
+            con.executemany("INSERT INTO card_meta(key, value) VALUES (?, ?)", meta)
         con.execute("VACUUM")
     finally:
         con.close()

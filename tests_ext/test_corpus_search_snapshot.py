@@ -41,24 +41,32 @@ class BrokenReranker:
         raise RuntimeError("down")
 
 
-def runs(store, emb) -> dict:
+def runs(store, emb, knob: dict | None = None) -> dict:
+    """Every snapshot arm; ``knob``: params merged into every call (a fusion knob at its default value
+    sends the call down the list path, which must give the same ids)."""
     rr = FakeReranker()
     out = {}
+
+    def kw(params=None):
+        if knob is None:
+            return {} if params is None else {"params": params}
+        return {"params": {**(params or {}), **knob}}
+
     for i, q in enumerate(QUERIES):
-        out[f"bm25/{i}"] = search(store, q, mode="bm25")
-        out[f"bm25-paper/{i}"] = search(store, q, mode="bm25", group="paper", k=10)
-        out[f"dense/{i}"] = search(store, q, mode="dense", embedder=emb, k=8)
-        out[f"dense-paper/{i}"] = search(store, q, mode="dense", embedder=emb, group="paper", k=6)
-        out[f"hybrid/{i}"] = search(store, q, embedder=emb, k=8)
-        out[f"hybrid-paper/{i}"] = search(store, q, embedder=emb, group="paper", k=10)
-        out[f"hybrid-rerank/{i}"] = search(store, q, embedder=emb, reranker=rr, k=8)
-        out[f"hybrid-rerank-paper/{i}"] = search(store, q, embedder=emb, reranker=rr, group="paper", k=5)
-        out[f"bm25-rerank/{i}"] = search(store, q, mode="bm25", reranker=rr, k=8, pool=20)
-        out[f"rerank-broken/{i}"] = search(store, q, embedder=emb, reranker=BrokenReranker(), k=4)
-        out[f"no-embedder/{i}"] = search(store, q, embedder=None, embedder_error="no key", k=4)
-        out[f"params-empty/{i}"] = search(store, q, embedder=emb, k=8, params={})
-        out[f"params-pool/{i}"] = search(store, q, embedder=emb, group="paper", k=5, params={"pool": 20})
-        out[f"passage/{i}"] = search(store, q, embedder=emb, kinds=["passage", "table"], k=6)
+        out[f"bm25/{i}"] = search(store, q, mode="bm25", **kw())
+        out[f"bm25-paper/{i}"] = search(store, q, mode="bm25", group="paper", k=10, **kw())
+        out[f"dense/{i}"] = search(store, q, mode="dense", embedder=emb, k=8, **kw())
+        out[f"dense-paper/{i}"] = search(store, q, mode="dense", embedder=emb, group="paper", k=6, **kw())
+        out[f"hybrid/{i}"] = search(store, q, embedder=emb, k=8, **kw())
+        out[f"hybrid-paper/{i}"] = search(store, q, embedder=emb, group="paper", k=10, **kw())
+        out[f"hybrid-rerank/{i}"] = search(store, q, embedder=emb, reranker=rr, k=8, **kw())
+        out[f"hybrid-rerank-paper/{i}"] = search(store, q, embedder=emb, reranker=rr, group="paper", k=5, **kw())
+        out[f"bm25-rerank/{i}"] = search(store, q, mode="bm25", reranker=rr, k=8, pool=20, **kw())
+        out[f"rerank-broken/{i}"] = search(store, q, embedder=emb, reranker=BrokenReranker(), k=4, **kw())
+        out[f"no-embedder/{i}"] = search(store, q, embedder=None, embedder_error="no key", k=4, **kw())
+        out[f"params-empty/{i}"] = search(store, q, embedder=emb, k=8, **kw({}))
+        out[f"params-pool/{i}"] = search(store, q, embedder=emb, group="paper", k=5, **kw({"pool": 20}))
+        out[f"passage/{i}"] = search(store, q, embedder=emb, kinds=["passage", "table"], k=6, **kw())
     return json.loads(json.dumps(out))
 
 
@@ -88,6 +96,7 @@ def test_default_search_output_is_byte_identical(built):
     if os.environ.get("PP_WRITE_SEARCH_SNAPSHOT"):
         SNAP.write_text(json.dumps({"note": "taken on main (413ddb1 search.py) before PKG-178", "runs": got},
                                    indent=0, sort_keys=True) + "\n")
+        pytest.skip("snapshot written; nothing compared against it")
     want = json.loads(SNAP.read_text())["runs"]
     assert set(got) == set(want)
     bad = [k for k in sorted(want) if got[k] != want[k]]
@@ -99,3 +108,20 @@ def test_snapshot_covers_every_mode(built):
     modes = {v["mode"] for v in want.values()}
     assert {"bm25", "dense", "hybrid", "hybrid+rerank", "bm25+rerank"} <= modes
     assert len(want) == 14 * len(QUERIES) == 280
+
+
+KNOBS = [{"rrf_k": 60}, {"fusion": "rrf"}, {"agg": "max"}, {"list_weights": {"chunk-bm25": 1, "chunk-dense": 1}}]
+
+
+@pytest.mark.parametrize("knob", KNOBS, ids=[next(iter(x)) for x in KNOBS])
+def test_a_default_valued_knob_gives_the_snapshot_ids(built, knob):
+    """The list path (any fusion knob in params) at default values = today's ids on every arm: record
+    targets and ``group="paper"`` (scores differ only where a single list ran: the list path gives the
+    RRF score)."""
+    s, emb = built
+    want = json.loads(SNAP.read_text())["runs"]
+    got = runs(s, emb, knob)
+    bad = [x for x in sorted(want) if [h.get("chunk_id") for h in got[x]["hits"]] != want[x]["ids"]]
+    assert not bad, f"{len(bad)} arms differ, first {bad[:5]}"
+    assert {x: got[x]["mode"] for x in want} == {x: want[x]["mode"] for x in want}  # what ran, as today
+    assert all("paper_hits" in h for x in got if "paper" in x for h in got[x]["hits"])

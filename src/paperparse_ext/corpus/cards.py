@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Iterator
 
 __all__ = ["PROFILES", "BASE", "ENRICHED", "LIST_LABELS", "card0", "card0_parts", "card0_fidelity", "card1",
-           "card_row", "load_arxiv_meta", "current_records", "build_cards", "dense_cards", "card_vector_dir",
+           "card_row", "load_arxiv_meta", "keyword_flags", "build_cards", "dense_cards", "card_vector_dir",
            "VECTOR_SHARD", "DenseCardsUnavailable", "write_card_vectors"]
 
 BASE = "card0"
@@ -133,54 +133,24 @@ def load_arxiv_meta(path: Path) -> dict:
     return out
 
 
-def current_records(corpus: Path, profile_id: str, paper_ids) -> tuple[dict, dict]:
-    """``({paper_id: record}, {"stale": n, "missing": n, "unreadable": n})``: the enrich records of
-    ``profile_id`` made from the paper's current ``paper.json`` (``bundle_sha256``)."""
-    from .bundle import file_sha256, papers_dir
-    from ..enrich.store import record_path
-    corpus = Path(corpus)
-    out, why = {}, {"stale": 0, "missing": 0, "unreadable": 0}
-    for pid in paper_ids:
-        rp = record_path(corpus, pid, profile_id)
-        pj = papers_dir(corpus) / pid / "paper.json"
-        if not rp.is_file():
-            why["missing"] += 1
-            continue
-        try:
-            rec = json.loads(rp.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            why["unreadable"] += 1
-            continue
-        if not isinstance(rec, dict) or rec.get("profile_id") != profile_id or not pj.is_file() \
-                or rec.get("bundle_sha256") != file_sha256(pj):
-            why["stale"] += 1
-            continue
-        out[pid] = rec
-    return out, why
-
-
 def build_cards(corpus: Path, profile: str | None = None, *, papers: list[dict], meta: dict | None = None,
                 records: dict | None = None, info: dict | None = None) -> Iterator[dict]:
-    """Card rows for every paper (``card0``) and, with an enrich profile, ``card1`` / ``card1-intext`` for
-    every paper too: a paper without a current record gets its ``card0`` text and fidelity there
-    (addendum C-rule: a partial form falls back to the base form, so the card1 set is complete and
-    comparable with card0; ``fidelity`` tells which papers have model-written lines). Paper-id order. ``papers``: ``{paper_id, title, abstract}``
-    (``store.papers_for_cards()``); ``meta``: ``load_arxiv_meta`` of the corpus (read when None);
-    ``profile``: the enrich profile id (None: ``enrich/profile.json: current``; no profile → card0 only);
-    ``records``: ``{paper_id: record}`` (read with ``current_records`` when None). ``info`` receives
-    the counts (``arxiv_title``, ``arxiv_abstract``, ``records``, ``record_issues``, ``profile_id``)."""
+    """Card rows for every paper (``card0``) and, with an enrich ``profile`` id and its ``records``
+    (``{paper_id: record}``, the current records as ``enrich.run.current_records`` defines them — the
+    one definition), ``card1`` / ``card1-intext`` for every paper too: a paper without a current record
+    gets its ``card0`` text and fidelity there (addendum C-rule: a partial form falls back to the base
+    form, so the card1 set is complete and comparable with card0; ``fidelity`` tells which papers have
+    model-written lines). Paper-id order. ``papers``: ``{paper_id, title, abstract}``
+    (``store.papers_for_cards()``); ``meta``: ``load_arxiv_meta`` of the corpus (read when None).
+    ``info`` receives ``arxiv_title``, ``arxiv_abstract``, ``records``, ``profile_id``."""
     corpus = Path(corpus)
     info = {} if info is None else info
+    if profile and records is None:
+        raise ValueError("card1 needs the current enrich records (enrich.run.current_records)")
     if meta is None:
         meta = load_arxiv_meta(corpus / "meta" / "arxiv-meta.jsonl")
-    if profile is None:
-        from ..enrich.store import current_profile
-        profile = current_profile(corpus)
-    pids = [p["paper_id"] for p in papers]
-    if profile and records is None:
-        records, info["record_issues"] = current_records(corpus, profile, pids)
     records = records or {}
-    info.update(profile_id=profile, records=len(records), arxiv_title=0, arxiv_abstract=0)
+    info.update(profile_id=profile or None, records=len(records), arxiv_title=0, arxiv_abstract=0)
     for p in sorted(papers, key=lambda x: x["paper_id"]):
         pid = p["paper_id"]
         m = meta.get(pid)
@@ -197,6 +167,18 @@ def build_cards(corpus: Path, profile: str | None = None, *, papers: list[dict],
                 yield card_row(pid, prof, base, fid)
             else:
                 yield card_row(pid, prof, card1(p, m, rec, keywords=KEYWORDS_MODE[prof]), f"enrich:{profile}")
+
+
+def keyword_flags(records: dict, aliases: dict) -> list[tuple[str, str]]:
+    """``(paper_id, keyword norm as the facet table stores it)`` of every keyword found in its paper's
+    text (``in_text``), for the facet list's ``facet_keywords = in_text``."""
+    from ..enrich.store import alias
+    out = set()
+    for pid, rec in records.items():
+        for kw in rec.get("keywords") or []:
+            if isinstance(kw, dict) and kw.get("in_text") is True and kw.get("norm"):
+                out.add((pid, alias(aliases, "keyword", kw["norm"])))
+    return sorted(out)
 
 
 # --- dense search over a card vector set ---------------------------------------------------------

@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from cards_helpers import MODEL, PID, StubEmbedder, build_corpus
+from cards_helpers import MODEL, PID, StubEmbedder, build_corpus, current
 from enrich_helpers import example_record
 
 from paperparse_ext.corpus import cards
@@ -78,7 +78,11 @@ def test_build_cards_from_a_corpus_fidelity_and_profiles(tmp_path):
     corpus = build_corpus(tmp_path, cards=False)
     s = open_db(corpus / "corpus.sqlite")
     info: dict = {}
-    rows = list(cards.build_cards(corpus, papers=s.papers_for_cards(), info=info))
+    prof_id, recs = current(corpus, s)
+    rows = list(cards.build_cards(corpus, prof_id, papers=s.papers_for_cards(), records=recs, info=info))
+    assert [r["profile"] for r in cards.build_cards(corpus, None, papers=s.papers_for_cards())] == ["card0"] * 4
+    with pytest.raises(ValueError):
+        list(cards.build_cards(corpus, prof_id, papers=s.papers_for_cards()))  # card1 needs the records
     by = {(r["paper_id"], r["profile"]): r for r in rows}
     assert {p for p, prof in by if prof == "card0"} == set(PID.values())
     assert {p for p, prof in by if prof == "card1"} == {p for p, prof in by if prof == "card1-intext"} == set(PID.values())
