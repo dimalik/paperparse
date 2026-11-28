@@ -238,7 +238,9 @@ def test_start_warns_on_another_weights_revision(tmp_path):
 def test_query_profile_follows_the_index(tmp_path):
     idx = tmp_path / "idx"
     idx.mkdir()
-    r = _run("query", "status", env={"PP_INDEX": str(idx)})
+    r = _run("query", "status", env={"PP_INDEX": str(idx)})  # PKG-179: status reads the pid files, not the index
+    assert r.returncode == 0 and json.loads(r.stdout) == []
+    r = _run("query", "start", "--print-cmd", "--gpus", "0", env={"PP_INDEX": str(idx)})
     assert r.returncode == 2 and "no embedder named" in r.stderr
     (idx / "index.json").write_text(json.dumps({"embedders": ["qwen3-embedding-4b"]}))
     want = json.loads(LOCK.read_text())["vllm"]

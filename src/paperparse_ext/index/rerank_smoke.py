@@ -7,7 +7,12 @@ the file holds ``reference`` scores for the model (made by ``make_reference``: t
 transformers code on the weights at the profile's revision, CPU, float32, one pair per forward pass —
 an implementation independent of vLLM), every served score must also be within ``max_abs_diff`` of its
 reference, and — for probabilities, where a wrong prompt hides near 0 and 1 — its logit
-``log(p / (1 - p))`` within ``max_logit_diff``. A failure is exit 5 in ``paperparse-index rerank-smoke``: do not run the bench step of that arm.
+``log(p / (1 - p))`` within ``max_logit_diff``; a served 0 or 1 (or a value outside [0, 1]) against an interior
+reference fails. Fail closed (addendum, C-rules PKG-179): a model whose reference ``make_reference`` can
+produce (``reference_supported``: the Qwen3-Rerankers) and that has none in the file fails with
+``no_reference`` (exit 2: run ``--make-reference --weights DIR`` first); only a model without a reference
+implementation (Nemotron) is checked by order alone, and the result says so (``check: "order-only"``).
+A failure is exit 5 in ``paperparse-index rerank-smoke``: do not run the bench step of that arm.
 
 The file is ``serve/rerank-smoke.json`` of this checkout, or ``$PAPERPARSE_RERANK_SMOKE`` (tests).
 No wall-clock value is written into it.
@@ -24,6 +29,7 @@ from pathlib import Path
 from .layout import repo_root, write_text_atomic
 
 __all__ = ["SMOKE_ENV", "smoke_path", "load_smoke", "rerank_profile", "smoke", "make_reference", "SmokeError",
+           "reference_supported",
            "QWEN3_PREFIX", "QWEN3_SUFFIX", "QWEN3_DEFAULT_INSTRUCTION"]
 
 SMOKE_ENV = "PAPERPARSE_RERANK_SMOKE"
@@ -67,9 +73,21 @@ def rerank_profile(name: str) -> dict:
     return p
 
 
+def reference_supported(model_id: str) -> bool:
+    """``make_reference`` can produce reference scores for this model (the Qwen3-Reranker model card)."""
+    from ..corpus.rerank import RERANK_MODELS
+    spec = RERANK_MODELS.get(model_id)
+    return spec is not None and spec.hf_id.startswith("Qwen/Qwen3-Reranker")
+
+
 def smoke(reranker, data: dict, model_id: str) -> dict:
-    """Run every triple through ``reranker``; ``ok`` when all pass the order and reference checks."""
+    """Run every triple through ``reranker``; ``ok`` when all pass the order and reference checks.
+    ``SmokeError("no_reference")`` before any request when the model's reference can be made but is absent."""
     ref = (data.get("reference") or {}).get(model_id)
+    if ref is None and reference_supported(model_id):
+        raise SmokeError(f"no reference scores for {model_id} in the smoke file; make them first: paperparse-index "
+                         f"rerank-smoke --profile <profile> --make-reference --weights <dir at the profile's revision>",
+                         "no_reference")
     tol = float(data.get("max_abs_diff", 0.05))
     ltol = float(data.get("max_logit_diff", 0.25))
     rows, n_ok, worst, lworst = [], 0, 0.0, 0.0
@@ -84,7 +102,11 @@ def smoke(reranker, data: dict, model_id: str) -> dict:
             worst = max(worst, diff)
             row["reference"] = want
             row["abs_diff"] = round(diff, 6)
-            if all(0.0 < x < 1.0 for x in (*s[:2], *want)):
+            if all(0.0 < x < 1.0 for x in want) and not all(0.0 < x < 1.0 for x in s[:2]):
+                lworst = math.inf  # a saturated (or out-of-range) served value against an interior reference
+                row["logit_diff"] = None
+                row["boundary"] = True
+            elif all(0.0 < x < 1.0 for x in (*s[:2], *want)):
                 ld = max(abs(_logit(s[0]) - _logit(want[0])), abs(_logit(s[1]) - _logit(want[1])))
                 lworst = max(lworst, ld)
                 row["logit_diff"] = round(ld, 4)
@@ -94,9 +116,11 @@ def smoke(reranker, data: dict, model_id: str) -> dict:
     ref_ok = ref is None or (worst <= tol and lworst <= ltol)
     n = len(data["triples"])
     return {"model_id": model_id, "ok": n_ok == n and ref_ok, "order_ok": n_ok, "of": n,
+            "check": "reference" if ref is not None else "order-only (no reference implementation for this model)",
             "reference": None if ref is None else {"made_with": ref.get("made_with"), "revision": ref.get("revision"),
                                                    "max_abs_diff": round(worst, 6), "tolerance": tol,
-                                                   "max_logit_diff": round(lworst, 4), "logit_tolerance": ltol,
+                                                   "max_logit_diff": None if lworst == math.inf else round(lworst, 4),
+                                                   "boundary_values": lworst == math.inf, "logit_tolerance": ltol,
                                                    "ok": ref_ok},
             "seconds": round(seconds, 3), "triples": rows}
 

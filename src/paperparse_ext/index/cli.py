@@ -682,6 +682,8 @@ def _rerank_smoke(a) -> int:
     data = load_smoke()
     try:
         res = smoke(rr, data, model_id)
+    except SmokeError as e:
+        return _fail(e.code, str(e), EXIT_USAGE)
     except RerankError as e:
         _say(f"rerank-smoke {a.profile}: FAILED, the server did not answer: {e}")
         _print({"profile": a.profile, "model_id": model_id, "endpoints": rr.bases, "ok": False,
@@ -690,9 +692,10 @@ def _rerank_smoke(a) -> int:
     res = {"profile": a.profile, "endpoints": rr.bases, **res}
     ref = res["reference"]
     _say(f"rerank-smoke {a.profile}: {res['order_ok']}/{res['of']} {'ok' if res['ok'] else 'FAILED'}"
-         + (f", reference max |diff| {ref['max_abs_diff']}, max logit diff {ref['max_logit_diff']} "
-               f"(tolerances {ref['tolerance']} / {ref['logit_tolerance']})" if ref else
-            ", no reference scores for this model"))
+         + (f", reference max |diff| {ref['max_abs_diff']}, max logit diff {ref['max_logit_diff']}"
+               + (" (served 0 / 1 against an interior reference)" if ref["boundary_values"] else "")
+               + f" (tolerances {ref['tolerance']} / {ref['logit_tolerance']})" if ref else
+            ", ORDER-ONLY: no reference implementation for this model"))
     _print(res)
     return EXIT_OK if res["ok"] else 5
 

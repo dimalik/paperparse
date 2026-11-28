@@ -66,7 +66,7 @@ def test_rerank_pool_20_of_50_list_path(built):
                  rerank_pool=20)
     assert len(spy.seen[0]) == 20
     assert ids(out)[:20] == ids(fused)[:20][::-1] and ids(out)[20:] == ids(fused)[20:25]
-    assert out["params"]["rerank_pool"] == 20 and out["params"]["rerank_doc_chars"] == 2000
+    assert out["params"]["rerank_pool"] == 20 and out["params"]["rerank_doc_chars"] is None  # the spy has no cut
 
 
 def test_default_rerank_pool_is_the_pool(built):
@@ -145,14 +145,93 @@ def test_rerank_doc_chars_direction_on_a_constructed_case(built):
 
 
 def test_echo_only_with_a_reranker_or_a_rerank_knob(built):
+    """Effective values (C-rules PKG-179): nulls when no rerank ran; what was asked stays under requested."""
     s, emb = built
     plain = search(s, Q, embedder=emb, k=5, params={})
-    assert "rerank_pool" not in plain["params"] and "rerank_doc_chars" not in plain["params"]
+    assert not {"rerank_pool", "rerank_doc_chars", "reranked", "pool_raised"} & set(plain["params"])
     with_rr = search(s, Q, embedder=emb, k=5, params={}, reranker=Spy())
-    assert with_rr["params"]["rerank_pool"] == 50 and with_rr["params"]["rerank_doc_chars"] == 2000
-    asked = search(s, Q, embedder=emb, k=5, params={"rerank_pool": 20})
-    assert asked["params"]["rerank_pool"] == 20 and asked["params"]["requested"] == {"rerank_pool": 20}
+    e = with_rr["params"]
+    assert (e["reranked"], e["rerank_model"], e["rerank_source"], e["rerank_pool"], e["rerank_docs"],
+            e["rerank_doc_chars"], e["pool_raised"]) == (True, "spy/rr", None, 50, 50, None, False)
+    asked = search(s, Q, embedder=emb, k=5, params={"rerank_pool": 20, "rerank_doc_chars": 500})
+    e = asked["params"]
+    assert e["reranked"] is False and e["rerank_pool"] is None and e["rerank_doc_chars"] is None
+    assert e["rerank_model"] is None and e["requested"] == {"rerank_pool": 20, "rerank_doc_chars": 500}
+    arg = search(s, Q, embedder=emb, k=5, params={}, rerank_pool=20)
+    assert arg["params"]["requested"] == {"rerank_pool": 20} and arg["params"]["rerank_pool"] is None
+
+    class Broken:
+        model_id = "broken"
+
+        def rerank(self, query, docs):
+            raise RuntimeError("down")
+
+    for kw in ({}, {"target": "passage"}):
+        failed = search(s, Q, embedder=emb, k=5, params={"rerank_pool": 20}, reranker=Broken(), **kw)
+        e = failed["params"]
+        assert e["reranked"] is False and e["rerank_pool"] is None and e["rerank_model"] is None, kw
+        assert "fused_score" not in failed["hits"][0] and failed["degraded"][0].startswith("rerank unavailable")
     json.dumps(with_rr)
+
+
+def test_the_reranker_s_own_cut_is_echoed(built):
+    from paperparse_ext.corpus.rerank import EndpointReranker
+
+    def fake(url, body, key):
+        return 200, {"results": [{"index": i, "relevance_score": float(len(d))} for i, d in enumerate(body["documents"])]}
+    rr = EndpointReranker("http://127.0.0.1:8500/v1", "qwen3-reranker-0.6b", transport=fake)
+    s, emb = built
+    out = search(s, Q, embedder=emb, k=5, params={}, reranker=rr)
+    assert out["params"]["rerank_doc_chars"] == 2000 and out["params"]["rerank_source"] == "local"
+    out = search(s, Q, embedder=emb, k=5, params={"rerank_doc_chars": 4000}, reranker=rr)
+    assert out["params"]["rerank_doc_chars"] == 4000 and rr.doc_chars == 2000  # per call, not stored
+
+
+def test_pool_raised_is_echoed(built):
+    s, emb = built
+    out = search(s, Q, embedder=emb, k=5, pool=50, reranker=Spy(), params={"rerank_pool": 100})
+    assert out["params"]["pool_raised"] is True and out["params"]["pool"] == 100
+    out = search(s, Q, embedder=emb, k=5, pool=100, reranker=Spy(), params={"rerank_pool": 100})
+    assert out["params"]["pool_raised"] is False
+
+
+def test_fused_score_beside_the_rerank_score(built):
+    s, emb = built
+    fused = search(s, Q, embedder=emb, k=25, pool=50)
+    out = search(s, Q, embedder=emb, k=25, pool=50, reranker=Spy(), rerank_pool=20)
+    by_id = {h["chunk_id"]: h["score"] for h in fused["hits"]}
+    assert all(h["fused_score"] == by_id[h["chunk_id"]] for h in out["hits"])
+    assert all(h["score"] == h["fused_score"] for h in out["hits"][20:])  # not reranked: the fused scale
+    assert "fused_score" not in fused["hits"][0]
+
+
+def test_non_finite_rerank_scores_are_refused(built):
+    s, emb = built
+
+    class Nan:
+        model_id = "nan"
+
+        def rerank(self, query, docs):
+            return [float("nan")] + [1.0] * (len(docs) - 1)
+
+    class Inf:
+        model_id = "inf"
+
+        def rerank(self, query, docs):
+            return [float("-inf")] * len(docs)
+
+    for r in (Nan(), Inf()):
+        out = search(s, Q, embedder=emb, k=5, reranker=r)
+        assert out["mode"] == "hybrid" and out["degraded"][0].startswith("rerank unavailable: ValueError")
+
+
+def test_a_rerank_pool_the_candidates_do_not_fill_is_noted(built):
+    s, emb = built
+    spy = Spy()
+    out = search(s, "widgets", mode="bm25", k=5, reranker=spy, rerank_pool=40)
+    n = len(spy.seen[0])
+    assert n < 40 and f"rerank: {n} of rerank_pool 40 candidates reached the reranker" in out["degraded"]
+    assert "degraded" not in search(s, Q, embedder=emb, k=5, reranker=Spy(), rerank_pool=40)
 
 
 def test_rerank_source_and_fallback_note(built):
@@ -163,6 +242,54 @@ def test_rerank_source_and_fallback_note(built):
     assert out["rerank_source"] == "local" and "degraded" not in out
     fb = Spy()
     fb.source = "hosted"
-    fb.degraded_note = "rerank: local endpoint unavailable, hosted fallback qwen/qwen3-reranker-8b"
+    fb.requested_model = "qwen3-reranker-4b"
+    fb.degraded_note = "rerank: no local endpoint for qwen3-reranker-4b; hosted fallback qwen/qwen3-reranker-8b"
     out = search(s, Q, embedder=emb, k=5, reranker=fb, target="passage")
     assert out["rerank_source"] == "hosted" and out["degraded"] == [fb.degraded_note]
+    assert out["rerank_requested_model"] == "qwen3-reranker-4b"
+
+
+# --- the document cut for paper units -----------------------------------------------------------------
+
+@pytest.fixture(scope="module")
+def cards_corpus(tmp_path_factory):
+    from cards_helpers import build_corpus
+    return build_corpus(tmp_path_factory.mktemp("rp-cards"))
+
+
+@pytest.mark.parametrize("n,card,body", [(1000, 600, 400), (2000, 1200, 800), (4000, 2400, 1600)])
+def test_paper_documents_split_the_cut_60_40(cards_corpus, monkeypatch, n, card, body):
+    st = open_db(cards_corpus / "corpus.sqlite")
+    try:
+        long_card, long_body = "C" * 9000, "B" * 9000
+        real_cards, real_chunks, real_papers = st.get_cards, st.get_chunks, st.paper_records
+
+        def get_cards(pids, prof):
+            return {p: {**v, "text": long_card} for p, v in real_cards(pids, prof).items()}
+
+        def get_chunks(ids):
+            return {k: {**v, "header": "H", "body": long_body} for k, v in real_chunks(ids).items()}
+
+        def paper_records(pids):
+            return {k: {**v, "header": "H", "body": long_body} for k, v in real_papers(pids).items()}
+        import paperparse_ext.corpus.search as search_mod
+        real_lexical = search_mod.lexical
+
+        def lexical(*a, **k):  # the lexical rows carry the records' text: make every body long
+            rows, info = real_lexical(*a, **k)
+            return [{**r, "header": "H", "body": long_body} for r in rows], info
+        monkeypatch.setattr(search_mod, "lexical", lexical)
+        monkeypatch.setattr(st, "get_cards", get_cards)
+        monkeypatch.setattr(st, "get_chunks", get_chunks)
+        monkeypatch.setattr(st, "paper_records", paper_records)
+        spy = Spy()
+        out = search(st, "widgets", target="paper", mode="bm25", reranker=spy, k=4, params={"rerank_doc_chars": n})
+        docs = spy.seen[0]
+        # card and body parts at 60 % / 40 %; the whole document is then cut at n (the header line counts)
+        assert docs and all(d == ("C" * card + "\nH\n" + "B" * body)[:n] for d in docs)
+        assert out["params"]["rerank_doc_chars"] == n
+        default = Spy()
+        search(st, "widgets", target="paper", mode="bm25", reranker=default, k=4)
+        assert all(d == "C" * 1200 + "\nH\n" + "B" * 800 for d in default.seen[0])  # today's split
+    finally:
+        st.close()

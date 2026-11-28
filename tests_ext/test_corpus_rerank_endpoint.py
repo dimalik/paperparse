@@ -10,8 +10,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import pytest
 
 from paperparse_ext.corpus import spend
-from paperparse_ext.corpus.rerank import (EndpointReranker, RerankError, RerankInputError, parity,
-                                          set_doc_chars)
+from paperparse_ext.corpus.rerank import EndpointReranker, RerankError, RerankInputError, parity
 from paperparse_ext.enrich.llm import NotLocal
 
 
@@ -76,9 +75,9 @@ def test_classify_shape_posts_one_pair_per_request_to_the_root_path():
     assert [m["role"] for m in body["messages"]] == ["query", "document"]
 
 
-def test_missing_index_scores_minus_inf_and_bad_indexes_raise():
-    rr = EndpointReranker(A, "x", transport=Fake(drop=1))
-    assert rr.rerank("q", DOCS)[1] == float("-inf")
+def test_indices_must_be_exactly_range_n():
+    with pytest.raises(RerankError, match="4 of 5 indices"):  # a missing index is an error, never -inf
+        EndpointReranker(A, "x", transport=Fake(drop=1)).rerank("q", DOCS)
 
     def dup(url, body, key):
         return 200, {"results": [{"index": 0, "relevance_score": 1.0}, {"index": 0, "relevance_score": 2.0}]}
@@ -155,15 +154,44 @@ def test_local_rerank_writes_no_ledger_line(monkeypatch, tmp_path):
     assert not (tmp_path / "ledger.jsonl").exists()
 
 
-def test_doc_chars_cut_and_set_doc_chars():
+def test_doc_chars_per_call_changes_no_shared_state():
     f = Fake(shuffle=False)
     rr = EndpointReranker(A, "x", transport=f, doc_chars=3)
     assert rr.rerank("q", ["abcdef", "ab"]) == [3.0, 2.0]
-    with set_doc_chars(rr, 5):
-        assert rr.rerank("q", ["abcdef"]) == [5.0]
-    assert rr.doc_chars == 3
+    assert rr.rerank("q", ["abcdef"], doc_chars=5) == [5.0]
+    assert rr.doc_chars == 3 and rr.rerank("q", ["abcdef"]) == [3.0]
     with pytest.raises(ValueError):
         EndpointReranker(A, "x", transport=f, doc_chars=0)
+    with pytest.raises(ValueError):
+        rr.rerank("q", ["a"], doc_chars=0)
+
+
+def test_concurrent_calls_with_different_doc_chars_do_not_mix():
+    """Two searches on one reranker at once, each with its own cut (review PKG-179: no shared mutation)."""
+    barrier = threading.Barrier(2)
+
+    def slow(url, body, key):
+        barrier.wait(timeout=5)  # both requests are in flight together
+        return 200, {"results": [{"index": i, "relevance_score": float(len(d))} for i, d in enumerate(body["documents"])]}
+
+    rr = EndpointReranker(A, "x", transport=slow)
+    got = {}
+
+    def run(n):
+        got[n] = rr.rerank("q", ["x" * 500], doc_chars=n)
+
+    ts = [threading.Thread(target=run, args=(n,)) for n in (40, 100)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join(10)
+    assert got == {40: [40.0], 100: [100.0]} and rr.doc_chars == 2000
+
+
+def test_input_form_wrapper_forwards_doc_chars():
+    from paperparse_ext.findbench.rerank_input import InputFormReranker
+    rr = InputFormReranker(EndpointReranker(A, "x", transport=Fake(shuffle=False)), "labelled")
+    assert rr.rerank("q", ["abcdefgh"], doc_chars=4) == [4.0]
 
 
 # --- a real loopback server (C-rule PKG-177: own opener, no proxy, no redirect) ------------------------
@@ -231,6 +259,16 @@ def test_parity_identical_perturbed_and_reversed():
     assert p["kendall_tau"] < 1.0 and p["top10_overlap"] == 0.9
     r = parity(a, a[::-1])
     assert r["kendall_tau"] == -1.0 and r["top10_overlap"] == 0.0
-    assert parity([1.0, 1.0], [1.0, 1.0])["kendall_tau"] == 1.0
     with pytest.raises(ValueError):
         parity([1.0], [1.0, 2.0])
+
+
+def test_parity_ties_are_never_broken_by_input_order():
+    a = [float(x) for x in range(50, 0, -1)]  # input order = local order
+    const = parity(a, [0.5] * 50)
+    assert const["kendall_tau"] is None and const["top10_overlap"] == pytest.approx(10 / 50)
+    half = [1.0] * 20 + [0.0] * 30  # the hosted model ties the local top 20
+    assert parity(a, half)["top10_overlap"] == pytest.approx(0.5)
+    for bad in (float("-inf"), float("nan")):
+        with pytest.raises(ValueError):
+            parity(a, [bad] + a[1:])

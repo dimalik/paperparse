@@ -34,7 +34,7 @@
    ],
    "api": "rerank",
    "path": "rerank",
-   "template": "--chat-template {model_path}/chat_template.jinja (the checkpoint's own, sha256 6f682162495ec5b39fd9005c01b6aa2a74669379fe967039f1e2cbbe8752369d); without it vLLM 0.34 warns and scores the bare query + document concatenation (read in the installed source, not run)",
+   "template": "--chat-template {model_path}/chat_template.jinja (the checkpoint's own, sha256 6f682162495ec5b39fd9005c01b6aa2a74669379fe967039f1e2cbbe8752369d; it renders token ids identical to the model card's prefix + pair + suffix). vLLM 0.34 does not apply it by itself: it takes a template from a Sentence Transformers config only for a CrossEncoder whose single module is the Transformer, and this checkpoint's config adds a LogitScore module. Without --chat-template vLLM warns and scores the bare query + document concatenation (the PKG-179 review probe: 4/6 in order, logits off by up to 9.7)",
    "date": "2026-11-28",
    "where": "laptop RTX 5090 Laptop 24 GB, PP_MEM_FRACTION 0.15 and 0.35, revision e61197ed45024b0ed8a2d74b80b4d909f1255473",
    "checks": "resolved architecture Qwen3ForSequenceClassification (from_2_way_softmax, token ids no=2152 yes=9693 = the checkpoint's 1_LogitScore); /v1/rerank and /v1/score both answer; rerank-smoke 6/6 with every score within 0.001 (probability) and 0.07 (logit) of serve/rerank-smoke.json reference (the model card's transformers code, CPU float32)",

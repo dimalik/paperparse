@@ -29,12 +29,18 @@ grouped for a ``target`` (``TARGETS``); see ``_fused_search``. Called as before 
 
 PKG-20261127-179: rerank knobs (``RERANK_KEYS``, kept out of ``PARAM_DEFAULTS``): ``rerank_pool`` (also the
 ``rerank_pool`` argument; None = ``pool``, today's behaviour) — the fused order is cut to it before the
-reranker, the units beyond it keep their fused order after the reranked block, and a pool smaller than it
-is raised to it so that many candidates exist; ``rerank_doc_chars`` (None = the reranker's own cut,
-``corpus.rerank.DOC_CHARS`` = 2 000) cuts every rerank document. Both are echoed under ``params`` (effective
-values) when a reranker is given or one of them is asked for; the output gains ``rerank_pool`` when it was
-set and ``rerank_source`` (``local`` / ``hosted``) when a reranker from ``query_reranker`` ran; a hosted
-fallback's note goes into ``degraded``.
+reranker, the units beyond it keep their fused order after the reranked block (``reranked: false``), and a
+pool smaller than it is raised to it (``params.pool_raised``; PKG-186 sets ``pool`` to the largest rerank pool
+of a sweep for every S-R arm, R-0 included, so that all arms share one first stage — addendum C-rules
+PKG-179); ``rerank_doc_chars`` (None = the reranker's own cut, 2 000 for the rerankers of
+``corpus.rerank``) is passed to the reranker per call (``doc_chars=``) and cuts every rerank document; for
+paper units the card and body parts get 60 % / 40 % of it (1 200 / 800 at 2 000) before the whole document is cut at it. When a reranker is given or a
+rerank knob is asked for, ``params`` echoes the effective ``reranked`` (bool), ``rerank_model``,
+``rerank_source``, ``rerank_pool``, ``rerank_docs``, ``rerank_doc_chars`` (null when no rerank ran; asked
+values stay under ``requested``) and ``pool_raised``. When a rerank ran every hit carries ``fused_score``
+beside ``score``; the output gains ``rerank_pool`` when it was set, ``rerank_source`` and
+``rerank_requested_model`` for rerankers from ``query_reranker``; a hosted fallback's note and a pool the
+candidates did not fill go into ``degraded``.
 """
 
 from __future__ import annotations
@@ -229,42 +235,64 @@ def resolve_params(params: dict | None) -> dict:
     return p
 
 
-def _rerank_setup(rp: dict, rerank_pool, params, reranker, pool: int) -> tuple[int, int | None, bool]:
-    """``(pool, rerank_pool, echo)``: the ``rerank_pool`` argument and ``params.rerank_pool`` must agree;
-    with a reranker a pool below ``rerank_pool`` is raised to it. ``echo``: the rerank knobs go into the
-    ``params`` echo (a reranker is given or a knob was asked for)."""
+def _rerank_setup(rp: dict, rerank_pool, params, reranker, pool: int) -> tuple[int, int | None, bool, bool]:
+    """``(pool, rerank_pool, echo, pool_raised)``: the ``rerank_pool`` argument and ``params.rerank_pool``
+    must agree; with a reranker a pool below ``rerank_pool`` is raised to it. ``echo``: the rerank knobs go
+    into the ``params`` echo (a reranker is given or a knob was asked for)."""
     if rerank_pool is not None:
         rpool = _num(rerank_pool, "rerank_pool", lo=1, hi=MAX_ROWS, integer=True)
         if rp["rerank_pool"] is not None and rp["rerank_pool"] != rpool:
             raise ValueError(f"rerank_pool {rpool} and params.rerank_pool {rp['rerank_pool']} disagree")
         rp["rerank_pool"] = rpool
     rpool = rp["rerank_pool"]
-    if reranker is not None and rpool is not None and rpool > pool:
+    raised = reranker is not None and rpool is not None and rpool > pool
+    if raised:
         pool = rpool
     asked = rerank_pool is not None or (isinstance(params, dict) and any(key in params for key in RERANK_KEYS))
-    return pool, rpool, reranker is not None or asked
+    return pool, rpool, reranker is not None or asked, raised
 
 
-def _rerank_echo(rp: dict, reranker, pool: int) -> dict:
-    if reranker is None:
-        return {"rerank_pool": rp["rerank_pool"], "rerank_doc_chars": rp["rerank_doc_chars"]}
-    from .rerank import doc_chars_of
-    return {"rerank_pool": rp["rerank_pool"] if rp["rerank_pool"] is not None else pool,
-            "rerank_doc_chars": rp["rerank_doc_chars"] or doc_chars_of(reranker)}
+def _rerank_echo(info: dict, pool_raised: bool) -> dict:
+    """The effective rerank values: nulls when no rerank ran (asked values are under ``requested``)."""
+    ran = bool(info)
+    return {"reranked": ran, "rerank_model": info.get("model"), "rerank_source": info.get("source"),
+            "rerank_pool": info.get("pool"), "rerank_docs": info.get("docs"),
+            "rerank_doc_chars": info.get("doc_chars"), "pool_raised": pool_raised}
 
 
-def _run_rerank(reranker, query: str, docs: list[str], doc_chars: int | None, n: int) -> list[float]:
-    """``reranker.rerank`` with ``params.rerank_doc_chars`` applied (the documents and the reranker's own
-    cut); the answer must hold one score per document."""
+def _requested(params, rerank_pool) -> dict:
+    req = dict(params or {})
+    if rerank_pool is not None:
+        req.setdefault("rerank_pool", rerank_pool)
+    return req
+
+
+def _run_rerank(reranker, query: str, docs: list[str], doc_chars: int | None) -> tuple[list[float], int | None]:
+    """``(scores, effective document cut)``: ``reranker.rerank`` with ``params.rerank_doc_chars`` passed per
+    call (``doc_chars=``, never by changing the shared reranker); a reranker that does not take it gets the
+    documents cut and keeps its own cut (the smaller one is effective). One finite score per document, else
+    ``ValueError`` (``search`` reports it as ``rerank unavailable``)."""
+    from .rerank import accepts_doc_chars, doc_chars_of
+    own = doc_chars_of(reranker)
     if doc_chars is None:
-        s = list(reranker.rerank(query, docs))
+        s, eff = list(reranker.rerank(query, docs)), own
+    elif accepts_doc_chars(reranker):
+        s, eff = list(reranker.rerank(query, [d[:doc_chars] for d in docs], doc_chars=doc_chars)), doc_chars
     else:
-        from .rerank import set_doc_chars
-        with set_doc_chars(reranker, doc_chars):
-            s = list(reranker.rerank(query, [d[:doc_chars] for d in docs]))
-    if len(s) != n:
-        raise ValueError(f"the reranker returned {len(s)} scores for {n} documents")
-    return s
+        s, eff = list(reranker.rerank(query, [d[:doc_chars] for d in docs])), min(doc_chars, own or doc_chars)
+    if len(s) != len(docs):
+        raise ValueError(f"the reranker returned {len(s)} scores for {len(docs)} documents")
+    if not all(isinstance(x, (int, float)) and not isinstance(x, bool) and math.isfinite(x) for x in s):
+        raise ValueError("the reranker returned a non-finite or non-numeric score")
+    return s, eff
+
+
+def _rerank_notes(degraded: list, reranker, rpool, n_cand: int) -> None:
+    note = getattr(reranker, "degraded_note", None)
+    if note and note not in degraded:
+        degraded.append(note)  # the hosted fallback of query_reranker
+    if rpool is not None and n_cand < rpool:
+        degraded.append(f"rerank: {n_cand} of rerank_pool {rpool} candidates reached the reranker")
 
 
 def check_filters(filters: dict | None) -> dict | None:
@@ -442,7 +470,7 @@ def search(store, query: str, *, k: int = 8, kinds: Sequence[str] | None = None,
     if rp["pool"] is not None:
         pool = rp["pool"]
     pool = max(1, min(int(pool), MAX_ROWS))
-    pool, rpool, rerank_echo = _rerank_setup(rp, rerank_pool, params, reranker, pool)
+    pool, rpool, rerank_echo, pool_raised = _rerank_setup(rp, rerank_pool, params, reranker, pool)
     tok = getattr(store, "tokenizer", None)
     q = fts_query(query, tok)
 
@@ -580,18 +608,20 @@ def search(store, query: str, *, k: int = 8, kinds: Sequence[str] | None = None,
 
     rr_score: dict[str, float] = {}
     rerank_model = None
-    if reranker is not None and getattr(reranker, "degraded_note", None):
-        degraded.append(reranker.degraded_note)  # the hosted fallback of query_reranker
+    rr_info: dict = {}
     if reranker is not None and order:
         rcut = pool if rpool is None else rpool
         cand = order[:rcut]
+        _rerank_notes(degraded, reranker, rpool, len(cand))
         docs = [f"{chunks[c]['header'] or ''}\n{chunks[c]['body'] or ''}" for c in cand]
         try:
-            s = _run_rerank(reranker, query, docs, rp["rerank_doc_chars"], len(cand))
+            s, eff_chars = _run_rerank(reranker, query, docs, rp["rerank_doc_chars"])
             rr_score = dict(zip(cand, s))
             ranked = sorted(cand, key=lambda c: (-rr_score[c], cand.index(c)))
             order = ranked if rpool is None else ranked + order[rcut:]  # beyond the rerank pool: fused order
             rerank_model = reranker.model_id
+            rr_info = {"model": reranker.model_id, "source": getattr(reranker, "source", None), "pool": rcut,
+                       "docs": len(cand), "doc_chars": eff_chars}
             ran += "+rerank"
         except Exception as e:  # unavailable reranker: fused order stands
             degraded.append(f"rerank unavailable: {type(e).__name__}: {e}")
@@ -609,8 +639,10 @@ def search(store, query: str, *, k: int = 8, kinds: Sequence[str] | None = None,
     for cid in order:
         h = _chunk_hit(chunks[cid], max_chars)
         h["score"] = rr_score[cid] if rr_score and cid in rr_score else score.get(cid)
-        if rr_score and cid not in rr_score:
-            h["reranked"] = False  # beyond the rerank pool: the fused score
+        if rr_score:
+            h["fused_score"] = score.get(cid)  # the fused scale, beside the reranker's (C-rule PKG-179)
+            if cid not in rr_score:
+                h["reranked"] = False  # beyond the rerank pool: score is the fused score
         ranks = {}
         if cid in lex_rank:
             ranks["bm25"] = lex_rank[cid]
@@ -631,7 +663,7 @@ def search(store, query: str, *, k: int = 8, kinds: Sequence[str] | None = None,
         out["model"] = model_id
     if rerank_model:
         out["rerank_model"] = rerank_model
-        _rerank_out(out, reranker, rpool)
+    _rerank_out(out, reranker, rpool, bool(rerank_model))
     if group:
         out["group"] = group
     if filters:
@@ -641,7 +673,7 @@ def search(store, query: str, *, k: int = 8, kinds: Sequence[str] | None = None,
         eff = {**{key: v for key, v in rp.items() if key not in FUSION_KEYS and key not in RERANK_KEYS},
                "pool": pool, "planner": planner,
                "tokenizer": tok, "planner_ran": ran_flags["planner_ran"], "bm25_rescored": ran_flags["rescored"],
-               "requested": dict(params)}
+               "requested": _requested(params, rerank_pool)}
         if not ran_flags["rescored"]:
             eff["bm25_k1"], eff["bm25_b"] = ftsplan.BM25_K1, ftsplan.BM25_B
         if hasattr(store, "column_weights"):
@@ -651,13 +683,21 @@ def search(store, query: str, *, k: int = 8, kinds: Sequence[str] | None = None,
         if dense_info:
             eff["dense"] = {key: v for key, v in dense_info.items() if key not in DENSE_KEYS and key != "notes"}
         if rerank_echo:
-            eff.update(_rerank_echo(rp, reranker, pool))
+            eff.update(_rerank_echo(rr_info, pool_raised))
         out["params"] = eff
     return out
 
 
-def _rerank_out(out: dict, reranker, rpool) -> None:
-    """Top-level fields of a search whose reranker ran (PKG-179)."""
+def _rerank_out(out: dict, reranker, rpool, ran: bool) -> None:
+    """Top-level rerank fields (PKG-179): ``rerank_requested_model`` for a reranker from ``query_reranker``
+    (also when it did not run); ``rerank_pool`` and ``rerank_source`` when it ran."""
+    if reranker is None:
+        return
+    req = getattr(reranker, "requested_model", None)
+    if isinstance(req, str):
+        out["rerank_requested_model"] = req
+    if not ran:
+        return
     if rpool is not None:
         out["rerank_pool"] = rpool
     src = getattr(reranker, "source", None)
@@ -866,7 +906,7 @@ def _fused_search(store, query: str, *, k, kinds, paper_id, pool, max_chars, mod
     if rp["pool"] is not None:
         pool = rp["pool"]
     pool = max(1, min(int(pool), MAX_ROWS))
-    pool, rpool, rerank_echo = _rerank_setup(rp, rerank_pool, params, reranker, pool)
+    pool, rpool, rerank_echo, pool_raised = _rerank_setup(rp, rerank_pool, params, reranker, pool)
     tok = getattr(store, "tokenizer", None)
     q = fts_query(query, tok)
     record_units = target is None or target in ("passage", "figure", "equation")
@@ -1251,32 +1291,35 @@ def _fused_search(store, query: str, *, k, kinds, paper_id, pool, max_chars, mod
     rr_score: dict[str, float] = {}
     rerank_model = None
     recs_cache: dict = {}
-    if reranker is not None and getattr(reranker, "degraded_note", None):
-        degraded.append(reranker.degraded_note)  # the hosted fallback of query_reranker
+    rr_info: dict = {}
     if reranker is not None and order:
         rcut = pool if rpool is None else rpool
         cand = order[:rcut]
         tail = order[rcut:]
         recs_cache.update(unit_records(cand))
         cand = [u for u in cand if recs_cache[u][0] is not None]
+        _rerank_notes(degraded, reranker, rpool, len(cand))
         cards = cards_for(cand) if target == "paper" else {}
+        card_chars, body_chars = _paper_doc_budget(rp["rerank_doc_chars"])
         docs = []
         for u in cand:
             b = recs_cache[u][0]
             if target == "paper":
                 card = (cards.get(u) or {}).get("text") or ""
-                docs.append((card[:PAPER_DOC_CARD_CHARS] + "\n" if card else "") + f"{b['header'] or ''}\n"
-                            + (b["body"] or "")[:PAPER_DOC_BODY_CHARS])
+                docs.append((card[:card_chars] + "\n" if card else "") + f"{b['header'] or ''}\n"
+                            + (b["body"] or "")[:body_chars])
             else:
                 docs.append(f"{b['header'] or ''}\n{b['body'] or ''}")
         try:
-            sc = _run_rerank(reranker, query, docs, rp["rerank_doc_chars"], len(cand))
+            sc, eff_chars = _run_rerank(reranker, query, docs, rp["rerank_doc_chars"])
             rr_score = dict(zip(cand, sc))
             pos = {u: i for i, u in enumerate(cand)}
             order = sorted(cand, key=lambda u: (-rr_score[u], pos[u]))
             if rpool is not None:
                 order += tail  # beyond the rerank pool: fused order
             rerank_model = reranker.model_id
+            rr_info = {"model": reranker.model_id, "source": getattr(reranker, "source", None), "pool": rcut,
+                       "docs": len(cand), "doc_chars": eff_chars}
         except Exception as e:  # unavailable reranker: fused order stands
             degraded.append(f"rerank unavailable: {type(e).__name__}: {e}")
             rr_score = {}
@@ -1294,8 +1337,10 @@ def _fused_search(store, query: str, *, k, kinds, paper_id, pool, max_chars, mod
         b, sup = recs[u]
         h = _chunk_hit(b, max_chars)
         h["score"] = rr_score[u] if rr_score and u in rr_score else score.get(u)
-        if rr_score and u not in rr_score:
-            h["reranked"] = False  # beyond the rerank pool: the fused score
+        if rr_score:
+            h["fused_score"] = score.get(u)  # the fused scale, beside the reranker's (C-rule PKG-179)
+            if u not in rr_score:
+                h["reranked"] = False  # beyond the rerank pool: score is the fused score
         h["ranks"] = {name: list_ranks[name][u] for name in unit_ranked if u in list_ranks[name]}
         if record_units or legacy_group:
             if u in cosine:
@@ -1337,7 +1382,7 @@ def _fused_search(store, query: str, *, k, kinds, paper_id, pool, max_chars, mod
         out["model"] = model_id
     if rerank_model:
         out["rerank_model"] = rerank_model
-        _rerank_out(out, reranker, rpool)
+    _rerank_out(out, reranker, rpool, bool(rerank_model))
     if group:
         out["group"] = group
     if filters:
@@ -1351,7 +1396,7 @@ def _fused_search(store, query: str, *, k, kinds, paper_id, pool, max_chars, mod
         out["pool"] = pool_order
     eff = {**{key: v for key, v in rp.items() if key not in RERANK_KEYS}, "pool": pool, "planner": planner,
            "tokenizer": tok, "planner_ran": ran_flags["planner_ran"],
-           "bm25_rescored": ran_flags["rescored"], "requested": dict(params or {}), "lists": list(want),
+           "bm25_rescored": ran_flags["rescored"], "requested": _requested(params, rerank_pool), "lists": list(want),
            "target": target, "card_profile": card_store_profile,
            "card_keywords": rp["card_keywords"] if cp == "card1" else None,
            "facet_keywords": rp["facet_keywords"] if "facet" in want else None,
@@ -1368,9 +1413,18 @@ def _fused_search(store, query: str, *, k, kinds, paper_id, pool, max_chars, mod
     if dense_info:
         eff["dense"] = {key: v for key, v in dense_info.items() if key not in DENSE_KEYS and key != "notes"}
     if rerank_echo:
-        eff.update(_rerank_echo(rp, reranker, pool))
+        eff.update(_rerank_echo(rr_info, pool_raised))
     out["params"] = eff
     return out
+
+
+def _paper_doc_budget(doc_chars: int | None) -> tuple[int, int]:
+    """Card and body characters of a paper unit's rerank document: 60 % / 40 % of ``params.rerank_doc_chars``
+    when it is set (1 200 / 800 at 2 000), else today's ``PAPER_DOC_CARD_CHARS`` / ``PAPER_DOC_BODY_CHARS``."""
+    if doc_chars is None:
+        return PAPER_DOC_CARD_CHARS, PAPER_DOC_BODY_CHARS
+    card = round(doc_chars * 0.6)
+    return card, doc_chars - card
 
 
 def _facet_weights() -> dict:

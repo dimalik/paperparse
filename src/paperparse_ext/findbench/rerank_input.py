@@ -72,6 +72,6 @@ class InputFormReranker:
         cut = DOC_LIMIT - len(_DOCUMENT_SUFFIX)
         return q, [d[:cut] + _DOCUMENT_SUFFIX for d in lab]
 
-    def rerank(self, query: str, docs: Sequence[str]) -> list[float]:
+    def rerank(self, query: str, docs: Sequence[str], **kw) -> list[float]:
         q, d = self.transform(query, docs)
-        return list(self.inner.rerank(q, d))
+        return list(self.inner.rerank(q, d, **kw))  # PKG-179: doc_chars= is forwarded to the inner reranker

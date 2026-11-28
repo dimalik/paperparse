@@ -90,9 +90,20 @@ def built(tmp_path_factory):
     s.close()
 
 
+def _without_fused_score(out: dict) -> dict:
+    """PKG-179 (C-rule): a reranked search adds ``fused_score`` beside ``score`` on every hit; every other
+    byte stays as in the snapshot. Checked here, then removed before the comparison."""
+    for name, v in out.items():
+        reranked = "+rerank" in v["mode"]
+        assert all(("fused_score" in h) == reranked for h in v["hits"]), name
+        for h in v["hits"]:
+            h.pop("fused_score", None)
+    return out
+
+
 def test_default_search_output_is_byte_identical(built):
     s, emb = built
-    got = _digest(runs(s, emb))
+    got = _digest(_without_fused_score(runs(s, emb)))
     if os.environ.get("PP_WRITE_SEARCH_SNAPSHOT"):
         SNAP.write_text(json.dumps({"note": "taken on main (413ddb1 search.py) before PKG-178", "runs": got},
                                    indent=0, sort_keys=True) + "\n")

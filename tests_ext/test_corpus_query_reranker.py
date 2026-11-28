@@ -95,10 +95,32 @@ def test_absent_with_a_key_gives_the_hosted_fallback_and_search_says_so(monkeypa
     finally:
         s.close()
     assert out["mode"] == "bm25+rerank" and out["rerank_source"] == "hosted"
-    assert out["degraded"] == ["rerank: local endpoint unavailable, hosted fallback qwen/qwen3-reranker-8b"]
+    assert out["degraded"] == ["rerank: no local endpoint for qwen3-reranker-8b; hosted fallback qwen/qwen3-reranker-8b"]
+    assert out["rerank_requested_model"] == "qwen3-reranker-8b" and out["rerank_model"] == "qwen/qwen3-reranker-8b"
     assert fake.calls and fake.calls[0][0].endswith("/rerank")
     r, src, _ = query_reranker("nemotron-3.5-rerank-8b", status_fn=no_status, transport=fake)
-    assert r.model_id == "nvidia/nemotron-3.5-rerank-8b:free"
+    assert r.model_id == "nvidia/nemotron-3.5-rerank-8b:free" and "different model" not in r.degraded_note
+    r, src, _ = query_reranker("qwen3-reranker-0.6b", status_fn=no_status, transport=fake)  # the family's 8B
+    assert r.degraded_note == ("rerank: no local endpoint for qwen3-reranker-0.6b; hosted fallback "
+                               "qwen/qwen3-reranker-8b (a different model than the requested qwen3-reranker-0.6b)")
+
+
+def test_the_fallback_can_be_refused(monkeypatch, db):
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    fake = FakeOR()
+    monkeypatch.setattr(embed_mod, "_http_transport", fake)
+    r, src, why = query_reranker("qwen3-reranker-4b", status_fn=no_status, transport=fake, allow_fallback=False)
+    assert (r, src) == (None, None) and "not allowed" in why
+    monkeypatch.setattr(rr_mod, "serve_status", lambda *a, **k: [])
+    rc, out = run_corpus("search", "widgets", "--db", db, "--mode", "bm25", "--rerank", "qwen3-reranker-4b",
+                         "--no-rerank-fallback")
+    assert rc == 0 and out["mode"] == "bm25" and not fake.calls
+    assert out["rerank_requested_model"] == "qwen3-reranker-4b"
+    assert any(d.startswith("rerank unavailable: no local endpoint for qwen3-reranker-4b") and "not allowed" in d
+               for d in out["degraded"])
+    rc, out = run_corpus("search", "widgets", "--db", db, "--mode", "bm25", "--rerank", "qwen3-reranker-4b")
+    assert out["mode"] == "bm25+rerank" and out["rerank_source"] == "hosted" and len(fake.calls) == 1
+    assert out["rerank_requested_model"] == "qwen3-reranker-4b" and "different model" in out["degraded"][0]
 
 
 def test_absent_without_a_key_gives_none_and_the_cli_says_rerank_unavailable(db):
@@ -160,6 +182,15 @@ class _H(BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         type(self).seen.append((self.path, body))
+        if self.path == "/classify":
+            q, d = (m["content"][0]["text"] for m in body["messages"])
+            out = json.dumps({"data": [{"index": 0, "probs": [type(self).scorer(q, d)]}]}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(out)))
+            self.end_headers()
+            self.wfile.write(out)
+            return
         out = json.dumps({"results": [{"index": i, "relevance_score": type(self).scorer(body["query"], d)}
                                       for i, d in enumerate(body["documents"])][::-1]}).encode()
         self.send_response(200)
@@ -200,15 +231,25 @@ def _smoke_copy(tmp_path, monkeypatch, reference: bool) -> dict:
     return d
 
 
-def test_rerank_smoke_exits_5_when_an_irrelevant_document_scores_higher(server, tmp_path, monkeypatch):
-    d = _smoke_copy(tmp_path, monkeypatch, reference=False)
+def test_rerank_smoke_fails_closed_without_a_reference(server, tmp_path, monkeypatch):
+    _smoke_copy(tmp_path, monkeypatch, reference=False)
+    _H.scorer = staticmethod(lambda q, doc: 0.5)
+    for prof in ("rerank-qwen3-0.6b", "rerank-qwen3-4b", "rerank-qwen3-8b"):
+        rc, out = run_index("rerank-smoke", "--profile", prof, "--endpoint", server)
+        assert rc == 2 and out["error"]["code"] == "no_reference" and "--make-reference" in out["error"]["message"]
+    assert not _H.seen  # refused before any request
+
+
+def test_order_only_smoke_for_nemotron_is_labelled_and_exits_5_on_a_wrong_order(server, tmp_path, monkeypatch):
+    d = _smoke_copy(tmp_path, monkeypatch, reference=True)
     rel = {(t["query"], t["relevant"]["text"]) for t in d["triples"]}
-    _H.scorer = staticmethod(lambda q, doc: 0.9 if (q, doc) in rel else 0.1)
-    rc, out = run_index("rerank-smoke", "--profile", "rerank-qwen3-0.6b", "--endpoint", server)
+    _H.scorer = staticmethod(lambda q, doc: 2.5 if (q, doc) in rel else -3.0)  # raw logits
+    rc, out = run_index("rerank-smoke", "--profile", "rerank-nemotron-8b", "--endpoint", server)
     assert rc == 0 and out["ok"] and out["order_ok"] == 6 and out["reference"] is None
+    assert out["check"].startswith("order-only") and {p for p, _ in _H.seen} == {"/classify"}
     bad = d["triples"][2]
-    _H.scorer = staticmethod(lambda q, doc: 0.9 if ((q, doc) in rel) != (q == bad["query"]) else 0.1)
-    rc, out = run_index("rerank-smoke", "--profile", "rerank-qwen3-0.6b", "--endpoint", server)
+    _H.scorer = staticmethod(lambda q, doc: 2.5 if ((q, doc) in rel) != (q == bad["query"]) else -3.0)
+    rc, out = run_index("rerank-smoke", "--profile", "rerank-nemotron-8b", "--endpoint", server)
     assert rc == 5 and not out["ok"] and out["order_ok"] == 5
     assert [t["id"] for t in out["triples"] if not t["order_ok"]] == [bad["id"]]
 
@@ -231,6 +272,11 @@ def test_rerank_smoke_checks_the_model_card_reference(server, tmp_path, monkeypa
     _H.scorer = staticmethod(lambda q, doc: table[(q, doc)] if table[(q, doc)] > 0.5 else table[(q, doc)] * 8)
     rc, out = run_index("rerank-smoke", "--profile", "rerank-qwen3-0.6b", "--endpoint", server)
     assert rc == 5 and out["reference"]["max_abs_diff"] <= 0.25 and out["reference"]["max_logit_diff"] > 0.25
+    # saturated: 1 / 0 for every pair (right order, every |diff| < 0.05) against interior references
+    _H.scorer = staticmethod(lambda q, doc: 1.0 if table[(q, doc)] > 0.5 else 0.0)
+    rc, out = run_index("rerank-smoke", "--profile", "rerank-qwen3-0.6b", "--endpoint", server)
+    assert rc == 5 and out["order_ok"] == 6 and out["reference"]["max_abs_diff"] < 0.05
+    assert out["reference"]["boundary_values"] and not out["reference"]["ok"]
 
 
 def test_rerank_smoke_usage(tmp_path):
@@ -242,38 +288,97 @@ def test_rerank_smoke_usage(tmp_path):
     assert rc == 5 and out["error"]["code"] == "rerank_error"  # nothing listens there
 
 
+def _scores_file(path, docs, sign=1.0, n=3, doc_chars=None):
+    lines = []
+    for i in range(n):
+        row = {"qid": f"q{i}", "items": [{"id": f"d{j}", "score": sign * len(d), "doc": d} for j, d in enumerate(docs)]}
+        if doc_chars is not None:
+            row["doc_chars"] = doc_chars
+        lines.append(json.dumps(row) + "\n")
+    path.write_text("".join(lines))
+    return path
+
+
 def test_rerank_parity_cli(monkeypatch, tmp_path, db):
     qs = tmp_path / "q.jsonl"
     qs.write_text("".join(json.dumps({"qid": f"q{i}", "query": f"query {i}"}) + "\n" for i in range(3)))
     docs = [f"doc {'x' * i}" for i in range(30)]
-    same = tmp_path / "same.jsonl"  # local scores agree with the hosted fake (length)
-    same.write_text("".join(json.dumps({"qid": f"q{i}", "items": [{"id": f"d{j}", "score": float(len(d)), "doc": d}
-                                                                  for j, d in enumerate(docs)]}) + "\n"
-                            for i in range(3)))
+    same = _scores_file(tmp_path / "same.jsonl", docs)  # local scores agree with the hosted fake (length)
     rc, out = run_corpus("rerank-parity", "--queries", qs, "--local-scores", same, "--hosted", "x/y", "--db", db)
-    assert rc == 1 and out["error"]["code"] == "no_key"
+    assert rc == 4 and out["error"]["code"] == "no_key"  # not the exit of a failed rule
     monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
     fake = FakeOR()
     monkeypatch.setattr(embed_mod, "_http_transport", fake)
     rc, out = run_corpus("rerank-parity", "--queries", qs, "--local-scores", same, "--hosted",
-                         "nvidia/nemotron-3.5-rerank-8b:free", "--n", "2", "--depth", "10", "--db", db)
+                         "nvidia/nemotron-3.5-rerank-8b:free", "--n", "2", "--depth", "11", "--db", db)
     assert rc == 0 and out["pass"] and out["mean_kendall_tau"] == 1.0 and out["mean_top10_overlap"] == 1.0
-    assert len(fake.calls) == 2 and all(len(b["documents"]) == 10 for _, b, _ in fake.calls)  # --n, --depth
-    rev = tmp_path / "rev.jsonl"
-    rev.write_text("".join(json.dumps({"qid": f"q{i}", "items": [{"id": f"d{j}", "score": -float(len(d)), "doc": d}
-                                                                 for j, d in enumerate(docs)]}) + "\n"
-                           for i in range(3)))
+    assert len(fake.calls) == 2 and all(len(b["documents"]) == 11 for _, b, _ in fake.calls)  # --n, --depth
+    rev = _scores_file(tmp_path / "rev.jsonl", docs, sign=-1.0)
     rc, out = run_corpus("rerank-parity", "--queries", qs, "--local-scores", rev, "--hosted",
                          "nvidia/nemotron-3.5-rerank-8b:free", "--db", db)
     assert rc == 1 and not out["pass"] and out["mean_kendall_tau"] < 0
-    s = open_db(db)  # records without a doc are read from the corpus
-    cid = next(iter(s.get_chunks([r["chunk_id"] for r in s.chunks_for_embedding("m")][:1])))
+    rc, out = run_corpus("rerank-parity", "--queries", qs, "--local-scores", rev, "--hosted", "a/b", "--depth", "10",
+                         "--db", db)
+    assert rc == 2  # depth must exceed k = 10
+    short = _scores_file(tmp_path / "short.jsonl", docs[:10])
+    rc, out = run_corpus("rerank-parity", "--queries", qs, "--local-scores", short, "--hosted", "a/b", "--db", db)
+    assert rc == 3  # 10 documents: overlap at 10 says nothing
+
+
+@pytest.mark.parametrize("answer", ["constant", "missing"])
+def test_rerank_parity_refuses_unusable_hosted_scores(monkeypatch, tmp_path, db, answer):
+    qs = tmp_path / "q.jsonl"
+    qs.write_text(json.dumps({"qid": "q0", "query": "q"}) + "\n")
+    f = _scores_file(tmp_path / "s.jsonl", [f"d{'x' * i}" for i in range(20)], n=1)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+
+    def hosted(url, body, key):
+        n = len(body["documents"])
+        rows = [{"index": i, "relevance_score": 0.5} for i in range(n)]
+        return 200, {"results": rows if answer == "constant" else rows[:5], "usage": {"cost": 0.0}}
+    monkeypatch.setattr(embed_mod, "_http_transport", hosted)
+    rc, out = run_corpus("rerank-parity", "--queries", qs, "--local-scores", f, "--hosted", "a/b", "--db", db)
+    assert rc == 5 and out["error"]["code"] == "hosted_scores"
+
+
+def test_rerank_parity_uses_the_local_cut(monkeypatch, tmp_path, db):
+    qs = tmp_path / "q.jsonl"
+    qs.write_text(json.dumps({"qid": "q0", "query": "q"}) + "\n")
+    docs = ["y" * (3000 + 37 * i) for i in range(12)]
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    fake = FakeOR()
+    monkeypatch.setattr(embed_mod, "_http_transport", fake)
+    reserved = []
+    real = rr_mod.Budget.reserve
+    monkeypatch.setattr(rr_mod.Budget, "reserve", lambda self, w: (reserved.append(w), real(self, w))[1])
+    f = _scores_file(tmp_path / "s.jsonl", docs, n=1, doc_chars=4000)
+    rc, out = run_corpus("rerank-parity", "--queries", qs, "--local-scores", f, "--hosted", "qwen/qwen3-reranker-8b",
+                         "--db", db)
+    assert rc == 0 and out["doc_chars"] == 4000
+    assert max(len(d) for d in fake.calls[0][1]["documents"]) > 2000  # not the default 2 000 cut
+    assert reserved == [rr_mod.RERANK_WORST["qwen/qwen3-reranker-8b"] * 2]  # the worst case scales with the cut
+    rc, out = run_corpus("rerank-parity", "--queries", qs, "--local-scores", f, "--hosted", "a/b", "--doc-chars", "1000",
+                         "--db", db)
+    assert rc == 2 and "differs" in out["error"]["message"]
+    plain = _scores_file(tmp_path / "p.jsonl", ["y" * (950 + 10 * i) for i in range(12)], n=1)  # 950 … 1060
+    rc, out = run_corpus("rerank-parity", "--queries", qs, "--local-scores", plain, "--hosted", "a/b", "--doc-chars",
+                         "1000", "--db", db)
+    assert rc == 0 and out["doc_chars"] == 1000 and max(len(d) for d in fake.calls[-1][1]["documents"]) == 1000
+
+
+def test_rerank_parity_reads_records_from_the_corpus(monkeypatch, tmp_path, db):
+    qs = tmp_path / "q.jsonl"
+    qs.write_text(json.dumps({"qid": "q0", "query": "q"}) + "\n")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    monkeypatch.setattr(embed_mod, "_http_transport", FakeOR())
+    s = open_db(db)
+    cids = [r["chunk_id"] for r in s.chunks_for_embedding("m")][:12]
     s.close()
     ids = tmp_path / "ids.jsonl"
-    ids.write_text(json.dumps({"qid": "q0", "items": [{"id": cid, "score": 1.0}]}) + "\n")
+    ids.write_text(json.dumps({"qid": "q0", "items": [{"id": c, "score": float(i)} for i, c in enumerate(cids)]}) + "\n")
     rc, out = run_corpus("rerank-parity", "--queries", qs, "--local-scores", ids, "--hosted", "a/b", "--db", db)
-    assert rc == 0 and out["queries"] == 1
-    ids.write_text(json.dumps({"qid": "q0", "items": [{"id": "nope", "score": 1.0}]}) + "\n")
+    assert rc in (0, 1) and out["queries"] == 1
+    ids.write_text(json.dumps({"qid": "q0", "items": [{"id": f"nope{i}", "score": float(i)} for i in range(12)]}) + "\n")
     rc, out = run_corpus("rerank-parity", "--queries", qs, "--local-scores", ids, "--hosted", "a/b", "--db", db)
     assert rc == 3
 
@@ -355,16 +460,37 @@ def test_model_path_placeholder_and_query_profile_with_a_reranker(tmp_path):
     assert r.returncode == 0 and len(lines) == 2
     assert "Qwen3-Embedding-4B" in lines[0] and "--gpu-memory-utilization 0.35 " in lines[0]
     assert "Qwen3-Reranker-4B" in lines[1] and "--gpu-memory-utilization 0.5 " in lines[1]
+    # only the per-role variables and the profile's shares; PP_MEM_FRACTION is ignored (with a warning)
     r = _run(script, "query", "start", "--print-cmd", env={**env, "PP_INDEX": str(idx), "PP_MEM_FRACTION_RERANK": "0.15",
                                                            "PP_MEM_FRACTION": "0.12"})
     lines = r.stdout.strip().splitlines()
-    assert "--gpu-memory-utilization 0.12 " in lines[0] and "--gpu-memory-utilization 0.15 " in lines[1]
+    assert "--gpu-memory-utilization 0.35 " in lines[0] and "--gpu-memory-utilization 0.15 " in lines[1]
+    assert "PP_MEM_FRACTION is ignored" in r.stderr
+    r = _run(script, "query", "start", "--print-cmd", env={**env, "PP_INDEX": str(idx), "PP_MEM_FRACTION_EMBED": "0.5"})
+    assert r.returncode == 2 and "sum to 1.00" in r.stderr and r.stdout == ""  # 0.5 + 0.5 > 0.95
     r = _run(script, "query", "status", env={"PP_INDEX": str(idx)})
     assert r.returncode == 0 and json.loads(r.stdout) == []
-    (idx / "release.json").write_text(json.dumps({"defaults": {"embedder": "qwen3-embedding-4b",
+
+
+def test_query_profile_skips_a_reranker_without_a_profile_and_stops_what_runs(tmp_path):
+    env = {"PP_VLLM": str(_stub_vllm(tmp_path)), "PP_MODELS": str(tmp_path / "w"), "PP_GPUS": "0"}
+    script = REPO / "scripts" / "serve-model.sh"
+    idx = tmp_path / "idx"
+    idx.mkdir()
+    (idx / "release.json").write_text(json.dumps({"defaults": {"embedder": "qwen3-embedding-0.6b",
                                                                "reranker": "cohere/rerank-v3.5"}}))
+    r = _run(script, "query", "start", "--print-cmd", env={**env, "PP_INDEX": str(idx)})
+    assert r.returncode == 0 and len(r.stdout.strip().splitlines()) == 1 and "Qwen3-Embedding-0.6B" in r.stdout
+    assert "cohere/rerank-v3.5 has no serve profile" in r.stderr
+    run = idx / "run"  # a member started earlier (a reranker the index no longer names): stop still reaches it
+    run.mkdir()
+    pf = run / "rerank-qwen3-0.6b-gpu0.pid"
+    pf.write_text("999999999 5\n")  # no such process
     r = _run(script, "query", "status", env={"PP_INDEX": str(idx)})
-    assert r.returncode == 2 and "no serve profile" in r.stderr
+    assert r.returncode == 0 and json.loads(r.stdout) == []
+    pf.write_text("999999999 5\n")
+    r = _run(script, "query", "stop", env={"PP_INDEX": str(idx)})
+    assert r.returncode == 0 and '"profile": "rerank-qwen3-0.6b"' in r.stdout and not pf.exists()
 
 
 def test_local_rerank_endpoints_from_serve_status(monkeypatch, tmp_path):

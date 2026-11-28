@@ -21,8 +21,12 @@
 # stop: kills the servers by pid file. status: a JSON list of {gpu, port, up, url, pid} for the
 # servers this script started (an empty list when none). The composite profile `query` acts on the
 # embedder of the index (release.json defaults.embedder, else index.json embedders[0]) and on its
-# reranker (release.json defaults.reranker, else index.json reranker; PKG-179); with both on one GPU
-# each gets the composite's mem_fractions[role] (PP_MEM_FRACTION_EMBED / _RERANK, else PP_MEM_FRACTION).
+# reranker (release.json defaults.reranker, else index.json reranker; PKG-179; a reranker without a
+# serve profile, e.g. a hosted id, is skipped with a warning). start: each member gets
+# PP_MEM_FRACTION_EMBED / PP_MEM_FRACTION_RERANK, else (both members) the composite's mem_fractions[role],
+# else its own profile's fraction; PP_MEM_FRACTION is ignored here; shares above 0.95 together on one
+# GPU are refused (exit 2). stop / status act on every member profile that has pid files, whatever
+# the index names now.
 # A profile argument "{model_path}" stands for $PP_MODELS/<dir> (e.g. the checkpoint's chat template).
 # A profile whose "status" starts with "unsupported" is refused at start (exit 1, its status_note).
 # Exit: 0 ok, 1 failed (version mismatch, a server died or did not come up, unsupported profile),
@@ -85,10 +89,23 @@ fi
 
 # --- composite profile: act on its members ------------------------------------------------------
 if [ "$role" = composite ]; then
-  members=$("$PY" - "$PROFILES" "$PROFILE" "${PP_INDEX:-}" <<'PY'
-import json, os, sys
-prof = json.load(open(sys.argv[1]))["profiles"][sys.argv[2]]
-idx = sys.argv[3]
+  members=$("$PY" - "$PROFILES" "$PROFILE" "${PP_INDEX:-}" "$ACTION" "$RUN" \
+            "${PP_MEM_FRACTION_EMBED:-}" "${PP_MEM_FRACTION_RERANK:-}" "${PP_MEM_FRACTION:-}" <<'PY'
+import glob, json, os, sys
+profiles = json.load(open(sys.argv[1]))["profiles"]
+prof = profiles[sys.argv[2]]
+idx, action, run = sys.argv[3], sys.argv[4], sys.argv[5]
+role_env = {"embed": sys.argv[6], "rerank": sys.argv[7]}
+if sys.argv[8]:
+    print("serve-model: PP_MEM_FRACTION is ignored by the composite profile; use PP_MEM_FRACTION_EMBED / "
+          "PP_MEM_FRACTION_RERANK", file=sys.stderr)
+embed_p = prof.get("model_profiles") or {}
+rerank_p = prof.get("rerank_profiles") or {}
+if action in ("stop", "status"):  # what is running (pid files), not what the index names now
+    for name in sorted(set(embed_p.values()) | set(rerank_p.values())):
+        if glob.glob(os.path.join(run, f"{name}-gpu*.pid")):
+            print(name, "-")
+    sys.exit(0)
 
 
 def pick(rel_key, idx_key, first=False):
@@ -112,32 +129,45 @@ def pick(rel_key, idx_key, first=False):
 model = pick("embedder", "embedders", first=True)
 if not model:
     sys.exit(4)
-m = prof["model_profiles"].get(model.split("@")[0])
+m = embed_p.get(model.split("@")[0])
 if not m:
     sys.exit(5)
 out = [(m, "embed")]
 rr = pick("reranker", "reranker")
 if rr:
-    r = (prof.get("rerank_profiles") or {}).get(rr)
-    if not r:
-        sys.exit(6)
-    out.append((r, "rerank"))
-fr = prof.get("mem_fractions") or {}
+    r = rerank_p.get(rr)
+    if r:
+        out.append((r, "rerank"))
+    else:
+        print(f"serve-model: the index's reranker {rr} has no serve profile (rerank_profiles of {sys.argv[2]}); "
+              f"starting the embedder alone", file=sys.stderr)
+shares = prof.get("mem_fractions") or {}
+total, lines = 0.0, []
 for name, role in out:
-    print(name, role, fr.get(role, "") if len(out) > 1 else "")
+    f = role_env[role] or (str(shares[role]) if len(out) > 1 and role in shares else "")
+    try:
+        total += float(f or profiles[name].get("mem_fraction") or 0)
+    except ValueError:
+        print(f"serve-model: bad memory fraction {f!r} for {role}", file=sys.stderr)
+        sys.exit(2)
+    lines.append(f"{name} {f or '-'}")
+if total > 0.95 + 1e-9:
+    print(f"serve-model: the members' memory fractions sum to {total:.2f} on one GPU (> 0.95); lower "
+          f"PP_MEM_FRACTION_EMBED / PP_MEM_FRACTION_RERANK", file=sys.stderr)
+    sys.exit(7)
+print("\n".join(lines))
 PY
-) || { rc=$?; [ "$rc" = 6 ] && die "profile $PROFILE: the reranker named by the index has no serve profile (see rerank_profiles in $PROFILES)" 2
+) || { rc=$?; [ "$rc" = 7 ] && exit 2; [ "$rc" = 2 ] && exit 2
        die "profile $PROFILE: no embedder named in \$PP_INDEX/release.json defaults.embedder or index.json embedders (PP_INDEX must point at the index)" 2; }
   args=(); [ -n "$GPUS" ] && args+=(--gpus "$GPUS"); [ "$PRINT_CMD" = 1 ] && args+=(--print-cmd)
   out="["; sep=""
-  while read -r m mrole mfrac; do
+  while read -r m mfrac; do
     [ -n "$m" ] || continue
-    menv=()
-    if [ -n "$mfrac" ]; then  # embedder + reranker on one GPU: the shares of the composite profile
-      ovar=PP_MEM_FRACTION_${mrole^^}
-      menv=(PP_MEM_FRACTION="${!ovar:-${PP_MEM_FRACTION:-$mfrac}}")
+    if [ "$mfrac" = - ]; then
+      r=$(env -u PP_MEM_FRACTION bash "$0" "$m" "$ACTION" "${args[@]}") || exit $?
+    else
+      r=$(env PP_MEM_FRACTION="$mfrac" bash "$0" "$m" "$ACTION" "${args[@]}") || exit $?
     fi
-    r=$(env "${menv[@]}" bash "$0" "$m" "$ACTION" "${args[@]}") || exit $?
     if [ "$ACTION" = stop ] || [ "$PRINT_CMD" = 1 ]; then echo "$r"; continue; fi
     inner=${r#[}; inner=${inner%]}
     [ -n "$inner" ] && { out="$out$sep$inner"; sep=","; }
