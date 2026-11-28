@@ -17,8 +17,8 @@ Appendix L (owner's laptop, not for you).
 
 ## 0. Hard rules
 
-- No key is stored on this machine. One optional step (3.16) uses the owner's key for that step only, typed
-  into the shell and removed afterwards; nothing else needs one.
+- No key on this machine: no step needs one, and you never type or store one. (The paid comparison runs happen on the
+  owner's laptop.)
 - Never edit, move or delete files under `$PP_PARSED` (the parse output) once `run bundle` has run.
 - One stage at a time. A second `run` while one is active stops with exit 4; wait for the first.
 - Never delete anything inside an index directory by hand. A stage that must start over is run again with
@@ -44,7 +44,8 @@ export PP_EXPECTED=85000                         # the number of papers you beli
 llm_eps() { scripts/serve-model.sh llm-qwen3.8-27b status | python3 -c 'import json,sys; print(" ".join("--endpoint " + r["url"] for r in json.load(sys.stdin) if r["up"]))'; }
 cd $PP_REPO && mkdir -p $PP_OUT && env | grep '^PP_' | sort
 ```
-**Takes:** seconds. Put the `export` lines and the `llm_eps` line in a file and `source` it in every new shell.
+**Takes:** seconds. Put the `export` lines and the `llm_eps` line in a file (the *variables file*) and `source` it in
+every new shell; in visit 2 the variables file also gets the lines named in 5.3.
 **Writes:** nothing but `$PP_OUT`.
 **Check:** the last command prints the nine `PP_` lines with your paths; `PP_GPUS` lists 32 GPUs.
 **If it fails:** a path is wrong: fix the `export` line and run the block again.
@@ -68,7 +69,7 @@ checkout: stop and send `git status --short`.
 
 ```bash
 .venv/bin/pip install -e '.[dev,index,bench]'
-.venv/bin/python -m pytest tests_ext -q -x -p no:cacheprovider
+.venv/bin/python -m pytest tests_ext -q -x -p no:cacheprovider -m "not slow"
 ```
 **Takes:** 2–5 min for the install, 10–20 min for the tests (CPU only; they make no request).
 **Writes:** packages in `.venv`.
@@ -148,7 +149,9 @@ scripts/paperparse-index plan --index $PP_INDEX
 **Writes:** `$PP_INDEX/index.json` (sample 5 000, all three local embedders, rich records, every dense kind),
 `reports/preflight.json`.
 **Check:** `init` prints `ok: wrote …`; `preflight` prints `ok` on every line and exits 0 (its `vllm` line names the
-same version as 2.3); `plan` lists the stages of this section in this order, each with hours and gigabytes.
+same version as 2.3); `plan` lists the stages of this section in this order, each with hours and gigabytes, and exits 0.
+Every model-server command you type is a line of this runbook: each `start` carries its `PP_GPUS=…` prefix (the GPU
+layout of the configuration); `plan` and the `next:` line of `run sweeps` print the same prefixes.
 **If it fails:** `init` exit 2 `config_differs`: `$PP_INDEX` is not new; use a new directory. `preflight` exit 2:
 the `FAIL` lines name the problem (disk, inodes, Python, SQLite, vLLM); fix it or stop and send
 `reports/preflight.json`.
@@ -196,24 +199,47 @@ same command (a leftover `corpus.sqlite.tmp` is removed by the stage).
 
 ```bash
 PP_GPUS=0,1,2,3 scripts/serve-model.sh embed-qwen3-0.6b start
-scripts/serve-model.sh embed-qwen3-0.6b status
 PP_GPUS=4,5,6,7 scripts/serve-model.sh embed-qwen3-4b start
 PP_GPUS=8,9,10,11 scripts/serve-model.sh embed-qwen3-8b start
 PP_GPUS=12,13,14,15,16,17,18,19 scripts/serve-model.sh llm-qwen3.8-27b start
 PP_GPUS=20,21,22,23 scripts/serve-model.sh rerank-qwen3-4b start
 PP_GPUS=24,25,26,27 scripts/serve-model.sh rerank-nemotron-8b start
 PP_GPUS=28,29,30,31 scripts/serve-model.sh rerank-qwen3-8b start
-nvidia-smi --query-gpu=index,memory.used --format=csv,noheader | wc -l
+scripts/serve-model.sh embed-qwen3-0.6b status
+scripts/serve-model.sh embed-qwen3-4b status
+scripts/serve-model.sh embed-qwen3-8b status
+scripts/serve-model.sh llm-qwen3.8-27b status
+scripts/serve-model.sh rerank-qwen3-4b status
+scripts/serve-model.sh rerank-nemotron-8b status
+scripts/serve-model.sh rerank-qwen3-8b status
 ```
 **Takes:** up to 15 min per profile (the LLM up to 20 min); about 1–1.5 h in total.
 **Writes:** pid files in `$PP_INDEX/run/`, server logs in `$PP_INDEX/logs/<profile>-gpu<N>.log`.
-**Check:** each `start` prints a JSON list of URLs and exits 0. The `status` line (the first real start on this
-machine) prints one entry per GPU, each with `"up": true` and a numeric `"pid"` (not `null`). The last line prints 32.
-**If it fails:** `start` says "vLLM version mismatch": redo 2.3. A server "exited" or "did not answer": run
-`tail -50 $PP_INDEX/logs/<profile>-gpu<N>.log`, stop that profile (`scripts/serve-model.sh <profile> stop`) and send
-the tail. A `null` pid in `status`: send the status output and stop (stop / status could not find the servers).
-*(Nemotron)* `rerank-nemotron-8b` does not start (the log ends with an error about the model's architecture): stop
-that profile, note it, continue; skip every later line marked *(Nemotron)*.
+**Check:** each `start` prints a JSON list of URLs and exits 0. The seven `status` lines list 4, 4, 4, 8, 4, 4 and 4
+entries (32 servers), each with `"up": true` and a numeric `"pid"` (not `null`).
+**If it fails:** `start` says "vLLM version mismatch": redo 2.3. A server "exited" or "did not answer", or a `null` pid:
+run `tail -50 $PP_INDEX/logs/<profile>-gpu<N>.log`, then decide by the profile:
+an **embed** profile (`embed-qwen3-*`) → stop here, before 3.5, and send the tail and the archive (8.4);
+`llm-qwen3.8-27b` → stop the visit and send the tails of its eight logs and the archive (8.4);
+a **rerank** profile (`rerank-*`) → `scripts/serve-model.sh <profile> stop`, note it, continue: that arm is *skipped*
+(see 3.4b, 3.14, 3.17 and 3.19b).
+
+### 3.4b Smoke every server before any stage uses it
+
+```bash
+scripts/paperparse-index rerank-smoke --index $PP_INDEX --profile rerank-qwen3-4b
+scripts/paperparse-index rerank-smoke --index $PP_INDEX --profile rerank-nemotron-8b
+scripts/paperparse-index rerank-smoke --index $PP_INDEX --profile rerank-qwen3-8b
+scripts/paperparse-index run enrich --index $PP_INDEX --smoke
+```
+**Takes:** seconds per rerank smoke; the enrich smoke 1–2 min (5 papers).
+**Writes:** nothing (no manifest).
+**Check:** each rerank smoke prints `6/6 ok` (Nemotron: `ORDER-ONLY`, no reference implementation) and exits 0; the
+enrich smoke ends `smoke enrich: ok`, exit 0. (The embed servers are checked against their reference vectors by
+`run embed` itself before it writes anything, 3.6.)
+**If it fails:** a rerank smoke exits 5 (wrong scores) or 2 `no_endpoint` (the server is down): stop that profile
+(`scripts/serve-model.sh <profile> stop`); the arm is skipped as in 3.4. The enrich smoke fails: stop the visit and send
+its output, the tails of the eight `llm-qwen3.8-27b` logs and the archive (8.4).
 
 ### 3.5 Context sentences (pilot only)
 
@@ -223,8 +249,9 @@ scripts/paperparse-index run ctx --index $PP_INDEX
 **Takes:** ≈ 2 h (≈ 14 GPU-hours on the 8 LLM GPUs).
 **Writes:** `chunks/ctx-shard-*.jsonl.gz`, `reports/ctx.{json,md}`.
 **Check:** `gate: pass`, exit 0.
-**If it fails:** exit 5: the LLM servers stopped answering: `scripts/serve-model.sh llm-qwen3.8-27b status`, restart
-the profile as in 3.4, rerun (finished shards are kept). Exit 1: continue and note it.
+**If it fails:** exit 5: the LLM servers stopped answering: `scripts/serve-model.sh llm-qwen3.8-27b status`, start
+them again with `PP_GPUS=12,13,14,15,16,17,18,19 scripts/serve-model.sh llm-qwen3.8-27b start`, rerun (finished
+shards are kept). Exit 1: continue and note it.
 
 ### 3.6 Embeddings, one run per arm
 
@@ -239,7 +266,8 @@ scripts/paperparse-index run embed --index $PP_INDEX --model qwen3-embedding-8b
 **Check:** each ends with `gate: pass`; `reports/embed.<model>.md` shows `coverage_id_mismatch = 0: ok`,
 `smoke_min_cosine ≥ 0.99: ok`, `shards_vllm_version_not_lock = 0: ok`.
 **If it fails:** exit 5 before any shard (version, smoke or server down): `scripts/serve-model.sh <profile> status` and
-the log tail of 3.4; send both. Exit 5 later: the servers died: restart the profile (3.4) and rerun the same line.
+the log tail of 3.4; send both. Exit 5 later: the servers died: run that profile's `start` line of 3.4 again (with its
+`PP_GPUS=` prefix) and rerun the same line.
 Exit 2 `no_refvec`: step 2.6 was skipped. Exit 1 with `input_rejected`: send the archive (8.4); a rerun will not help.
 
 ### 3.7 First-stage indexes, one run per arm
@@ -265,8 +293,8 @@ scripts/paperparse-index run enrich --index $PP_INDEX
 **Writes:** `enrich/<paper>/…json`, `enrich.sqlite`, `reports/enrich.{json,md}`, `reports/enrich-sample.tsv`.
 **Check:** the smoke ends `smoke enrich: ok`; the pass ends `gate: pass`; `reports/enrich.md` shows
 `failed ≤ 1 %: ok`.
-**If it fails:** exit 5: LLM servers down, restart them (3.4) and rerun (finished papers are skipped). Exit 1: continue
-and note it (cards then use title + abstract).
+**If it fails:** exit 5: LLM servers down: `PP_GPUS=12,13,14,15,16,17,18,19 scripts/serve-model.sh llm-qwen3.8-27b start`,
+rerun (finished papers are skipped). Exit 1: continue and note it (cards then use title + abstract).
 
 ### 3.9 Result tuples (smoke, then the pilot pass)
 
@@ -288,14 +316,18 @@ with `path` `tuples` or `rows`.
 curl -sI https://huggingface.co | head -n 1
 scripts/paperparse-findbench sets fetch --index $PP_INDEX
 scripts/paperparse-index run benchsets --index $PP_INDEX
+scripts/paperparse-findbench sets status --index $PP_INDEX
 ```
 **Takes:** fetch 2–10 min (1–3 GB); benchsets 20–40 min.
 **Writes:** `bench/sets/cache/`, `bench/sets/*.jsonl`, `bench/gold/core.jsonl`, `bench/gold/audit-queries.tsv`,
 `reports/benchsets.{json,md}`.
-**Check:** `curl` prints an `HTTP/… 200` line; `reports/benchsets.md` ends its table with `G150 complete: ok`. Sets
-with `counts: false` (small overlap with 5 000 papers) are expected.
-**If it fails:** a fetch error for one dataset: rerun the fetch line once, then continue (that set is skipped). Exit 5:
-LLM servers down, as 3.8. Exit 1 only when G150 could not be completed: continue and note it.
+**Check:** `curl` prints an `HTTP/… 200` line; `sets fetch` exits 0 and its JSON shows `"failed": {}` and a file count
+for every published set; `reports/benchsets.md` ends its table with `G150 complete: ok`; `sets status` lists the
+published sets (LitSearch, QASPER, SPIQA, …) with `n` above 0 — `counts: false` on some of them (small overlap with
+5 000 papers) is expected.
+**If it fails:** `sets fetch` exit 1 naming one dataset under `failed`: rerun the fetch line once; still failing: continue
+(that set stays empty in `sets status`) and note it. Exit 5: LLM servers down, as 3.8. Exit 1 only when G150 could not be
+completed: continue and note it.
 
 ### 3.11 Paper cards, one run per arm
 
@@ -308,7 +340,7 @@ scripts/paperparse-corpus --corpus $PP_INDEX search "grammatical error correctio
 **Takes:** under 2 min each.
 **Writes:** `cards/`, rows in `corpus.sqlite`, `reports/cards.{json,md}`.
 **Check:** `cards = papers: ok`; the search prints five paper hits, each with `card`.
-**If it fails:** exit 5: that arm's embed server is down: restart it (3.4) and rerun.
+**If it fails:** exit 5: that arm's embed server is down: run its `start` line of 3.4 again and rerun.
 
 ### 3.12 Bench: query vectors per arm
 
@@ -320,7 +352,7 @@ scripts/paperparse-index run bench --index $PP_INDEX --steps qvecs --model qwen3
 **Takes:** seconds to a few minutes each.
 **Writes:** `bench/sets/qvecs/`.
 **Check:** exit 0 each.
-**If it fails:** exit 5: that arm's embed server is down (3.4).
+**If it fails:** exit 5: that arm's embed server is down: run its `start` line of 3.4 again and rerun.
 
 ### 3.13 Bench: the ladder, then judging (before any rerank step)
 
@@ -332,8 +364,9 @@ scripts/paperparse-index run bench --index $PP_INDEX --steps judge,report $(llm_
 **Writes:** `bench/runs/`, `bench/judgments.jsonl`, `bench/ladder.json`, `reports/bench.{json,md}`.
 **Check:** exit 0 each; `reports/bench.md` starts with the gate table (G0, G1, G2, G4, G-ANN2, …; each pass / fail /
 not decided).
-**If it fails:** the second line exits 2 with "no endpoint" or `$(llm_eps)` printed nothing: the LLM servers are down
-(3.4). Exit 5: same. A variant marked failed in the report: continue (the others are scored).
+**If it fails:** the second line exits 5 ("judge server(s) not answering"; with every LLM server down `$(llm_eps)` is
+empty and the judge tries a local default that does not answer): start the LLM servers with their 3.4 line and rerun
+(judged pairs are kept). A variant marked failed in the report: continue (the others are scored).
 
 ### 3.14 Bench: one rerank step per profile, then judging again
 
@@ -350,8 +383,9 @@ scripts/paperparse-index run bench --index $PP_INDEX --steps 11
 **Takes:** each smoke seconds; each step 10 ≈ 15–30 min on four GPUs; judge + report 20–40 min; step 11 minutes.
 **Writes:** `bench/runs/rerank-*`, new judgments, `reports/bench.md` with G-RR and G-RES2.
 **Check:** each smoke prints `6/6 ok` (Nemotron: `ORDER-ONLY`) and exits 0; every bench line exits 0.
-**If it fails:** a smoke exits 5: skip that profile's step 10 line, send `tail -50` of that profile's first log
-(`$PP_INDEX/logs/<profile>-gpu<first GPU>.log`) with the visit's send-back, continue. *(Nemotron)* skipped in 3.4: skip its two lines.
+**If it fails:** a smoke exits 5 (wrong scores) or 2 `no_endpoint` (the server is down): that arm is skipped as in 3.4:
+skip its step 10 line, send `tail -50` of that profile's first log (`$PP_INDEX/logs/<profile>-gpu<first GPU>.log`) with
+the visit's send-back, continue. An arm skipped in 3.4 / 3.4b: skip its two lines.
 
 ### 3.15 Sweeps: plan and preflight
 
@@ -361,28 +395,14 @@ scripts/paperparse-findbench sweep plan --index $PP_INDEX --where S
 **Takes:** seconds.
 **Writes:** nothing.
 **Check:** exit 0; stderr lists every sweep with its needs and estimates, then `total [est.]` and
-`preflight errors: 0`; a warning line names the hosted comparison arms' cost (`$X [est.]`).
+`preflight errors: 0`. A warning that the hosted comparison arms are not run is expected: they are run on the laptop
+(Appendix L.3), never here.
 **If it fails:** exit 2 lists preflight errors: reference vectors / rerank references missing → step 2.6; `$PP_VLLM`
 version differs from the lock → step 2.3; disk → stop and send the plan output. Exit 3: wrong `$PP_INDEX`.
 
-### 3.16 Optional: hosted comparison arms (only with the owner's key for this visit, and only if the estimate in 3.15 is at most $56)
+### 3.16 (No hosted arms on this machine)
 
-```bash
-read -rs OPENROUTER_API_KEY && export OPENROUTER_API_KEY
-scripts/paperparse-index run embed --index $PP_INDEX --model openai/text-embedding-3-small@1024 --max-usd 4
-scripts/paperparse-index run embed --index $PP_INDEX --model openai/text-embedding-3-large@1024 --max-usd 22
-scripts/paperparse-index run embed --index $PP_INDEX --model google/gemini-embedding-001@1536 --max-usd 26
-scripts/paperparse-findbench bakeoff --index $PP_INDEX --max-usd 1
-scripts/paperparse-findbench sweep plan --index $PP_INDEX --where S --allow-hosted --max-usd 56
-unset OPENROUTER_API_KEY
-```
-**Takes:** 10–40 min per arm (network-bound); at most $53 in total, each line under its own cap.
-**Writes:** `vectors/<hosted arm>/`, `reports/embed.<arm>.{json,md}`, the hosted arms' query vectors.
-**Check:** each `run embed` first prints the live price and its estimate, then `gate: pass`; the last `sweep plan`
-exits 0 with `preflight errors: 0`. Then use the flags `--allow-hosted --max-usd 56` in 3.17.
-**If it fails:** an estimate above the line's cap stops the line with exit 2 before anything is spent: skip the rest of
-3.16, run `unset OPENROUTER_API_KEY`, and run 3.17 without the two flags. Skip this whole step if the owner gave you no
-key or 3.15's estimate is above $56.
+The hosted comparison arms need a key and are run by the owner on the pulled sample (Appendix L.3). Nothing to do here.
 
 ### 3.17 Sweeps: run until nothing is pending
 
@@ -396,11 +416,11 @@ table at the top of `reports/bench.md`, lexical / chunk variants and their vecto
 **Check:** `run sweeps` exits 0; `sweep status` shows every sweep `adopted`, `not confirmed`, `default kept`, `blocked`
 or `checked` — none `pending` or `failed`.
 **If it fails:** exit 5: a sweep waits for a server; the stderr line `next:` names the command (a
-`scripts/serve-model.sh <profile> start`); run it, then run the first line again. Exit 1: an arm or build failed: read
-the end of `reports/sweeps.md` and `tail -50 $PP_INDEX/logs/sweeps.log`, rerun once; a second exit 1: stop and send
-both. Exit 2: preflight (3.15). *(Nemotron)* skipped: exit 5 naming `rerank-nemotron-8b` after every other sweep is
-final: stop the sweeps there and send the archive (8.4); the owner decides. If you ran 3.16, add
-`--allow-hosted --max-usd 56` to the first line.
+`PP_GPUS=… scripts/serve-model.sh <profile> start`, the same line as in 3.4); run it, then run the first line again.
+Exit 1: an arm or build failed: read the end of `reports/sweeps.md` and `tail -50 $PP_INDEX/logs/sweeps.log`, rerun
+once; a second exit 1: stop and send both. Exit 2: preflight (3.15). A rerank arm skipped in 3.4 / 3.4b: once every
+other sweep is final, `run sweeps` keeps exiting 5 with `next:` naming that profile (S-R waits for it): do not start it;
+go on to 3.18 and use 3.19b instead of 3.19's first line.
 
 ### 3.18 Stop every model server
 
@@ -436,9 +456,23 @@ ls -l $PP_OUT
 (< 5 MB), the sweeps bundle, `bench-pilot.tar.gz` (0.2–0.5 GB), the reference files of 2.6.
 **Check:** `run release` ends `gate: pass`; `verify-release` prints `ok` and exits 0; `gate pilot` prints `GO` (or
 `WARN` lines followed by `GO`).
-**If it fails:** `run release` exit 2 `sweeps_not_final`: 3.17 is not finished. `verify-release` exit 1: run
+**If it fails:** `run release` exit 2 `sweeps_not_final`: 3.17 is not finished (with a skipped rerank arm: 3.19b).
+`verify-release` exit 1: run
 `scripts/paperparse-index run release --index $PP_INDEX --redo`, then `verify-release` again; still 1: send both
 outputs. `gate pilot` prints `NO-GO`: send its output with the archives (do not rerun anything).
+
+### 3.19b Only when a rerank arm was skipped (3.4, 3.4b or 3.14): the release without that arm's sweep
+
+```bash
+scripts/paperparse-index run release --index $PP_INDEX --allow-incomplete-sweeps
+scripts/paperparse-index verify-release --index $PP_INDEX
+```
+**Takes:** 2–5 min.
+**Writes:** the release as in 3.19, so that the sample S1 exists; its `release.json` records
+`defaults.source.sweeps_status` "not final" (S-R did not finish without the skipped arm).
+**Check:** `run release` ends `gate: pass`; `verify-release` prints `ok`. Then run 3.19's remaining lines (from
+`gate pilot` on) and say in the send-back which arm was skipped and why.
+**If it fails:** as 3.19.
 
 ## 4. Send back after visit 1
 
@@ -451,8 +485,15 @@ bench-pilot.tar.gz              bench/ without the dataset cache
 qwen3-embedding-4b.json, qwen3-embedding-8b.json, rerank-smoke.json   the reference files of 2.6
 ```
 
-Tell the owner the machine's address and the value of `$PP_INDEX`; the owner pulls the sample release
-(≈ 10–15 GB) from the laptop with `paperparse-index pull` over SSH. Leave `$PP_INDEX` exactly as it is.
+Tell the owner the machine's address and the value of `$PP_INDEX`; the owner pulls the sample release from the laptop
+with `paperparse-index pull` over SSH. Its size is the "sample release" figure that `plan` prints at the end (stderr
+line `total [est.]`): the SQLite store (the "projected SQLite size" of `reports/chunk.md`, 3–6 GB) + the dense records
+of `reports/chunk.md` × 15.4 KB (the three arms' vectors: 1 024 + 2 560 + 4 096 dimensions × 2 bytes) + 0.4 MB per
+paper of text — about 0.5 M records → 7.7 GB of vectors, ≈ 12–16 GB in total. Leave `$PP_INDEX` exactly as it is.
+
+If the owner asks for a push instead of a pull, the owner gives you an address on the laptop's side; push the same files
+with `rsync -a --partial --files-from=$PP_INDEX/release-files-sample.txt $PP_INDEX/` followed by that address (the list
+holds exactly the sample's files, `release.json` first).
 
 **Stop here. The full run needs the configuration from the owner's review (tag `index-85k-r2`).**
 
@@ -463,25 +504,29 @@ Tell the owner the machine's address and the value of `$PP_INDEX`; the owner pul
 ```bash
 cd $PP_REPO && git fetch --tags && git checkout -f index-85k-r2 && git log -1 --format='%h %d'
 .venv/bin/pip install -e '.[dev,index,bench]'
-.venv/bin/python -m pytest tests_ext -q -x -p no:cacheprovider
+.venv/bin/python -m pytest tests_ext -q -x -p no:cacheprovider -m "not slow"
 ```
 **Takes:** 15–25 min (mostly the tests).
 **Writes:** the working tree at `index-85k-r2` (`-f` replaces the reference files of 2.6 by the committed ones).
 **Check:** `tag: index-85k-r2`; the tests end `N passed`, no `failed`.
 **If it fails:** as 2.1 / 2.2.
 
-### 5.2 The pinned vLLM again
+### 5.2 The pinned vLLM and the reference files
 
 ```bash
 $PP_VLLM/bin/vllm --version | tail -n 1
 python3 -c 'import json;print(json.load(open("serve/vllm.lock"))["vllm"])'
 $PP_VLLM/bin/pip install "vllm==$(python3 -c 'import json;print(json.load(open("serve/vllm.lock"))["vllm"])')"
+ls -l serve/refvec/qwen3-embedding-4b.json serve/refvec/qwen3-embedding-8b.json
+python3 -c 'import json;print(sorted(json.load(open("serve/rerank-smoke.json"))["reference"]))'
 ```
 **Takes:** seconds when the versions match; 5–10 min otherwise.
 **Writes:** nothing, or the new pinned version in `$PP_VLLM`.
 **Check:** the first two lines print the same version (the third line then reports "Requirement already
-satisfied"); if they differed, run the first line again after the third: it prints the lock's version.
-**If it fails:** as 2.3.
+satisfied"; if they differed, run the first line again after the third: it prints the lock's version); `ls` lists both
+reference files; the last line lists `qwen3-reranker-4b` and `qwen3-reranker-8b`.
+**If it fails:** a version: as 2.3. A reference file is missing (the committed tag lacks the files of visit 1): run 2.6
+again (all four lines; the `cp` line too).
 
 ### 5.3 A new build directory from the committed configuration
 
@@ -495,12 +540,13 @@ env | grep '^PP_' | sort
 ```
 **Takes:** seconds.
 **Writes:** the new `$PP_INDEX/index.json` (no sample; the adopted settings; the reduced re-sweep grids).
-**Check:** `init` prints `ok: wrote …`; `preflight` all `ok`, exit 0; `plan` lists the stages and prints no `WARN`;
-the last command shows `PP_EMBEDDER`, `PP_EMBED_PROFILE`, `PP_TEXT_FORM`, `PP_LLM_PROFILE`, `PP_RERANK_PROFILE`
-(the models of the committed configuration; `PP_RERANK_PROFILE=none` means no reranker was adopted). Put the new
-`PP_INDEX` line in your variables file.
-**If it fails:** `init` exit 2 naming an unfilled placeholder or a key: the tag carries an unfinished configuration;
-stop and send the message. `plan` prints `WARN` lines: stop and send the plan output.
+**Check:** `init` prints `ok: wrote …`; `preflight` all `ok`, exit 0; `plan` lists the stages, prints no `WARN` and
+exits 0; the last command shows `PP_EMBEDDER`, `PP_EMBED_PROFILE`, `PP_TEXT_FORM`, `PP_LLM_PROFILE`,
+`PP_RERANK_PROFILE` (the models of the committed configuration; `PP_RERANK_PROFILE=none` means no reranker was
+adopted). Add two lines to the variables file: the new `export PP_INDEX=…` line and the `eval …` line above.
+**If it fails:** `init` exit 2 naming an unfilled placeholder, a key, more than one embedder, or a setting "the full
+build cannot apply yet": the tag carries a configuration that is not ready; stop and send the message. `plan` exits 2
+with `WARN` lines: stop and send the plan output.
 
 ### 5.4 CPU stages
 
@@ -527,8 +573,8 @@ df -h $PP_INDEX
 ```
 **Takes:** seconds.
 **Writes:** nothing.
-**Check:** the plan now says `census (reports/chunk.json)`; its `total [est.]` gigabytes are below the free space `df`
-prints; its hours are what the rest of this visit takes (the table in section 9 shows the expected range).
+**Check:** the plan now says `census (reports/chunk.json)` and exits 0; its `total [est.]` gigabytes are below the free
+space `df` prints; its hours are what the rest of this visit takes (section 9 shows the expected range).
 **If it fails:** the free space is smaller than the plan's total: stop and send the plan output and the `df` line.
 
 ### 5.6 Start the model servers of the committed configuration
@@ -538,33 +584,45 @@ PP_GPUS=0,1,2,3,4,5,6,7 scripts/serve-model.sh $PP_EMBED_PROFILE start
 PP_GPUS=8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27 scripts/serve-model.sh $PP_LLM_PROFILE start
 PP_GPUS=28,29,30,31 scripts/serve-model.sh $PP_RERANK_PROFILE start
 scripts/serve-model.sh $PP_EMBED_PROFILE status
+scripts/serve-model.sh $PP_LLM_PROFILE status
+scripts/serve-model.sh $PP_RERANK_PROFILE status
+scripts/paperparse-index rerank-smoke --index $PP_INDEX --profile $PP_RERANK_PROFILE
+scripts/paperparse-index run enrich --index $PP_INDEX --smoke
 ```
-**Takes:** up to 20 min each.
+**Takes:** up to 20 min per start; the smokes 1–2 min.
 **Writes:** pid files and logs as in 3.4.
-**Check:** as 3.4. With `PP_RERANK_PROFILE=none` the third line exits 2 "unknown profile none": expected, skip it.
-**If it fails:** as 3.4.
+**Check:** the `status` lines list 8, 20 and 4 entries, all `up` with numeric pids; the rerank smoke prints `6/6 ok`;
+the enrich smoke `smoke enrich: ok`. With `PP_RERANK_PROFILE=none` the rerank `start`, `status` and smoke lines exit 2
+("unknown profile none" / not a rerank profile): expected, skip them.
+**If it fails:** the embed or the LLM profile: stop the visit and send the log tails and the archive (8.4). The adopted
+reranker fails its start or smoke: stop the visit and send the same (it is the release's default; unlike the pilot,
+there is no arm to drop).
 
-### 5.7 Context sentences, embeddings, first stage, LLM passes, cards
+### 5.7 Context sentences, embeddings (base form first), first stage, LLM passes, query sets, cards
 
 ```bash
 scripts/paperparse-index run ctx --index $PP_INDEX --allow-full
+scripts/paperparse-index run embed --index $PP_INDEX --model $PP_EMBEDDER --text-form hdr
 scripts/paperparse-index run embed --index $PP_INDEX --model $PP_EMBEDDER --text-form $PP_TEXT_FORM
-scripts/paperparse-index run ann --index $PP_INDEX --model $PP_EMBEDDER
-scripts/paperparse-index run enrich --index $PP_INDEX --smoke
+scripts/paperparse-index run ann --index $PP_INDEX --model $PP_EMBEDDER --text-form $PP_TEXT_FORM
 scripts/paperparse-index run enrich --index $PP_INDEX
 scripts/paperparse-index run results --index $PP_INDEX --smoke
 scripts/paperparse-index run results --index $PP_INDEX
+scripts/paperparse-findbench sets fetch --index $PP_INDEX
 scripts/paperparse-index run benchsets --index $PP_INDEX
+scripts/paperparse-findbench sets status --index $PP_INDEX
 scripts/paperparse-index run cards --index $PP_INDEX --model $PP_EMBEDDER
 ```
-**Takes:** ctx (only when the plan lists it) up to ≈ 12 h; embed 0.3–2.5 h (≈ 2 / 9 / 17 GPU-hours for the
-0.6B / 4B / 8B model on 8 GPUs); ann 0.5–1.5 h; enrich ≈ 2.5 h (≈ 50 GPU-hours on 20 GPUs); results ≈ 3 h when the
-plan lists it; benchsets 30–60 min; cards 3–10 min.
-**Writes:** as in visit 1, for every paper; vectors 10–31 GB per 1 024 dimensions.
-**Check:** each line ends `gate: pass`, exit 0 — except two expected refusals: `run ctx` exits 2 with "does not list
-hdr_llm (nothing to do)" when the plan listed `skip ctx`, and `run results` (not `--smoke`) exits 2 with "needs the
-committed decision … tuples" when the plan listed `skip results`.
-**If it fails:** as the matching steps 3.5–3.11.
+**Takes:** ctx (only when the plan lists it) up to ≈ 12 h; each embed 0.3–2.5 h (≈ 2 / 9 / 17 GPU-hours for the
+0.6B / 4B / 8B model on 8 GPUs; the second line is a no-op when `PP_TEXT_FORM=hdr`); ann 0.5–1.5 h; enrich ≈ 2.5 h
+(≈ 50 GPU-hours on 20 GPUs); results ≈ 3 h when the plan lists it; fetch 2–10 min; benchsets 30–60 min; cards
+3–10 min.
+**Writes:** as in visit 1, for every paper; vectors 10–31 GB per 1 024 dimensions and text form.
+**Check:** each line exits 0 (`run` lines end `gate: pass`) — except two expected refusals: `run ctx` exits 2 with
+"does not list hdr_llm (nothing to do)" when the plan listed `skip ctx`, and `run results` (not `--smoke`) exits 2 with
+"needs the committed decision … tuples" when the plan listed `skip results`. `sets fetch` shows `"failed": {}`; `sets
+status` lists the published sets with `n` above 0.
+**If it fails:** as the matching steps 3.5–3.11; a server to restart is started with its 5.6 line.
 
 ### 5.8 Bench: query vectors, the ladder, judging
 
@@ -600,23 +658,31 @@ scripts/paperparse-index run bench --index $PP_INDEX --steps 11
 **Check:** exit 0.
 **If it fails:** as 3.14.
 
-### 5.11 The re-sweeps, the ladder's final pass, the full regression baseline
+### 5.11 The re-sweeps and the ladder's final pass
 
 ```bash
 scripts/paperparse-index run sweeps --index $PP_INDEX --where S --judge require --only S-N --only S-B4 --only S-P
 scripts/paperparse-findbench sweep status --index $PP_INDEX
 scripts/paperparse-index run bench --index $PP_INDEX --steps 1-9
 scripts/paperparse-index run bench --index $PP_INDEX --steps judge,report $(llm_eps)
-scripts/paperparse-findbench regress --index $PP_INDEX --update
 ```
-**Takes:** the re-sweeps 3–6 h (CPU, around the adopted values only); the final pass 1–3 h; regress minutes.
-**Writes:** `bench/sweeps/` of the full build, updated `reports/bench.md`, `bench/regress/baseline.json` (the full
-build's regression baseline).
-**Check:** `run sweeps` exits 0 and `sweep status` shows S-N, S-B4 and S-P final (as 3.17); the bench lines exit 0;
-`regress --update` exits 0.
+**Takes:** the re-sweeps 3–6 h (CPU, around the adopted values only); the final pass 1–3 h.
+**Writes:** `bench/sweeps/` of the full build, updated `reports/bench.md`.
+**Check:** `run sweeps` exits 0 and `sweep status` shows S-N, S-B4 and S-P final (as 3.17); the bench lines exit 0.
 **If it fails:** as 3.17 / 3.13.
 
-### 5.12 Query servers, the full release and its gates
+### 5.11b The final pass of the reranker (only when `PP_RERANK_PROFILE` is not `none`)
+
+```bash
+scripts/paperparse-index run bench --index $PP_INDEX --steps 10 --rerank-profile $PP_RERANK_PROFILE
+scripts/paperparse-index run bench --index $PP_INDEX --steps judge,report $(llm_eps)
+```
+**Takes:** 0.5–1.5 h.
+**Writes:** the rerank runs on the final configuration and their judgments.
+**Check:** both lines exit 0.
+**If it fails:** as 3.14.
+
+### 5.12 Query servers, the regression baseline, the full release and its gates
 
 ```bash
 scripts/serve-model.sh $PP_EMBED_PROFILE stop
@@ -624,6 +690,7 @@ scripts/serve-model.sh $PP_LLM_PROFILE stop
 scripts/serve-model.sh $PP_RERANK_PROFILE stop
 PP_GPUS=0 scripts/serve-model.sh query start
 scripts/serve-model.sh query status
+scripts/paperparse-findbench regress --index $PP_INDEX --update
 scripts/paperparse-index run release --index $PP_INDEX
 scripts/paperparse-index verify-release --index $PP_INDEX
 scripts/paperparse-findbench regress --index $PP_INDEX
@@ -631,10 +698,11 @@ scripts/paperparse-index report --tar --index $PP_INDEX
 cp $PP_INDEX/reports-full.tar.gz $PP_OUT/
 tar -C $PP_INDEX -czf $PP_OUT/bench-full.tar.gz --exclude=bench/sets/cache bench
 ```
-**Takes:** release 15–40 min (G-PAR and G-REL included); the rest minutes.
-**Writes:** `release.json` of the full build; the archives in `$PP_OUT`.
+**Takes:** regress minutes; release 15–40 min (G-PAR and G-REL included); the rest minutes.
+**Writes:** `bench/regress/baseline.json` (the full build's regression baseline), `release.json` of the full build; the
+archives in `$PP_OUT`.
 **Check:** with `PP_RERANK_PROFILE=none` the third line exits 2 "unknown profile none" (expected). `query status`
-lists two servers (embedder and reranker; one with no reranker adopted) on GPU 0, `up`;
+lists two servers (embedder and reranker; one with no reranker adopted) on GPU 0, `up`; `regress --update` exits 0;
 `reports/release.md` shows `G-PAR: ok (median cosine 0.999…)` and `G-REL: ok (p50 … s, p95 … s)`; `verify-release`
 `ok`; `regress` exits 0 with no `REGRESSION` line.
 **If it fails:** `verify-release` exit 1: `run release --redo`, then again; still 1: another stage is writing
@@ -646,26 +714,35 @@ with: send `scripts/serve-model.sh query status` and `reports/release.md`. G-REL
 
 ```bash
 scripts/serve-model.sh query stop
-scripts/paperparse-index init --index $PP_SAMPLE --config configs/index-85k-full.json --sample 5000 --sample-of $PP_INDEX --parsed $PP_PARSED
-scripts/paperparse-index plan --index $PP_SAMPLE
+export PP_FULL=$PP_INDEX
+export PP_INDEX=$PP_SAMPLE
+scripts/paperparse-index init --index $PP_INDEX --config configs/index-85k-full.json --sample 5000 --sample-of $PP_FULL --parsed $PP_PARSED
+scripts/paperparse-index plan --index $PP_INDEX
 ```
 **Takes:** seconds.
-**Writes:** `$PP_SAMPLE/index.json` (the full build's settings, 5 000 papers, `sample_of` = the full release).
-**Check:** `init` prints `ok: wrote …`; `plan` lists the same stages as 5.3's plan.
-**If it fails:** `--sample-of`: "is itself a sample build": `$PP_INDEX` points at the wrong directory; fix it.
+**Writes:** `$PP_SAMPLE/index.json` (the full build's settings, 5 000 papers, build id `sample-5000-of-full`,
+`sample_of` = the full release).
+**Check:** `init` prints `ok: wrote …`; `plan` exits 0 and lists the same stages as 5.3's plan, without `sweeps`.
+From here on `PP_INDEX` is the sample. If the shell is restarted, `source` the variables file and type the two
+`export` lines above again.
+**If it fails:** `--sample-of`: "is itself a sample build": `PP_FULL` points at the wrong directory; fix it.
 
-Then run steps 5.4 and 5.6–5.10 again with `$PP_SAMPLE` in place of `$PP_INDEX` in every command (1–2 h in total;
-5.11 is not run on the sample: its sweep values come from the full build; leave out 5.7's two `run results` lines when
-the plan of 5.3 listed `skip results`), stop the servers with the first three lines of 5.12, and finish with:
+Now run **5.4, 5.6, 5.7, 5.8, 5.9 and 5.10 again, exactly as written** (`$PP_INDEX` is the sample; leave out 5.7's two
+`run results` lines when the plan above lists `skip results`; 1–2 h in total), then:
 
 ```bash
-scripts/paperparse-index run release --index $PP_SAMPLE
-scripts/paperparse-index verify-release --index $PP_SAMPLE
-scripts/paperparse-index report --tar --index $PP_SAMPLE
-cp $PP_SAMPLE/reports-pilot-5000.tar.gz $PP_OUT/reports-s2.tar.gz
+scripts/serve-model.sh $PP_EMBED_PROFILE stop
+scripts/serve-model.sh $PP_LLM_PROFILE stop
+scripts/serve-model.sh $PP_RERANK_PROFILE stop
+scripts/paperparse-index run release --index $PP_INDEX
+scripts/paperparse-index verify-release --index $PP_INDEX
+scripts/paperparse-index report --tar --index $PP_INDEX
+cp $PP_INDEX/reports-sample-5000-of-full.tar.gz $PP_OUT/
+export PP_INDEX=$PP_FULL
 ```
 **Takes:** release 2–5 min.
-**Writes:** `$PP_SAMPLE/release.json`, `release-files-sample.txt`; the S2 report archive in `$PP_OUT`.
+**Writes:** `$PP_SAMPLE/release.json`, `release-files-sample.txt`; the S2 report archive in `$PP_OUT`; `PP_INDEX` is the
+full build again.
 **Check:** `run release` ends `gate: pass`; `verify-release` `ok`. (A sample's G-PAR / G-REL are measured on the
 laptop.)
 **If it fails:** as 5.12.
@@ -673,13 +750,13 @@ laptop.)
 ## 6. Send back after visit 2
 
 ```text
-reports-full.tar.gz    the full build's reports
-bench-full.tar.gz      bench/ of the full build without the dataset cache
-reports-s2.tar.gz      the sample S2's reports
+reports-full.tar.gz                    the full build's reports
+bench-full.tar.gz                      bench/ of the full build without the dataset cache
+reports-sample-5000-of-full.tar.gz     the sample S2's reports
 ```
 
-Tell the owner the value of `$PP_SAMPLE`; the owner pulls S2 (≈ 6–10 GB). The full release stays in `$PP_INDEX`
-and is not copied. For searches from the owner's laptop, leave the query servers running on one GPU:
+Tell the owner the value of `$PP_SAMPLE`; the owner pulls S2 (≈ 6–10 GB: one arm's vectors). The full release stays in
+`$PP_INDEX` and is not copied. For searches from the owner's laptop, leave the query servers running on one GPU:
 
 ```bash
 PP_GPUS=0 scripts/serve-model.sh query start
@@ -693,20 +770,25 @@ lexical, card, facet, graph and results searches keep working without it.
 
 ## 7. The owner's queries (any visit, whenever a query file arrives)
 
-```bash
-PP_GPUS=1 scripts/serve-model.sh $PP_EMBED_PROFILE start
-PP_GPUS=2,3,4,5 scripts/serve-model.sh $PP_LLM_PROFILE start
-scripts/paperparse-findbench add-set --index $PP_INDEX --file $PP_OUT/user-queries.tsv --name QS-U $(llm_eps | sed 's/--endpoint/--judge-endpoint/g')
-scripts/serve-model.sh $PP_EMBED_PROFILE stop
-scripts/serve-model.sh $PP_LLM_PROFILE stop
-```
-**Takes:** 10–30 min.
-**Writes:** `bench/sets/qs-u.jsonl`, its runs and judgments, a new section in `reports/bench.md`.
-**Check:** `add-set` exits 0 and prints the set's size.
-**If it fails:** exit 2 naming a line of the file: send the message (the file is malformed). Exit 5: a server is down.
+The owner puts the file into `$PP_OUT` as `user-queries.tsv`. GPU 0 may hold the query servers (section 6): the lines
+below use GPUs 1–5 only and stop only those.
 
-(The owner puts the file into `$PP_OUT` first; in visit 1 use the `PP_EMBED_PROFILE=embed-qwen3-4b` and
-`PP_LLM_PROFILE=llm-qwen3.8-27b` values.)
+```bash
+eval "$(scripts/paperparse-index plan --index $PP_INDEX --vars)"
+scripts/serve-model.sh $PP_EMBED_PROFILE start --gpus 1
+scripts/serve-model.sh $PP_LLM_PROFILE start --gpus 2,3,4,5
+scripts/paperparse-findbench add-set --index $PP_INDEX --file $PP_OUT/user-queries.tsv --name QS-U $(llm_eps | sed 's/--endpoint/--judge-endpoint/g')
+scripts/serve-model.sh $PP_EMBED_PROFILE stop --gpus 1
+scripts/serve-model.sh $PP_LLM_PROFILE stop --gpus 2,3,4,5
+scripts/paperparse-index run release --index $PP_INDEX --redo
+scripts/paperparse-index verify-release --index $PP_INDEX
+```
+**Takes:** 10–30 min for the set; the release again 2–40 min.
+**Writes:** `bench/sets/qs-u.jsonl`, its runs and judgments, a new section in `reports/bench.md`, a new
+`release.json` that includes them.
+**Check:** `add-set` exits 0 and prints the set's size; `run release` ends `gate: pass`; `verify-release` `ok`.
+**If it fails:** exit 2 naming a line of the file: send the message (the file is malformed). Exit 5: a server is down:
+run its `start` line above again.
 
 ## 8. Failures
 
@@ -720,12 +802,15 @@ scripts/serve-model.sh $PP_LLM_PROFILE stop
 | 2 | usage, preflight, a missing or out-of-date earlier stage, changed inputs | read the message: "inputs changed" → rerun with `--redo`; a missing stage → run it first; anything else → send it |
 | 3 | not found (wrong `--index`) | fix the path |
 | 4 | another run holds the lock | wait for it; `cat $PP_INDEX/.lock` shows which |
-| 5 | a service does not answer (arXiv API, a model server) | restart that server (3.4 / 5.6), rerun; `run sweeps`: start the server its `next:` names |
+| 5 | a service does not answer (arXiv API, a model server) | start that server again with its own `PP_GPUS=… … start` line of 3.4 / 5.6, rerun; `run sweeps`: run the `next:` line it prints (it carries the prefix) |
 
 ### 8.2 Resuming
 
 Every stage resumes when you run the same command again: finished shards, papers, pairs and runs are kept. After a
-reboot: `source` the variables file, start the servers the interrupted step needs (3.4 / 5.6), rerun the step.
+reboot: `source` the variables file (it holds the `export` lines and `llm_eps` of section 1 and, in visit 2, the
+`export PP_INDEX=…` and `eval "$(scripts/paperparse-index plan --index $PP_INDEX --vars)"` lines of 5.3; during 5.13
+also type its two `export` lines), start the servers the interrupted step needs with their `start` lines (3.4 / 5.6, each
+with its `PP_GPUS=` prefix), rerun the step.
 `scripts/paperparse-index status --index $PP_INDEX` shows every stage; a stage shown `interrupted` is resumed
 by its own command.
 
@@ -772,7 +857,8 @@ Send the two files, the command you ran, and its exit code.
 | enrich, results, benchsets, cards (3.8–3.11) | 2–3.5 h | 3.5–7 h | < 5 GB |
 | bench (3.12–3.14 / 5.8–5.10) | 2–4 h | 2–5 h | 0.2–0.5 GB |
 | sweeps (3.17) / re-sweeps (5.11) | 2–7 h | 3–6 h | variants: 2–10 GB |
-| release, archives (3.19 / 5.12) | 10 min | 15–40 min | text tars ≈ 3 GB / 40 GB |
+| release, archives (3.19 / 5.12) | 10 min | 15–40 min | text tars ≈ 2 GB / 35 GB |
+| sample release S1 (pulled, section 4) | — | — | SQLite + 15.4 KB × dense records + 0.4 MB × papers ≈ 12–16 GB |
 | sample S2 (5.13) | — | 1–2 h | 6–10 GB |
 | **Total** | **≈ 12–20 h** | **≈ 18–30 h** | pilot ≈ 30 GB, full ≈ 250 GB |
 
@@ -782,19 +868,48 @@ not run yet — the table of that run is added here when it exists.
 
 ## Appendix L — on the owner's laptop (not for the operator)
 
-Variables on the laptop: `PP_SERVER` (the SSH name of the H100 machine), `PP_INDEX` / `PP_SAMPLE` (the values
-the operator sent), `PP_LOCAL` (the laptop's copy of a sample), `PP_REPO_REMOTE` (the checkout on the server).
-
-### L.1 Pull and verify a sample (S1 after visit 1, S2 after visit 2)
+### L.0 Variables on the laptop
 
 ```bash
-scripts/paperparse-index pull --from $PP_SERVER:$PP_INDEX --to $PP_LOCAL
+export PP_SERVER=server-ssh-name                 # the SSH name of the H100 machine
+export PP_INDEX=/path/on/server/index-pilot      # the value the operator sent (S1); after visit 2 the full build's
+export PP_SAMPLE=/path/on/server/index-sample-s2 # the value the operator sent after visit 2
+export PP_LOCAL=/path/to/corpus-arxiv-sample     # the laptop's copy of a sample (new, empty for a first pull)
+export PP_RECEIVED=/path/to/received-files       # where the operator's send-back files were saved
+export PP_REPO_REMOTE=/path/on/server/paperparse # the checkout on the server
+env | grep '^PP_' | sort
+```
+**Takes:** seconds.
+**Writes:** nothing.
+**Check:** the six values print.
+**If it fails:** fix the line.
+
+### L.1 Pull and verify a sample (S1 after visit 1 from `$PP_INDEX`, S2 after visit 2 from `$PP_SAMPLE`)
+
+```bash
+df -h $PP_LOCAL/..
+scripts/paperparse-index pull --from $PP_SERVER:$PP_INDEX --to $PP_LOCAL --tier T1 --tier T2 --tier T3 --tier T4 --tier B
 scripts/paperparse-index verify-release --index $PP_LOCAL
 ```
-**Takes:** 10–40 min for 10–15 GB.
-**Writes:** the sample release in `$PP_LOCAL` (T1–T4), `pulled.json`.
-**Check:** `pull` exits 0 with `tiers_present` T1–T4; `verify-release` `ok`.
-**If it fails:** exit 5 or rsync 23: rerun (it resumes); `other_build`: `$PP_LOCAL` holds another release.
+**Takes:** 10–40 min for 12–16 GB (S1) / 6–10 GB (S2).
+**Writes:** the sample release in `$PP_LOCAL` (T1–T4 and `bench/`, tier B), `pulled.json`.
+**Check:** `df` shows more free space than the sample release figure of the operator's `plan` output (the
+"sample release ≈ … GB" at the end of its `total [est.]` line) plus 8 GB for L.3; `pull` exits 0 with
+`tiers_present` T1–T4 and B; `verify-release` `ok`.
+**If it fails:** not enough space: use L.1b instead. Exit 5 or rsync 23: rerun (it resumes); `other_build`:
+`$PP_LOCAL` holds another release.
+
+### L.1b The same pull with one arm's vectors (when the disk is short)
+
+```bash
+scripts/paperparse-index pull --from $PP_SERVER:$PP_INDEX --to $PP_LOCAL --tier T1 --tier T2 --tier T3 --tier T4 --tier B --model qwen3-embedding-0.6b
+scripts/paperparse-index verify-release --index $PP_LOCAL
+```
+**Takes:** 5–20 min (S1 without the 4B and 8B vectors: ≈ 6–9 GB).
+**Writes:** as L.1, with T3 holding only `vectors/qwen3-embedding-0.6b/`.
+**Check:** `tiers_present` lists `T3:qwen3-embedding-0.6b`; `verify-release` `ok` (the other sets are skipped, not
+failed).
+**If it fails:** as L.1.
 
 ### L.2 Regression baseline, parity, latency, a first search
 
@@ -811,33 +926,49 @@ scripts/paperparse-corpus --corpus $PP_LOCAL search "grammatical error correctio
 **If it fails:** `parity --serving` needs the laptop's local query embedder up (`serve-model.sh query start` with
 `PAPERPARSE_SERVE_DIR` set); a `REGRESSION` line: compare with the server's numbers before anything else.
 
-### L.3 Hosted fallback parity and the audit sheets
+### L.3 Hosted comparison arms on S1, the hosted fallback parity, the audit sheets
 
 ```bash
+df -h $PP_LOCAL
+scripts/paperparse-index run embed --index $PP_LOCAL --model openai/text-embedding-3-small@1024 --max-usd 4
+scripts/paperparse-index run embed --index $PP_LOCAL --model openai/text-embedding-3-large@1024 --max-usd 22
+scripts/paperparse-index run embed --index $PP_LOCAL --model google/gemini-embedding-001@1536 --max-usd 26
+scripts/paperparse-findbench bakeoff --index $PP_LOCAL --max-usd 1
 scripts/paperparse-index parity --index $PP_LOCAL --hosted-fallback
 scripts/paperparse-findbench audit-apply --index $PP_LOCAL --pools $PP_LOCAL/bench/gold/audit-pools.tsv --agreement $PP_LOCAL/bench/gold/agreement.tsv
 scripts/paperparse-findbench gold apply --index $PP_LOCAL --sheet $PP_LOCAL/bench/gold/audit-queries.tsv
 ```
-**Takes:** seconds; the hosted parity costs < $0.01.
-**Writes:** `gates.G-PAR-fallback`; the user's audit applied to judgments and the core gold.
-**Check:** exit 0 each.
-**If it fails:** the hosted parity refuses without consent (deny by default): enable the fallback with
-`scripts/paperparse-index defaults set hosted_fallback <the release's hosted_fallback_candidate> --index $PP_LOCAL`
-only if the owner approves; the sheets: exit 2 names the malformed row.
+**Takes:** 10–40 min per hosted arm; at most $53 for the three arms and the bake-off (the $56 ceiling), < $0.01 for
+the parity; seconds for the sheets.
+**Writes:** `vectors/<hosted arm>/` (≈ 2 KB, 2 KB and 3 KB per dense record: ≈ 3.6 GB for 0.5 M records), the bake-off
+table, `gates.G-PAR-fallback`, the user's audit applied to judgments and the core gold.
+**Check:** `df` shows at least 8 GB free before the first `run embed` (else free space first, or pull S1 again with the
+`--model` subset of L.1b); each `run embed` prints the live price and its estimate first, then `gate: pass`; every
+other line exits 0.
+**If it fails:** an estimate above a line's cap stops that line with exit 2 before anything is spent: skip that arm.
+The hosted parity refuses without consent (deny by default): enable the fallback with `defaults set` only if the owner
+approves. The sheets: exit 2 names the malformed row.
 
 ### L.4 The full configuration (after the review of visit 1)
 
 ```bash
 scripts/paperparse-findbench sweep emit-config --index $PP_LOCAL --template configs/index-85k-full.template.json --out configs/index-85k-full.json
+cp $PP_RECEIVED/qwen3-embedding-4b.json $PP_RECEIVED/qwen3-embedding-8b.json serve/refvec/
+cp $PP_RECEIVED/rerank-smoke.json serve/rerank-smoke.json
 scripts/paperparse-index init --index $PP_LOCAL-config-check --config configs/index-85k-full.json --parsed $PP_LOCAL/papers
+scripts/paperparse-index plan --index $PP_LOCAL-config-check
+git add configs/index-85k-full.json serve/refvec/qwen3-embedding-4b.json serve/refvec/qwen3-embedding-8b.json serve/rerank-smoke.json
 ```
 **Takes:** seconds.
 **Writes:** `configs/index-85k-full.json` (every sweep placeholder filled; `sweeps_sha256`, `sweeps_adopted`,
-`resweep`); a throw-away check directory.
-**Check:** `emit-config` exits 0; after the review has replaced the three review placeholders (rich, dense kinds,
-results) in the file, the `init` line exits 0 (it names any placeholder left). Delete the check directory, commit the
-file, tag `index-85k-r2`.
-**If it fails:** `sweeps not final`: the pilot's sweeps did not finish; read `reports/sweeps.md` of the bundle.
+`resweep`); the server's reference files in `serve/`; a throw-away check directory.
+**Check:** `emit-config` exits 0. The review then replaces the three review placeholders (rich, dense kinds, results)
+in the file by hand; `init` then exits 0 (it names any placeholder left, a second embedder, or an adopted setting the
+full build cannot apply yet), and `plan` exits 0 with no `WARN` line. Only then: delete the check directory, commit,
+tag `index-85k-r2`.
+**If it fails:** `sweeps not final`: the pilot's sweeps did not finish; read `reports/sweeps.md` of the bundle. `init`
+or `plan` refuses an adopted tokenizer, chunk setting, width or precision: the full build cannot apply it yet; do not
+tag (the fix is a separate package).
 
 ### L.5 Remote search on the full index (after visit 2)
 
@@ -859,8 +990,8 @@ scripts/paperparse-corpus-remote search "grammatical error correction Italian" -
   afterwards (`curl -s 127.0.0.1:9931/health` ok again).
 - [ ] **Live S2 check.** When Semantic Scholar stops answering 429 to keyless calls: one `session lookup` and one
   `session newer` against S2 (the keyed-429 fallback path included); until then the S2 path is unverified live.
-- [ ] **Hosted fallback parity on the laptop (optional).** L.3's first line on S1 (< $0.01), after the owner's consent
-  through `defaults set`.
+- [ ] **Hosted fallback parity on the laptop (optional).** L.3's `parity --hosted-fallback` line on S1 (< $0.01), after
+  the owner's consent through `defaults set`.
 - [ ] **G-RES2 tuple sheet.** Fill `bench/gold/results-tuples.tsv` (≥ 20 papers, complete coverage), then rerun bench
   step 11 on the sample (`run bench --steps 11`); G-RES2 is not decided before.
 - [ ] **G-KW3.** A Claude Code session judges the keyword / facet sample of S1 (`reports/enrich-sample.tsv` in the

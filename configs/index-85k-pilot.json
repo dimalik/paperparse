@@ -1,5 +1,5 @@
 {
- "_comment": "Server visit 1, the pilot (design 85k §10; PKG-185). `scripts/paperparse-index init --index $PP_INDEX --config configs/index-85k-pilot.json --parsed $PP_PARSED --expected $PP_EXPECTED --workers 64`. Every local arm is stored at its native width; text forms other than hdr, chunk and lexical variants, ANN grids and the rerank arms are built by the bench ladder and the sweeps (configs/sweeps-85k.json). No path, no key.",
+ "_comment": "Server visit 1, the pilot (design 85k §10; PKG-185). `scripts/paperparse-index init --index $PP_INDEX --config configs/index-85k-pilot.json --parsed $PP_PARSED --expected $PP_EXPECTED --workers 64`. Every local arm is stored at its native width; text forms other than hdr, chunk and lexical variants, ANN grids and the rerank arms are built by the bench ladder and the sweeps (configs/sweeps-85k.json). gpu_layout: the GPUs each model server runs on (runbook 3.4). No path, no key.",
  "sample": 5000,
  "seed": 20261127,
  "shard_papers": 1000,
@@ -11,6 +11,8 @@
  "ann": {"types": ["hnsw", "binary", "ivfpq"]},
  "enrich": {"serve_profile": "llm-qwen3.8-27b", "model": "Qwen/Qwen3.8-27B"},
  "results": {"mode": "tuples"},
- "reranker": "qwen3-reranker-4b",
- "rerank_profiles": ["rerank-qwen3-4b", "rerank-nemotron-8b", "rerank-qwen3-8b"]
+ "rerank_profiles": ["rerank-qwen3-4b", "rerank-nemotron-8b", "rerank-qwen3-8b"],
+ "gpu_layout": {"embed-qwen3-0.6b": "0,1,2,3", "embed-qwen3-4b": "4,5,6,7", "embed-qwen3-8b": "8,9,10,11",
+                "llm-qwen3.8-27b": "12,13,14,15,16,17,18,19", "rerank-qwen3-4b": "20,21,22,23",
+                "rerank-nemotron-8b": "24,25,26,27", "rerank-qwen3-8b": "28,29,30,31", "query": "0"}
 }

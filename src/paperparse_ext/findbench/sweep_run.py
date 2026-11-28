@@ -1345,12 +1345,22 @@ def drive(root: Path, *, sweeps_file: Path | None = None, only=None, where: str 
     pending = [sid for sid, st in statuses.items() if st == "pending"]
     failed = [sid for sid, st in statuses.items() if st == "failed"]
     summary = {"statuses": statuses, "built": built, "builds_waiting": refused, "builds_failed": failed_builds,
-               "next": next_server(state, scope), "report": "reports/sweeps.md"}
+               "next": _gpu_next(root, next_server(state, scope)), "report": "reports/sweeps.md"}
     if failed or failed_builds:
         return S.EXIT_FAILED, summary
     if pending:
         return S.EXIT_PENDING, summary
     return S.EXIT_OK, summary
+
+
+def _gpu_next(root: Path, cmd: str | None) -> str | None:
+    """``cmd`` with the ``PP_GPUS=…`` prefix of ``index.json: gpu_layout`` on a ``serve-model.sh … start`` (PKG-185)."""
+    try:
+        from paperparse_ext.index.config import with_gpu_prefix
+        from paperparse_ext.index.layout import read_config
+        return with_gpu_prefix(cmd, read_config(root))
+    except (OSError, ValueError):
+        return cmd
 
 
 def next_server(state: dict, scope: Sequence[str]) -> str | None:
@@ -1643,7 +1653,7 @@ def plan(root: Path, cfg: dict, *, where: str = "S", allow_hosted: bool = False,
             "est_gpu_hours_total": round(gpu_total, 2), "est_cpu_hours_total": round(cpu_total / 3600.0, 3),
             "estimates_note": "GPU-hours are the design's [est.] figures; CPU seconds = arms × queries × the "
                               "ladder's measured p50 latency (none measured: null)",
-            "sweeps": rows, "preflight": pf, "next": next_server(state, [r["id"] for r in rows])}
+            "sweeps": rows, "preflight": pf, "next": _gpu_next(root, next_server(state, [r["id"] for r in rows]))}
 
 
 def bundle(root: Path, out: Path) -> dict:

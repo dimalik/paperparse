@@ -34,7 +34,8 @@ import sys
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
-__all__ = ["RUNBOOK", "VARS", "FOUR", "blocks", "split_commands", "check_command", "check_runbook", "help_checks",
+__all__ = ["RUNBOOK", "VARS", "FOUR", "blocks", "split_commands", "check_command", "check_runbook",
+           "check_runbook_text", "variable_errors", "order_errors", "help_checks",
            "main", "HOSTED_CEILING_USD"]
 
 RUNBOOK = Path("docs") / "RUNBOOK-h100-index-85k.md"
@@ -406,7 +407,11 @@ def check_command(cmd: dict, section: str = "") -> tuple[str, str | None]:
 
 def check_runbook(path: str | Path | None = None) -> dict:
     p = Path(path) if path else _repo() / RUNBOOK
-    text = p.read_text(encoding="utf-8")
+    return check_runbook_text(p.read_text(encoding="utf-8"), name=str(p))
+
+
+def check_runbook_text(text: str, *, name: str = "runbook") -> dict:
+    p = name
     errors: list[str] = []
     bs = blocks(text)
     n_cmd = n_tool = 0
@@ -433,7 +438,15 @@ def check_runbook(path: str | Path | None = None) -> dict:
                     scripts[argv[0]].add(argv[1])
             if prog == "paperparse-index" and "preflight" in argv:
                 preflight = True
-            if "--max-usd" in argv and b["section"] != "L":
+            operator_section = b["section"] not in ("L",)
+            if operator_section and ("--allow-hosted" in argv or _hosted_model(argv)):
+                errors.append(f"line {b['start']}: {c['raw'][:100]}: a hosted (paid) arm in the operator's part "
+                              f"(no key on the server: hosted arms belong to Appendix L)")
+            if (operator_section and argv[:1] == ["scripts/serve-model.sh"] and len(argv) > 2 and argv[2] == "start"
+                    and "PP_GPUS" not in c["env"] and "--gpus" not in argv):
+                errors.append(f"line {b['start']}: {c['raw'][:100]}: a server start without its PP_GPUS= prefix "
+                              f"or --gpus")
+            if "--max-usd" in argv:
                 usd = float(argv[argv.index("--max-usd") + 1])
                 if "embed" in argv:
                     hosted_usd += usd
@@ -452,14 +465,105 @@ def check_runbook(path: str | Path | None = None) -> dict:
         errors.append(f"hosted caps add up to ${hosted_usd + bakeoff_usd:g} > ${HOSTED_CEILING_USD:g}")
     if not preflight:
         errors.append("no `paperparse-index preflight` step")
+    errors += variable_errors(bs) + order_errors(bs)
     operator = text.split("## Appendix L", 1)[0]
     for pat in HEDGES:
         m = re.search(pat, operator, flags=re.IGNORECASE)
         if m:
             errors.append(f"a conditional about the machine's resources: {m.group(0)!r}")
-    return {"runbook": str(p), "bash_blocks": sum(1 for b in bs if b["lang"] == "bash"), "commands": n_cmd,
+    return {"runbook": p, "bash_blocks": sum(1 for b in bs if b["lang"] == "bash"), "commands": n_cmd,
             "tool_commands": n_tool, "hosted_usd": hosted_usd, "bakeoff_usd": bakeoff_usd,
             "scripts": {k: sorted(v) for k, v in sorted(scripts.items())}, "errors": errors}
+
+
+def _hosted_model(argv: list[str]) -> bool:
+    if "--model" not in argv or argv.index("--model") + 1 >= len(argv):
+        return False
+    from ..corpus import models
+    m = _expand(argv[argv.index("--model") + 1])
+    try:
+        return not models.spec(m).local
+    except ValueError:
+        return False
+
+
+VAR_USE = re.compile(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)")
+VAR_DEF = re.compile(r"(?:^|[\s;&|(])(?:export\s+)?((?:[A-Za-z_][A-Za-z0-9_]*=\S*\s*)+)")
+PLAN_VARS = ("PP_EMBEDDER", "PP_EMBED_PROFILE", "PP_TEXT_FORM", "PP_LLM_PROFILE", "PP_RERANK_PROFILE")
+ALWAYS_DEFINED = {"HOME", "PATH", "USER"}
+
+
+def variable_errors(bs: list[dict]) -> list[str]:
+    """Every ``$VAR`` a command uses is defined by an earlier line of the document (``export``, an assignment,
+    ``read``, or the ``eval`` of ``plan --vars``), in document order; ``PP_GPUS=…`` before a command counts only there."""
+    defined = set(ALWAYS_DEFINED)
+    errs = []
+    for b in bs:
+        if b["lang"] != "bash":
+            continue
+        for line in b["body"].splitlines():
+            code = line.split("  #", 1)[0]
+            if not code.strip() or code.strip().startswith("#") or FUNC_DEF.match(code):
+                continue
+            local = set()
+            for c in split_commands(code):
+                local |= set(c["env"])
+            text = re.sub(r"'[^']*'", "", code)  # single-quoted text is not expanded
+            for v in VAR_USE.findall(text):
+                if v not in defined and v not in local:
+                    errs.append(f"line {b['start']}: ${v} is used before any line defines it: {code.strip()[:80]}")
+            for m in re.finditer(r"(?:^|;|&&)\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*=[^;&|]*)", code):
+                for part in m.group(1).split():
+                    if "=" in part and ASSIGN.match(part):
+                        defined.add(part.split("=", 1)[0])
+                    else:
+                        break
+            mr = re.search(r"\bread\b(?:\s+-\w+)*\s+([A-Za-z_][A-Za-z0-9_]*)", code)
+            if mr:
+                defined.add(mr.group(1))
+            if "eval" in code and "plan" in code and "--vars" in code:
+                defined |= set(PLAN_VARS)
+    return errs
+
+
+def order_errors(bs: list[dict]) -> list[str]:
+    """Visit 1 (section 3): preflight before the first `run`, then bench 1-9 → judge,report → 10 → judge,report →
+    sweeps → release. Visit 2 (section 5): preflight before the first `run`."""
+    errs = []
+    for sec in ("3", "5"):
+        seq = []
+        for b in bs:
+            if b["lang"] == "bash" and b["section"] == sec:
+                for c in split_commands(b["body"]):
+                    a = c["argv"]
+                    if a[:1] == ["scripts/paperparse-index"] and len(a) > 1:
+                        steps = a[a.index("--steps") + 1] if "--steps" in a else ""
+                        seq.append((a[1], a[2] if a[1] == "run" and len(a) > 2 else "", steps))
+        pf = next((i for i, x in enumerate(seq) if x[0] == "preflight"), None)
+        first_run = next((i for i, x in enumerate(seq) if x[0] == "run"), None)
+        if first_run is not None and (pf is None or pf > first_run):
+            errs.append(f"section {sec}: the first `run` comes before `preflight`")
+        if sec != "3":
+            continue
+
+        def first(pred, after=-1):
+            return next((i for i, x in enumerate(seq) if i > after and pred(x)), None)
+        b19 = first(lambda x: x[1] == "bench" and x[2] == "1-9")
+        j1 = first(lambda x: x[1] == "bench" and "judge" in x[2], b19 if b19 is not None else -1)
+        t10 = first(lambda x: x[1] == "bench" and x[2] == "10", j1 if j1 is not None else -1)
+        j2 = first(lambda x: x[1] == "bench" and "judge" in x[2], t10 if t10 is not None else -1)
+        sw = first(lambda x: x[1] == "sweeps", j2 if j2 is not None else -1)
+        rel = first(lambda x: x[1] == "release", sw if sw is not None else -1)
+        chain = [("bench --steps 1-9", b19), ("judge,report", j1), ("--steps 10", t10),
+                 ("judge,report after step 10", j2), ("run sweeps", sw), ("run release", rel)]
+        for name, pos in chain:
+            if pos is None:
+                errs.append(f"section 3: the order bench 1-9 → judge,report → 10 → judge,report → sweeps → release "
+                            f"is broken at {name}")
+                break
+        if any(x[1] == "bench" and x[2] == "10" for x in seq[:t10 or 0]):
+            errs.append("section 3: a rerank step 10 comes before the first judge,report")
+    return errs
 
 
 def help_checks(scripts: dict[str, list[str]], *, extra: tuple = ("scripts/index-rehearsal.sh",)) -> list[str]:

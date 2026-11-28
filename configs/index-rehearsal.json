@@ -1,11 +1,11 @@
 {
- "_comment": "The laptop rehearsal (scripts/index-rehearsal.sh, PKG-185): the open fold papers as a full build, the 0.6B embedder as the arm plus the same model at 512 dimensions (two arms for the bake-off path), the 0.6B reranker, the laptop's llama-server Qwen as the LLM, reduced query sets. Never used on the server.",
+ "_comment": "The laptop rehearsal (scripts/index-rehearsal.sh, PKG-185): the open fold papers as a full build, the 0.6B embedder as the committed arm (the script adds the same model at 512 dimensions as an extra arm for the bake-off path; a build without a sample has one embedder), the 0.6B reranker, the laptop's llama-server Qwen as the LLM, reduced query sets. Never used on the server.",
  "seed": 20261127,
  "shard_papers": 10,
  "rich": true,
  "equation_dense": "all",
- "embedders": ["qwen3-embedding-0.6b", "qwen3-embedding-0.6b@512"],
- "text_forms": ["hdr"],
+ "embedders": ["qwen3-embedding-0.6b"],
+ "text_forms": ["hdr", "hdr_llm"],
  "dense_kinds": ["paper", "passage", "table", "equation", "figure", "section", "cite_context", "table_row"],
  "ann": {"types": ["hnsw", "binary", "ivfpq"]},
  "enrich": {"serve_profile": "llm-laptop-gguf", "model": "unsloth/Qwen3.8-27B-GGUF/Qwen3.8-27B-UD-Q4_K_XL.gguf", "threads": 4},
@@ -15,5 +15,6 @@
                "gen_types": {"T1": 7, "T2": 9, "T3": 7, "T4": 5, "T5": 4, "T6": 4, "T7": 4},
                "pool_max": 400},
  "reranker": "qwen3-reranker-0.6b",
- "rerank_profiles": ["rerank-qwen3-0.6b"]
+ "rerank_profiles": ["rerank-qwen3-0.6b"],
+ "gpu_layout": {"embed": "0", "rerank": "0", "query": "0"}
 }

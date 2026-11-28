@@ -1,5 +1,7 @@
 """PKG-20261127-185: ``init --config FILE`` (both committed configs, the template filled by ``sweep emit-config`` and
-the review, unknown keys and placeholders refused) and ``plan`` (the design's order, disabled stages omitted)."""
+the review; unknown keys, braces, wrong types and shapes refused; one local embedder on a full build; adopted settings a
+full build cannot apply refused) and ``plan`` (the runbook's order, disabled stages omitted, base form first, GPU
+prefixes and per-role GPU counts from ``gpu_layout``, exit 2 on warnings, ``--vars``)."""
 
 from __future__ import annotations
 
@@ -26,7 +28,8 @@ def main(*args) -> tuple[int, dict, str]:
     out, err = io.StringIO(), io.StringIO()
     with redirect_stdout(out), redirect_stderr(err):
         rc = config.main([str(a) for a in args])
-    return rc, json.loads(out.getvalue()), err.getvalue()
+    text = out.getvalue()
+    return rc, (json.loads(text) if text.lstrip().startswith("{") else text), err.getvalue()
 
 
 @pytest.fixture()
@@ -34,22 +37,32 @@ def parsed(tmp_path):
     return clean_tree(tmp_path, 3)
 
 
-def filled_template(tmp_path: Path) -> Path:
-    """The template through ``emit_config`` (every sweep final, defaults kept) and the review's three choices."""
+def filled_template(tmp_path: Path, adopted: dict | None = None, name: str = "index-85k-full.json") -> Path:
+    """The template through ``emit_config`` (every sweep final; ``adopted`` values, else defaults kept) and the
+    review's three choices."""
     from paperparse_ext.findbench import sweep as S
     from paperparse_ext.findbench import sweep_report as R
     cfg = S.load(SWEEPS)
-    state = {"sweeps": {s["id"]: {"status": "default kept"} for s in cfg["sweeps"]}, "adopted": {}}
+    state = {"sweeps": {s["id"]: {"status": "adopted" if adopted else "default kept"} for s in cfg["sweeps"]},
+             "adopted": {"values": dict(adopted or {}), "params": {}}}
     base = {"lists": ["chunk-bm25", "chunk-dense", "card-bm25"], "params": {}, "card_profile": "card1"}
     out = R.emit_config(cfg, state, json.loads(TEMPLATE.read_text()), base=base)
     assert re.findall(r"\{\{review:[^}]+\}\}", json.dumps(out))  # emit-config leaves the review's choices
     text = json.dumps(out)
     for k, v in REVIEW.items():
         text = text.replace(json.dumps(f"{{{{review:{k}}}}}"), json.dumps(v))
-    p = tmp_path / "index-85k-full.json"
+    p = tmp_path / name
     p.write_text(text)
     return p
 
+
+def write_cfg(tmp_path: Path, d: dict, name: str = "c.json") -> Path:
+    p = tmp_path / name
+    p.write_text(json.dumps(d))
+    return p
+
+
+# --- init --config --------------------------------------------------------------------------------------------
 
 def test_pilot_config_is_accepted_and_written_into_index_json(tmp_path, parsed):
     rc, out, err = main("init", "--index", tmp_path / "idx", "--config", PILOT, "--parsed", parsed, "--workers", "2")
@@ -59,7 +72,6 @@ def test_pilot_config_is_accepted_and_written_into_index_json(tmp_path, parsed):
     assert cfg["embedders"] == ["qwen3-embedding-0.6b", "qwen3-embedding-4b", "qwen3-embedding-8b"]
     assert "table_row" in cfg["dense_kinds"] and "hdr_llm" in cfg["text_forms"]
     assert cfg["config_source"]["name"] == "index-85k-pilot.json" and "_comment" not in cfg
-    # the same again: a no-op; another value: refused naming it
     rc, out, _ = main("init", "--index", tmp_path / "idx", "--config", PILOT, "--parsed", parsed)
     assert rc == 0 and out["created"] is False
     rc, out, _ = main("init", "--index", tmp_path / "idx", "--config", PILOT, "--parsed", parsed, "--sample", "10")
@@ -78,19 +90,23 @@ def test_template_filled_by_emit_config_and_review_is_accepted(tmp_path, parsed)
     assert cfg["ann"] == {"types": ["hnsw"]} and cfg["results"] == {"mode": "rows"}
     assert set(cfg["resweep"]) == {"S-N", "S-B4", "S-P"} and cfg["sweeps_sha256"]
     assert cfg["card_profile"] == "card1"  # @base resolved
-    # the sample S2 under the same config
     rc, out, err = main("init", "--index", tmp_path / "s2", "--config", full, "--parsed", parsed, "--sample", "2",
                         "--sample-of", tmp_path / "full")
     assert rc == 0, (out, err)
     s2 = json.loads((tmp_path / "s2" / "index.json").read_text())
     assert s2["sample_of"]["build_id"] == "full" and s2["resweep"] == cfg["resweep"]
+    assert s2["build_id"] == "sample-2-of-full"  # its own build id, not the pilot's
+    # the same S2 init again is a no-op (the build id is stable)
+    rc, out, _ = main("init", "--index", tmp_path / "s2", "--config", full, "--parsed", parsed, "--sample", "2",
+                      "--sample-of", tmp_path / "full")
+    assert rc == 0 and out["created"] is False
 
 
 def test_rehearsal_config_is_accepted(tmp_path, parsed):
     rc, out, err = main("init", "--index", tmp_path / "r", "--config", REHEARSAL, "--parsed", parsed)
     assert rc == 0, (out, err)
     cfg = json.loads((tmp_path / "r" / "index.json").read_text())
-    assert cfg["embedders"] == ["qwen3-embedding-0.6b", "qwen3-embedding-0.6b@512"]
+    assert cfg["embedders"] == ["qwen3-embedding-0.6b"] and "hdr_llm" in cfg["text_forms"]
 
 
 @pytest.mark.parametrize("bad,needle", [
@@ -98,19 +114,73 @@ def test_rehearsal_config_is_accepted(tmp_path, parsed):
     ({"parsed_roots": ["/x"]}, "parsed_roots"),
     ({"embedders": ["{{sweep:embedder}}"]}, "{{sweep:embedder}}"),
     ({"rich": "{{review:rich}}"}, "{{review:rich}}"),
+    ({"enrich": {"model": "a {{ b"}}, "{{"),
+    ({"text_form": "hdr}}"}, "}}"),
     ({"text_forms": ["hdr", "nope"]}, "nope"),
     ({"enrich": {"model": "x/y"}}, "enrich"),
     ({"results": {"mode": "maybe"}}, "results"),
     ({"reranker": "cohere/rerank-v3.5"}, "reranker"),
+    ({"reranker": 7}, "reranker"),
     ({"ann": {"types": ["kd-tree"]}}, "ann"),
     ({"dense_kinds": []}, "dense_kinds"),
+    ({"embedders": ["nope-embedding"]}, "embedders"),
+    ({"embedders": ["openai/text-embedding-3-small@1024"]}, "hosted"),
+    ({"embedders": "qwen3-embedding-0.6b"}, "embedders"),
+    ({"vector_form": {"dims": "wide"}}, "vector_form.dims"),
+    ({"vector_form": {"precision": "fp4"}}, "vector_form.precision"),
+    ({"vector_form": [1024]}, "vector_form"),
+    ({"rerank": {"model": 4}}, "rerank.model"),
+    ({"rerank": {"pool": -1}}, "rerank.pool"),
+    ({"sweeps_adopted": {"values": [1]}}, "sweeps_adopted.values"),
+    ({"sweeps_adopted": {"other": {}}}, "sweeps_adopted keys"),
+    ({"resweep": {"N": {}}}, "resweep"),
+    ({"resweep": {"S-N": [1, 2]}}, "resweep.S-N"),
+    ({"lex_variants": {"p": {"tokenizer": "whitespace"}}}, "lex_variants.p"),
+    ({"lex_variants": {"p": "porter"}}, "lex_variants.p"),
+    ({"chunk_variants": {"c": {"max_tokens": "big"}}}, "chunk_variants.c.max_tokens"),
+    ({"gpu_layout": {"embed": "0-7"}}, "gpu_layout.embed"),
+    ({"gpu_layout": {"gpu-farm": "0"}}, "gpu-farm"),
+    ({"first_stage": "kd-tree"}, "first_stage"),
+    ({"card_profile": "card9"}, "card_profile"),
+    ({"seed": "7"}, "seed"),
+    ({"sample": True}, "sample"),
 ])
-def test_unknown_keys_placeholders_and_bad_values_are_refused_naming_them(tmp_path, parsed, bad, needle):
-    f = tmp_path / "bad.json"
-    f.write_text(json.dumps(bad))
+def test_unknown_keys_braces_wrong_types_and_shapes_are_refused_naming_them(tmp_path, parsed, bad, needle):
+    f = write_cfg(tmp_path, {"sample": 3, **bad} if "sample" not in bad else bad)
     rc, out, err = main("init", "--index", tmp_path / "idx", "--config", f, "--parsed", parsed)
     assert rc == 2 and needle in out["error"]["message"], out
     assert not (tmp_path / "idx" / "index.json").exists()
+
+
+def test_a_full_build_has_exactly_one_local_embedder(tmp_path, parsed):
+    two = write_cfg(tmp_path, {"embedders": ["qwen3-embedding-0.6b", "qwen3-embedding-4b"]})
+    rc, out, _ = main("init", "--index", tmp_path / "f", "--config", two, "--parsed", parsed)
+    assert rc == 2 and "exactly one embedder" in out["error"]["message"]
+    none = write_cfg(tmp_path, {"rich": True}, "n.json")
+    rc, out, _ = main("init", "--index", tmp_path / "f", "--config", none, "--parsed", parsed)
+    assert rc == 2 and "exactly one embedder" in out["error"]["message"]
+    rc, out, _ = main("init", "--index", tmp_path / "s", "--config", two, "--parsed", parsed, "--sample", "2")
+    assert rc == 0  # a sample (the pilot) may carry several arms
+
+
+@pytest.mark.parametrize("adopted,needle", [
+    ({"tokenizer": "porter unicode61 remove_diacritics 2"}, "tokenizer"),
+    ({"chunk.max_tokens": 800}, "chunk.max_tokens"),
+    ({"chunk.overlap": 0.15}, "chunk.overlap"),
+    ({"embedder": "qwen3-embedding-4b", "dims": 1024}, "1024 dimensions"),
+    ({"precision": "int8"}, "precision"),
+])
+def test_a_full_build_refuses_adopted_settings_it_cannot_apply(tmp_path, parsed, adopted, needle):
+    full = filled_template(tmp_path, adopted)
+    rc, out, _ = main("init", "--index", tmp_path / "full", "--config", full, "--parsed", parsed)
+    assert rc == 2 and needle in out["error"]["message"] and "cannot apply" in out["error"]["message"]
+    assert not (tmp_path / "full" / "index.json").exists()
+
+
+def test_native_dims_and_float16_are_applicable(tmp_path, parsed):
+    full = filled_template(tmp_path, {"embedder": "qwen3-embedding-4b", "dims": 2560, "precision": "float16"})
+    rc, out, err = main("init", "--index", tmp_path / "full", "--config", full, "--parsed", parsed)
+    assert rc == 0, (out, err)
 
 
 def test_command_line_and_file_disagreeing_is_refused(tmp_path, parsed):
@@ -123,30 +193,43 @@ def test_init_without_config_still_goes_to_the_stage_cli(tmp_path, parsed):
     assert rc == 0 and out["created"] is True and "config_source" not in out["config"]
 
 
+# --- plan -----------------------------------------------------------------------------------------------------
+
 def _stages(plan: dict) -> list[str]:
     return [r["stage"] for r in plan["stages"] if r["run"]]
 
 
-def test_plan_lists_the_pilot_stages_in_the_design_order(tmp_path, parsed, monkeypatch):
-    monkeypatch.setenv("PP_GPUS", "0,1,2,3,4,5,6,7")
+def _row(plan: dict, stage: str) -> dict:
+    return next(r for r in plan["stages"] if r["stage"] == stage)
+
+
+def test_plan_lists_the_pilot_stages_in_the_runbook_order_with_gpu_prefixes(tmp_path, parsed, monkeypatch):
+    monkeypatch.setenv("PP_GPUS", ",".join(map(str, range(32))))
     main("init", "--index", tmp_path / "idx", "--config", PILOT, "--parsed", parsed)
     rc, plan, err = main("plan", "--index", tmp_path / "idx")
     assert rc == 0, (plan, err)
     st = _stages(plan)
     order = ["inventory", "bundle", "meta", "identity", "refs", "chunk", "lex", "ctx",
              "embed qwen3-embedding-0.6b", "embed qwen3-embedding-8b", "ann qwen3-embedding-4b", "enrich",
-             "benchsets", "cards qwen3-embedding-0.6b", "results", "bench qvecs qwen3-embedding-8b", "bench 1-9",
+             "results", "benchsets", "cards qwen3-embedding-0.6b", "bench qvecs qwen3-embedding-8b", "bench 1-9",
              "bench judge,report", "bench 10 rerank-qwen3-4b", "bench 10 rerank-qwen3-8b",
              "bench judge,report (rerank pools)", "bench 11", "sweeps", "release"]
     assert [s for s in st if s in order] == order
-    assert plan["gpus"] == 8 and plan["basis"].startswith("design") and plan["total"]["est_gpu_hours"] > 0
-    emb = next(r for r in plan["stages"] if r["stage"] == "embed qwen3-embedding-4b")
-    assert emb["server"] == "embed-qwen3-4b" and emb["commands"][2] == \
-        "scripts/paperparse-index run embed --index $PP_INDEX --model qwen3-embedding-4b"
-    ann = next(r for r in plan["stages"] if r["stage"] == "ann qwen3-embedding-0.6b")
+    assert plan["gpus"] == 32 and plan["basis"].startswith("design") and plan["total"]["est_gpu_hours"] > 0
+    emb = _row(plan, "embed qwen3-embedding-4b")
+    assert emb["server"] == "embed-qwen3-4b" and emb["gpus"] == 4
+    assert emb["commands"][0] == "PP_GPUS=4,5,6,7 scripts/serve-model.sh embed-qwen3-4b start"
+    assert emb["commands"][2] == ("scripts/paperparse-index run embed --index $PP_INDEX --model qwen3-embedding-4b "
+                                  "--text-form hdr")
+    # per-role GPU counts: the LLM pass's hours are its GPU-hours over the 8 LLM GPUs, not over all 32
+    enr = _row(plan, "enrich")
+    assert enr["gpus"] == 8 and enr["est_hours"] == pytest.approx(enr["est_gpu_hours"] / 8, rel=0.02)
+    ann = _row(plan, "ann qwen3-embedding-0.6b")
     assert ann["commands"] == ["scripts/paperparse-index run ann --index $PP_INDEX --model qwen3-embedding-0.6b "
                                "--types hnsw,binary,ivfpq"]
-    assert "--where S" in next(r for r in plan["stages"] if r["stage"] == "sweeps")["commands"][-1]
+    assert _row(plan, "sweeps")["commands"][-1].endswith("--where S --judge require")
+    assert _row(plan, "sweeps")["est_disk_gb"] > 0 and plan["release_estimate_gb"] > 0
+    assert "step 3a" not in json.dumps(plan)
 
 
 def test_plan_of_the_full_build_omits_disabled_stages(tmp_path, parsed):
@@ -159,11 +242,44 @@ def test_plan_of_the_full_build_omits_disabled_stages(tmp_path, parsed):
     assert "ctx" in skipped and "results" in skipped and "bench 11" not in st
     assert not any(s.startswith("bench 10") for s in st)  # no reranker adopted
     assert st[:7] == ["inventory", "bundle", "meta", "identity", "refs", "chunk", "lex"] and st[-1] == "release"
-    sw = next(r for r in plan["stages"] if r["stage"] == "sweeps")
-    assert sw["commands"] == ["scripts/paperparse-index run sweeps --index $PP_INDEX --where S --only S-B4 "
-                              "--only S-N --only S-P"]
-    rel = next(r for r in plan["stages"] if r["stage"] == "release")
-    assert rel["commands"][0] == "PP_GPUS=0 scripts/serve-model.sh query start"
+    assert _row(plan, "sweeps")["commands"] == ["scripts/paperparse-index run sweeps --index $PP_INDEX --where S "
+                                                "--judge require --only S-B4 --only S-N --only S-P"]
+    assert _row(plan, "release")["commands"][0] == "PP_GPUS=0 scripts/serve-model.sh query start"
+    assert _row(plan, "enrich")["gpus"] == 20 and _row(plan, "embed qwen3-embedding-0.6b")["gpus"] == 8
+
+
+def test_a_non_hdr_adoption_embeds_the_base_form_first_and_indexes_the_adopted_one(tmp_path, parsed):
+    full = filled_template(tmp_path, {"text_form": "hdr_ctx"})
+    rc, out, err = main("init", "--index", tmp_path / "full", "--config", full, "--parsed", parsed)
+    assert rc == 0, (out, err)
+    rc, plan, _ = main("plan", "--index", tmp_path / "full")
+    assert rc == 0
+    st = _stages(plan)
+    assert st.index("embed qwen3-embedding-0.6b") < st.index("embed qwen3-embedding-0.6b ~hdr_ctx")
+    assert _row(plan, "embed qwen3-embedding-0.6b ~hdr_ctx")["commands"][2].endswith("--text-form hdr_ctx")
+    assert _row(plan, "ann qwen3-embedding-0.6b ~hdr_ctx")["commands"] == [
+        "scripts/paperparse-index run ann --index $PP_INDEX --model qwen3-embedding-0.6b --text-form hdr_ctx "
+        "--types hnsw"]
+    assert plan["vars"]["PP_TEXT_FORM"] == "hdr_ctx"
+    # the runbook's commands with these values parse with the real parser
+    from paperparse_ext.index import runbook_check as RC
+    for c in (_row(plan, "embed qwen3-embedding-0.6b ~hdr_ctx")["commands"][2],
+              _row(plan, "ann qwen3-embedding-0.6b ~hdr_ctx")["commands"][0]):
+        assert RC.check_command(RC.split_commands(c)[0], "3") == ("paperparse-index", None)
+
+
+def test_plan_exits_2_on_warnings(tmp_path, parsed, capsys):
+    main("init", "--index", tmp_path / "s", "--config", PILOT, "--parsed", parsed)
+    p = tmp_path / "s" / "index.json"
+    cfg = json.loads(p.read_text())
+    cfg["sweeps_adopted"] = {"values": {"tokenizer": "porter unicode61 remove_diacritics 2"}, "params": {}}
+    p.write_text(json.dumps(cfg))
+    rc, plan, err = main("plan", "--index", tmp_path / "s")
+    assert rc == 2 and plan["warnings"] and "WARN" in err
+    from paperparse_ext.index import config
+    capsys.readouterr()
+    assert config.main(["plan", "--index", str(tmp_path / "s"), "--vars"]) == 2
+    assert "export PP_EMBEDDER=" in capsys.readouterr().out
 
 
 def test_plan_on_a_missing_index_exits_3(tmp_path):
@@ -175,8 +291,23 @@ def test_plan_vars_name_the_committed_models_for_the_shell(tmp_path, parsed, cap
     full = filled_template(tmp_path)
     main("init", "--index", tmp_path / "full", "--config", full, "--parsed", parsed)
     from paperparse_ext.index import config
+    capsys.readouterr()
     assert config.main(["plan", "--index", str(tmp_path / "full"), "--vars"]) == 0
     lines = capsys.readouterr().out.strip().splitlines()
     assert lines == ["export PP_EMBEDDER=qwen3-embedding-0.6b", "export PP_EMBED_PROFILE=embed-qwen3-0.6b",
                      "export PP_TEXT_FORM=hdr", "export PP_LLM_PROFILE=llm-qwen3.8-27b",
                      "export PP_RERANK_PROFILE=none"]
+
+
+def test_sweeps_next_line_carries_the_layout_prefix(tmp_path, parsed):
+    from paperparse_ext.findbench.sweep_run import _gpu_next
+    from paperparse_ext.index.config import with_gpu_prefix
+    main("init", "--index", tmp_path / "idx", "--config", PILOT, "--parsed", parsed)
+    cfg = json.loads((tmp_path / "idx" / "index.json").read_text())
+    assert with_gpu_prefix("S-R: scripts/serve-model.sh rerank-qwen3-8b start", cfg) == \
+        "S-R: PP_GPUS=28,29,30,31 scripts/serve-model.sh rerank-qwen3-8b start"
+    assert _gpu_next(tmp_path / "idx", "S-H: scripts/serve-model.sh llm-qwen3.8-27b start") == \
+        "S-H: PP_GPUS=12,13,14,15,16,17,18,19 scripts/serve-model.sh llm-qwen3.8-27b start"
+    assert _gpu_next(tmp_path / "idx", "S-B2: scripts/paperparse-index run lex --index X") == \
+        "S-B2: scripts/paperparse-index run lex --index X"
+    assert _gpu_next(tmp_path / "nowhere", "x: scripts/serve-model.sh a start") == "x: scripts/serve-model.sh a start"

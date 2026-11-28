@@ -153,6 +153,9 @@ def test_six_papers_from_inventory_to_a_pulled_sample_searched_locally_and_remot
     def no_embedder(*a, **k):  # the pack carries its query vectors
         raise AssertionError("regress asked for an embedder")
     monkeypatch.setattr(embed, "query_embedder", no_embedder)
+    # latency is measured, not a fixture property: a loaded machine must not fail the p95 check of a 6-paper pack
+    from paperparse_ext.findbench import regress as R
+    monkeypatch.setattr(R, "MAX_P95_RISE", 1e9)
     rc, out = _findbench("regress", "--index", laptop)
     assert rc == 2, out  # no baseline yet: --update first, as the runbook says
     rc, out = _findbench("regress", "--index", laptop, "--update")

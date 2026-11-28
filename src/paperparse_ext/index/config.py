@@ -7,22 +7,28 @@ unchanged) sees the arguments: ``init`` with ``--config``, and ``plan``.
 ``sweep emit-config``, ``configs/index-rehearsal.json``): the same options as ``init`` plus the file. The file is
 one JSON object whose keys must be ``index.json`` keys (``KNOWN_KEYS``); an unknown key is an error naming it
 (exit 2), keys starting with ``_`` are comments and are dropped. Keys ``init`` itself writes (``schema``,
-``build_id``, ``parsed_roots``, …) are refused in a file. A value still holding a placeholder (``"{{sweep:…}}"``,
-``"{{sweeps:…}}"``, ``"{{review:…}}"``) is refused naming it: the full template is filled by ``sweep emit-config``
-(sweep knobs) and the review (``review:`` choices) before it can be used. ``sample``, ``seed``, ``shard_papers``,
-``workers`` and ``expected_papers`` may come from the file or the command line; given in both with different values
-is an error. Every stage's own validator checks its key (``enrich``, ``results``, ``benchsets``, ``ann``,
-``ann_grid``, ``rich``), so a bad value fails here, not hours later. ``reranker: "none"`` (the S-R default) is stored
-as ``null``. With ``--sample-of DIR`` the full build's settings are taken over afterwards (``release.link_sample``).
-``index.json`` records ``config_source = {name, sha256}``. A second ``init`` with the same file and options is a
-no-op; with other values it is refused (``config_differs``), as for ``init``.
+``build_id``, ``parsed_roots``, …) are refused in a file. Any ``{{`` or ``}}`` left in a value (an unfilled
+``"{{sweep:…}}"`` / ``"{{sweeps:…}}"`` / ``"{{review:…}}"`` placeholder) is refused naming it: the full template is
+filled by ``sweep emit-config`` (sweep knobs) and the review (``review:`` choices) before it can be used. Every key is
+type- and shape-checked; every stage's own validator checks its key (``enrich``, ``results``, ``benchsets``,
+``ann``, ``ann_grid``, ``rich``). Embedders must be local registry models; a non-sample build has exactly one.
+``sample``, ``seed``, ``shard_papers``, ``workers`` and ``expected_papers`` may come from the file or the command line;
+given in both with different values is an error. ``reranker: "none"`` (the S-R default) is stored as ``null``.
+A non-sample build is refused (exit 2) when ``sweeps_adopted`` holds a value the build cannot apply yet: a non-default
+tokenizer or chunk setting, or a vector width / precision other than the stored one (``unappliable``). With
+``--sample-of DIR`` the full build's settings are taken over afterwards (``release.link_sample``) and the build id is
+``sample-<N>-of-<full build id>``. ``index.json`` records ``config_source = {name, sha256}``. A second ``init`` with
+the same file and options is a no-op; with other values it is refused (``config_differs``), as for ``init``.
 
-**plan --index DIR**: the stages this build runs, in the design's order (the stage registry's ``ORDER``), each with
-the exact commands, the model server it needs, why a stage is left out (``index.json`` turns it off), its status,
-and time and disk estimates. Before ``chunk`` has run the estimates are the design's planning numbers scaled to the
-paper count (``[est.]``); afterwards they are computed from the census in ``reports/chunk.json`` (records, tokens,
-tables, projected bytes). GPU-hours become hours with the number of GPUs in ``$PP_GPUS`` (default 8). Exit 0;
-3 when the directory has no ``index.json``.
+``gpu_layout`` (``plan`` only): ``{profile or role: "0,1,2"}`` — the GPUs each model server is started on. ``plan``
+prints every ``serve-model.sh … start`` with its ``PP_GPUS=…`` prefix and divides a stage's GPU-hours by its
+server's GPU count; ``run sweeps``' ``next:`` line carries the same prefix.
+
+**plan --index DIR [--gpus N] [--vars]**: the stages this build runs, in the runbook's order, each with the exact
+commands, the model server it needs, why a stage is left out, its status, and time and disk estimates (before
+``chunk``: the design's planning numbers scaled to the paper count, ``[est.]``; afterwards from the census in
+``reports/chunk.json``). Warnings (``unappliable``) make it exit 2. ``--vars`` prints ``export`` lines for the shell
+(the runbook's visit 2). Exit 0; 2 with warnings; 3 when the directory has no ``index.json``.
 """
 
 from __future__ import annotations
@@ -39,7 +45,7 @@ from pathlib import Path
 
 __all__ = ["KNOWN_KEYS", "INIT_FILE_KEYS", "REFUSED_KEYS", "PLACEHOLDER", "ConfigError", "load_config_file",
            "validate_config", "init_with_config", "plan", "main", "maybe_dispatch", "build_init_parser",
-           "build_plan_parser"]
+           "build_plan_parser", "unappliable", "gpu_prefix", "gpus_for", "PLAN_ORDER"]
 
 PLACEHOLDER = re.compile(r"\{\{(sweeps?|review):([^{}]+)\}\}")
 
@@ -53,7 +59,7 @@ KNOWN_KEYS: dict[str, str] = {
     "lex_variants": "stage", "chunk_variants": "stage", "enrich": "stage", "benchsets": "stage",
     "results": "stage", "reranker": "stage",
     "sweeps_sha256": "sweeps", "sweeps_adopted": "sweeps", "resweep": "sweeps",
-    "rerank_profiles": "plan",
+    "rerank_profiles": "plan", "gpu_layout": "plan",
     "vector_form": "info", "text_form": "info", "first_stage": "info", "card_profile": "info", "rerank": "info",
 }
 INIT_FILE_KEYS = tuple(k for k, v in KNOWN_KEYS.items() if v == "init")
@@ -61,6 +67,12 @@ REFUSED_KEYS = ("schema", "build_id", "created", "git_commit", "parsed_roots", "
                 "config_source")
 TEXT_FORMS = ("hdr", "nohdr", "hdr_ctx", "hdr_llm")
 EQUATION_DENSE = ("all", "numbered", "none")
+PRECISIONS = ("float16", "int8", "binary")
+FIRST_STAGES = ("exact", "hnsw", "binary", "ivfpq")
+CARD_PROFILES = ("card0", "card1")
+ROLES = ("embed", "llm", "rerank", "query")
+DEFAULT_TOKENIZER = "unicode61 remove_diacritics 2"
+DEFAULT_CHUNK = {"chunk.max_tokens": 400, "chunk.overlap": 0.0}
 DEFAULT_GPUS = 8
 
 EXIT_OK, EXIT_USAGE, EXIT_NOT_FOUND = 0, 2, 3
@@ -72,16 +84,20 @@ class ConfigError(ValueError):
 
 # --- the config file --------------------------------------------------------------------------------------
 
-def _placeholders(x, path: str = "") -> list[str]:
+def _braces(x, path: str = "") -> list[str]:
+    """``path = value`` of every string (key or value) holding ``{{`` or ``}}``."""
     out = []
     if isinstance(x, dict):
         for k, v in x.items():
-            out += _placeholders(v, f"{path}.{k}" if path else str(k))
+            p = f"{path}.{k}" if path else str(k)
+            if "{{" in str(k) or "}}" in str(k):
+                out.append(f"{p} (key)")
+            out += _braces(v, p)
     elif isinstance(x, list):
         for i, v in enumerate(x):
-            out += _placeholders(v, f"{path}[{i}]")
-    elif isinstance(x, str):
-        out += [f"{path} = {m.group(0)}" for m in PLACEHOLDER.finditer(x)]
+            out += _braces(v, f"{path}[{i}]")
+    elif isinstance(x, str) and ("{{" in x or "}}" in x):
+        out.append(f"{path} = {x}")
     return out
 
 
@@ -99,10 +115,14 @@ def load_config_file(path: str | Path) -> dict:
     return validate_config({k: v for k, v in raw.items() if not str(k).startswith("_")}, name=p.name)
 
 
+def _int(v) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
 def _positive_or_none(v, key: str):
     if v is None:
         return None
-    if not isinstance(v, int) or isinstance(v, bool) or v <= 0:
+    if not _int(v) or v <= 0:
         raise ConfigError(f"{key} must be a positive integer (or null)")
     return v
 
@@ -121,6 +141,12 @@ def _str_list(v, key: str, *, allowed=None, nonempty: bool = True) -> list[str]:
     return out
 
 
+def _obj(v, key: str) -> dict:
+    if not isinstance(v, dict):
+        raise ConfigError(f"{key} must be a JSON object")
+    return v
+
+
 def _stage_check(fn, cfg: dict, key: str):
     from .stages import StageError
     try:
@@ -129,9 +155,107 @@ def _stage_check(fn, cfg: dict, key: str):
         raise ConfigError(f"{key}: {e}")
 
 
+def _gpu_list(v, key: str) -> str:
+    if not isinstance(v, str) or not re.fullmatch(r"\d+(,\d+)*", v):
+        raise ConfigError(f"{key} must be a GPU list like \"0,1,2\"")
+    return v
+
+
+def _check_embedders(v) -> list[str]:
+    from ..corpus import models
+    out = _str_list(v, "embedders")
+    for m in out:
+        try:
+            base, _ = models.split_id(m)
+            sp = models.spec(m)
+        except ValueError as e:
+            raise ConfigError(f"embedders: {e}")
+        if base not in models.MODELS:
+            raise ConfigError(f"embedders: {m!r} is not a registry model")
+        if not sp.local:
+            raise ConfigError(f"embedders: {m!r} is a hosted model; embedders are local models only")
+    return out
+
+
+def _check_vector_form(v) -> dict:
+    v = _obj(v, "vector_form")
+    if set(v) - {"dims", "precision"}:
+        raise ConfigError("vector_form keys: dims, precision")
+    d = v.get("dims")
+    if not (d is None or d == "native" or (_int(d) and d > 0)):
+        raise ConfigError("vector_form.dims must be a positive integer, \"native\" or null")
+    if v.get("precision") not in (None, *PRECISIONS):
+        raise ConfigError(f"vector_form.precision must be one of {list(PRECISIONS)}")
+    return v
+
+
+def _check_rerank(v) -> dict:
+    v = _obj(v, "rerank")
+    if set(v) - {"model", "pool"}:
+        raise ConfigError("rerank keys: model, pool")
+    if not (v.get("model") is None or isinstance(v.get("model"), str)):
+        raise ConfigError("rerank.model must be a model id, \"none\" or null")
+    if not (v.get("pool") is None or (_int(v.get("pool")) and v["pool"] > 0)):
+        raise ConfigError("rerank.pool must be a positive integer or null")
+    return v
+
+
+def _check_sweeps_adopted(v) -> dict:
+    v = _obj(v, "sweeps_adopted")
+    if set(v) - {"values", "params"}:
+        raise ConfigError("sweeps_adopted keys: values, params")
+    _obj(v.get("values") or {}, "sweeps_adopted.values")
+    _obj(v.get("params") or {}, "sweeps_adopted.params")
+    return v
+
+
+def _check_resweep(v) -> dict:
+    v = _obj(v, "resweep")
+    for k, g in v.items():
+        if not re.fullmatch(r"S-[A-Z0-9]+", str(k)):
+            raise ConfigError(f"resweep: {k!r} is not a sweep id")
+        _obj(g, f"resweep.{k}")
+    return v
+
+
+def _check_lex_variants(v) -> dict:
+    from ..corpus.ftsplan import TOKENIZERS
+    v = _obj(v, "lex_variants")
+    for k, x in v.items():
+        x = _obj(x, f"lex_variants.{k}")
+        if set(x) != {"tokenizer"} or x["tokenizer"] not in TOKENIZERS:
+            raise ConfigError(f"lex_variants.{k} must be {{\"tokenizer\": one of {list(TOKENIZERS)}}}")
+    return v
+
+
+def _check_chunk_variants(v) -> dict:
+    v = _obj(v, "chunk_variants")
+    for k, x in v.items():
+        x = _obj(x, f"chunk_variants.{k}")
+        if set(x) - {"max_tokens", "split_tokens", "overlap"}:
+            raise ConfigError(f"chunk_variants.{k} keys: max_tokens, split_tokens, overlap")
+        for f in ("max_tokens", "split_tokens"):
+            if f in x and not (_int(x[f]) and x[f] > 0):
+                raise ConfigError(f"chunk_variants.{k}.{f} must be a positive integer")
+        if "overlap" in x and not (isinstance(x["overlap"], (int, float)) and not isinstance(x["overlap"], bool)
+                                   and 0 <= x["overlap"] < 1):
+            raise ConfigError(f"chunk_variants.{k}.overlap must be a number in [0, 1)")
+    return v
+
+
+def _check_gpu_layout(v) -> dict:
+    v = _obj(v, "gpu_layout")
+    profs = _profiles()
+    for k, g in v.items():
+        if k not in ROLES and k not in profs:
+            raise ConfigError(f"gpu_layout: {k!r} is neither a role {list(ROLES)} nor a serve profile")
+        _gpu_list(g, f"gpu_layout.{k}")
+    return v
+
+
 def validate_config(cfg: dict, *, name: str = "config") -> dict:
-    """``cfg`` checked key by key against ``KNOWN_KEYS`` and the stages' own validators; returns the normalised
-    copy (``reranker: "none"`` → null, duplicate list entries dropped). ConfigError names the first problem."""
+    """``cfg`` checked key by key against ``KNOWN_KEYS``, the shapes below and the stages' own validators; returns the
+    normalised copy (``reranker: "none"`` → null, duplicate list entries dropped). ConfigError names the problem."""
     cfg = copy.deepcopy(cfg)
     refused = sorted(k for k in cfg if k in REFUSED_KEYS)
     if refused:
@@ -140,7 +264,7 @@ def validate_config(cfg: dict, *, name: str = "config") -> dict:
     if unknown:
         raise ConfigError(f"{name}: unknown key {unknown[0]!r}" + (f" (and {unknown[1:]})" if unknown[1:] else "")
                           + f"; index.json keys: {sorted(KNOWN_KEYS)}")
-    left = _placeholders(cfg)
+    left = _braces(cfg)
     if left:
         raise ConfigError(f"{name}: unfilled placeholder {left[0]}" + (f" (and {len(left) - 1} more)" if left[1:] else "")
                           + ": sweep knobs are filled by `paperparse-findbench sweep emit-config`, review choices by "
@@ -148,7 +272,7 @@ def validate_config(cfg: dict, *, name: str = "config") -> dict:
     for k in ("sample", "shard_papers", "workers", "expected_papers"):
         if k in cfg:
             cfg[k] = _positive_or_none(cfg[k], k)
-    if "seed" in cfg and (not isinstance(cfg["seed"], int) or isinstance(cfg["seed"], bool)):
+    if "seed" in cfg and not _int(cfg["seed"]):
         raise ConfigError("seed must be an integer")
     if "equation_dense" in cfg and cfg["equation_dense"] not in EQUATION_DENSE:
         raise ConfigError(f"equation_dense must be one of {list(EQUATION_DENSE)}")
@@ -156,16 +280,10 @@ def validate_config(cfg: dict, *, name: str = "config") -> dict:
         from .stage_chunk import rich_config
         try:
             rich_config(cfg)
-        except ValueError as e:
+        except (ValueError, TypeError) as e:
             raise ConfigError(f"rich: {e}")
     if "embedders" in cfg:
-        from ..corpus import models
-        cfg["embedders"] = _str_list(cfg["embedders"], "embedders")
-        for m in cfg["embedders"]:
-            try:
-                models.spec(m)
-            except ValueError as e:
-                raise ConfigError(f"embedders: {e}")
+        cfg["embedders"] = _check_embedders(cfg["embedders"])
     if "text_forms" in cfg:
         cfg["text_forms"] = _str_list(cfg["text_forms"], "text_forms", allowed=TEXT_FORMS)
     if "dense_kinds" in cfg:
@@ -173,6 +291,8 @@ def validate_config(cfg: dict, *, name: str = "config") -> dict:
         cfg["dense_kinds"] = _str_list(cfg["dense_kinds"], "dense_kinds", allowed=chunker.KINDS)
     if "reranker" in cfg:
         rr = cfg["reranker"]
+        if rr is not None and not isinstance(rr, str):
+            raise ConfigError("reranker must be a rerank model id, \"none\" or null")
         if rr in (None, "none"):
             cfg["reranker"] = None
         else:
@@ -185,9 +305,21 @@ def validate_config(cfg: dict, *, name: str = "config") -> dict:
         bad = [p for p in cfg["rerank_profiles"] if (profs.get(p) or {}).get("role") != "rerank"]
         if bad:
             raise ConfigError(f"rerank_profiles: {bad} are not rerank profiles of serve/profiles.json")
-    for k in ("gates", "arxiv_api", "models", "lex_variants", "chunk_variants", "sweeps_adopted", "resweep"):
-        if k in cfg and not isinstance(cfg[k], dict):
-            raise ConfigError(f"{k} must be a JSON object")
+    for k in ("gates", "arxiv_api", "models"):
+        if k in cfg:
+            _obj(cfg[k], k)
+    checks = {"vector_form": _check_vector_form, "rerank": _check_rerank, "sweeps_adopted": _check_sweeps_adopted,
+              "resweep": _check_resweep, "lex_variants": _check_lex_variants, "chunk_variants": _check_chunk_variants,
+              "gpu_layout": _check_gpu_layout}
+    for k, fn in checks.items():
+        if k in cfg:
+            fn(cfg[k])
+    if "text_form" in cfg and cfg["text_form"] not in TEXT_FORMS:
+        raise ConfigError(f"text_form must be one of {list(TEXT_FORMS)}")
+    if "first_stage" in cfg and cfg["first_stage"] not in FIRST_STAGES:
+        raise ConfigError(f"first_stage must be one of {list(FIRST_STAGES)}")
+    if "card_profile" in cfg and cfg["card_profile"] not in CARD_PROFILES:
+        raise ConfigError(f"card_profile must be one of {list(CARD_PROFILES)}")
     if "enrich" in cfg:
         from .stage_enrich import llm_settings
         _stage_check(llm_settings, cfg, "enrich")
@@ -208,10 +340,37 @@ def validate_config(cfg: dict, *, name: str = "config") -> dict:
     return cfg
 
 
+def unappliable(cfg: dict) -> list[str]:
+    """What ``sweeps_adopted`` asks for that this build cannot produce yet (a full build makes only the default
+    tokenizer, the default chunking and the stored vectors at their native width in float16)."""
+    from ..corpus import models
+    vals = ((cfg.get("sweeps_adopted") or {}).get("values") or {}) if isinstance(cfg.get("sweeps_adopted"), dict) else {}
+    out = []
+    if vals.get("tokenizer") not in (None, DEFAULT_TOKENIZER):
+        out.append(f"the sweeps adopted tokenizer {vals['tokenizer']!r}; this build writes only the default lexical "
+                   f"store")
+    for k, d in DEFAULT_CHUNK.items():
+        if k in vals and vals[k] != d:
+            out.append(f"the sweeps adopted {k} = {vals[k]!r}; this build chunks with the default {d!r}")
+    emb = vals.get("embedder") or ((cfg.get("embedders") or [None])[0])
+    native = None
+    try:
+        native = models.spec(emb).native_dim if emb else None
+    except ValueError:
+        native = None
+    dims = vals.get("dims")
+    if dims not in (None, "native", native):
+        out.append(f"the sweeps adopted {dims!r} dimensions for {emb} (stored at {native}); no stage of this build "
+                   f"writes that derived vector set")
+    if vals.get("precision") not in (None, "float16"):
+        out.append(f"the sweeps adopted precision {vals['precision']!r}; no stage of this build writes that derived "
+                   f"vector set")
+    return out
+
+
 # --- init --config ----------------------------------------------------------------------------------------
 
 def build_init_parser() -> argparse.ArgumentParser:
-    from .layout import DEFAULT_SHARD_PAPERS  # noqa: F401 - the defaults live in index.json, not here
     from .cli import _Parser, _positive
     p = _Parser(prog="paperparse-index init", description="init with a config file (PKG-185)")
     p.add_argument("--index", required=True, help="the index (build) directory")
@@ -248,6 +407,15 @@ def init_with_config(a) -> tuple[int, dict]:
         shard = _merged_init_value("shard_papers", a.shard_papers, fc)
         workers = _merged_init_value("workers", a.workers, fc)
         expected = _merged_init_value("expected_papers", a.expected, fc)
+        if not sample:
+            if len(fc.get("embedders") or []) != 1:
+                raise ConfigError(f"a build without a sample has exactly one embedder (the committed one); "
+                                  f"{cfile.name} lists {len(fc.get('embedders') or [])}")
+            bad = unappliable(fc)
+            if bad:
+                raise ConfigError("; ".join(bad) + " — the full build cannot apply it yet; send the configuration back")
+        if a.sample_of and not sample:
+            raise ConfigError("--sample-of needs --sample N")
     except ConfigError as e:
         return EXIT_USAGE, {"error": {"code": "config", "message": str(e)}}
     cfg = new_config(parsed_roots=a.parsed, expected_papers=expected, sample=sample,
@@ -259,16 +427,15 @@ def init_with_config(a) -> tuple[int, dict]:
     cfg["config_source"] = {"name": cfile.name, "sha256": hashlib.sha256(cfile.read_bytes()).hexdigest()}
     if a.sample_of:
         from .release import link_sample
-        if not sample:
-            return EXIT_USAGE, {"error": {"code": "usage", "message": "--sample-of needs --sample N"}}
         try:
             cfg = link_sample(cfg, Path(a.sample_of))
         except (OSError, ValueError) as e:
             return EXIT_USAGE, {"error": {"code": "usage", "message": f"--sample-of {a.sample_of}: {e}"}}
+        cfg["build_id"] = f"sample-{sample}-of-{(cfg.get('sample_of') or {}).get('build_id') or 'full'}"
     L = Layout(a.index)
     if L.config.exists():
         old = load_config(L)
-        keys = sorted(set(cfg) - {"created", "git_commit", "workers", "expected_papers", "build_id"})
+        keys = sorted(set(cfg) - {"created", "git_commit", "workers", "expected_papers"})
         diff = config_diff(old, cfg, keys=keys)
         if diff:
             for k, v in diff.items():
@@ -288,6 +455,43 @@ def init_with_config(a) -> tuple[int, dict]:
     return EXIT_OK, {"index": str(L.root), "created": True, "updated": {}, "config": cfg}
 
 
+# --- GPU layout ---------------------------------------------------------------------------------------------
+
+def _profiles() -> dict:
+    from .layout import repo_root
+    try:
+        return json.loads((repo_root() / "serve" / "profiles.json").read_text(encoding="utf-8"))["profiles"]
+    except (OSError, ValueError, KeyError):
+        return {}
+
+
+def gpus_for(cfg: dict, profile: str | None) -> list[int]:
+    """The GPUs ``gpu_layout`` gives ``profile`` (its own entry, else its role's); [] when the layout names none."""
+    lay = cfg.get("gpu_layout") if isinstance(cfg.get("gpu_layout"), dict) else {}
+    if not profile:
+        return []
+    g = lay.get(profile)
+    if g is None:
+        role = (_profiles().get(profile) or {}).get("role")
+        g = lay.get("query" if role == "composite" else role) if role else None
+    return [int(x) for x in g.split(",")] if isinstance(g, str) and g else []
+
+
+def gpu_prefix(cfg: dict, profile: str | None) -> str:
+    g = gpus_for(cfg, profile)
+    return f"PP_GPUS={','.join(map(str, g))} " if g else ""
+
+
+def with_gpu_prefix(cmd: str | None, cfg: dict) -> str | None:
+    """``…scripts/serve-model.sh P start`` with the layout's ``PP_GPUS=`` prefix (``run sweeps``' ``next:``)."""
+    if not cmd or "PP_GPUS=" in cmd:
+        return cmd
+
+    def rep(m):
+        return f"{gpu_prefix(cfg, m.group(1))}scripts/serve-model.sh {m.group(1)} start"
+    return re.sub(r"scripts/serve-model\.sh (\S+) start", rep, cmd)
+
+
 # --- plan -------------------------------------------------------------------------------------------------
 
 # design §1 planning numbers for 85 000 papers (hours; GPU-hours for model stages) [est.]
@@ -301,18 +505,15 @@ EMBED_GPU_HOURS = {"qwen3-embedding-0.6b": 2.0, "qwen3-embedding-4b": 9.0, "qwen
 ENRICH_GPU_HOURS = 50.0
 RESULTS_GPU_HOURS = 60.0
 CTX_GPU_HOURS_PER_PAPER = 14.0 / 5000  # pilot: ≈ 14 GPU-h on 5 000 papers
+SWEEPS_PILOT_GPU_HOURS = 40.0
 ANN_HOURS = 1.0
 SQLITE_GB = 45.0
-VECTOR_GB_PER_1024 = 16.4
+CHUNKS_GB = 12.0             # chunks/ (gzip JSON lines) of the full corpus
+TEXT_GB_PER_PAPER = 0.0004   # text tars of a release (≈ 0.4 MB per paper)
 META_SECONDS_PER_REQUEST = 3.5  # 1 request / 3 s, 100 ids each, + retries
-
-
-def _profiles() -> dict:
-    from .layout import repo_root
-    try:
-        return json.loads((repo_root() / "serve" / "profiles.json").read_text(encoding="utf-8"))["profiles"]
-    except (OSError, ValueError, KeyError):
-        return {}
+# the runbook's order (visit 1 section 3, visit 2 section 5); any other registered stage follows
+PLAN_ORDER = ("inventory", "bundle", "meta", "identity", "refs", "chunk", "lex", "ctx", "embed", "ann", "enrich",
+              "results", "benchsets", "cards", "bench", "sweeps", "release")
 
 
 def _embed_profile(model_id: str) -> str | None:
@@ -370,8 +571,8 @@ def _r(x: float, nd: int = 2) -> float:
 def plan(root: str | Path, *, gpus: int | None = None) -> dict:
     """The plan object of ``plan --index`` (see the module docstring)."""
     from ..corpus import models
-    from .stages import load_config, registry
     from .layout import Layout
+    from .stages import load_config, registry
     root = Path(root)
     cfg = load_config(Layout(root))
     G = gpus or _gpus()
@@ -384,21 +585,25 @@ def plan(root: str | Path, *, gpus: int | None = None) -> dict:
         basis = "census (reports/chunk.json)"
         scale_tok = (census.get("tokens_total") or 0) / PLAN_TOKENS
         scale_rec = (census.get("records_total") or 0) / PLAN_RECORDS
-        tables = (census.get("records_by_kind") or {}).get("table") or 0
-        scale_tab = tables / PLAN_TABLES
+        scale_tab = ((census.get("records_by_kind") or {}).get("table") or 0) / PLAN_TABLES
         sqlite_gb = ((census.get("projected") or {}).get("sqlite_bytes") or 0) / 1e9
         dense_rows = ((census.get("projected") or {}).get("vectors_bytes") or 0) / 2048
+        chunks_gb = (census.get("body_bytes") or 0) * 0.5 / 1e9
     else:
         basis = "design planning numbers scaled to the paper count [est.]"
         scale_tok = scale_rec = scale_tab = scale_p
         sqlite_gb = SQLITE_GB * scale_p
         dense_rows = PLAN_RECORDS * scale_p
+        chunks_gb = CHUNKS_GB * scale_p
     I = "$PP_INDEX"
     idx = f"--index {I}"
     pi = "scripts/paperparse-index"
     embedders = [m for m in (cfg.get("embedders") or []) if isinstance(m, str)]
     local = [m for m in embedders if _embed_profile(m)]
     forms = list(cfg.get("text_forms") or ["hdr"])
+    # the base form first, then the adopted form when it differs (a full build; the pilot's forms are swept)
+    embed_forms = ["hdr"] if pilot else ["hdr"] + [f for f in forms if f != "hdr"]
+    text_form = embed_forms[-1]
     ann_types = (cfg.get("ann") or {}).get("types")
     types_opt = f" --types {','.join(ann_types) if isinstance(ann_types, list) else ann_types}" if ann_types else ""
     llm = ((cfg.get("enrich") or {}).get("serve_profile")) or "llm-qwen3.8-27b"
@@ -408,10 +613,20 @@ def plan(root: str | Path, *, gpus: int | None = None) -> dict:
         p = _rerank_profile(cfg.get("reranker"))
         rerank_profiles = [p] if p else []
     rows: list[dict] = []
-    warnings: list[str] = []
+
+    def start(prof):
+        return f"{gpu_prefix(cfg, prof)}scripts/serve-model.sh {prof} start"
+
+    def gpu_count(server):
+        return len(gpus_for(cfg, server)) or G
+
+    llm_started = []
 
     def add(stage, commands, *, run=True, why=None, server=None, cpu_h=0.0, gpu_h=0.0, disk_gb=0.0, note=None):
-        hours = cpu_h + (gpu_h / G if gpu_h else 0.0)
+        if run and server == llm and not llm_started:  # the first stage on the LLM starts its servers
+            commands = [start(llm), *commands]
+            llm_started.append(stage)
+        hours = cpu_h + (gpu_h / gpu_count(server) if gpu_h else 0.0)
         head, _, arg = stage.partition(" ")
         key = head
         if head in ("embed", "ann") and arg:  # one manifest per instance (state/<stage>.<vector dir>.json)
@@ -419,20 +634,23 @@ def plan(root: str | Path, *, gpus: int | None = None) -> dict:
             m, _, form = arg.partition(" ~")
             key = f"{head}.{vector_dir_name(m, form or 'hdr')}"
         rows.append({"stage": stage, "run": run, "why": why, "commands": commands if run else [],
-                     "server": server, "status": _status(root, key),
+                     "server": server, "gpus": len(gpus_for(cfg, server)) or None if server else None,
+                     "status": _status(root, key),
                      "est_hours": _r(hours) if run else 0.0, "est_gpu_hours": _r(gpu_h) if run else 0.0,
                      "est_disk_gb": _r(disk_gb) if run else 0.0, **({"note": note} if note else {})})
 
-    for s in registry():
-        name = s.name
+    reg = {s.name: s for s in registry()}
+    names = [x for x in PLAN_ORDER if x in reg] + [x for x in reg if x not in PLAN_ORDER]
+    for name in names:
         if name in ("inventory", "bundle", "identity", "refs", "chunk", "lex"):
-            disk = sqlite_gb if name == "lex" else (0.002 * n / 1000 if name in ("inventory", "bundle") else 0.0)
-            add(name, [f"{pi} run {name} {idx}"], cpu_h=max(CPU_HOURS[name] * (scale_rec if name in ("lex",) else scale_p),
-                                                            1 / 60), disk_gb=disk)
+            disk = {"lex": sqlite_gb, "chunk": chunks_gb}.get(name, 0.002 * n / 1000 if name in ("inventory", "bundle")
+                                                              else 0.0)
+            add(name, [f"{pi} run {name} {idx}"],
+                cpu_h=max(CPU_HOURS[name] * (scale_rec if name == "lex" else scale_p), 1 / 60), disk_gb=disk)
             if name == "chunk":
                 for v in sorted(cfg.get("chunk_variants") or {}):
                     add(f"chunk --variant {v}", [f"{pi} run chunk {idx} --variant {v}"],
-                        cpu_h=CPU_HOURS["chunk"] * scale_p)
+                        cpu_h=CPU_HOURS["chunk"] * scale_p, disk_gb=chunks_gb)
             if name == "lex":
                 for v in sorted(cfg.get("lex_variants") or {}):
                     add(f"lex --variant {v}", [f"{pi} run lex {idx} --variant {v}"], cpu_h=CPU_HOURS["lex"] * scale_rec,
@@ -443,33 +661,32 @@ def plan(root: str | Path, *, gpus: int | None = None) -> dict:
         elif name == "ctx":
             if "hdr_llm" not in forms:
                 add(name, [], run=False, why="index.json text_forms does not list hdr_llm")
-            elif is_sample:
-                add(name, [f"{pi} run ctx {idx}"], server=llm, gpu_h=CTX_GPU_HOURS_PER_PAPER * n)
             else:
-                add(name, [f"{pi} run ctx {idx} --allow-full"], server=llm, gpu_h=CTX_GPU_HOURS_PER_PAPER * n,
-                    note="the context-sentence pass on a full build (text_forms lists hdr_llm)")
+                add(name, [f"{pi} run ctx {idx}" + ("" if is_sample else " --allow-full")], server=llm,
+                    gpu_h=CTX_GPU_HOURS_PER_PAPER * n, disk_gb=0.0002 * n)
         elif name == "embed":
             if not embedders:
                 add(name, [], run=False, why="index.json embedders is empty")
             for m in embedders:
                 prof = _embed_profile(m)
                 if not prof:
-                    add(f"embed {m}", [], run=False, why="hosted comparison arm: optional step 3a only")
+                    add(f"embed {m}", [], run=False, why="a hosted comparison arm: embedded on the laptop (Appendix L)")
                     continue
                 sp = models.spec(m)
-                dim = sp.out_dim
                 base = models.split_id(m)[0]
                 gpu_h = EMBED_GPU_HOURS.get(base, 9.0) * scale_tok
-                for f in (["hdr"] if pilot else forms):
-                    cmd = f"{pi} run embed {idx} --model {m}" + ("" if f == "hdr" else f" --text-form {f}")
+                for f in embed_forms:
+                    cmd = f"{pi} run embed {idx} --model {m} --text-form {f}"
                     add(f"embed {m}" + ("" if f == "hdr" else f" ~{f}"),
-                        [f"scripts/serve-model.sh {prof} start", f"scripts/serve-model.sh {prof} status", cmd,
+                        [start(prof), f"scripts/serve-model.sh {prof} status", cmd,
                          f"scripts/serve-model.sh {prof} stop"],
-                        server=prof, gpu_h=gpu_h, disk_gb=dense_rows * dim * 2 / 1e9)
+                        server=prof, gpu_h=gpu_h, disk_gb=dense_rows * sp.out_dim * 2 / 1e9)
         elif name == "ann":
             for m in local:
                 dim = models.spec(m).out_dim
-                add(f"ann {m}", [f"{pi} run ann {idx} --model {m}{types_opt}"], cpu_h=max(ANN_HOURS * scale_rec, 0.05),
+                form = "" if pilot else f" --text-form {text_form}"
+                add(f"ann {m}" + ("" if pilot or text_form == "hdr" else f" ~{text_form}"),
+                    [f"{pi} run ann {idx} --model {m}{form}{types_opt}"], cpu_h=max(ANN_HOURS * scale_rec, 0.05),
                     disk_gb=0.6 * dense_rows * dim * 2 / 1e9)
         elif name == "enrich":
             add(name, [f"{pi} run enrich {idx} --smoke", f"{pi} run enrich {idx}"], server=llm,
@@ -482,80 +699,75 @@ def plan(root: str | Path, *, gpus: int | None = None) -> dict:
                 add(name, [], run=False, why="index.json results.mode is rows (the tuple pass runs on a full build "
                                              "only when the committed config says tuples)")
         elif name == "benchsets":
-            add(name, [f"{pi} run benchsets {idx}"], server=llm, cpu_h=0.75)
+            add(name, ["scripts/paperparse-findbench sets fetch " + idx, f"{pi} run benchsets {idx}"], server=llm,
+                cpu_h=0.75, disk_gb=2.0)
         elif name == "cards":
             for m in local:
                 prof = _embed_profile(m)
-                add(f"cards {m}", [f"scripts/serve-model.sh {prof} start", f"{pi} run cards {idx} --model {m}",
+                add(f"cards {m}", [start(prof), f"{pi} run cards {idx} --model {m}",
                                    f"scripts/serve-model.sh {prof} stop"], server=prof, cpu_h=CPU_HOURS["cards"])
         elif name == "bench":
             for m in local:
                 prof = _embed_profile(m)
-                add(f"bench qvecs {m}", [f"scripts/serve-model.sh {prof} start",
-                                         f"{pi} run bench {idx} --steps qvecs --model {m}",
+                add(f"bench qvecs {m}", [start(prof), f"{pi} run bench {idx} --steps qvecs --model {m}",
                                          f"scripts/serve-model.sh {prof} stop"], server=prof, cpu_h=0.05)
-            add("bench 1-9", [f"{pi} run bench {idx} --steps 1-9"], cpu_h=0.67 if is_sample else 2.0)
-            add("bench judge,report", [f"{pi} run bench {idx} --steps judge,report"], server=llm, cpu_h=0.67)
+            add("bench 1-9", [f"{pi} run bench {idx} --steps 1-9"], cpu_h=0.67 if pilot else 2.0, disk_gb=0.3)
+            add("bench judge,report", [f"{pi} run bench {idx} --steps judge,report $(llm_eps)"], server=llm, cpu_h=0.67)
             for p in rerank_profiles:
-                add(f"bench 10 {p}", [f"scripts/serve-model.sh {p} start",
-                                      f"{pi} rerank-smoke {idx} --profile {p}",
+                add(f"bench 10 {p}", [start(p), f"{pi} rerank-smoke {idx} --profile {p}",
                                       f"{pi} run bench {idx} --steps 10 --rerank-profile {p}",
                                       f"scripts/serve-model.sh {p} stop"], server=p, gpu_h=0.75)
             if rerank_profiles:
-                add("bench judge,report (rerank pools)", [f"{pi} run bench {idx} --steps judge,report"], server=llm,
-                    cpu_h=0.5)
+                add("bench judge,report (rerank pools)", [f"{pi} run bench {idx} --steps judge,report $(llm_eps)"],
+                    server=llm, cpu_h=0.5)
             if pilot or results_mode == "tuples":
                 add("bench 11", [f"{pi} run bench {idx} --steps 11"], cpu_h=0.1)
         elif name == "sweeps":
             rs = cfg.get("resweep") or {}
             if pilot:
                 add(name, ["scripts/paperparse-findbench sweep plan " + idx + " --where S",
-                           f"{pi} run sweeps {idx} --where S"], cpu_h=1.0, gpu_h=40.0,
-                    note="repeat `run sweeps` after starting the server its `next` names, until no sweep is pending")
+                           f"{pi} run sweeps {idx} --where S --judge require"], cpu_h=1.0, gpu_h=SWEEPS_PILOT_GPU_HOURS,
+                    disk_gb=2 * sqlite_gb + 2 * chunks_gb + 3 * dense_rows * 1024 * 2 / 1e9,
+                    note="lexical and chunk variants, their vectors and the derived vector sets; repeat `run sweeps` "
+                         "after starting the server its `next:` names, until no sweep is pending")
             elif rs:
                 only = "".join(f" --only {k}" for k in sorted(rs))
-                add(name, [f"{pi} run sweeps {idx} --where S{only}"], cpu_h=4.5,
-                    note="the reduced grids of index.json resweep (visit 2)")
+                add(name, [f"{pi} run sweeps {idx} --where S --judge require{only}"], cpu_h=4.5,
+                    disk_gb=0.6 * dense_rows * 1024 * 2 / 1e9, note="the reduced grids of index.json resweep (visit 2)")
             else:
                 add(name, [], run=False, why="a sample built under the full config (--sample-of) or no resweep grids:"
                                              " the adopted values come from index.json sweeps_adopted")
         elif name == "release":
             cmds = [f"{pi} run release {idx}", f"{pi} verify-release {idx}"]
             if not is_sample:
-                cmds = ["PP_GPUS=0 scripts/serve-model.sh query start", *cmds]
-            add(name, cmds, cpu_h=0.1 if is_sample else 0.5, disk_gb=0.15 * sqlite_gb,
+                cmds = [f"{gpu_prefix(cfg, 'query') or 'PP_GPUS=0 '}scripts/serve-model.sh query start", *cmds]
+            add(name, cmds, cpu_h=0.1 if is_sample else 0.5, disk_gb=TEXT_GB_PER_PAPER * n,
                 note=None if is_sample else "G-PAR and G-REL need the query profile up")
         else:
             add(name, [f"{pi} run {name} {idx}"], note="a stage this plan has no estimate for")
-    adopted = ((cfg.get("sweeps_adopted") or {}).get("values") or {})
-    for k, default in (("tokenizer", "unicode61 remove_diacritics 2"), ("chunk.max_tokens", 400), ("chunk.overlap", 0.0)):
-        if k in adopted and adopted[k] != default:
-            warnings.append(f"the sweeps adopted {k} = {adopted[k]!r}; this build's default output does not apply it "
-                            f"(send the plan back before running)")
-    if adopted.get("dims") not in (None, "native") or adopted.get("precision") not in (None, "float16"):
-        warnings.append(f"the sweeps adopted dims {adopted.get('dims')!r} / precision {adopted.get('precision')!r}: no "
-                        f"stage of this build writes that derived vector set (vectors/<set>@<dims>[.i8]); send the plan "
-                        f"back before running")
+    warnings = unappliable(cfg)
     run_rows = [r for r in rows if r["run"]]
-    # the shell variables the runbook's visit-2 commands use, so the operator types no model name (``--vars``)
+    vec_gb = sum(dense_rows * models.spec(m).out_dim * 2 / 1e9 for m in local)
     shell_vars = {"PP_EMBEDDER": local[0] if local else "none",
                   "PP_EMBED_PROFILE": (_embed_profile(local[0]) if local else None) or "none",
-                  "PP_TEXT_FORM": ([f for f in forms if f != "hdr"] or ["hdr"])[0] if not pilot else "hdr",
+                  "PP_TEXT_FORM": text_form,
                   "PP_LLM_PROFILE": llm,
                   "PP_RERANK_PROFILE": (rerank_profiles[0] if rerank_profiles else "none")}
-    out = {"index": str(root), "build_id": cfg.get("build_id"), "papers": n, "sample": cfg.get("sample"),
-           "gpus": G, "basis": basis, "vars": shell_vars, "stages": rows, "warnings": warnings,
-           "total": {"est_hours": _r(sum(r["est_hours"] for r in run_rows)),
-                     "est_gpu_hours": _r(sum(r["est_gpu_hours"] for r in run_rows)),
-                     "est_disk_gb": _r(sum(r["est_disk_gb"] for r in run_rows))}}
-    return out
+    return {"index": str(root), "build_id": cfg.get("build_id"), "papers": n, "sample": cfg.get("sample"),
+            "gpus": G, "basis": basis, "vars": shell_vars, "stages": rows, "warnings": warnings,
+            # the sample release a laptop pulls (T1–T4): the SQLite store, every arm's vectors, the text tars
+            "release_estimate_gb": _r(sqlite_gb + vec_gb + TEXT_GB_PER_PAPER * n) if is_sample else None,
+            "total": {"est_hours": _r(sum(r["est_hours"] for r in run_rows)),
+                      "est_gpu_hours": _r(sum(r["est_gpu_hours"] for r in run_rows)),
+                      "est_disk_gb": _r(sum(r["est_disk_gb"] for r in run_rows))}}
 
 
 def build_plan_parser() -> argparse.ArgumentParser:
     from .cli import _Parser, _positive
     p = _Parser(prog="paperparse-index plan", description="the stages this build runs, in order, with estimates")
     p.add_argument("--index", required=True)
-    p.add_argument("--gpus", type=_positive, help="GPUs to divide GPU-hours by (default: the count in $PP_GPUS, else 8)")
+    p.add_argument("--gpus", type=_positive,
+                   help="GPUs for a server gpu_layout does not name (default: the count in $PP_GPUS, else 8)")
     p.add_argument("--vars", action="store_true",
                    help="print only `export NAME=value` lines (PP_EMBEDDER, PP_EMBED_PROFILE, PP_TEXT_FORM, "
                         "PP_LLM_PROFILE, PP_RERANK_PROFILE) for `eval`")
@@ -588,7 +800,9 @@ def _plan_cmd(argv) -> int:
         import shlex
         for k, v in out["vars"].items():
             print(f"export {k}={shlex.quote(str(v))}")
-        return EXIT_OK
+        for w in out["warnings"]:
+            _say(f"WARN {w}")
+        return EXIT_USAGE if out["warnings"] else EXIT_OK
     for w in out["warnings"]:
         _say(f"WARN {w}")
     _say(f"plan for {out['build_id']} ({out['papers']} papers, {out['gpus']} GPUs; {out['basis']})")
@@ -601,9 +815,12 @@ def _plan_cmd(argv) -> int:
         for c in r["commands"]:
             _say(f"      {c}")
     t = out["total"]
-    _say(f"total [est.]: {t['est_hours']} h, {t['est_gpu_hours']} GPU-h, {t['est_disk_gb']} GB")
+    _say(f"total [est.]: {t['est_hours']} h, {t['est_gpu_hours']} GPU-h, {t['est_disk_gb']} GB"
+         + (f"; sample release ≈ {out['release_estimate_gb']} GB" if out.get("release_estimate_gb") else ""))
+    if out["warnings"]:
+        _say("plan: the configuration asks for something this build cannot apply (WARN lines above): exit 2")
     _print(out)
-    return EXIT_OK
+    return EXIT_USAGE if out["warnings"] else EXIT_OK
 
 
 def _init_cmd(argv) -> int:
