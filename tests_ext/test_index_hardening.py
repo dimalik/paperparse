@@ -347,7 +347,8 @@ def test_framework_code_is_hashed_and_manifests_record_git(tmp_path, monkeypatch
                 "bench": ({"stage_bench.py", "ladder.py", "gates.py", "regress.py", "bakeoff.py", "results_bench.py"},
                           ("FINDBENCH_FORMAT",)),  # PKG-181: private modules whole; shared ones via FINDBENCH_FORMAT
                 "sweeps": ({"stage_sweeps.py"}, ()),  # PKG-186: an evaluation stage (state is fingerprinted)
-                "results": ({"stage_results.py"}, ("TABLE_GRID_FORMAT",))}  # PKG-182: shared enrich code via the profile + FACTS_GROUND_FORMAT
+                "results": ({"stage_results.py"}, ("TABLE_GRID_FORMAT",)),
+                "release": ({"stage_release.py", "release.py"}, ())}  # PKG-184: its private library whole  # PKG-182: shared enrich code via the profile + FACTS_GROUND_FORMAT
     for s in stages.registry(reload=True):
         st = s.load()
         files = {p.name for p in st.code_files()}

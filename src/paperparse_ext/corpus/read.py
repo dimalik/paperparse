@@ -14,7 +14,7 @@ from .bundle import bundle_dirs, db_path
 from .chunker import chunk_paper
 from .db import open_db
 
-__all__ = ["CorpusError", "NotFound", "Ambiguous", "resolve_paper", "list_papers", "get_paper", "get_section",
+__all__ = ["CorpusError", "NotFound", "Ambiguous", "TierMissing", "release_tiers", "resolve_paper", "list_papers", "get_paper", "get_section",
            "get_object", "get_chunk", "open_index"]
 
 CAPTION_CHARS = 200
@@ -45,6 +45,39 @@ class Usage(CorpusError):
     exit_code = 2
 
 
+class TierMissing(CorpusError):
+    """A pulled copy of a release without its text tier (T4): the paper's text is on the server only."""
+    code = "tier_missing"
+    exit_code = 3
+
+
+def release_tiers(corpus: Path) -> tuple[dict | None, set | None]:
+    """``(release.json, tiers present)`` of a release copy: the tiers ``pulled.json`` lists (a pulled copy), else
+    every tier (the build itself); ``(None, None)`` when the corpus is not a release (PKG-184)."""
+    try:
+        rel = json.loads((Path(corpus) / "release.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None, None
+    if not isinstance(rel, dict) or rel.get("schema") != "paperparse-release/1":
+        return None, None
+    try:
+        pulled = json.loads((Path(corpus) / "pulled.json").read_text(encoding="utf-8"))
+        present = set(pulled.get("tiers_present") or []) if isinstance(pulled, dict) else set()
+    except (OSError, ValueError):
+        present = {(f"T3:{e['slug']}" if e.get("tier") == "T3" and e.get("slug") else e.get("tier"))
+                   for e in rel.get("files") or [] if isinstance(e, dict)}
+    return rel, present
+
+
+def _text_tier_missing(corpus: Path) -> bool:
+    rel, present = release_tiers(corpus)
+    if rel is None:
+        return False
+    lists_text = any(isinstance(e, dict) and str(e.get("path", "")).startswith("text/shard-")
+                     for e in rel.get("files") or [])
+    return lists_text and "T4" not in present
+
+
 def _p1(page):
     return None if page is None else page + 1
 
@@ -63,6 +96,10 @@ def resolve_paper(corpus: Path, ref: str) -> Path:
         raise Usage(f"paper id prefix must have at least {MIN_PREFIX} characters: {ref!r}")
     hits = [d for d in bundle_dirs(corpus) if d.name.startswith(ref)]
     if not hits:
+        if _text_tier_missing(corpus):
+            raise TierMissing(f"no text for {ref!r} here: this copy of the release has no text tier (T4); pull it "
+                              f"(paperparse-index pull --tier T4) or read the full corpus through "
+                              f"scripts/paperparse-corpus-remote", tier="T4")
         raise NotFound(f"no paper matches {ref!r}")
     if len(hits) > 1:
         raise Ambiguous(f"{len(hits)} papers match {ref!r}", candidates=[d.name for d in hits])

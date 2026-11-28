@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# paperparse-corpus on the server, over SSH (design [D85] §8.3, option O8a; PKG-20261127-184).
+#
+#   scripts/paperparse-corpus-remote search "query" --target paper -k 5
+#   scripts/paperparse-corpus-remote get-section 1a2b3c s004
+#   scripts/paperparse-corpus-remote serve-status        # are the query servers (dense, rerank) up there?
+#   scripts/paperparse-corpus-remote --help              # this text; no SSH
+#
+# Environment (required): PAPERPARSE_REMOTE (user@host or an ssh alias), PAPERPARSE_REMOTE_REPO (the checkout on
+# the server), PAPERPARSE_REMOTE_CORPUS (the full index directory there). Optional: PAPERPARSE_REMOTE_SSH_OPTS
+# (extra ssh options, split on spaces).
+#
+# The remote command is "$REPO/scripts/paperparse-corpus" --corpus "$CORPUS" ARGS..., every element quoted for a
+# POSIX shell (single quotes; a quote inside becomes '\''), so a query with spaces, quotes, ;, $(...) or newlines
+# arrives as one argument and nothing in it is run. stdin is forwarded (--json -); stdout and the exit code pass
+# through unchanged. Refused before connecting (exit 2, JSON error like the CLI's): maintenance and bookkeeping
+# subcommands (add, rebuild, embed, index, spend, rerank-parity, session, judge; anything not read-only), any
+# --corpus or --db option (also abbreviated). No connection (ssh exit 255, no ssh): {"error": {"code":
+# "remote_unreachable"}} and exit 5. Starting / stopping the query servers stays a human action on the server.
+set -u
+
+json_str() {  # a JSON string literal of $1
+  local s=$1 out="" c i
+  for ((i = 0; i < ${#s}; i++)); do
+    c=${s:i:1}
+    case $c in
+      '"') out+='\"' ;;
+      '\') out+='\\' ;;
+      $'\n') out+='\n' ;;
+      $'\r') out+='\r' ;;
+      $'\t') out+='\t' ;;
+      *)
+        if [[ $c < ' ' ]]; then out+=$(printf '\\u%04x' "'$c"); else out+=$c; fi ;;
+    esac
+  done
+  printf '"%s"' "$out"
+}
+
+fail() {  # code message exit
+  printf 'error: %s\n' "$2" >&2
+  printf '{"error": {"code": %s, "message": %s}}\n' "$(json_str "$1")" "$(json_str "$2")"
+  exit "$3"
+}
+
+squote() {  # POSIX single-quoted form of $1 (safe for sh, bash, zsh)
+  local s=$1
+  printf "'%s'" "${s//\'/\'\\\'\'}"
+}
+
+usage() {
+  sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
+}
+
+if [ $# -ge 1 ] && { [ "$1" = "--help" ] || [ "$1" = "-h" ]; }; then
+  usage
+  exit 0
+fi
+
+for v in PAPERPARSE_REMOTE PAPERPARSE_REMOTE_REPO PAPERPARSE_REMOTE_CORPUS; do
+  [ -n "${!v:-}" ] || fail usage "$v is not set (see scripts/paperparse-corpus-remote --help)" 2
+done
+case $PAPERPARSE_REMOTE in
+  -*|*[[:space:]]*) fail usage "PAPERPARSE_REMOTE must be user@host or an ssh alias" 2 ;;
+esac
+[ $# -ge 1 ] || fail usage "no subcommand (e.g. search \"query\"; --help)" 2
+
+sub=$1
+case $sub in
+  search|list|get-paper|get-section|get-object|get-chunk|facets|find-results|graph|cited-as|serve-status) ;;
+  add|rebuild|embed|index|spend|rerank-parity|session|judge)
+    fail usage "subcommand '$sub' is not allowed remotely (maintenance and session bookkeeping run on their own machine)" 2 ;;
+  *) fail usage "subcommand '$sub' is not allowed remotely" 2 ;;
+esac
+for arg in "$@"; do
+  name=${arg%%=*}
+  if [ "${#name}" -ge 3 ] && [ "${name#--}" != "$name" ] && { [[ --corpus == "$name"* ]] || [[ --db == "$name"* ]]; }; then
+    fail usage "'$name' is not allowed: the remote corpus is PAPERPARSE_REMOTE_CORPUS" 2
+  fi
+done
+
+if [ "$sub" = "serve-status" ]; then
+  remote="PP_INDEX=$(squote "$PAPERPARSE_REMOTE_CORPUS") $(squote "$PAPERPARSE_REMOTE_REPO/scripts/serve-model.sh") query status"
+else
+  remote="$(squote "$PAPERPARSE_REMOTE_REPO/scripts/paperparse-corpus") --corpus $(squote "$PAPERPARSE_REMOTE_CORPUS")"
+  for arg in "$@"; do
+    remote+=" $(squote "$arg")"
+  done
+fi
+
+command -v ssh >/dev/null 2>&1 || fail remote_unreachable "ssh is not installed" 5
+rundir="${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/pp-ssh-$(id -u)"
+mkdir -p -m 700 "$rundir" 2>/dev/null || rundir=""
+ctl=()
+[ -n "$rundir" ] && ctl=(-o ControlMaster=auto -o ControlPersist=10m -o "ControlPath=$rundir/pp-%C")
+# shellcheck disable=SC2086  # PAPERPARSE_REMOTE_SSH_OPTS is a list of options, split on purpose
+ssh -o BatchMode=yes "${ctl[@]}" ${PAPERPARSE_REMOTE_SSH_OPTS:-} "$PAPERPARSE_REMOTE" -- "$remote"
+rc=$?
+if [ "$rc" -eq 255 ]; then
+  fail remote_unreachable "ssh to the server failed (exit 255): no connection, or not authorised; use the local sample corpus" 5
+fi
+exit "$rc"

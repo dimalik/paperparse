@@ -1,7 +1,8 @@
 """``paperparse-index`` / ``python -m paperparse_ext.index`` — staged build of a large corpus index.
 
 Commands: ``init``, ``preflight``, ``run <stage>``, ``status``, ``gate pilot``, ``report [--tar]``,
-``verify --stage NAME``, ``compact --model ID`` (fold a vector set's delta into it and its first stages), ``refvec make --model ID --endpoint URL`` (laptop: reference vectors for
+``verify --stage NAME``, ``verify-release``, ``pull``, ``defaults set``, ``parity``, ``latency``, ``skill-text``
+(PKG-184, ``index.release_cli``), ``compact --model ID`` (fold a vector set's delta into it and its first stages), ``refvec make --model ID --endpoint URL`` (laptop: reference vectors for
 the embed smoke, written to ``serve/refvec/<slug>.json``), ``rerank-smoke --profile P`` (the fixed-pair smoke of a
 running rerank server, exit 5 when it fails; ``--make-reference --weights DIR``: the model card's scores). Each prints one JSON object on stdout; human-readable lines go to stderr
 (and, for stages, to ``logs/<stage>.log``). An unexpected error prints one JSON error object; its
@@ -100,6 +101,9 @@ def _build() -> argparse.ArgumentParser:
     p.add_argument("--seed", type=int, default=DEFAULT_SEED)
     p.add_argument("--workers", type=_positive, help="worker processes (default: CPU count)")
     p.add_argument("--shard-papers", type=_positive, default=DEFAULT_SHARD_PAPERS, help="papers per shard")
+    p.add_argument("--sample-of", metavar="DIR",
+                   help="a sample of the full build in DIR: take every setting of its index.json (models, variants, "
+                        "gates, emitted sweep values) and record sample_of (PKG-184)")
     p.add_argument("--no-rich", action="store_true",
                    help="index.json rich = false: no section / table-row / citation-context records (chunk then "
                         "does not need refs)")
@@ -138,6 +142,8 @@ def _build() -> argparse.ArgumentParser:
     p.add_argument("--allow-hosted", action="store_true",
                    help="sweeps: embed the hosted comparison arms (paid; needs --max-usd ≤ the $56 ceiling)")
     p.add_argument("--sweeps-file", metavar="FILE", help="sweeps: the sweep file (default configs/sweeps-85k.json)")
+    p.add_argument("--allow-incomplete-sweeps", action="store_true",
+                   help="release: make the release although a sweep is not final (or none ran)")
     cmd("status", "every stage: status, gate, shard progress, seconds")
     p = cmd("compact", "fold the delta of a vector set into it and into its first-stage indexes (ann)")
     p.add_argument("--model", required=True, metavar="ID")
@@ -170,6 +176,38 @@ def _build() -> argparse.ArgumentParser:
                         "(needs --weights; no server)")
     p.add_argument("--weights", metavar="DIR", help="--make-reference: the weights at the profile's revision")
     p.add_argument("--device", default="cpu", help="--make-reference: cpu (default) or cuda")
+    p = cmd("verify-release", "re-hash every file release.json lists (a pulled copy: its present tiers); exit 1 "
+                              "naming the files that differ")
+    p.add_argument("--quick", action="store_true", help="sizes only (no hashing)")
+    p = sub.add_parser("pull", help="copy a sample release (or named tiers) from the server over rsync/SSH, verify, "
+                                    "unpack the text")
+    p.add_argument("--from", dest="src", required=True, metavar="USER@HOST:DIR")
+    p.add_argument("--to", required=True, metavar="DIR")
+    p.add_argument("--tier", action="append", metavar="T", help="T1..T5, R0, B (repeatable; required for a full "
+                                                               "release; default: the sample's T1-T4)")
+    p.add_argument("--model", action="append", metavar="SET", help="only this vector set of T3 (repeatable)")
+    p.add_argument("--bwlimit", type=_positive, metavar="KB", help="rsync bandwidth limit (KB/s)")
+    p = sub.add_parser("defaults", help="edit release.json defaults of this copy (release_sha256 kept)")
+    p.add_argument("action", choices=["set"])
+    p.add_argument("key")
+    p.add_argument("value", help="JSON (null, numbers, objects) or a plain string")
+    p.add_argument("--index", required=True)
+    p = cmd("parity", "G-PAR: stored vectors against the local query embedder (--serving) or the hosted fallback "
+                      "(--hosted-fallback, < $0.01)")
+    g = p.add_mutually_exclusive_group(required=True)
+    g.add_argument("--serving", action="store_true")
+    g.add_argument("--hosted-fallback", action="store_true")
+    g.add_argument("--rerank-fallback", action="store_true",
+                   help="the default reranker's hosted fallback against the bench's local rerank scores "
+                        "(paperparse-corpus rerank-parity on bench/runs; at most --queries hosted calls)")
+    p.add_argument("--n", type=_positive, default=200, help="records (default 200)")
+    p.add_argument("--queries", type=_positive, default=50, help="regression queries for the overlap (default 50)")
+    p = cmd("latency", "G-REL: the regression queries through the CLI as subprocesses with the release defaults")
+    p.add_argument("--n", type=_positive, default=100)
+    p = sub.add_parser("skill-text", help="the papers-corpus skill text from its template; every named command is "
+                                          "checked with --help")
+    p.add_argument("--out", metavar="FILE", help="write the text here (e.g. skills/papers-corpus/SKILL.md)")
+    p.add_argument("--repo", metavar="DIR", help="the checkout the skill's commands live in (default: this one)")
     return ap
 
 
@@ -179,6 +217,14 @@ def _init(a) -> int:
     L = Layout(a.index)
     cfg = new_config(parsed_roots=a.parsed, expected_papers=a.expected, sample=a.sample, seed=a.seed,
                      shard_papers=a.shard_papers, workers=a.workers, rich=not a.no_rich)
+    if a.sample_of:
+        from .release import link_sample
+        if not a.sample:
+            return _fail("usage", "--sample-of needs --sample N", EXIT_USAGE)
+        try:
+            cfg = link_sample(cfg, Path(a.sample_of))
+        except (OSError, ValueError) as e:
+            return _fail("usage", f"--sample-of {a.sample_of}: {e}", EXIT_USAGE)
     if L.config.exists():
         old = load_config(L)
         diff = config_diff(old, cfg)
@@ -391,7 +437,8 @@ def _run(a) -> int:
                                       "refetch_missing": a.refetch_missing,
                                       "model": a.model, "text_form": a.text_form, "endpoint": a.endpoint,
                                       "max_usd": a.max_usd, "types": a.types, "allow_full": a.allow_full,
-                                      "steps": a.steps, "rerank_profile": a.rerank_profile},
+                                      "steps": a.steps, "rerank_profile": a.rerank_profile,
+                                      "allow_incomplete_sweeps": a.allow_incomplete_sweeps},
                              variant=a.variant)
     _print(report)
     for w in report.get("warnings") or []:
@@ -777,6 +824,9 @@ def main(argv: list[str] | None = None) -> int:
             return _rerank_smoke(a)
         if a.cmd == "compact":
             return _compact(a)
+        if a.cmd in ("verify-release", "pull", "defaults", "parity", "latency", "skill-text"):
+            from . import release_cli
+            return release_cli.dispatch(a, _print, _say, _fail)
         return _verify(a)
     except StageError as e:
         return _fail(e.code, str(e), e.exit_code, **e.extra)

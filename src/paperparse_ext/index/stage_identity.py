@@ -23,7 +23,9 @@ n_abstract_tokens}`` (scores ``null`` for papers arXiv did not return). Checks o
 (thresholds in ``index.json: gates``), **advisory** (reported as WARN, they do not block the stages
 after this one): share with ``title_sim ≥ title_sim_min`` (0.9) ≥ 0.97; share with
 ``abstract_f1 ≥ abstract_f1_min`` (0.8) ≥ 0.90. Blocking: ``coverage_missing`` = 0 (every kept row
-has a quality line and a version row).
+has a quality line and a version row), ``stray_versions`` = 0: local versions of papers that are no longer kept
+(a later inventory dropped them) are removed at the end of every run, so ``in_corpus`` (``refs.graph.corpus_works``)
+never counts a dropped paper (addendum C-rules PKG-175); the catalog digest names any left (global check).
 
 Shards: ``meta/quality.jsonl``, ``meta/merge-candidates.jsonl`` (file sha256) and ``catalog.sqlite``
 (sha256 over ``paper_id, label, pdf_sha256`` of the kept rows' local versions plus whether the row's
@@ -43,7 +45,7 @@ from .stage_meta import META_FILE
 from .stages import Check, Context, Stage, StageResult, file_sha256, parallel
 
 __all__ = ["STAGE", "QUALITY_FILE", "MERGE_FILE", "CATALOG_SHARD", "quality_rows", "histogram", "catalog_digest",
-           "merge_groups"]
+           "merge_groups", "stray_paper_ids", "prune_stray_versions"]
 
 NAME = "identity"
 ORDER = 40
@@ -100,6 +102,27 @@ def paper_works(cat) -> dict[str, set[str]]:
     return out
 
 
+def stray_paper_ids(cat, kept: set) -> list[str]:
+    """``paper_id`` of local (parsed) versions whose paper is not a kept row any more."""
+    return sorted({r[0] for r in cat.conn.execute(
+        "SELECT DISTINCT paper_id FROM version WHERE kind = 'local' AND paper_id IS NOT NULL AND paper_id != ''")}
+        - set(kept))
+
+
+def prune_stray_versions(cat, kept: set) -> int:
+    """Remove the local versions of papers that are no longer kept (dropped by a later inventory): this stage is
+    the sole writer of these rows, so it keeps them exact (addendum C-rules PKG-175: ``in_corpus`` must not count a
+    dropped paper). The works and their identifiers stay (edges may name them). Returns the rows removed."""
+    stray = stray_paper_ids(cat, kept)
+    n = 0
+    with cat.transaction():
+        for i in range(0, len(stray), 500):
+            part = stray[i:i + 500]
+            n += cat.conn.execute(f"DELETE FROM version WHERE kind = 'local' AND paper_id IN "
+                                  f"({','.join('?' * len(part))})", part).rowcount
+    return n
+
+
 def _work_id(cat, wid: str | None) -> str | None:
     w = cat.get_work(wid) if wid else None  # merges followed
     return w["work_id"] if w else None
@@ -121,6 +144,8 @@ def catalog_digest(cat, rows: list[dict]) -> str:
                     lines.add(f"{pid}\t{v['label'] or ''}\t{v['pdf_sha256'] or ''}\t{resolves}\n")
         for x in sorted(lines):
             h.update(x.encode("utf-8"))
+    for pid in stray_paper_ids(cat, {r["paper_id"] for r in rows}):  # global: a stray version is a mismatch
+        h.update(f"stray\t{pid}\n".encode("utf-8"))
     return h.hexdigest()
 
 
@@ -263,8 +288,10 @@ class IdentityStage(Stage):
                                             fidelity="chandra", n_pages=r.get("n_pages"), fetched_at=None)
                             n_versions += 1
                 ctx.log(f"catalog: {min(i + TXN_ROWS, len(rows))} / {len(rows)}")
+            n_pruned = prune_stray_versions(cat, {r["paper_id"] for r in rows})
             have = paper_works(cat)
             no_version = sum(1 for r in rows if r["paper_id"] not in have)
+            strays = stray_paper_ids(cat, {r["paper_id"] for r in rows})
             digest = catalog_digest(cat, rows)
             works_total = cat.counts()["work"]
         finally:
@@ -300,6 +327,7 @@ class IdentityStage(Stage):
             "merge_candidates_by_reason": {k: sum(1 for c in cands if c["reason"] == k) for k in ("doi", "title")},
             "merge_candidate_groups_first": groups[:WORST],
             "coverage_missing": (len(rows) - len(lines)) + no_version,
+            "stray_versions_removed": n_pruned, "stray_versions": len(strays),
         }
         worst = sorted(found, key=lambda q: (q["title_sim"], q["paper_id"]))[:WORST]
         examples = [{"arxiv_id": q["arxiv_id"], "paper_id": q["paper_id"], "title_sim": q["title_sim"],
@@ -329,7 +357,8 @@ class IdentityStage(Stage):
                       advisory=True),
                 Check("abstract_f1_share", n["abstract_f1_share"], g("abstract_f1_share", ABSTRACT_F1_SHARE_MIN), ">=",
                       advisory=True),
-                Check("coverage_missing", n["coverage_missing"], g("coverage_missing", 0), "==")]
+                Check("coverage_missing", n["coverage_missing"], g("coverage_missing", 0), "=="),
+                Check("stray_versions", n.get("stray_versions", 0), 0, "==")]
 
 
 STAGE = IdentityStage()

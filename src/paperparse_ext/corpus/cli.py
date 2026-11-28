@@ -322,7 +322,10 @@ def _add(a, corpus: Path) -> int:
                 out["added"].append(add_paper(corpus, Path(path), copy_pdf=a.copy_pdf, store=store))
             except AddError as e:
                 out["errors"].append({"path": path, "error": str(e)})
-        if not a.no_embed and out["added"]:
+        if not a.no_embed and out["added"] and _index_like(corpus):
+            out["embed"] = {"skipped": "this corpus has vector shards (an index directory or a release): new records "
+                                       "are embedded by `paperparse-corpus embed` (local query embedder first)"}
+        elif not a.no_embed and out["added"]:
             budget = Budget()
             emb, why, _ = _embedder(a, budget, store)
             if emb is None:
@@ -520,13 +523,25 @@ def _no_paths(text):
     return re.sub(r"\s*\([^()]*(?:\.env|\.config|_KEY)[^()]*\)", "", text) if isinstance(text, str) else text
 
 
-def _local_first_embedder(a, corpus: Path, store, budget):
-    """``(embedder, why, mode, degraded note, echo)`` under ``--query-embedder`` (PKG-183): the local-first
-    ``query_embedder``; a hosted one only with ``allow-hosted``; none → bm25 with ``NO_LOCAL_QE``."""
+def _index_like(corpus: Path) -> bool:
+    """An index directory, a release copy, or a corpus with vector shards: query models resolve local first."""
+    return (corpus / "index.json").is_file() or (corpus / "release.json").is_file() or bool(_vector_sets(corpus))
+
+
+def _local_first_embedder(a, corpus: Path, store, budget, *, model: str | None = None, policy: str | None = None):
+    """``(embedder, why, mode, degraded note, echo)``: the local-first ``query_embedder`` (PKG-183, PKG-184). Policy
+    ``local`` (``--query-embedder local``, and the default on index directories): never a hosted model; ``allow-hosted``
+    (``--query-embedder allow-hosted``) or ``release`` with ``release.json: defaults.hosted_fallback`` set: the
+    hosted fallback is accepted and named in ``degraded``; ``release`` with ``hosted_fallback: null``: never.
+    None available → bm25 with ``NO_LOCAL_QE``."""
     from . import embed as E
     from .db import EmbedCache
-    model = _qe_model(a, corpus, store)
-    echo = {"policy": a.query_embedder, "model": model, "source": None, "detail": None, "ran": False}
+    policy = policy or a.query_embedder
+    model = model or _qe_model(a, corpus, store)
+    echo = {"policy": "release" if policy.startswith("release") else policy, "model": model, "source": None,
+            "detail": None, "ran": False}
+    if policy.startswith("release"):
+        echo["hosted_fallback_allowed"] = policy == "release-hosted-fallback"
     if model is None:
         echo["detail"] = "no single vector model in the corpus (give --model)"
         return None, None, "bm25", NO_LOCAL_QE, echo
@@ -538,12 +553,52 @@ def _local_first_embedder(a, corpus: Path, store, budget):
         echo["detail"] = f"{type(e).__name__}: {e}"
         return None, None, "bm25", NO_LOCAL_QE, echo
     echo["source"], echo["detail"] = qe.source, _no_paths(qe.detail)
-    if qe.embedder is None or (qe.source != "local" and a.query_embedder != "allow-hosted"):
-        echo["source"] = None if qe.embedder is None else f"{qe.source} (refused: --query-embedder local)"
+    allowed = policy == "allow-hosted" or policy == "release-hosted-fallback"
+    if qe.embedder is None or (qe.source != "local" and not allowed):
+        refused = {"release": "release.json defaults.hosted_fallback is null"}.get(policy, "--query-embedder local")
+        echo["source"] = None if qe.embedder is None else f"{qe.source} (refused: {refused})"
         return None, None, "bm25", NO_LOCAL_QE, echo
     echo["ran"] = True
     note = None if qe.source == "local" else f"hosted query embedder ({qe.source}: {qe.detail})"
     return qe.embedder, None, a.mode, note, echo
+
+
+def _release_defaults(a, corpus: Path, rel: dict | None, params):
+    """PKG-184: the release's query-time defaults for every option the caller did not give. Returns
+    ``(model, params, lists, card_profile, rerank, rerank_pool, applied)``; ``applied`` names what was taken."""
+    lists = [x.strip() for x in a.lists.split(",") if x.strip()] if a.lists else None
+    out = [None, params, lists, a.card_profile, a.rerank, a.rerank_pool, {}]
+    d = (rel or {}).get("defaults") if rel else None
+    if not isinstance(d, dict):
+        return tuple(out)
+    applied = out[6]
+    model = d.get("embedder")
+    if a.model is None and a.dimensions is None and model and a.mode != "bm25":
+        out[0] = applied["embedder"] = model
+    if params is None and isinstance(d.get("params"), dict) and d["params"]:
+        out[1] = applied["params"] = dict(d["params"])
+    if model and a.model is None and a.mode != "bm25" and (d.get("text_form") not in (None, "hdr") or
+                                                             d.get("vector_form")):
+        vf = d.get("vector_form") or {}
+        vset = model.replace("/", "--").replace(":", "_") + (f"~{d['text_form']}" if d.get("text_form") not in
+                                                             (None, "hdr") else "")
+        vset += (f"@{vf['dims']}" if vf.get("dims") else "") + (".i8" if vf.get("dtype") == "int8" else "")
+        if not (out[1] or {}).get("vector_set") and (corpus / "vectors" / vset / "meta.json").is_file():
+            out[1] = {**(out[1] or {}), "vector_set": vset}
+            applied["vector_set"] = vset
+    by_target = d.get("lists") if isinstance(d.get("lists"), dict) else None
+    if lists is None and by_target and not (a.group == "paper" and a.target is None):
+        got = by_target.get(a.target or "record")
+        if got:
+            out[2] = applied["lists"] = list(got)
+    if a.card_profile is None and d.get("card_profile") in ("card0", "card1"):
+        out[3] = applied["card_profile"] = d["card_profile"]
+    rr = d.get("rerank")
+    if a.rerank is None and isinstance(rr, dict) and rr.get("model"):
+        out[4] = applied["rerank"] = rr["model"]
+        if a.rerank_pool is None and isinstance(rr.get("pool"), int):
+            out[5] = applied["rerank_pool"] = rr["pool"]
+    return tuple(out)
 
 
 def _search(a, corpus: Path) -> int:
@@ -551,61 +606,84 @@ def _search(a, corpus: Path) -> int:
         filters, params = _search_filters(a), _json_arg(a.params, "params")
     except ValueError as e:
         return _fail("usage", str(e), 2)
+    rel = present = None
+    if not a.db:
+        from .read import release_tiers
+        rel, present = release_tiers(corpus)
+    partial_note = None
     if a.db:
         store = open_db(a.db)
+    elif rel is not None and not db_path(corpus).is_file() and "T2" not in (present or set()):
+        from .partial import PARTIAL_NOTE, PartialStore
+        store, partial_note = PartialStore(corpus), PARTIAL_NOTE
     else:
         store = open_index(corpus)
     try:
+        d_model, params, lists, card_profile, rerank_arg, rerank_pool, applied = _release_defaults(a, corpus, rel,
+                                                                                                   params)
         emb = why = reranker = None
         budget = Budget()
         mode, qe_echo, qe_note = a.mode, None, None
         if a.query_embedder:
             if a.mode != "bm25":
-                emb, why, mode, qe_note, qe_echo = _local_first_embedder(a, corpus, store, budget)
+                emb, why, mode, qe_note, qe_echo = _local_first_embedder(a, corpus, store, budget, model=d_model)
             else:
                 qe_echo = {"policy": a.query_embedder, "model": None, "source": None, "detail": "mode bm25",
                            "ran": False}
-        elif a.mode != "bm25" or a.rerank is not None:
+        elif a.mode != "bm25" and not a.db and _index_like(corpus):
+            # PKG-184: index directories and releases never pay a hosted query embedding silently: local first;
+            # a release's own hosted fallback (defaults.hosted_fallback, checked by parity) is named in degraded
+            hf = ((rel or {}).get("defaults") or {}).get("hosted_fallback", "registry") if rel else None
+            policy = ("release-hosted-fallback" if hf else "release") if rel else "local"
+            emb, why, mode, qe_note, qe_echo = _local_first_embedder(a, corpus, store, budget, model=d_model,
+                                                                     policy=policy)
+        elif a.mode != "bm25" or rerank_arg is not None:
             emb, why, _ = _embedder(a, budget, store)
         if a.mode == "bm25":
             emb, why = None, None
         rerank_why = "no OpenRouter key"
         requested_rerank = None
-        if a.rerank is not None:
+        if rerank_arg is not None:
             from .rerank import RERANK_MODELS
-            if a.rerank and a.rerank not in RERANK_MODELS:  # an explicit hosted id: as before PKG-179
+            if rerank_arg and rerank_arg not in RERANK_MODELS:  # an explicit hosted id: as before PKG-179
                 if a.rerank_endpoint:
                     return _fail("usage", f"--rerank-endpoint is for local rerankers ({', '.join(RERANK_MODELS)}), "
-                                          f"not the hosted {a.rerank}", 2)
+                                          f"not the hosted {rerank_arg}", 2)
                 from .embed import OpenRouterClient, load_key
                 from .rerank import OpenRouterReranker
                 key = load_key()
                 if key:
-                    reranker = OpenRouterReranker(OpenRouterClient(key), budget, a.rerank)
+                    reranker = OpenRouterReranker(OpenRouterClient(key), budget, rerank_arg)
             else:
                 from .rerank import query_reranker
                 idx = corpus if not a.db and ((corpus / "index.json").is_file() or
                                               (corpus / "release.json").is_file()) else None
+                # PKG-184: a release whose rerank fallback failed parity (defaults.rerank_hosted_fallback = null)
+                no_fb = a.no_rerank_fallback or ("rerank_hosted_fallback" in ((rel or {}).get("defaults") or {})
+                                                 and rel["defaults"]["rerank_hosted_fallback"] is None)
                 try:
-                    reranker, _, rerank_why = query_reranker(a.rerank or None, budget=budget, index=idx,
+                    reranker, _, rerank_why = query_reranker(rerank_arg or None, budget=budget, index=idx,
                                                              endpoints=a.rerank_endpoint,
-                                                             allow_fallback=not a.no_rerank_fallback)
+                                                             allow_fallback=not no_fb)
                 except ValueError as e:  # a --rerank-endpoint that is not local
                     return _fail("usage", str(e), 2)
                 if reranker is None:
                     from .rerank import default_query_reranker
-                    requested_rerank = a.rerank or default_query_reranker(idx)
-        if a.rerank_pool is not None and a.rerank_pool < 1:
+                    requested_rerank = rerank_arg or default_query_reranker(idx)
+        if rerank_pool is not None and rerank_pool < 1:
             return _fail("usage", "--rerank-pool must be a positive integer", 2)
         try:
             res = search(store, a.query, k=a.k, kinds=a.kinds, paper_id=a.paper, max_chars=a.max_chars,
                          mode=mode, embedder=emb, embedder_error=why, reranker=reranker, group=a.group,
                          pool=max(1, a.pool), filters=filters, planner=a.planner, params=params,
-                         lists=[x.strip() for x in a.lists.split(",") if x.strip()] if a.lists else None,
-                         target=a.target, card_profile=a.card_profile, agg=a.agg, rerank_pool=a.rerank_pool,
+                         lists=lists, target=a.target, card_profile=card_profile, agg=a.agg, rerank_pool=rerank_pool,
                          exclude={"paper_ids": list(a.exclude_paper)} if a.exclude_paper else None)
         except ValueError as e:
             return _fail("usage", str(e), 2)
+        if partial_note:
+            res.setdefault("degraded", []).insert(0, partial_note)
+        if rel is not None:
+            res["release_defaults"] = {"release": rel.get("release"), "applied": applied}
         if qe_echo is not None:
             qe_echo["ran"] = bool(qe_echo["ran"]) and res.get("mode", "").split("+")[0] in ("dense", "hybrid")
             res["query_embedder"] = qe_echo
@@ -613,7 +691,7 @@ def _search(a, corpus: Path) -> int:
             res.setdefault("degraded", []).append(qe_note)
             if mode != a.mode:
                 res["requested_mode"] = a.mode
-        if a.rerank is not None and reranker is None:
+        if rerank_arg is not None and reranker is None:
             res.setdefault("degraded", []).append(f"rerank unavailable: {rerank_why}")
             if requested_rerank:
                 res["rerank_requested_model"] = requested_rerank
