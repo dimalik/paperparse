@@ -7,7 +7,8 @@ the file holds ``reference`` scores for the model (made by ``make_reference``: t
 transformers code on the weights at the profile's revision, CPU, float32, one pair per forward pass —
 an implementation independent of vLLM), every served score must also be within ``max_abs_diff`` of its
 reference, and — for probabilities, where a wrong prompt hides near 0 and 1 — its logit
-``log(p / (1 - p))`` within ``max_logit_diff``; a served 0 or 1 (or a value outside [0, 1]) against an interior
+``log(p / (1 - p))`` within ``max_logit_diff`` of the stored reference logit (yes − no, made with the scores;
+``make_reference`` refuses a reference that rounds to 0 or 1); a served 0 or 1 (or a value outside [0, 1]) against an interior
 reference fails. Fail closed (addendum, C-rules PKG-179): a model whose reference ``make_reference`` can
 produce (``reference_supported``: the Qwen3-Rerankers) and that has none in the file fails with
 ``no_reference`` (exit 2: run ``--make-reference --weights DIR`` first); only a model without a reference
@@ -91,6 +92,7 @@ def smoke(reranker, data: dict, model_id: str) -> dict:
     tol = float(data.get("max_abs_diff", 0.05))
     ltol = float(data.get("max_logit_diff", 0.25))
     rows, n_ok, worst, lworst = [], 0, 0.0, 0.0
+    n_tr = len(data["triples"])
     t0 = time.perf_counter()
     for i, t in enumerate(data["triples"]):
         s = reranker.rerank(t["query"], [t["relevant"]["text"], t["irrelevant"]["text"]])
@@ -102,12 +104,16 @@ def smoke(reranker, data: dict, model_id: str) -> dict:
             worst = max(worst, diff)
             row["reference"] = want
             row["abs_diff"] = round(diff, 6)
-            if all(0.0 < x < 1.0 for x in want) and not all(0.0 < x < 1.0 for x in s[:2]):
-                lworst = math.inf  # a saturated (or out-of-range) served value against an interior reference
+            # the reference logits (yes - no) as stored; older files: the logits of the stored probabilities
+            ref_logits = (ref.get("logits") or [None] * n_tr)[i]
+            if ref_logits is None and all(0.0 < x < 1.0 for x in want):
+                ref_logits = [_logit(want[0]), _logit(want[1])]
+            if ref_logits is not None and not all(0.0 < x < 1.0 for x in s[:2]):
+                lworst = math.inf  # a saturated (or out-of-range) served value has no logit to compare
                 row["logit_diff"] = None
                 row["boundary"] = True
-            elif all(0.0 < x < 1.0 for x in (*s[:2], *want)):
-                ld = max(abs(_logit(s[0]) - _logit(want[0])), abs(_logit(s[1]) - _logit(want[1])))
+            elif ref_logits is not None:
+                ld = max(abs(_logit(s[0]) - ref_logits[0]), abs(_logit(s[1]) - ref_logits[1]))
                 lworst = max(lworst, ld)
                 row["logit_diff"] = round(ld, 4)
         rows.append(row)
@@ -150,21 +156,29 @@ def make_reference(model_id: str, weights: Path, *, path: Path | None = None, de
     suf = tok.encode(QWEN3_SUFFIX, add_special_tokens=False)
 
     @torch.no_grad()
-    def score(q: str, d: str) -> float:
+    def score(q: str, d: str) -> tuple[float, float]:
         text = f"<Instruct>: {QWEN3_DEFAULT_INSTRUCTION}\n<Query>: {q}\n<Document>: {d}"
         ids = tok(text, padding=False, truncation="longest_first", return_attention_mask=False,
                   max_length=QWEN3_MAX_LENGTH - len(pre) - len(suf))["input_ids"]
         x = torch.tensor([pre + ids + suf], device=device)
         logits = model(input_ids=x).logits[:, -1, :]
         two = torch.stack([logits[:, no_id], logits[:, yes_id]], dim=1)
-        return float(torch.nn.functional.log_softmax(two, dim=1)[:, 1].exp()[0])
+        p = float(torch.nn.functional.log_softmax(two, dim=1)[:, 1].exp()[0])
+        return p, float(logits[0, yes_id] - logits[0, no_id])  # P(yes) and the yes - no logit
 
-    scores = [[round(score(t["query"], t["relevant"]["text"]), 6), round(score(t["query"], t["irrelevant"]["text"]), 6)]
-              for t in data["triples"]]
+    pairs = [[score(t["query"], t["relevant"]["text"]), score(t["query"], t["irrelevant"]["text"])]
+             for t in data["triples"]]
+    scores = [[round(p, 6) for p, _ in row] for row in pairs]
+    logits = [[round(lg, 4) for _, lg in row] for row in pairs]
+    flat = [x for row in scores for x in row]
+    if any(x in (0.0, 1.0) for x in flat):  # a saturated reference cannot check a served probability
+        raise SmokeError(f"a reference score of {model_id} rounds to 0 or 1 ({flat}); choose other smoke triples",
+                         "saturated_reference")
     import transformers
     entry = {"revision": weights_revision(Path(weights)), "made_with":
              f"model card transformers code (transformers {transformers.__version__}, torch {torch.__version__}, "
-             f"{device}, float32, one pair per pass, token ids no={no_id} yes={yes_id})", "scores": scores}
+             f"{device}, float32, one pair per pass, token ids no={no_id} yes={yes_id}); logits = yes - no",
+             "scores": scores, "logits": logits}
     data.setdefault("reference", {})[model_id] = entry
     write_text_atomic(Path(p), json.dumps(data, ensure_ascii=False, indent=1) + "\n")
     return {"file": str(p), "model_id": model_id, **entry}

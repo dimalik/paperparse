@@ -80,7 +80,7 @@
  "reference": {
   "qwen3-reranker-0.6b": {
    "revision": "e61197ed45024b0ed8a2d74b80b4d909f1255473",
-   "made_with": "model card transformers code (transformers 5.22.2, torch 2.14.0+cu130, cpu, float32, one pair per pass, token ids no=2152 yes=9693)",
+   "made_with": "model card transformers code (transformers 5.22.2, torch 2.14.0+cu130, cpu, float32, one pair per pass, token ids no=2152 yes=9693); logits = yes - no",
    "scores": [
     [
      0.999859,
@@ -105,6 +105,32 @@
     [
      0.999953,
      0.00259
+    ]
+   ],
+   "logits": [
+    [
+     8.8697,
+     -6.7123
+    ],
+    [
+     7.6315,
+     -4.6348
+    ],
+    [
+     8.5714,
+     -3.6573
+    ],
+    [
+     8.8912,
+     -7.7484
+    ],
+    [
+     4.452,
+     -5.4348
+    ],
+    [
+     9.9583,
+     -5.9534
     ]
    ]
   }

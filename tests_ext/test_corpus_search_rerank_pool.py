@@ -293,3 +293,23 @@ def test_paper_documents_split_the_cut_60_40(cards_corpus, monkeypatch, n, card,
         assert all(d == "C" * 1200 + "\nH\n" + "B" * 800 for d in default.seen[0])  # today's split
     finally:
         st.close()
+
+
+def test_group_paper_with_a_rerank_pool(built):
+    """Record units grouped by paper: the reranked block of 20, then the fused tail, then the best record per paper."""
+    s, emb = built
+    fused = search(s, Q, embedder=emb, k=25, pool=50)  # record order
+    spy = Spy()
+    out = search(s, Q, embedder=emb, k=10, pool=50, group="paper", reranker=spy, rerank_pool=20)
+    assert len(spy.seen[0]) == 20 and out["rerank_pool"] == 20 and out["mode"] == "hybrid+rerank"
+    order = ids(fused)[:20][::-1] + ids(fused)[20:]
+    want, seen = [], set()
+    papers = {h["chunk_id"]: h["paper_id"] for h in fused["hits"]}
+    for c in order:
+        if papers[c] not in seen:
+            seen.add(papers[c])
+            want.append(c)
+    got = ids(out)
+    assert got[:len(want)] == want[:len(got)]
+    assert len({h["paper_id"] for h in out["hits"]}) == len(out["hits"])
+    assert all("paper_hits" in h and "fused_score" in h for h in out["hits"])

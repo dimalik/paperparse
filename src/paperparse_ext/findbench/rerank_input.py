@@ -62,16 +62,16 @@ class InputFormReranker:
     def model_id(self) -> str:
         return self.inner.model_id
 
-    def transform(self, query: str, docs: Sequence[str]) -> tuple[str, list[str]]:
+    def transform(self, query: str, docs: Sequence[str], doc_chars: int | None = None) -> tuple[str, list[str]]:
         if self.form == "plain":
             return query, list(docs)
         lab = [labelled_doc(d) for d in docs]
         if self.form == "labelled":
             return query, lab
         q = _QUERY_PREFIX.format(query=" ".join(query.split()))
-        cut = DOC_LIMIT - len(_DOCUMENT_SUFFIX)
+        cut = (doc_chars or DOC_LIMIT) - len(_DOCUMENT_SUFFIX)  # PKG-179: the call's cut, suffix included
         return q, [d[:cut] + _DOCUMENT_SUFFIX for d in lab]
 
     def rerank(self, query: str, docs: Sequence[str], **kw) -> list[float]:
-        q, d = self.transform(query, docs)
+        q, d = self.transform(query, docs, kw.get("doc_chars"))
         return list(self.inner.rerank(q, d, **kw))  # PKG-179: doc_chars= is forwarded to the inner reranker

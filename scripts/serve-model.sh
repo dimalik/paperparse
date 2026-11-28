@@ -25,8 +25,9 @@
 # serve profile, e.g. a hosted id, is skipped with a warning). start: each member gets
 # PP_MEM_FRACTION_EMBED / PP_MEM_FRACTION_RERANK, else (both members) the composite's mem_fractions[role],
 # else its own profile's fraction; PP_MEM_FRACTION is ignored here; shares above 0.95 together on one
-# GPU are refused (exit 2). stop / status act on every member profile that has pid files, whatever
-# the index names now.
+# GPU are refused (exit 2). start records the members it started in $RUN/<composite>.members; stop /
+# status act only on those (whatever the index names now; never on servers started by hand), and stop
+# removes the record.
 # A profile argument "{model_path}" stands for $PP_MODELS/<dir> (e.g. the checkpoint's chat template).
 # A profile whose "status" starts with "unsupported" is refused at start (exit 1, its status_note).
 # Exit: 0 ok, 1 failed (version mismatch, a server died or did not come up, unsupported profile),
@@ -91,7 +92,7 @@ fi
 if [ "$role" = composite ]; then
   members=$("$PY" - "$PROFILES" "$PROFILE" "${PP_INDEX:-}" "$ACTION" "$RUN" \
             "${PP_MEM_FRACTION_EMBED:-}" "${PP_MEM_FRACTION_RERANK:-}" "${PP_MEM_FRACTION:-}" <<'PY'
-import glob, json, os, sys
+import json, os, sys
 profiles = json.load(open(sys.argv[1]))["profiles"]
 prof = profiles[sys.argv[2]]
 idx, action, run = sys.argv[3], sys.argv[4], sys.argv[5]
@@ -101,9 +102,14 @@ if sys.argv[8]:
           "PP_MEM_FRACTION_RERANK", file=sys.stderr)
 embed_p = prof.get("model_profiles") or {}
 rerank_p = prof.get("rerank_profiles") or {}
-if action in ("stop", "status"):  # what is running (pid files), not what the index names now
-    for name in sorted(set(embed_p.values()) | set(rerank_p.values())):
-        if glob.glob(os.path.join(run, f"{name}-gpu*.pid")):
+if action in ("stop", "status"):  # the members this composite started (its record), not what the index names now
+    try:
+        recorded = open(os.path.join(run, f"{sys.argv[2]}.members")).read().split()
+    except OSError:
+        recorded = []
+    known = set(embed_p.values()) | set(rerank_p.values())
+    for name in dict.fromkeys(recorded):
+        if name in known:
             print(name, "-")
     sys.exit(0)
 
@@ -160,6 +166,12 @@ PY
 ) || { rc=$?; [ "$rc" = 7 ] && exit 2; [ "$rc" = 2 ] && exit 2
        die "profile $PROFILE: no embedder named in \$PP_INDEX/release.json defaults.embedder or index.json embedders (PP_INDEX must point at the index)" 2; }
   args=(); [ -n "$GPUS" ] && args+=(--gpus "$GPUS"); [ "$PRINT_CMD" = 1 ] && args+=(--print-cmd)
+  record=$RUN/$PROFILE.members
+  if [ "$ACTION" = start ] && [ "$PRINT_CMD" = 0 ]; then  # before starting: a failed start can still be stopped
+    mkdir -p "$RUN"
+    { [ -f "$record" ] && cat "$record"; while read -r m _; do [ -n "$m" ] && echo "$m"; done <<< "$members"; } \
+      | sort -u > "$record.tmp" && mv "$record.tmp" "$record"
+  fi
   out="["; sep=""
   while read -r m mfrac; do
     [ -n "$m" ] || continue
@@ -172,6 +184,7 @@ PY
     inner=${r#[}; inner=${inner%]}
     [ -n "$inner" ] && { out="$out$sep$inner"; sep=","; }
   done <<< "$members"
+  [ "$ACTION" = stop ] && rm -f "$record"
   [ "$ACTION" = stop ] || [ "$PRINT_CMD" = 1 ] || echo "$out]"
   exit 0
 fi

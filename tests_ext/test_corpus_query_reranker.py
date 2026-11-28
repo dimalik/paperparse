@@ -279,6 +279,32 @@ def test_rerank_smoke_checks_the_model_card_reference(server, tmp_path, monkeypa
     assert out["reference"]["boundary_values"] and not out["reference"]["ok"]
 
 
+def test_smoke_logit_check_uses_the_stored_reference_logit():
+    """N2: a reference probability that rounds to 1.0 / 0.0 is checked through its stored yes - no logit; a
+    served 1.0 / 0.0 against it fails (no logit to compare), a served value near the logit passes."""
+    import math
+    from paperparse_ext.index.rerank_smoke import smoke
+
+    d = json.loads(SMOKE.read_text())
+    assert d["reference"]["qwen3-reranker-0.6b"]["logits"]  # the committed 0.6B reference stores them
+    d["reference"] = {"qwen3-reranker-0.6b": {"scores": [[1.0, 0.0]] * 6, "logits": [[16.0, -14.0]] * 6}}
+
+    class T:
+        def __init__(self, pair):
+            self.pair = pair
+
+        def rerank(self, q, docs):
+            return list(self.pair)
+
+    sig = lambda x: 1.0 / (1.0 + math.exp(-x))  # noqa: E731
+    good = smoke(T([sig(16.1), sig(-14.1)]), d, "qwen3-reranker-0.6b")
+    assert good["ok"] and good["reference"]["max_logit_diff"] <= 0.11
+    off = smoke(T([sig(13.0), sig(-14.0)]), d, "qwen3-reranker-0.6b")  # 3 logits off, |diff| in p tiny
+    assert not off["ok"] and off["reference"]["max_abs_diff"] < 0.05 and off["reference"]["max_logit_diff"] > 2.9
+    sat = smoke(T([1.0, 0.0]), d, "qwen3-reranker-0.6b")
+    assert not sat["ok"] and sat["reference"]["boundary_values"]
+
+
 def test_rerank_smoke_usage(tmp_path):
     rc, out = run_index("rerank-smoke", "--profile", "embed-qwen3-0.6b", "--endpoint", URL)
     assert rc == 2 and "not rerank" in out["error"]["message"]
@@ -472,7 +498,7 @@ def test_model_path_placeholder_and_query_profile_with_a_reranker(tmp_path):
     assert r.returncode == 0 and json.loads(r.stdout) == []
 
 
-def test_query_profile_skips_a_reranker_without_a_profile_and_stops_what_runs(tmp_path):
+def test_query_profile_skips_a_reranker_without_a_profile_and_stops_only_its_members(tmp_path):
     env = {"PP_VLLM": str(_stub_vllm(tmp_path)), "PP_MODELS": str(tmp_path / "w"), "PP_GPUS": "0"}
     script = REPO / "scripts" / "serve-model.sh"
     idx = tmp_path / "idx"
@@ -482,15 +508,32 @@ def test_query_profile_skips_a_reranker_without_a_profile_and_stops_what_runs(tm
     r = _run(script, "query", "start", "--print-cmd", env={**env, "PP_INDEX": str(idx)})
     assert r.returncode == 0 and len(r.stdout.strip().splitlines()) == 1 and "Qwen3-Embedding-0.6B" in r.stdout
     assert "cohere/rerank-v3.5 has no serve profile" in r.stderr
-    run = idx / "run"  # a member started earlier (a reranker the index no longer names): stop still reaches it
+    assert not (idx / "run" / "query.members").exists()  # --print-cmd records nothing
+    run = idx / "run"
     run.mkdir()
-    pf = run / "rerank-qwen3-0.6b-gpu0.pid"
-    pf.write_text("999999999 5\n")  # no such process
+    mine = run / "rerank-qwen3-0.6b-gpu0.pid"  # started by the composite earlier (the index names another now)
+    other = run / "embed-qwen3-4b-gpu0.pid"    # started by hand: not the composite's
+    (run / "query.members").write_text("rerank-qwen3-0.6b\n")
+    for f in (mine, other):
+        f.write_text("999999999 5\n")  # no such process
     r = _run(script, "query", "status", env={"PP_INDEX": str(idx)})
-    assert r.returncode == 0 and json.loads(r.stdout) == []
-    pf.write_text("999999999 5\n")
+    assert r.returncode == 0 and json.loads(r.stdout) == [] and other.exists()
+    mine.write_text("999999999 5\n")
     r = _run(script, "query", "stop", env={"PP_INDEX": str(idx)})
-    assert r.returncode == 0 and '"profile": "rerank-qwen3-0.6b"' in r.stdout and not pf.exists()
+    assert r.returncode == 0 and '"profile": "rerank-qwen3-0.6b"' in r.stdout and "embed-qwen3-4b" not in r.stdout
+    assert not mine.exists() and other.exists() and not (run / "query.members").exists()
+
+
+def test_query_start_records_its_members(tmp_path):
+    env = {"PP_VLLM": str(_stub_vllm(tmp_path)), "PP_MODELS": str(tmp_path / "w"), "PP_GPUS": "0",
+           "PP_SERVE_TIMEOUT": "3"}
+    idx = tmp_path / "idx"
+    idx.mkdir()
+    (idx / "release.json").write_text(json.dumps({"defaults": {"embedder": "qwen3-embedding-0.6b",
+                                                               "reranker": "qwen3-reranker-0.6b"}}))
+    r = _run(REPO / "scripts" / "serve-model.sh", "query", "start", env={**env, "PP_INDEX": str(idx)})
+    assert r.returncode != 0 and "no weights" in r.stderr  # nothing can start here, but the record is written first
+    assert (idx / "run" / "query.members").read_text().split() == ["embed-qwen3-0.6b", "rerank-qwen3-0.6b"]
 
 
 def test_local_rerank_endpoints_from_serve_status(monkeypatch, tmp_path):

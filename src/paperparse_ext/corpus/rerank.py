@@ -361,13 +361,21 @@ def doc_chars_of(reranker) -> int | None:
 
 
 def accepts_doc_chars(reranker) -> bool:
-    """``reranker.rerank`` takes ``doc_chars=`` (its own parameter or ``**kwargs``)."""
+    """``reranker.rerank`` takes ``doc_chars=`` all the way down: a wrapper whose ``rerank`` only forwards
+    ``**kwargs`` accepts it when the reranker it wraps (``.inner``) does."""
     import inspect
-    try:
-        params = inspect.signature(reranker.rerank).parameters
-    except (TypeError, ValueError, AttributeError):
-        return False
-    return "doc_chars" in params or any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
+    for r in _chain(reranker):
+        try:
+            params = inspect.signature(r.rerank).parameters
+        except (TypeError, ValueError, AttributeError):
+            return False
+        if "doc_chars" in params:
+            return True
+        if not any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()):
+            return False
+        if getattr(r, "inner", None) is None:
+            return True  # **kwargs and nothing wrapped: it takes the keyword itself
+    return False
 
 
 # --- query-time resolution ----------------------------------------------------------------------------
@@ -468,8 +476,10 @@ def _topk_weights(scores: Sequence[float], k: int) -> list[float]:
 
 
 def parity(a_scores: Sequence[float], b_scores: Sequence[float], *, k: int = 10) -> dict:
-    """Agreement of two rerankers over the same documents: Kendall tau-b of the scores and the expected
-    share of the top ``k`` both put there when ties are broken at random (``min(k, n)`` the denominator).
+    """Agreement of two rerankers over the same documents: Kendall tau-b of the scores and the tie-aware
+    share of the top ``k`` both put there: per document the smaller of its two top-k weights (1 above the
+    k-th score, a fractional share when tied at it, 0 below), summed, over ``min(k, n)``. Identical lists
+    give 1.0 (also when constant); a constant list against a ranked one gives k / n.
     Scores must be finite."""
     a, b = [float(x) for x in a_scores], [float(x) for x in b_scores]
     if len(a) != len(b):
@@ -497,5 +507,5 @@ def parity(a_scores: Sequence[float], b_scores: Sequence[float], *, k: int = 10)
     tau = (conc - disc) / denom if denom else None  # a constant list has no order to compare
     kk = min(k, n)
     wa, wb = _topk_weights(a, kk), _topk_weights(b, kk)
-    overlap = math.fsum(x * y for x, y in zip(wa, wb)) / kk
+    overlap = math.fsum(min(x, y) for x, y in zip(wa, wb)) / kk
     return {"kendall_tau": None if tau is None else round(tau, 6), "top10_overlap": round(overlap, 6), "n": n}

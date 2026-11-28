@@ -272,3 +272,56 @@ def test_parity_ties_are_never_broken_by_input_order():
     for bad in (float("-inf"), float("nan")):
         with pytest.raises(ValueError):
             parity(a, [bad] + a[1:])
+
+
+def test_alex_form_cuts_at_the_call_s_doc_chars():
+    """N1: the alex form appends its instruction inside the cut the call asks for (4 000 here, not 2 000)."""
+    from paperparse_ext.corpus.search import _run_rerank
+    from paperparse_ext.findbench.rerank_input import DOCUMENT_SUFFIX, InputFormReranker
+
+    class Inner:
+        model_id, doc_chars = "inner", 2000
+
+        def rerank(self, q, docs, *, doc_chars=None):
+            self.seen = ([len(d) for d in docs], doc_chars)
+            return [0.0] * len(docs)
+
+    inner = Inner()
+    scores, eff = _run_rerank(InputFormReranker(inner, "alex"), "q", ["Title › Sec\n" + "x" * 9000] * 2, 4000)
+    assert inner.seen == ([4000, 4000], 4000) and eff == 4000
+    _run_rerank(InputFormReranker(inner, "alex"), "q", ["Title › Sec\n" + "x" * 9000], None)
+    assert inner.seen[0] == [2000]  # without the knob: today's DOC_LIMIT
+    q, d = InputFormReranker(inner, "alex").transform("q", ["T\n" + "y" * 9000], 4000)
+    assert d[0].endswith(DOCUMENT_SUFFIX) and len(d[0]) == 4000
+
+
+def test_accepts_doc_chars_walks_the_inner_chain():
+    """N4: a wrapper forwarding **kwargs around an old-style reranker does not take doc_chars."""
+    from paperparse_ext.corpus.rerank import accepts_doc_chars
+    from paperparse_ext.corpus.search import _run_rerank
+    from paperparse_ext.findbench.rerank_input import InputFormReranker
+
+    class Old:
+        model_id = "old"
+
+        def rerank(self, q, docs):
+            self.seen = [len(d) for d in docs]
+            return [float(len(d)) for d in docs]
+
+    old = Old()
+    w = InputFormReranker(old, "labelled")
+    assert not accepts_doc_chars(w) and not accepts_doc_chars(old)
+    assert accepts_doc_chars(InputFormReranker(EndpointReranker(A, "x", transport=Fake()), "plain"))
+    scores, eff = _run_rerank(w, "q", ["T\n" + "x" * 5000] * 3, 4000)  # no TypeError: cut here instead
+    from paperparse_ext.findbench.rerank_input import labelled_doc
+    assert old.seen == [len(labelled_doc(("T\n" + "x" * 5000)[:4000]))] * 3  # cut by search, then labelled
+    assert eff == 4000
+
+
+def test_parity_overlap_sums_the_smaller_weight():
+    """N3: identical lists give 1.0, also constant ones; constant against ranked gives k / n."""
+    a = [float(x) for x in range(50, 0, -1)]
+    assert parity([0.5] * 50, [0.5] * 50)["top10_overlap"] == 1.0
+    assert parity(a, [0.5] * 50)["top10_overlap"] == pytest.approx(0.2)
+    tied = [1.0] * 12 + [0.0] * 38
+    assert parity(tied, list(tied))["top10_overlap"] == 1.0
