@@ -1,6 +1,6 @@
 ---
 name: papers-corpus
-description: Search and read corpora of parsed academic papers (a local sample and, over SSH, the full arXiv index). Use when the user asks what papers say about X, wants passages, sections, tables, equations, figures, results or references from them, or wants papers found on a topic. Returns JSON with citation handles (paper, section, page).
+description: Search and read corpora of parsed academic papers (a local copy of a sample of the arXiv index). Use when the user asks what papers say about X, wants passages, sections, tables, equations, figures, results or references from them, or wants papers found on a topic. Returns JSON with citation handles (paper, section, page).
 ---
 
 # Papers corpus
@@ -8,15 +8,13 @@ description: Search and read corpora of parsed academic papers (a local sample a
 Every command prints one JSON object on stdout. Run them with Bash:
 
     C=${PAPERPARSE_REPO:?set PAPERPARSE_REPO to the paperparse checkout}/scripts/paperparse-corpus
-    R=${PAPERPARSE_REPO:?set PAPERPARSE_REPO to the paperparse checkout}/scripts/paperparse-corpus-remote
 
 Set `PAPERPARSE_REPO` to the paperparse checkout (e.g. in the shell profile).
 
-Two corpora, same arguments, same JSON:
-- the local sample (5 000 papers; fast, for trying things): `$C --corpus <sample dir> …`;
-- the full corpus (85k papers, on the server): `$R …` (no `--corpus`; `$R serve-status` says whether dense
-  search and rerank are up there; expect `degraded` notes when they are not). `remote_unreachable` (exit 5):
-  use the sample and say so.
+The corpus here is the local sample copy (5 000 papers, imported from the server's transfer directory):
+`$C --corpus <sample dir> …`. The full corpus (85k papers) stays on the server; reaching it needs SSH
+(`scripts/paperparse-corpus-remote`, `--remote`), which this setup does not have: answer from the sample and
+say so when a question needs the full corpus.
 
 ## Commands
 
@@ -26,16 +24,17 @@ Two corpora, same arguments, same JSON:
   `--category`, `--filters JSON`. `--target paper` for "which papers"; paper hits carry a `card`.
 - `$C get-paper ID`, `$C get-section ID SECTION_ID`, `$C get-object ID OBJECT_ID`, `$C get-chunk CHUNK_ID` —
   outline, a section's Markdown, a table / equation / figure / reference, one hit in full with its neighbours.
-  `tier_missing` (exit 3): this copy has no text; read it through `$R`.
+  `tier_missing` (exit 3): this copy lacks that tier (the owner imports it with `paperparse-index pull --from-dir`);
+  say so.
 - `$C list [--match TEXT]`, `$C facets --kind task|dataset|metric|… [--match TEXT]`.
 - `$C find-results --task T [--dataset D] [--metric M] [--language L]` — reported results (grounded tuples,
   else table rows).
 - `$C graph related|expand|path WORK …` — citation candidates (to judge, never a ranking); `cited-as` style
   questions: `graph related WORK --direction cited-by`.
-- `$C session start|search|expand|pending|status|report …`, `$C judge …` — the find-papers protocol;
-  `--remote` sends a session's search / expand to the full corpus.
+- `$C session start|search|expand|pending|status|report …`, `$C judge …` — the find-papers protocol on the sample
+  (`--remote` needs SSH to the server: not available in this setup).
 
-Exit codes: 0 ok, 2 usage, 3 not found / tier missing, 4 locked or remote failure, 5 remote unreachable.
+Exit codes: 0 ok, 2 usage, 3 not found / tier missing, 4 locked.
 
 ## Rules
 
@@ -48,6 +47,6 @@ Exit codes: 0 ok, 2 usage, 3 not found / tier missing, 4 locked or remote failur
   meaning; read `degraded` before trusting a weak result.
 - To find papers ("find papers on X", "all work on X") follow `references/find-papers.md`: criteria,
   per-criterion judgments, citation chasing from relevant papers; stop when a round adds nothing new.
-- Never run `add`, `rebuild`, `embed` or `index` unless the user asks; the remote wrapper refuses them.
+- Never run `add`, `rebuild`, `embed` or `index` unless the user asks.
 - Never pass a hosted opt-in (`--query-embedder allow-hosted`, `--rerank-fallback allow-hosted`,
   `--allow-hosted-embed`, a hosted `--rerank` model) unless the user asks for it: they are paid calls.

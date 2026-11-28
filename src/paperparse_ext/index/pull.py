@@ -1,5 +1,11 @@
 """``paperparse-index pull`` and ``verify-release`` on the receiving side (design [D85] §8.1; PKG-20261127-184).
 
+Two sources: ``pull --from-dir BUNDLE`` imports a transfer bundle written by ``export`` and carried by hand (no SSH,
+no network; ``index.transfer``, PKG-20261128-189 — the runbook's form), and ``pull --from USER@HOST:DIR`` below
+(rsync over SSH, for setups that have it). Both share the checks and bookkeeping of this module: ``check_release``,
+``select``, ``_check_target``, ``check_space``, ``claim`` (``pulled.json`` state ``pulling``) and ``finish`` (verify,
+unpack, ``pulled.json`` ``done``).
+
 ``pull --from USER@HOST:DIR --to DIR [--tier T]… [--model SET]… [--bwlimit KB]``:
 
 1. fetch ``release.json`` (rsync over SSH into a temporary file in the target);
@@ -37,7 +43,8 @@ from .layout import write_json_atomic
 from .release import (FULL_STAYS, PULLED_FILE, RELEASE_FILE, RELEASE_SCHEMA, _sha256_file, default_pull_set,
                       load_release, release_sha256, tier_key, unsafe_entry, verify)
 
-__all__ = ["PullError", "pull", "run_rsync", "free_bytes", "present_tiers", "PULLED_SCHEMA", "SPACE_FACTOR"]
+__all__ = ["PullError", "pull", "run_rsync", "free_bytes", "present_tiers", "PULLED_SCHEMA", "SPACE_FACTOR",
+           "check_release", "select", "check_space", "claim", "finish"]
 
 PULLED_SCHEMA = "paperparse-pulled/1"
 SPACE_FACTOR = 1.1
@@ -108,6 +115,25 @@ def _write_list(path: Path, names: list[str]) -> None:
     write_bytes_atomic(path, b"".join(n.encode("utf-8") + b"\0" for n in names))
 
 
+def check_release(rel, where: str) -> dict:
+    """Refuse (``bad_release``, exit 2) a ``release.json`` object that is not usable: wrong schema, not hashing to its
+    ``release_sha256``, no file list, or an unusable entry (``unsafe_entry``). Checked before any use of it, by the
+    SSH pull and by the import of a transfer bundle (``index.transfer``)."""
+    if not isinstance(rel, dict) or rel.get("schema") != RELEASE_SCHEMA:
+        raise PullError("bad_release", f"{where} is not a {RELEASE_SCHEMA} file", 2)
+    if release_sha256(rel) != rel.get("release_sha256"):
+        raise PullError("bad_release", f"{where} does not hash to its release_sha256: damaged or "
+                                       f"edited outside 'defaults set'; refusing it", 2)
+    files = rel.get("files")
+    if not isinstance(files, list):
+        raise PullError("bad_release", f"{where} has no file list", 2)
+    unsafe = [w for w in (unsafe_entry(e) for e in files) if w]
+    if unsafe:
+        raise PullError("bad_release", f"{where} lists {len(unsafe)} unusable entries (first: "
+                                       f"{unsafe[0]}); refusing it before any transfer", 2)
+    return rel
+
+
 def _fetch_release(src: str, to: Path, bwlimit) -> dict:
     tmp = to / f".release-fetch.tmp-{os.getpid()}"
     tmp.mkdir(parents=True, exist_ok=True)
@@ -123,18 +149,7 @@ def _fetch_release(src: str, to: Path, bwlimit) -> dict:
         except (OSError, ValueError) as e:
             raise PullError("bad_release", f"{src}/{RELEASE_FILE} is missing or unreadable ({e}); run the release "
                                            f"stage there first", 2)
-        if not isinstance(rel, dict) or rel.get("schema") != RELEASE_SCHEMA:
-            raise PullError("bad_release", f"{src}/{RELEASE_FILE} is not a {RELEASE_SCHEMA} file", 2)
-        if release_sha256(rel) != rel.get("release_sha256"):
-            raise PullError("bad_release", f"{src}/{RELEASE_FILE} does not hash to its release_sha256: damaged or "
-                                           f"edited outside 'defaults set'; refusing it", 2)
-        files = rel.get("files")
-        if not isinstance(files, list):
-            raise PullError("bad_release", f"{src}/{RELEASE_FILE} has no file list", 2)
-        unsafe = [w for w in (unsafe_entry(e) for e in files) if w]
-        if unsafe:
-            raise PullError("bad_release", f"{src}/{RELEASE_FILE} lists {len(unsafe)} unusable entries (first: "
-                                           f"{unsafe[0]}); refusing it before any transfer", 2)
+        check_release(rel, f"{src}/{RELEASE_FILE}")
         rel["_raw"] = (tmp / RELEASE_FILE).read_bytes()
         return rel
     finally:
@@ -193,19 +208,9 @@ def _unpack(to: Path, e: dict) -> int:
     return n
 
 
-def pull(src: str, to: Path, *, tiers: list[str] | None = None, models: list[str] | None = None,
-         bwlimit: int | None = None, log=print) -> dict:
-    """See the module notes. Raises ``PullError`` (``exit_code``: 2 refused, 5 transfer failed, 1 not verified)."""
-    if not _SRC_RE.match(src or "") or src.startswith("-"):
-        raise PullError("usage", f"--from must be USER@HOST:DIR (or HOST:DIR), not {src!r}", 2)
-    to = Path(os.path.abspath(to))
-    to.mkdir(parents=True, exist_ok=True)
-    rel = _fetch_release(src, to, bwlimit)
-    raw = rel.pop("_raw")
-    if rel.get("kind") == "full" and not tiers:
-        raise PullError("full_release", f"{FULL_STAYS}; give --tier explicitly to copy part of it. Tier sizes: "
-                        + ", ".join(f"{k} {v['gb']} GB" for k, v in _sizes(rel).items()), 2, tiers=_sizes(rel))
-    _check_target(to, rel)
+def select(rel: dict, tiers: list[str] | None, models: list[str] | None) -> tuple[list[str], list[dict]]:
+    """``(tiers, entries)`` to copy: ``tiers`` (default: the release's ``default_pull``), T3 limited to ``models``'
+    vector sets. An unknown or empty tier or vector set is a usage error (exit 2)."""
     want_tiers = list(tiers) if tiers else list(rel.get("default_pull") or [])
     bad_t = [t for t in want_tiers if t not in (rel.get("tiers") or {})]
     if bad_t:
@@ -217,49 +222,43 @@ def pull(src: str, to: Path, *, tiers: list[str] | None = None, models: list[str
         missing = sorted(set(models) - have)
         if missing:
             raise PullError("usage", f"no vector set {missing} in the release (sets: {sorted(have)})", 2)
-    # every file goes into an rsync list (rsync skips what is already there); missing, wrong-size and same-size
-    # wrong-hash files count for space
-    pulled = _read_pulled(to)
-    done_tars = set(pulled.get("unpacked") or [])
+    return want_tiers, entries
+
+
+def check_space(to: Path, entries: list[dict], done_tars: set, *, what: str = "to transfer") -> int:
+    """Refuse (``no_space``) unless the free space of ``to`` is ≥ the bytes still missing × ``SPACE_FACTOR`` + the
+    unpacked size of the text tars to unpack. Missing, wrong-size and same-size wrong-hash files count. Returns the
+    bytes still missing."""
     need = sum(_missing_bytes(to, e) for e in entries)
     unpacked = sum(int(e.get("unpacked_bytes") or 0) for e in entries
                    if e["path"].endswith(".tar") and e["sha256"] not in done_tars)
     need_total = int(need * SPACE_FACTOR) + unpacked
     avail = free_bytes(to)
     if avail < need_total:
-        raise PullError("no_space", f"not enough free space in {to}: need {need_total} bytes ({need} to transfer × "
+        raise PullError("no_space", f"not enough free space in {to}: need {need_total} bytes ({need} {what} × "
                                     f"{SPACE_FACTOR} + {unpacked} unpacked text), {avail} available", 2,
                         needed=need_total, available=avail)
-    # claim the target and mark the tiers being pulled as not present until they verify
-    keys = sorted({tier_key(e) for e in entries})
+    return need
+
+
+def claim(to: Path, rel: dict, raw: bytes, keys: list[str], src: str, pulled: dict, done_tars: set) -> dict:
+    """Write ``release.json`` (when the target has none) and ``pulled.json`` in state ``pulling``, the tiers being
+    copied removed from ``tiers_present`` until they verify."""
     if load_release(to) is None:
         from .layout import write_bytes_atomic
         write_bytes_atomic(to / RELEASE_FILE, raw)
-    pulled = {"schema": PULLED_SCHEMA, "build_id": rel.get("build_id"), "release_sha256": rel.get("release_sha256"),
-              "from": src, "tiers_present": sorted(set(pulled.get("tiers_present") or []) - set(keys)),
-              "unpacked": sorted(done_tars), "state": "pulling", "pulling": keys, "updated": _now()}
-    write_json_atomic(to / PULLED_FILE, pulled)
-    passes = [  # (what, names, rsync options)
-        ("files", [e["path"] for e in entries if e.get("kind") != "tree" and not e.get("mutable")], {}),
-        # files the local tools rewrite (the regress baseline, stage manifests): never overwritten once there
-        ("mutable files", [e["path"] for e in entries if e.get("kind") != "tree" and e.get("mutable")],
-         {"ignore_existing": True}),
-        # figure directories: a retry compares content, not size and time
-        ("figures", [f"papers/{p}/figures" for e in entries if e.get("kind") == "tree" for p in e.get("papers") or []],
-         {"recursive": True, "checksum": True})]
-    log(f"pull: {len(entries)} entries, {need / 1e9:.3f} GB to transfer from {src}")
-    for what, names, opts in passes:
-        if not names:
-            continue
-        lst = to / f".pull-list.tmp-{os.getpid()}"
-        _write_list(lst, names)
-        try:
-            rc = run_rsync(_rsync_argv(src, to, lst, bwlimit, **opts))
-        finally:
-            lst.unlink(missing_ok=True)
-        if rc != 0:
-            raise PullError("rsync_failed", f"rsync exit {rc} ({what}): the pull is incomplete (no tier of it is marked "
-                                            f"present); run the same command again to resume", 5, rsync_exit=rc)
+    out = {"schema": PULLED_SCHEMA, "build_id": rel.get("build_id"), "release_sha256": rel.get("release_sha256"),
+           "from": src, "tiers_present": sorted(set(pulled.get("tiers_present") or []) - set(keys)),
+           "unpacked": sorted(done_tars), "state": "pulling", "pulling": keys, "updated": _now()}
+    write_json_atomic(to / PULLED_FILE, out)
+    return out
+
+
+def finish(to: Path, rel: dict, entries: list[dict], keys: list[str], pulled: dict, done_tars: set,
+           want_tiers: list[str], need: int) -> dict:
+    """Steps 5 and 6: verify the copied tiers by sha256 (a file that does not verify is removed, so the next run
+    copies it again), unpack the text / enrich tars of a verified T4, write ``pulled.json``. Raises ``not_verified``
+    (exit 1) when a file differs."""
     res = verify(to, tiers=set(keys))
     bad_keys = {b["tier"] for b in res["bad"]}
     for b in res["bad"]:  # a damaged copy would pass rsync's quick check next time: remove it so it is fetched again
@@ -282,6 +281,52 @@ def pull(src: str, to: Path, *, tiers: list[str] | None = None, models: list[str
         raise PullError("not_verified", f"{len(res['bad'])} files did not verify (first {res['bad'][0]['path']}: "
                                         f"{res['bad'][0]['reason']}); run the same command again", 1, result=out)
     return out
+
+
+def pull(src: str, to: Path, *, tiers: list[str] | None = None, models: list[str] | None = None,
+         bwlimit: int | None = None, log=print) -> dict:
+    """See the module notes. Raises ``PullError`` (``exit_code``: 2 refused, 5 transfer failed, 1 not verified)."""
+    if not _SRC_RE.match(src or "") or src.startswith("-"):
+        raise PullError("usage", f"--from must be USER@HOST:DIR (or HOST:DIR), not {src!r}", 2)
+    to = Path(os.path.abspath(to))
+    to.mkdir(parents=True, exist_ok=True)
+    rel = _fetch_release(src, to, bwlimit)
+    raw = rel.pop("_raw")
+    if rel.get("kind") == "full" and not tiers:
+        raise PullError("full_release", f"{FULL_STAYS}; give --tier explicitly to copy part of it. Tier sizes: "
+                        + ", ".join(f"{k} {v['gb']} GB" for k, v in _sizes(rel).items()), 2, tiers=_sizes(rel))
+    _check_target(to, rel)
+    want_tiers, entries = select(rel, tiers, models)
+    # every file goes into an rsync list (rsync skips what is already there)
+    pulled = _read_pulled(to)
+    done_tars = set(pulled.get("unpacked") or [])
+    need = check_space(to, entries, done_tars)
+    # claim the target and mark the tiers being pulled as not present until they verify
+    keys = sorted({tier_key(e) for e in entries})
+    pulled = claim(to, rel, raw, keys, src, pulled, done_tars)
+    passes = [  # (what, names, rsync options)
+        ("files", [e["path"] for e in entries if e.get("kind") != "tree" and not e.get("mutable")], {}),
+        # files the local tools rewrite (the regress baseline, stage manifests): never overwritten once there
+        ("mutable files", [e["path"] for e in entries if e.get("kind") != "tree" and e.get("mutable")],
+         {"ignore_existing": True}),
+        # figure directories: a retry compares content, not size and time
+        ("figures", [f"papers/{p}/figures" for e in entries if e.get("kind") == "tree" for p in e.get("papers") or []],
+         {"recursive": True, "checksum": True})]
+    log(f"pull: {len(entries)} entries, {need / 1e9:.3f} GB to transfer from {src}")
+    for what, names, opts in passes:
+        if not names:
+            continue
+        lst = to / f".pull-list.tmp-{os.getpid()}"
+        _write_list(lst, names)
+        try:
+            rc = run_rsync(_rsync_argv(src, to, lst, bwlimit, **opts))
+        finally:
+            lst.unlink(missing_ok=True)
+        if rc != 0:
+            raise PullError("rsync_failed", f"rsync exit {rc} ({what}): the pull is incomplete (no tier of it is "
+                                            f"marked present); run the same command again to resume", 5,
+                            rsync_exit=rc)
+    return finish(to, rel, entries, keys, pulled, done_tars, want_tiers, need)
 
 
 def _now() -> str:

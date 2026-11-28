@@ -1,9 +1,11 @@
 """PKG-20261127-185: the runbook's sequence end to end on the CPU with fakes (marker ``slow``).
 
 6 fixture papers → ``init --config`` → ``plan`` → inventory … cards (fake embed endpoint, arXiv snapshot) → the
-regression pack → ``release`` → ``pull`` into a second directory (rsync on local paths, faked) → ``verify-release`` →
-search on the pulled copy → ``regress --update`` then ``regress`` → the remote wrapper against a stub ``ssh`` that runs
-the command locally. No GPU, no network, no model."""
+regression pack → ``release`` → ``pull`` into a second directory (rsync on local paths, faked) →
+``verify-release`` → search on the pulled copy → ``export`` → a carried copy of the bundle → ``pull --from-dir``
+(PKG-189: the same files and bytes as the SSH pull, no rsync) → ``regress --update`` then ``regress`` → the remote
+wrapper (kept code; needs SSH, not used by the runbook) against a stub ``ssh`` that runs the command locally. No GPU,
+no network, no model."""
 
 from __future__ import annotations
 
@@ -146,6 +148,32 @@ def test_six_papers_from_inventory_to_a_pulled_sample_searched_locally_and_remot
     assert rc == 0 and res["hits"], res
     rc, res = corpus_cli("search", "widgets", "--corpus", laptop, "--mode", "bm25", "--target", "paper", "-k", "3")
     assert rc == 0 and res["hits"], res
+
+    # the offline path of the runbook (PKG-189; no SSH): export on the server, carry the directory, import
+    def no_rsync(argv):
+        raise AssertionError(f"the offline path called rsync: {argv}")
+    monkeypatch.setattr(P, "run_rsync", no_rsync)
+    report = tmp_path / "server" / "reports-sample.tar.gz"
+    report.write_bytes(b"the report archive")
+    bundle = tmp_path / "server" / "out" / "transfer-s1"
+    rc, out, err = run("export", "--index", idx, "--out", bundle, "--add", report, "--part-bytes", "1000000")
+    assert rc == 0, (out, err)
+    carried = tmp_path / "usb" / "transfer-s1"
+    import shutil
+    shutil.copytree(bundle, carried)
+    offline = tmp_path / "laptop" / "corpus-sample-offline"
+    rc, out, err = run("pull", "--from-dir", carried, "--to", offline)
+    assert rc == 0, (out, err)
+    assert out["extras"][0]["name"] == "reports-sample.tar.gz"
+
+    def files(root):
+        return {p.relative_to(root).as_posix(): p.read_bytes() for p in sorted(root.rglob("*"))
+                if p.is_file() and p.name != "pulled.json"}
+    assert files(offline) == files(laptop)  # the same files and bytes as the SSH pull
+    rc, out, _ = run("verify-release", "--index", offline)
+    assert rc == 0, out
+    rc, res2 = corpus_cli("search", "widgets", "--corpus", offline, "--mode", "bm25", "--target", "paper", "-k", "3")
+    assert rc == 0 and [h["paper_id"] for h in res2["hits"]] == [h["paper_id"] for h in res["hits"]]
 
     # the regression baseline of the sample, then a passing regress
     import paperparse_ext.corpus.embed as embed

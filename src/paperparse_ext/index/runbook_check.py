@@ -11,7 +11,16 @@
 - refuses: a path under the home directories, this machine's user or host name, anything naming the parsing environment, a key,
   ``--force``, a ``for`` / ``while`` loop (each command is written out), and a model name outside a ``serve-model.sh``
   profile argument, ``hf download`` arguments and — in the visit-1 sections and Appendix L only — the value of
-  ``--model``; the hosted caps add up to at most the $56 ceiling;
+  ``--model``; the hosted caps of the server's optional step (3.16) and of Appendix L's laptop fallback (L.3) each
+  add up to at most the $56 ceiling;
+- refuses anything that needs SSH (PKG-20261128-189: GitHub is the only laptop → server channel, files come back by
+  hand): ``ssh`` / ``scp`` / ``sftp``, ``rsync`` to or from a ``host:`` path or over ``-e``, ``paperparse-index pull
+  --from`` (the SSH form; the runbook uses ``export`` and ``pull --from-dir``), ``scripts/paperparse-corpus-remote``
+  and ``session … --remote``;
+- keys come from the server's own environment: the only line naming one is the present / absent check
+  ``test -n "${OPENROUTER_API_KEY:-}" && echo "…" || echo "…"`` (never typed, stored or printed: no ``read`` /
+  ``export`` / ``echo`` of a key, no ``printenv``, no bare ``env``); a hosted (paid) arm in the operator's part only
+  in 3.16 / 3.17 and only after 3.16's key check;
 - requires the four lines **Takes / Writes / Check / If it fails** after every ``bash`` block, the ``preflight``
   step, and no conditional about the server's network, GPUs or disk in the operator's sections;
 - runs ``--help`` of every script the runbook names (and of each subcommand used) unless ``--no-help``.
@@ -35,8 +44,8 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 __all__ = ["RUNBOOK", "VARS", "FOUR", "blocks", "split_commands", "check_command", "check_runbook",
-           "check_runbook_text", "variable_errors", "order_errors", "help_checks",
-           "main", "HOSTED_CEILING_USD"]
+           "check_runbook_text", "variable_errors", "order_errors", "help_checks", "ssh_error",
+           "main", "HOSTED_CEILING_USD", "KEY_CHECK", "HOSTED_STEP"]
 
 RUNBOOK = Path("docs") / "RUNBOOK-h100-index-85k.md"
 FOUR = ("**Takes:**", "**Writes:**", "**Check:**", "**If it fails:**")
@@ -48,7 +57,8 @@ VARS = {"PP_REPO": "/srv/pp/repo", "PP_PARSED": "/srv/pp/parsed", "PP_INDEX": "/
         "PP_OUT": "/srv/pp/out", "PP_GPUS": "0,1", "PP_EXPECTED": "85000", "PP_EMBEDDER": "qwen3-embedding-4b",
         "PP_EMBED_PROFILE": "embed-qwen3-4b", "PP_TEXT_FORM": "hdr", "PP_LLM_PROFILE": "llm-qwen3.8-27b",
         "PP_RERANK_PROFILE": "rerank-qwen3-4b", "PP_SERVER": "server", "PP_LOCAL": "/srv/laptop/sample",
-        "PP_REPO_REMOTE": "/srv/pp/repo", "OPENROUTER_API_KEY": "", "HOME": "/srv/pp"}
+        "PP_REPO_REMOTE": "/srv/pp/repo", "PP_BUNDLE": "/srv/laptop/transfer-s1", "PP_RECEIVED": "/srv/laptop/extra",
+        "OPENROUTER_API_KEY": "", "HOME": "/srv/pp"}
 SUBSHELLS = {"llm_eps": "--endpoint http://127.0.0.1:8412/v1"}
 SEPARATORS = {";", "&&", "||", "|", "&"}
 SKIP_FIRST = {"export", "eval", "read", "unset", "cd", "mkdir", "cp", "tar", "ls", "du", "df", "env", "grep", "sort",
@@ -63,6 +73,13 @@ HEDGES = [r"\b(no|without) (internet|network|outbound)", r"\bfewer GPUs\b", r"\b
 FUNC_DEF = re.compile(r"^\s*[A-Za-z_][A-Za-z0-9_]*\(\)\s*\{")
 ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 KEY_VALUE = re.compile(r"(sk-[A-Za-z0-9_-]{8,}|API_KEY=\S+|hf_[A-Za-z0-9]{20,})")
+# the one allowed line naming a key: present / absent, never its value (PKG-189 rule 0)
+KEY_CHECK = re.compile(r'^test -n "\$\{OPENROUTER_API_KEY:-\}" && echo "[^"$`\\]*" \|\| echo "[^"$`\\]*"$')
+SERVER_ENV = {"OPENROUTER_API_KEY"}  # provided by the server's own environment (never defined by the runbook)
+HOSTED_STEP = "3.16"
+HOSTED_STEPS = ("3.16", "3.17")  # the optional server step and the sweeps that read its vectors
+NO_SSH = ("needs SSH, which this setup does not have (GitHub is the only laptop → server channel; files come back "
+          "by hand): use `paperparse-index export` and `pull --from-dir`")
 
 
 def _repo() -> Path:
@@ -73,15 +90,20 @@ def _repo() -> Path:
 # --- the document -------------------------------------------------------------------------------------------
 
 def blocks(text: str) -> list[dict]:
-    """Every fenced block: ``{lang, start (line number of the fence), body, section, after (the lines that follow)}``.
-    ``section`` is the number of the enclosing ``## N.`` heading (``L`` for the appendix)."""
+    """Every fenced block: ``{lang, start (line number of the fence), body, section, sub, after (the lines that
+    follow)}``. ``section`` is the number of the enclosing ``## N.`` heading (``L`` for the appendix), ``sub`` that of
+    the enclosing ``### N.M`` heading (``3.16``, ``L.3``; empty before the first)."""
     lines = text.splitlines()
-    out, section, i = [], "", 0
+    out, section, sub, i = [], "", "", 0
     while i < len(lines):
         ln = lines[i]
         m = re.match(r"^## (?:(\d+)\.|Appendix (\w+))", ln)
         if m:
             section = m.group(1) or m.group(2)
+            sub = ""
+        m = re.match(r"^### ((?:\d+|[A-Z])\.\d+[a-z]?)\b", ln)
+        if m:
+            sub = m.group(1)
         if ln.startswith("```"):
             lang = ln[3:].strip()
             j = i + 1
@@ -98,7 +120,7 @@ def blocks(text: str) -> list[dict]:
             if para and not para[0].startswith("**"):
                 after = []
             out.append({"lang": lang, "start": i + 1, "body": "\n".join(lines[i + 1:j]), "section": section,
-                        "after": after})
+                        "sub": sub, "after": after})
             i = j + 1
             continue
         i += 1
@@ -428,18 +450,30 @@ def check_runbook_text(text: str, *, name: str = "runbook") -> dict:
     bs = blocks(text)
     n_cmd = n_tool = 0
     scripts: dict[str, set] = {}
-    hosted_usd, bakeoff_usd, preflight = 0.0, 0.0, False
+    caps = {"server": [0.0, 0.0], "laptop": [0.0, 0.0]}  # (embed, bake-off) caps per group
+    preflight, key_checked = False, False
     for b in bs:
         if b["lang"] != "bash":
             continue
         heads = [ln.split("**")[1] for ln in b["after"] if ln.startswith("**")]
         if [ln[:len(f)] for ln, f in zip(b["after"], FOUR)] != list(FOUR):
             errors.append(f"line {b['start']}: the block is not followed by {', '.join(FOUR)} (found {heads})")
+        for line in b["body"].splitlines():  # keys: the present / absent check only (rule 0)
+            code = line.split("  #", 1)[0].strip()
+            if "API_KEY" in code or re.search(r"(^|[;&|]\s*)printenv\b", code):
+                if KEY_CHECK.match(code):
+                    key_checked = key_checked or b["sub"] == HOSTED_STEP
+                else:
+                    errors.append(f"line {b['start']}: {code[:100]}: would type, store or print a key (the server "
+                                  f"provides keys in its own environment; only the present / absent check names one)")
         for c in split_commands(b["body"]):
             n_cmd += 1
             prog, err = check_command(c, b["section"])
             if err:
                 errors.append(f"line {b['start']}: {c['raw'][:120]}: {err}")
+            serr = ssh_error(c)
+            if serr:
+                errors.append(f"line {b['start']}: {c['raw'][:120]}: {serr}")
             if prog in ("paperparse-index", "scripts/paperparse-findbench", "scripts/paperparse-corpus",
                         "scripts/paperparse-corpus-remote", "scripts/serve-model.sh", "$PP_VLLM/bin/hf"):
                 n_tool += 1
@@ -448,22 +482,31 @@ def check_runbook_text(text: str, *, name: str = "runbook") -> dict:
                 scripts.setdefault(argv[0], set())
                 if argv[0] != "scripts/serve-model.sh" and len(argv) > 1 and not argv[1].startswith("-"):
                     scripts[argv[0]].add(argv[1])
+            if argv == ["env"] and "grep '^PP_'" not in c["raw"]:
+                errors.append(f"line {b['start']}: {c['raw'][:100]}: prints the whole environment (keys included); "
+                              f"filter it: env | grep '^PP_'")
             if prog == "paperparse-index" and "preflight" in argv:
                 preflight = True
             operator_section = b["section"] not in ("L",)
-            if operator_section and ("--allow-hosted" in argv or _hosted_model(argv)):
-                errors.append(f"line {b['start']}: {c['raw'][:100]}: a hosted (paid) arm in the operator's part "
-                              f"(no key on the server: hosted arms belong to Appendix L)")
+            if operator_section and ("--allow-hosted" in argv or _hosted_model(argv) or
+                                     (len(argv) > 1 and argv[1] == "bakeoff")):
+                if b["sub"] not in HOSTED_STEPS:
+                    errors.append(f"line {b['start']}: {c['raw'][:100]}: a hosted (paid) arm outside the optional "
+                                  f"server step {HOSTED_STEP} (and the sweeps of 3.17 that read its vectors)")
+                elif not key_checked:
+                    errors.append(f"line {b['start']}: {c['raw'][:100]}: a hosted (paid) arm before {HOSTED_STEP}'s "
+                                  f"key-present check")
             if (operator_section and argv[:1] == ["scripts/serve-model.sh"] and len(argv) > 2 and argv[2] == "start"
                     and "PP_GPUS" not in c["env"] and "--gpus" not in argv):
                 errors.append(f"line {b['start']}: {c['raw'][:100]}: a server start without its PP_GPUS= prefix "
                               f"or --gpus")
             if "--max-usd" in argv:
                 usd = float(argv[argv.index("--max-usd") + 1])
+                group = caps["server" if operator_section else "laptop"]
                 if "embed" in argv:
-                    hosted_usd += usd
+                    group[0] += usd
                 elif "bakeoff" in argv:
-                    bakeoff_usd += usd
+                    group[1] += usd
                 elif "--allow-hosted" in argv and usd > HOSTED_CEILING_USD:
                     errors.append(f"line {b['start']}: --max-usd {usd:g} above the ${HOSTED_CEILING_USD:g} ceiling")
             for inner in c["inner"]:  # a tool command inside $(…) is checked too
@@ -473,8 +516,9 @@ def check_runbook_text(text: str, *, name: str = "runbook") -> dict:
                         _, ierr = check_command(ic, b["section"])
                         if ierr:
                             errors.append(f"line {b['start']}: $({inner[:80]}): {ierr}")
-    if hosted_usd + bakeoff_usd > HOSTED_CEILING_USD:
-        errors.append(f"hosted caps add up to ${hosted_usd + bakeoff_usd:g} > ${HOSTED_CEILING_USD:g}")
+    for group, (h, k) in caps.items():  # the laptop's L.3 is the fallback of 3.16, never both
+        if h + k > HOSTED_CEILING_USD:
+            errors.append(f"hosted caps add up to ${h + k:g} > ${HOSTED_CEILING_USD:g} ({group})")
     if not preflight:
         errors.append("no `paperparse-index preflight` step")
     errors += variable_errors(bs) + order_errors(bs)
@@ -484,8 +528,35 @@ def check_runbook_text(text: str, *, name: str = "runbook") -> dict:
         if m:
             errors.append(f"a conditional about the machine's resources: {m.group(0)!r}")
     return {"runbook": p, "bash_blocks": sum(1 for b in bs if b["lang"] == "bash"), "commands": n_cmd,
-            "tool_commands": n_tool, "hosted_usd": hosted_usd, "bakeoff_usd": bakeoff_usd,
+            "tool_commands": n_tool, "hosted_usd": caps["server"][0], "bakeoff_usd": caps["server"][1],
+            "laptop_hosted_usd": caps["laptop"][0], "laptop_bakeoff_usd": caps["laptop"][1],
+            "hosted_key_check": key_checked,
             "scripts": {k: sorted(v) for k, v in sorted(scripts.items())}, "errors": errors}
+
+
+_HOST_PATH = re.compile(r"^(?:[A-Za-z0-9._%+-]+@)?[A-Za-z0-9][A-Za-z0-9.-]*:(?!//)")
+
+
+def ssh_error(cmd: dict) -> str | None:
+    """Why a command needs SSH (None: it does not)."""
+    argv = cmd.get("argv") or []
+    if not argv:
+        return None
+    head = argv[0]
+    if head in ("ssh", "scp", "sftp", "sshfs"):
+        return NO_SSH
+    if head == "rsync" and (any(_HOST_PATH.match(_expand(a)) for a in argv[1:] if not a.startswith("-"))
+                            or "-e" in argv or any(a.startswith(("--rsh", "-e")) for a in argv[1:])):
+        return NO_SSH
+    if head == "scripts/paperparse-corpus-remote":
+        return f"the remote wrapper {NO_SSH}; search the sample copy instead"
+    rest = argv[3:] if argv[1:3] == ["-m", "paperparse_ext.index"] else argv[1:]
+    if (head in ("scripts/paperparse-index", "$PP_VLLM/bin/python") and rest[:1] == ["pull"]
+            and any(a == "--from" or a.startswith("--from=") for a in rest)):
+        return f"`pull --from` (rsync over SSH) {NO_SSH}"
+    if head == "scripts/paperparse-corpus" and "session" in argv and "--remote" in argv:
+        return f"`--remote` {NO_SSH}"
+    return None
 
 
 def _hosted_model(argv: list[str]) -> bool:
@@ -502,7 +573,7 @@ def _hosted_model(argv: list[str]) -> bool:
 VAR_USE = re.compile(r"\$\{?([A-Za-z_][A-Za-z0-9_]*)")
 VAR_DEF = re.compile(r"(?:^|[\s;&|(])(?:export\s+)?((?:[A-Za-z_][A-Za-z0-9_]*=\S*\s*)+)")
 PLAN_VARS = ("PP_EMBEDDER", "PP_EMBED_PROFILE", "PP_TEXT_FORM", "PP_LLM_PROFILE", "PP_RERANK_PROFILE")
-ALWAYS_DEFINED = {"HOME", "PATH", "USER"}
+ALWAYS_DEFINED = {"HOME", "PATH", "USER"} | SERVER_ENV
 
 
 def variable_errors(bs: list[dict]) -> list[str]:

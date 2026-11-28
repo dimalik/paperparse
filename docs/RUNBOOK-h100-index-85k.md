@@ -1,9 +1,10 @@
 # Runbook: build the search index of the parsed arXiv papers on the H100 machine (paperparse)
 
 You are building the search index over the papers you parsed with the bulk-parse runbook. Two visits:
-**visit 1** builds a pilot on 5 000 of the papers, measures every option and sends back reports and a
-sample; **visit 2** (weeks later, after the owner's review) builds the full index from a committed
-configuration and sends back reports and a second sample. The full index stays on this machine.
+**visit 1** builds a pilot on 5 000 of the papers, measures every option and writes one transfer directory (reports
+and a sample) that you hand to the owner; **visit 2** (weeks later, after the owner's review) builds the full index
+from a committed configuration and writes a second transfer directory (reports and a second sample). The full index
+stays on this machine.
 
 Every step below is one block of commands followed by four lines:
 **Takes** (wall time on this machine), **Writes** (what appears), **Check** (how you know it worked) and
@@ -17,8 +18,13 @@ Appendix L (owner's laptop, not for you).
 
 ## 0. Hard rules
 
-- No key on this machine: no step needs one, and you never type or store one. (The paid comparison runs happen on the
-  owner's laptop.)
+- Keys: this machine provides its API keys through its own environment (`OPENROUTER_API_KEY` for OpenRouter). Never
+  type, store or print a key. The only step that uses one is the optional 3.16: it checks that the key is present
+  (printing only "present" or "absent") and is skipped when it is absent.
+- No SSH either way: nothing here connects to the owner's laptop, and the owner does not connect here. Code and
+  configuration arrive through GitHub (`git fetch`); what goes back is the directory that `paperparse-index export`
+  writes (sections 4 and 6), which you hand to the owner on any medium (its parts are below 4 GB, so FAT / exFAT
+  media work). Failure archives (8.4) go the same way: the files in `$PP_OUT`, by hand.
 - Never edit, move or delete files under `$PP_PARSED` (the parse output) once `run bundle` has run.
 - One stage at a time. A second `run` while one is active stops with exit 4; wait for the first.
 - Never delete anything inside an index directory by hand. A stage that must start over is run again with
@@ -38,7 +44,7 @@ export PP_INDEX=/path/to/index-pilot             # visit 1: new and empty; visit
 export PP_SAMPLE=/path/to/index-sample-s2        # visit 2 only: new and empty
 export PP_MODELS=/path/to/weights                # model weights (≈ 140 GB)
 export PP_VLLM=/path/to/env-vllm-index           # the new environment for the model servers (step 2.3)
-export PP_OUT=/path/to/send-back                 # everything you send back is collected here
+export PP_OUT=/path/to/send-back                 # what goes back to the owner is collected here (sections 4, 6, 8.4)
 export PP_GPUS=0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
 export PP_EXPECTED=85000                         # the number of papers you believe were parsed
 llm_eps() { scripts/serve-model.sh llm-qwen3.8-27b status | python3 -c 'import json,sys; print(" ".join("--endpoint " + r["url"] for r in json.load(sys.stdin) if r["up"]))'; }
@@ -395,16 +401,48 @@ scripts/paperparse-findbench sweep plan --index $PP_INDEX --where S
 **Takes:** seconds.
 **Writes:** nothing.
 **Check:** exit 0; stderr lists every sweep with its needs and estimates, then `total [est.]` and
-`preflight errors: 0`. A warning that the hosted comparison arms are not run is expected: they are run on the laptop
-(Appendix L.3), never here.
+`preflight errors: 0`. A warning that the hosted comparison arms are not run (with their estimate in $) is expected:
+the optional step 3.16 makes their vectors when this machine has the key.
 **If it fails:** exit 2 lists preflight errors: reference vectors / rerank references missing → step 2.6; `$PP_VLLM`
 version differs from the lock → step 2.3; disk → stop and send the plan output. Exit 3: wrong `$PP_INDEX`.
 
-### 3.16 (No hosted arms on this machine)
+### 3.16 Optional: the hosted comparison arms (only when this machine provides the key)
 
-The hosted comparison arms need a key and are run by the owner on the pulled sample (Appendix L.3). Nothing to do here.
+The comparison arms embed the pilot with three hosted models (paid, at most $53 in total; the ceiling is $56). They are
+optional: without them the sweeps finish as usual, and the owner may run them on the sample copy (Appendix L.3).
+First check that the key is in this machine's environment; the line prints only whether it is there, never the key.
+
+```bash
+test -n "${OPENROUTER_API_KEY:-}" && echo "hosted key: present" || echo "hosted key: absent (skip the rest of 3.16)"
+```
+**Takes:** instant.
+**Writes:** nothing.
+**Check:** it prints `hosted key: present`: run the next block. It prints `hosted key: absent …`: skip the rest of 3.16
+and run 3.17's first block (the plain one); note "3.16 skipped: no key" for the owner.
+**If it fails:** nothing can fail here. Never type, export or print a key to make it pass.
+
+Only after `hosted key: present`, and only if 3.15 printed a hosted estimate of at most $56:
+
+```bash
+scripts/paperparse-index run embed --index $PP_INDEX --model openai/text-embedding-3-small@1024 --max-usd 4
+scripts/paperparse-index run embed --index $PP_INDEX --model openai/text-embedding-3-large@1024 --max-usd 22
+scripts/paperparse-index run embed --index $PP_INDEX --model google/gemini-embedding-001@1536 --max-usd 26
+scripts/paperparse-findbench bakeoff --index $PP_INDEX --max-usd 1
+scripts/paperparse-findbench sweep plan --index $PP_INDEX --where S --allow-hosted --max-usd 56
+```
+**Takes:** 10–40 min per arm (network-bound); at most $53 in total, each line under its own cap; the plan seconds.
+**Writes:** `vectors/<hosted arm>/` (≈ 2 KB, 2 KB and 3 KB per dense record: ≈ 3.6 GB for 0.5 M records),
+`reports/embed.<arm>.{json,md}`, the hosted arms' query vectors and the bake-off table.
+**Check:** each `run embed` first prints the live price and its estimate, then `gate: pass`; `bakeoff` exits 0; the
+last line exits 0 with `preflight errors: 0`. Then run 3.17's second block (the one with `--allow-hosted`).
+**If it fails:** an estimate above a line's cap stops that line with exit 2 before anything is spent: skip the rest of
+3.16 and run 3.17's first block (the plain one); note which line stopped. `run embed` exit 2 "no OpenRouter key": the key left
+the environment; same as absent. The last line exits 2 naming an arm without vectors: one of the lines above did not
+finish; run it again once, else run 3.17's first block.
 
 ### 3.17 Sweeps: run until nothing is pending
+
+Without 3.16 (no key, or 3.16 stopped), the plain block:
 
 ```bash
 scripts/paperparse-index run sweeps --index $PP_INDEX --where S --judge require
@@ -415,12 +453,27 @@ scripts/paperparse-findbench sweep status --index $PP_INDEX
 table at the top of `reports/bench.md`, lexical / chunk variants and their vectors.
 **Check:** `run sweeps` exits 0; `sweep status` shows every sweep `adopted`, `not confirmed`, `default kept`, `blocked`
 or `checked` — none `pending` or `failed`.
+**If it fails:** as the block below.
+
+After 3.16 ran to the end (its last line printed `preflight errors: 0`), this block instead — the same, with the
+hosted comparison arms read from the vectors 3.16 made (the sweeps never embed hosted themselves):
+
+```bash
+scripts/paperparse-index run sweeps --index $PP_INDEX --where S --judge require --allow-hosted --max-usd 56
+scripts/paperparse-findbench sweep status --index $PP_INDEX
+```
+**Takes:** as the plain block.
+**Writes:** `bench/sweeps/` (state, runs), `reports/sweeps.{json,md}`, `reports/sweeps-detail.json`, the tunables
+table at the top of `reports/bench.md`, lexical / chunk variants and their vectors.
+**Check:** `run sweeps` exits 0; `sweep status` shows every sweep `adopted`, `not confirmed`, `default kept`, `blocked`
+or `checked` — none `pending` or `failed`.
 **If it fails:** exit 5: a sweep waits for a server; the stderr line `next:` names the command (a
 `PP_GPUS=… scripts/serve-model.sh <profile> start`, the same line as in 3.4); run it, then run the first line again.
 Exit 1: an arm or build failed: read the end of `reports/sweeps.md` and `tail -50 $PP_INDEX/logs/sweeps.log`, rerun
-once; a second exit 1: stop and send both. Exit 2: preflight (3.15). A rerank arm skipped in 3.4 / 3.4b: once every
-other sweep is final, `run sweeps` keeps exiting 5 with `next:` naming that profile (S-R waits for it): do not start it;
-mark it unsupported with the next block, then run the first line above again.
+once; a second exit 1: stop and send both. Exit 2: preflight (3.15); with `--allow-hosted`, exit 2 naming an arm without
+vectors: use the plain block. A rerank arm skipped in 3.4 / 3.4b: once every other sweep is final, `run sweeps` keeps
+exiting 5 with `next:` naming that profile (S-R waits for it): do not start it; mark it unsupported with the next block,
+then run the block you used (plain or with `--allow-hosted`) again.
 
 A rerank server that does not come up after two `start` attempts (3.4 / 3.4b), or an embed server that fails that way
 during this step (3.17) only, while `run sweeps` keeps naming it under `next:`: mark it unsupported, with its reason in
@@ -431,21 +484,19 @@ you to type the profile name `next:` printed (e.g. `rerank-nemotron-8b`) and Ent
 ```bash
 read -r PP_DEAD_PROFILE
 scripts/paperparse-index mark-profile --index $PP_INDEX --profile $PP_DEAD_PROFILE --unsupported --reason "did not come up after two starts on this server (see logs/serve-$PP_DEAD_PROFILE*.log)"
-scripts/paperparse-index run sweeps --index $PP_INDEX --where S --judge require
-scripts/paperparse-findbench sweep status --index $PP_INDEX
 ```
-**Takes:** seconds for the mark; then as the block above.
+**Takes:** seconds; then run the sweeps block you used above (plain, or with `--allow-hosted` after 3.16) again.
 **Writes:** `index.json: unsupported_profiles` (the profile and its reason); `bench/sweeps/state.json` lists the dropped
 arms under `dropped`; `reports/sweeps.md` gets an "Unsupported profiles" section; the release lists them.
-**Check:** `mark-profile` prints `{"profile": …, "unsupported": true, …}` and exits 0; `run sweeps` no longer names the
-profile under `next:` and exits 0; `sweep status` shows every sweep final.
+**Check:** `mark-profile` prints `{"profile": …, "unsupported": true, …}` and exits 0; the sweeps block run again no
+longer names the profile under `next:` and exits 0; `sweep status` shows every sweep final.
 **If it fails:** `mark-profile` exit 2 with `error.code` `default_arm`: the profile serves a sweep's default arm or the
 adopted model — it cannot be dropped: stop and send the message with the server's log tail (8.4). `role_refused`: an
 LLM or the composite query profile (the judge and the LLM passes have no alternative): restart it as in 3.4, else stop
 and send. `unknown_profile`: the name was mistyped; run the block again. Exit 4: another run holds the lock; wait.
-Send the reason with the reports (section 4). After a server comes up later after all:
-`scripts/paperparse-index mark-profile --index $PP_INDEX --profile $PP_DEAD_PROFILE --supported`, then `run sweeps`
-again (the dropped arms are evaluated).
+Note the reason for the owner (it is in the reports of section 4). After a server comes up later after all:
+`scripts/paperparse-index mark-profile --index $PP_INDEX --profile $PP_DEAD_PROFILE --supported`, then the sweeps
+block again (the dropped arms are evaluated).
 
 ### 3.18 Stop every model server
 
@@ -473,12 +524,11 @@ scripts/paperparse-index gate pilot --index $PP_INDEX
 scripts/paperparse-findbench sweep bundle --index $PP_INDEX --out $PP_OUT/sweeps-bundle-pilot.tar.gz
 scripts/paperparse-index report --tar --index $PP_INDEX
 cp $PP_INDEX/reports-pilot-5000.tar.gz $PP_OUT/
-tar -C $PP_INDEX -czf $PP_OUT/bench-pilot.tar.gz --exclude=bench/sets/cache bench
 ls -l $PP_OUT
 ```
 **Takes:** release 2–5 min; the rest seconds.
 **Writes:** `release.json`, `release-files-sample.txt`, `text/`, `enrich/*.tar`; in `$PP_OUT`: the report archive
-(< 5 MB), the sweeps bundle, `bench-pilot.tar.gz` (0.2–0.5 GB), the reference files of 2.6.
+(< 5 MB), the sweeps bundle, the reference files of 2.6 (`bench/` itself goes into the transfer directory, section 4).
 **Check:** `run release` ends `gate: pass`; `verify-release` prints `ok` and exits 0; `gate pilot` prints `GO` (or
 `WARN` lines followed by `GO`).
 **If it fails:** `run release` exit 2 `sweeps_not_final`: 3.17 is not finished (with a skipped rerank arm: mark it
@@ -502,29 +552,35 @@ scripts/paperparse-index verify-release --index $PP_INDEX
 
 ## 4. Send back after visit 1
 
-Send the files in `$PP_OUT` (≈ 0.5 GB):
+Everything goes back in one directory: the sample release S1 (tiers T1–T4 and `bench/`, tier B), with the report
+archive, the sweeps bundle and the reference files of 2.6 carried along under `extra/`.
 
-```text
-reports-pilot-5000.tar.gz       every stage's report, the logs' tails, index.json
-sweeps-bundle-pilot.tar.gz      the sweep results (no vectors)
-bench-pilot.tar.gz              bench/ without the dataset cache
-qwen3-embedding-4b.json, qwen3-embedding-8b.json, rerank-smoke.json   the reference files of 2.6
+```bash
+df -h $PP_OUT
+scripts/paperparse-index export --index $PP_INDEX --out $PP_OUT/transfer-s1 --tier T1 --tier T2 --tier T3 --tier T4 --tier B --add $PP_OUT/reports-pilot-5000.tar.gz --add $PP_OUT/sweeps-bundle-pilot.tar.gz --add $PP_OUT/qwen3-embedding-4b.json --add $PP_OUT/qwen3-embedding-8b.json --add $PP_OUT/rerank-smoke.json
+du -sh $PP_OUT/transfer-s1
+cat $PP_OUT/transfer-s1/README.txt
 ```
+**Takes:** 5–20 min (it re-hashes the sample, then writes it once).
+**Writes:** `$PP_OUT/transfer-s1/`: `release.json`, `bundle.tar.0000`, `bundle.tar.0001`, … (parts of at most 4 GB),
+`extra/` (the five files above), `bundle.json`, `MANIFEST.sha256`, `README.txt`. Nothing in `$PP_INDEX` changes.
+**Check:** `df` shows more free space than the "sample release" figure (below) plus 1 GB; `export` exits 0 and its last
+stderr line ends `give this directory to the owner`; `du` prints about that figure; `README.txt` lists the parts and
+the five extra files.
+**If it fails:** exit 1 `not_verified`: the release changed after 3.19: run 3.19's `run release … --redo` and
+`verify-release` lines, then this block again. Exit 2 `no_space`: free space in `$PP_OUT` (or point `--out` at another
+disk) and run it again. Exit 2 `usage` naming an `--add` file: a file of 2.6 / 3.19 is missing; run that step's line
+again. An interrupted export: run the same command again (intact parts are kept, checked by hash).
 
-Tell the owner the machine's address and the value of `$PP_INDEX`; the owner pulls the sample release from the laptop
-with `paperparse-index pull` over SSH. Its size is the "sample release" figure that `plan` prints at the end (stderr
-line `total [est.]`): the SQLite store (the "projected SQLite size" of `reports/chunk.md`, 3–6 GB) + the dense records
-of `reports/chunk.md` × 15.4 KB (the three arms' vectors: 1 024 + 2 560 + 4 096 dimensions × 2 bytes) + 0.4 MB per
-paper of text — about 0.5 M records → 7.7 GB of vectors, ≈ 12–16 GB in total. That figure covers the base vector
-sets only: the vector sets the sweeps built (text forms, chunk variants, derived widths) are in T3 too and add to it;
-when the laptop's disk is tight, the owner pulls one arm with `--model` (Appendix L.1b). Leave `$PP_INDEX` exactly as it
-is.
+Give the directory `$PP_OUT/transfer-s1` to the owner, complete (every file; any medium). Its size is the "sample
+release" figure that `plan` prints at the end (stderr line `total [est.]`): the SQLite store (the "projected SQLite
+size" of `reports/chunk.md`, 3–6 GB) + the dense records of `reports/chunk.md` × 15.4 KB (the three arms' vectors:
+1 024 + 2 560 + 4 096 dimensions × 2 bytes) + 0.4 MB per paper of text — about 0.5 M records → 7.7 GB of vectors,
+≈ 12–16 GB in total, plus 0.2–0.5 GB of `bench/`. That figure covers the base vector sets only: the vector sets the
+sweeps built (text forms, chunk variants, derived widths) and the hosted arms of 3.16 (≈ 3.6 GB) are in T3 too and add
+to it. Leave `$PP_INDEX` exactly as it is.
 
-If the owner asks for a push instead of a pull, the owner gives you an address on the laptop's side; push the same files
-with `rsync -a --partial --files-from=$PP_INDEX/release-files-sample.txt $PP_INDEX/` followed by that address (the list
-holds exactly the sample's files, `release.json` first).
-
-**Stop here. The full run needs the configuration from the owner's review (tag `index-85k-r2`).**
+**Stop here. The full run needs the configuration from the owner's review (tag `index-85k-r2`, through GitHub).**
 
 ## 5. Visit 2 — the full build
 
@@ -792,34 +848,38 @@ adopted one; a `WARN defaults_not_applied_advisory` for a clamped IVF build is e
 
 ## 6. Send back after visit 2
 
-```text
-reports-full.tar.gz                    the full build's reports
-bench-full.tar.gz                      bench/ of the full build without the dataset cache
-reports-sample-5000-of-full.tar.gz     the sample S2's reports
-```
-
-Tell the owner the value of `$PP_SAMPLE`; the owner pulls S2 (≈ 6–10 GB: one arm's vectors). The full release stays in
-`$PP_INDEX` and is not copied. For searches from the owner's laptop, leave the query servers running on one GPU:
+One directory again: the sample S2 (T1–T4 and its `bench/`), with the full build's report archive and `bench/` archive
+and S2's report archive under `extra/`. The full release stays in `$PP_INDEX` and is not copied.
 
 ```bash
-PP_GPUS=0 scripts/serve-model.sh query start
-scripts/serve-model.sh query status
+df -h $PP_OUT
+scripts/paperparse-index export --index $PP_SAMPLE --out $PP_OUT/transfer-s2 --tier T1 --tier T2 --tier T3 --tier T4 --tier B --add $PP_OUT/reports-full.tar.gz --add $PP_OUT/bench-full.tar.gz --add $PP_OUT/reports-sample-5000-of-full.tar.gz
+du -sh $PP_OUT/transfer-s2
+cat $PP_OUT/transfer-s2/README.txt
 ```
-**Takes:** up to 15 min.
-**Writes:** pid files and logs under `$PP_INDEX/run/` and `$PP_INDEX/logs/`.
-**Check:** two entries `up` on GPU 0 (one when no reranker was adopted).
-**If it fails:** as 3.4. If the owner does not want remote search, run `scripts/serve-model.sh query stop` instead;
-lexical, card, facet, graph and results searches keep working without it.
+**Takes:** 5–15 min.
+**Writes:** `$PP_OUT/transfer-s2/` (as section 4: `release.json`, the parts, `extra/` with the three archives,
+`bundle.json`, `MANIFEST.sha256`, `README.txt`). Nothing in `$PP_SAMPLE` or `$PP_INDEX` changes.
+**Check:** `export` exits 0 and ends `give this directory to the owner`; `du` prints ≈ 6–10 GB (one arm's vectors) plus
+the archives; `README.txt` lists the parts and the three extra files.
+**If it fails:** as section 4 (`not_verified`: 5.13's `run release` and `verify-release` lines with `$PP_INDEX` set to
+`$PP_SAMPLE` as 5.13 does, then this block again).
+
+Give the directory `$PP_OUT/transfer-s2` to the owner, complete (every file; any medium). Searching the full index from
+the owner's laptop would need SSH, which this setup does not have: the query servers are not left running (5.13
+stopped them), and the owner searches the sample S2.
 
 ## 7. The owner's queries (whenever a query file arrives, at these points only)
 
 When it may run: in visit 1 only after 3.19 (every server of 3.4 stopped in 3.18); in visit 2 only after section 6
-(the full release exists; the query servers may hold GPU 0). Never while a stage of sections 3 or 5 is running.
+(the full release exists). Never while a stage of sections 3 or 5 is running.
 
-The owner puts the file into `$PP_OUT` as `user-queries.tsv`. GPU 0 may hold the query servers (section 6): the lines
-below use GPUs 1–5 only and stop only those.
+The file arrives through GitHub: the owner pushes it as `configs/user-queries.tsv` on the branch `index-85k-queries`.
+The first line copies it into `$PP_OUT` without changing the checkout. The lines below use GPUs 1–5 only and stop only
+those.
 
 ```bash
+git fetch origin index-85k-queries && git show FETCH_HEAD:configs/user-queries.tsv > $PP_OUT/user-queries.tsv
 eval "$(scripts/paperparse-index plan --index $PP_INDEX --vars)"
 scripts/serve-model.sh $PP_EMBED_PROFILE start --gpus 1
 scripts/serve-model.sh $PP_LLM_PROFILE start --gpus 2,3,4,5
@@ -833,8 +893,9 @@ scripts/paperparse-index verify-release --index $PP_INDEX
 **Writes:** `bench/sets/qs-u.jsonl`, its runs and judgments, a new section in `reports/bench.md`, a new
 `release.json` that includes them.
 **Check:** `add-set` exits 0 and prints the set's size; `run release` ends `gate: pass`; `verify-release` `ok`.
-**If it fails:** exit 2 naming a line of the file: send the message (the file is malformed). Exit 5: a server is down:
-run its `start` line above again.
+**If it fails:** `git show` says the path does not exist: the owner has not pushed it yet; wait. Exit 2 naming a line of
+the file: send the message (the file is malformed). Exit 5: a server is down: run its `start` line above again. To give
+the owner the new release, export it as in section 4 / 6 into a new directory (e.g. `$PP_OUT/transfer-s1-qs-u`).
 
 ## 8. Failures
 
@@ -887,7 +948,7 @@ tail in `$PP_OUT`.
 **Check:** the archive is a few MB.
 **If it fails:** send the failing command's own output instead.
 
-Send the two files, the command you ran, and its exit code.
+Give the owner the two files (they are in `$PP_OUT`; by hand, any medium), the command you ran, and its exit code.
 
 ## 9. Time and disk
 
@@ -904,7 +965,7 @@ Send the two files, the command you ran, and its exit code.
 | bench (3.12–3.14 / 5.8–5.10) | 2–4 h | 2–5 h | 0.2–0.5 GB |
 | sweeps (3.17) / re-sweeps (5.11) | 2–7 h | 3–6 h | variants: 2–10 GB |
 | release, archives (3.19 / 5.12) | 10 min | 15–40 min | text tars ≈ 2 GB / 35 GB |
-| sample release S1 (pulled, section 4) | — | — | SQLite + 15.4 KB × dense records + 0.4 MB × papers ≈ 12–16 GB |
+| sample release S1 (exported, section 4) | — | — | SQLite + 15.4 KB × dense records + 0.4 MB × papers ≈ 12–16 GB in `$PP_OUT/transfer-s1` |
 | sample S2 (5.13) | — | 1–2 h | 6–10 GB |
 | **Total** | **≈ 12–20 h** | **≈ 18–30 h** | pilot ≈ 30 GB, full ≈ 250 GB |
 
@@ -914,44 +975,49 @@ not run yet — the table of that run is added here when it exists.
 
 ## Appendix L — on the owner's laptop (not for the operator)
 
+No SSH either way in this setup: the laptop never connects to the server. Code and configuration go to the server
+through GitHub (tags, the `index-85k-queries` branch of section 7); the operator hands back a transfer directory
+(`$PP_OUT/transfer-s1` after visit 1, `$PP_OUT/transfer-s2` after visit 2), which you copy onto the laptop.
+
 ### L.0 Variables on the laptop
 
 ```bash
-export PP_SERVER=server-ssh-name                 # the SSH name of the H100 machine
-export PP_INDEX=/path/on/server/index-pilot      # the value the operator sent (S1); after visit 2 the full build's
-export PP_SAMPLE=/path/on/server/index-sample-s2 # the value the operator sent after visit 2
-export PP_LOCAL=/path/to/corpus-arxiv-sample     # the laptop's copy of a sample (new, empty for a first pull)
-export PP_RECEIVED=/path/to/received-files       # where the operator's send-back files were saved
-export PP_REPO_REMOTE=/path/on/server/paperparse # the checkout on the server
+export PP_BUNDLE=/path/to/transfer-s1            # the operator's transfer directory, copied here (S1; transfer-s2 after visit 2)
+export PP_LOCAL=/path/to/corpus-arxiv-sample     # the laptop's copy of a sample (new, empty for a first import)
+export PP_RECEIVED=$PP_BUNDLE/extra              # the files carried along: reports, sweeps bundle, reference files
 env | grep '^PP_' | sort
 ```
 **Takes:** seconds.
 **Writes:** nothing.
-**Check:** the six values print.
+**Check:** the three values print; `$PP_BUNDLE` holds `MANIFEST.sha256` and `README.txt`.
 **If it fails:** fix the line.
 
-### L.1 Pull and verify a sample (S1 after visit 1 from `$PP_INDEX`, S2 after visit 2 from `$PP_SAMPLE`)
+### L.1 Import and verify a sample (S1 after visit 1, S2 after visit 2)
 
 ```bash
+cat $PP_BUNDLE/README.txt
 df -h $PP_LOCAL/..
-scripts/paperparse-index pull --from $PP_SERVER:$PP_INDEX --to $PP_LOCAL --tier T1 --tier T2 --tier T3 --tier T4 --tier B
+scripts/paperparse-index pull --from-dir $PP_BUNDLE --to $PP_LOCAL
 scripts/paperparse-index verify-release --index $PP_LOCAL
 ```
-**Takes:** 10–40 min for 12–16 GB (S1) / 6–10 GB (S2).
-**Writes:** the sample release in `$PP_LOCAL` (T1–T4 and `bench/`, tier B), `pulled.json`.
-**Check:** `df` shows more free space than the sample release figure of the operator's `plan` output (the
-"sample release ≈ … GB" at the end of its `total [est.]` line) plus 8 GB for L.3; `pull` exits 0 with
-`tiers_present` T1–T4 and B; `verify-release` `ok`.
-**If it fails:** not enough space: use L.1b instead. Exit 5 or rsync 23: rerun (it resumes); `other_build`:
-`$PP_LOCAL` holds another release.
+**Takes:** 5–20 min for 12–16 GB (S1) / 6–10 GB (S2); no network.
+**Writes:** the sample release in `$PP_LOCAL` (the bundle's tiers: T1–T4 and `bench/`, tier B), `pulled.json`. The
+bundle is read, never changed; `extra/` stays in it.
+**Check:** `df` shows more free space than the bundle's size in `README.txt` × 1.1 plus the text (≈ 0.4 MB per paper)
+plus 8 GB for L.3; `pull` exits 0 with `tiers_present` T1–T4 and B and lists the extra files; `verify-release` `ok`.
+**If it fails:** not enough space (`no_space`): use L.1b instead. Exit 1 `not_verified` naming parts or extra files:
+copy those files (or the whole directory) from the medium again and rerun (nothing was written yet). Exit 2
+`bad_release`: the directory is not a complete, unedited bundle of one release (`release.json` stale or edited, a
+foreign name in `MANIFEST.sha256`): ask the operator for a new export. `other_build`: `$PP_LOCAL` holds another
+release; use a new directory. An interrupted import: rerun (it resumes; no tier counts as present until it finishes).
 
-### L.1b The same pull with one arm's vectors (when the disk is short)
+### L.1b The same import with one arm's vectors (when the disk is short)
 
 ```bash
-scripts/paperparse-index pull --from $PP_SERVER:$PP_INDEX --to $PP_LOCAL --tier T1 --tier T2 --tier T3 --tier T4 --tier B --model qwen3-embedding-0.6b
+scripts/paperparse-index pull --from-dir $PP_BUNDLE --to $PP_LOCAL --tier T1 --tier T2 --tier T3 --tier T4 --tier B --model qwen3-embedding-0.6b
 scripts/paperparse-index verify-release --index $PP_LOCAL
 ```
-**Takes:** 5–20 min (S1 without the 4B and 8B vectors: ≈ 6–9 GB).
+**Takes:** 5–15 min (S1 without the 4B and 8B vectors: ≈ 6–9 GB written).
 **Writes:** as L.1, with T3 holding only `vectors/qwen3-embedding-0.6b/`.
 **Check:** `tiers_present` lists `T3:qwen3-embedding-0.6b`; `verify-release` `ok` (the other sets are skipped, not
 failed).
@@ -972,7 +1038,10 @@ scripts/paperparse-corpus --corpus $PP_LOCAL search "grammatical error correctio
 **If it fails:** `parity --serving` needs the laptop's local query embedder up (`serve-model.sh query start` with
 `PAPERPARSE_SERVE_DIR` set); a `REGRESSION` line: compare with the server's numbers before anything else.
 
-### L.3 Hosted comparison arms on S1, the hosted fallback parity, the audit sheets
+### L.3 Hosted comparison arms on S1 (only when the server skipped 3.16), the hosted fallback parity, the audit sheets
+
+The four paid lines below are the laptop fallback of the server's step 3.16: run them only when the operator noted
+"3.16 skipped" (S1 then has no `vectors/` of the hosted arms); never both.
 
 ```bash
 df -h $PP_LOCAL
@@ -988,7 +1057,7 @@ scripts/paperparse-findbench gold apply --index $PP_LOCAL --sheet $PP_LOCAL/benc
 the parity; seconds for the sheets.
 **Writes:** `vectors/<hosted arm>/` (≈ 2 KB, 2 KB and 3 KB per dense record: ≈ 3.6 GB for 0.5 M records), the bake-off
 table, `gates.G-PAR-fallback`, the user's audit applied to judgments and the core gold.
-**Check:** `df` shows at least 8 GB free before the first `run embed` (else free space first, or pull S1 again with the
+**Check:** `df` shows at least 8 GB free before the first `run embed` (else free space first, or import S1 again with the
 `--model` subset of L.1b); each `run embed` prints the live price and its estimate first, then `gate: pass`; every
 other line exits 0.
 **If it fails:** an estimate above a line's cap stops that line with exit 2 before anything is spent: skip that arm.
@@ -1019,18 +1088,11 @@ commit. `init`
 or `plan` refuses an adopted tokenizer, chunk setting, width or precision: the full build cannot apply it yet; do not
 tag (the fix is a separate package).
 
-### L.5 Remote search on the full index (after visit 2)
+### L.5 Remote search on the full index — not available in this setup
 
-```bash
-export PAPERPARSE_REMOTE=$PP_SERVER PAPERPARSE_REMOTE_REPO=$PP_REPO_REMOTE PAPERPARSE_REMOTE_CORPUS=$PP_INDEX
-scripts/paperparse-corpus-remote serve-status
-scripts/paperparse-corpus-remote search "grammatical error correction Italian" --target paper -k 5
-```
-**Takes:** seconds (plus the SSH connection).
-**Writes:** nothing.
-**Check:** `serve-status` lists the query servers `up`; the search prints five papers.
-**If it fails:** exit 5 `remote_unreachable`: SSH does not connect; servers down: ask the operator for section 6's
-`query start`.
+`scripts/paperparse-corpus-remote` and `session search|expand --remote` reach the full index over SSH. This setup has
+no SSH between the laptop and the server, so they are not used: search the imported sample S2 (`$PP_LOCAL`), and say
+so when a question needs the full corpus. (The code stays; it works wherever key-based SSH to the server exists.)
 
 ### L.6 Laptop checklist: manual checks still open
 

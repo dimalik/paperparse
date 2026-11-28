@@ -86,7 +86,7 @@ def open_index(corpus: Path):
     rel, present = release_tiers(corpus)
     if rel is not None and "T2" not in present:  # a copy without a verified T2 (absent, or a pull not finished)
         raise TierMissing(f"this copy of the release has no verified record index (tier T2): pull it "
-                          f"(paperparse-index pull --tier T2) or use scripts/paperparse-corpus-remote", tier="T2")
+                          f"(paperparse-index pull --from-dir BUNDLE --tier T2)", tier="T2")
     db = db_path(corpus)
     if not db.is_file():
         raise NotFound(f"no index at {db}; run `add` or `rebuild`")
@@ -102,8 +102,7 @@ def resolve_paper(corpus: Path, ref: str) -> Path:
     if not hits:
         if _text_tier_missing(corpus):
             raise TierMissing(f"no text for {ref!r} here: this copy of the release has no text tier (T4); pull it "
-                              f"(paperparse-index pull --tier T4) or read the full corpus through "
-                              f"scripts/paperparse-corpus-remote", tier="T4")
+                              f"(paperparse-index pull --from-dir BUNDLE --tier T4)", tier="T4")
         raise NotFound(f"no paper matches {ref!r}")
     if len(hits) > 1:
         raise Ambiguous(f"{len(hits)} papers match {ref!r}", candidates=[d.name for d in hits])

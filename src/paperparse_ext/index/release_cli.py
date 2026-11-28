@@ -1,4 +1,5 @@
-"""The release commands of ``paperparse-index`` (PKG-20261127-184): ``verify-release``, ``pull``, ``defaults set``,
+"""The release commands of ``paperparse-index`` (PKG-20261127-184): ``verify-release``, ``pull`` (``--from-dir``: a
+transfer bundle, PKG-20261128-189), ``export`` (the bundle, ``index.transfer``), ``defaults set``,
 ``parity``, ``latency``, ``skill-text``. Exit codes as the CLI's: 0 ok, 1 a check failed, 2 usage / refused,
 3 not found, 5 a service (SSH / rsync, the local query embedder) is not answering."""
 
@@ -95,11 +96,33 @@ def _verify_release(a, out, say, fail) -> int:
 
 def _pull(a, out, say, fail) -> int:
     from .pull import PullError, pull
+    from .transfer import pull_from_dir
     try:
-        res = pull(a.src, Path(a.to), tiers=a.tier, models=a.model, bwlimit=a.bwlimit, log=say)
+        if a.from_dir:
+            if a.bwlimit:
+                return fail("usage", "--bwlimit is an rsync option (--from); a bundle is read from disk", EXIT_USAGE)
+            res = pull_from_dir(Path(a.from_dir), Path(a.to), tiers=a.tier, models=a.model, log=say)
+        else:
+            res = pull(a.src, Path(a.to), tiers=a.tier, models=a.model, bwlimit=a.bwlimit, log=say)
     except PullError as e:
         return fail(e.code, str(e), e.exit_code, **e.extra)
     say(f"pulled {res['files']} files; tiers present: {', '.join(res['tiers_present'])}")
+    for x in res.get("extras") or []:
+        say(f"extra file (verified, left in the bundle): {x['path']}")
+    out(res)
+    return EXIT_OK
+
+
+def _export(a, out, say, fail) -> int:
+    from .pull import PullError
+    from .transfer import PART_BYTES, export
+    try:
+        res = export(Path(a.index), Path(a.out), tiers=a.tier, models=a.model, add=a.add,
+                     part_bytes=a.part_bytes or PART_BYTES, log=say)
+    except PullError as e:
+        return fail(e.code, str(e), e.exit_code, **e.extra)
+    say(f"bundle: {res['out']} ({res['total_bytes'] / 1e9:.3f} GB, {len(res['parts'])} part(s), "
+        f"{len(res['extras'])} extra file(s)); give this directory to the owner")
     out(res)
     return EXIT_OK
 
@@ -276,6 +299,6 @@ def _skill_text(a, out, say, fail) -> int:
 
 
 def dispatch(a, out, say, fail) -> int:
-    fn = {"verify-release": _verify_release, "pull": _pull, "defaults": _defaults, "parity": _parity,
-          "latency": _latency, "skill-text": _skill_text}[a.cmd]
+    fn = {"verify-release": _verify_release, "pull": _pull, "export": _export, "defaults": _defaults,
+          "parity": _parity, "latency": _latency, "skill-text": _skill_text}[a.cmd]
     return fn(a, out, say, fail)

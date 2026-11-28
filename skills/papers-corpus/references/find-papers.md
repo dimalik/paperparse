@@ -2,8 +2,8 @@
 
 Use this when the user wants papers ("find papers on X", "all work on X"); not for one fact or
 number (use `search`, SKILL.md). `$C` is `paperparse-corpus`; every command prints one JSON object.
-`--remote` on `session search` / `session expand` searches the full index on the server (the session
-stays here); the wrapper must pass argv through unchanged. Without a local query embedder a round
+`--remote` on `session search` / `session expand` would search the full index on the server over SSH;
+this setup has no SSH, so sessions run on the local sample. Without a local query embedder a round
 is bm25 only (`degraded`); `--allow-hosted-embed` (a paid call) only if the user agreed.
 
 ## 1. Criteria and session

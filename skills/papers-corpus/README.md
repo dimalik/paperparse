@@ -14,31 +14,27 @@ install time into the skill directory outside the repository, e.g.:
 The generator checks every command it names with `--help` and refuses a committed text with a home
 directory, a user or host name, a `user@host` or a credential path in it (exit 1, the problems listed).
 
-## Two corpora
+## The corpus: a sample copy (no SSH in this setup)
 
-- **The local sample** (5 000 papers, a sample release pulled from the server):
+- **The local sample** (5 000 papers, a sample release). The server's operator writes a transfer directory
+  (`paperparse-index export`, runbook sections 4 / 6) and hands it over on any medium; import it here:
 
-      scripts/paperparse-index pull --from USER@HOST:<sample index dir> --to <sample corpus dir>
+      scripts/paperparse-index pull --from-dir <transfer directory> --to <sample corpus dir>
       scripts/paperparse-index verify-release --index <sample corpus dir>
 
-  `pull` takes the default tiers (T1 paper data, T2 `corpus.sqlite`, T3 vectors + first stages, T4 text),
-  checks free space first, verifies every file and unpacks the text. A copy with only some tiers works
-  for what it has: T1 alone gives card and facet search (`degraded` says so); reads without T4 return
-  `tier_missing` (exit 3).
-- **The full corpus** (85k papers) stays on the server and is searched through
-  `scripts/paperparse-corpus-remote`, the same CLI over SSH. Set, e.g. in your shell profile:
-
-      export PAPERPARSE_REMOTE=USER@HOST              # or an ssh alias
-      export PAPERPARSE_REMOTE_REPO=<checkout on the server>
-      export PAPERPARSE_REMOTE_CORPUS=<full index directory on the server>
-      # optional: export PAPERPARSE_REMOTE_SSH_OPTS="-p 2222"
-
-  Key-based SSH must work non-interactively (`ssh -o BatchMode=yes $PAPERPARSE_REMOTE true`). Without it
-  the wrapper answers `remote_unreachable` (exit 5) and the agent falls back to the sample. Arguments
-  reach the server as one argument each (POSIX single-quoting); maintenance and session commands and any
-  `--corpus` / `--db` are refused before connecting. `scripts/paperparse-corpus-remote serve-status`
-  shows whether the query servers (dense search, rerank) are up; starting them stays a human action on
-  the server (`PP_GPUS=0 scripts/serve-model.sh query start`).
+  The import needs no network. It checks `MANIFEST.sha256`, `release.json` (its `release_sha256`, every path)
+  and free space first, verifies every file, unpacks the text and resumes when run again. Default tiers: the
+  bundle's (T1 paper data, T2 `corpus.sqlite`, T3 vectors + first stages, T4 text, B `bench/`); `--tier` /
+  `--model` take a subset. A copy with only some tiers works for what it has: T1 alone gives card and facet
+  search (`degraded` says so); reads without T4 return `tier_missing` (exit 3).
+  (`pull --from USER@HOST:DIR`, rsync over SSH, still exists for setups with SSH.)
+- **The full corpus** (85k papers) stays on the server. `scripts/paperparse-corpus-remote` (and `session
+  search|expand --remote`) would search it over SSH; this setup has no SSH between the laptop and the server,
+  so neither is used here. Where key-based SSH exists it works as before: set `PAPERPARSE_REMOTE` (user@host
+  or an ssh alias), `PAPERPARSE_REMOTE_REPO`, `PAPERPARSE_REMOTE_CORPUS` (optional `PAPERPARSE_REMOTE_SSH_OPTS`);
+  arguments reach the server as one argument each; maintenance and session commands, any `--corpus` / `--db`
+  and every hosted opt-in are refused before connecting; without a connection it answers `remote_unreachable`
+  (exit 5).
 
 ## Release defaults and paid calls (deny by default)
 
@@ -57,8 +53,7 @@ hosted call is never made by default: a release writes `hosted_fallback` and `re
 - when a human enables it on that copy, after `parity --hosted-fallback` / `--rerank-fallback` passed:
   `scripts/paperparse-index defaults set hosted_fallback <candidate> --index DIR`.
 
-A failed parity check sets the field back to `null`. `--no-rerank` turns a default reranker off. The
-remote wrapper refuses every hosted opt-in.
+A failed parity check sets the field back to `null`. `--no-rerank` turns a default reranker off.
 
 ## Laptop checks on the sample
 

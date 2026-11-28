@@ -2,7 +2,8 @@
 
 Commands: ``init``, ``preflight``, ``run <stage>``, ``status``, ``gate pilot``, ``report [--tar]``,
 ``verify --stage NAME``, ``verify-release``, ``pull``, ``defaults set``, ``parity``, ``latency``, ``skill-text``
-(PKG-184, ``index.release_cli``), ``compact --model ID`` (fold a vector set's delta into it and its first stages), ``refvec make --model ID --endpoint URL`` (laptop: reference vectors for
+(PKG-184, ``index.release_cli``), ``export`` / ``pull --from-dir`` (PKG-189: the offline transfer bundle,
+``index.transfer``), ``compact --model ID`` (fold a vector set's delta into it and its first stages), ``refvec make --model ID --endpoint URL`` (laptop: reference vectors for
 the embed smoke, written to ``serve/refvec/<slug>.json``), ``rerank-smoke --profile P`` (the fixed-pair smoke of a
 running rerank server, exit 5 when it fails; ``--make-reference --weights DIR``: the model card's scores),
 ``mark-profile --profile P (--unsupported --reason TEXT | --supported)`` (PKG-188: ``index.json:
@@ -196,14 +197,29 @@ def _build() -> argparse.ArgumentParser:
     p = cmd("verify-release", "re-hash every file release.json lists (a pulled copy: its present tiers); exit 1 "
                               "naming the files that differ")
     p.add_argument("--quick", action="store_true", help="sizes only (no hashing)")
-    p = sub.add_parser("pull", help="copy a sample release (or named tiers) from the server over rsync/SSH, verify, "
-                                    "unpack the text")
-    p.add_argument("--from", dest="src", required=True, metavar="USER@HOST:DIR")
+    p = cmd("export", "write a transfer bundle of the release (server side; no SSH): release.json, the tiers as "
+                      "a deterministic tar in parts of at most 4 GB, MANIFEST.sha256, README.txt; resumable")
+    p.add_argument("--out", required=True, metavar="BUNDLE_DIR", help="a new directory (or this release's bundle, to "
+                                                                      "resume) outside the index")
+    p.add_argument("--tier", action="append", metavar="T", help="T1..T5, R0, B (repeatable; required for a full "
+                                                               "release; default: the sample's T1-T4)")
+    p.add_argument("--model", action="append", metavar="SET", help="only this vector set of T3 (repeatable)")
+    p.add_argument("--add", action="append", metavar="FILE", help="a file carried along under extra/ (the report "
+                                                                  "archive, the sweeps bundle, reference files; "
+                                                                  "repeatable)")
+    p.add_argument("--part-bytes", type=_positive, metavar="N", help="largest part in bytes (default and maximum "
+                                                                     "4000000000: FAT32 / exFAT media)")
+    p = sub.add_parser("pull", help="import a transfer bundle (--from-dir, no network) or copy over rsync/SSH "
+                                    "(--from); verify, unpack the text")
+    g = p.add_mutually_exclusive_group(required=True)
+    g.add_argument("--from-dir", dest="from_dir", metavar="BUNDLE_DIR",
+                   help="a bundle written by `export` and carried here (any medium)")
+    g.add_argument("--from", dest="src", metavar="USER@HOST:DIR", help="rsync over SSH (needs SSH to the server)")
     p.add_argument("--to", required=True, metavar="DIR")
     p.add_argument("--tier", action="append", metavar="T", help="T1..T5, R0, B (repeatable; required for a full "
                                                                "release; default: the sample's T1-T4)")
     p.add_argument("--model", action="append", metavar="SET", help="only this vector set of T3 (repeatable)")
-    p.add_argument("--bwlimit", type=_positive, metavar="KB", help="rsync bandwidth limit (KB/s)")
+    p.add_argument("--bwlimit", type=_positive, metavar="KB", help="rsync bandwidth limit (KB/s; --from only)")
     p = sub.add_parser("defaults", help="edit release.json defaults of this copy (release_sha256 kept)")
     p.add_argument("action", choices=["set"])
     p.add_argument("key")
@@ -872,7 +888,7 @@ def main(argv: list[str] | None = None) -> int:
             return _compact(a)
         if a.cmd == "mark-profile":
             return _mark_profile(a)
-        if a.cmd in ("verify-release", "pull", "defaults", "parity", "latency", "skill-text"):
+        if a.cmd in ("verify-release", "pull", "export", "defaults", "parity", "latency", "skill-text"):
             from . import release_cli
             return release_cli.dispatch(a, _print, _say, _fail)
         return _verify(a)

@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
 # paperparse-corpus on the server, over SSH (design [D85] §8.3, option O8a; PKG-20261127-184).
 #
+# Needs key-based SSH from this machine to the server. The current setup has none (PKG-20261128-189: GitHub is the
+# only laptop -> server channel, files come back by hand): the runbook and the papers-corpus skill do not use this
+# wrapper; the laptop searches its imported sample (paperparse-index pull --from-dir). The code is kept for setups
+# with SSH.
+#
 #   scripts/paperparse-corpus-remote search "query" --target paper -k 5
 #   scripts/paperparse-corpus-remote get-section 1a2b3c s004
 #   scripts/paperparse-corpus-remote serve-status        # are the query servers (dense, rerank) up there?

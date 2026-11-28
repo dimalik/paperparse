@@ -2,8 +2,10 @@
 
 Every command the text names (``COMMANDS``) is checked with ``--help`` before the text is returned: the corpus
 commands in process (``paperparse_ext.corpus.cli.main``), the remote wrapper as a subprocess
-(``scripts/paperparse-corpus-remote --help`` answers locally, without SSH). The frontmatter has only ``name`` and
-``description``. The committed text finds the commands through ``$PAPERPARSE_REPO`` and names nothing of a machine:
+(``scripts/paperparse-corpus-remote --help`` answers locally, without SSH). The text names the wrapper and ``--remote``
+only to say they need SSH, which the current setup does not have (PKG-20261128-189): the agent works on the sample.
+The frontmatter has only ``name`` and ``description``. The committed text finds the commands through
+``$PAPERPARSE_REPO`` and names nothing of a machine:
 no home directory, user or host name, no ``user@host`` (the wrapper reads the remote from the environment), no
 credential path. ``--repo DIR`` renders an install-time copy naming that checkout (write it outside the repository).
 """
@@ -25,7 +27,7 @@ COMMANDS = (("search",), ("list",), ("get-paper",), ("get-section",), ("get-obje
 
 TEMPLATE = """---
 name: papers-corpus
-description: Search and read corpora of parsed academic papers (a local sample and, over SSH, the full arXiv index). Use when the user asks what papers say about X, wants passages, sections, tables, equations, figures, results or references from them, or wants papers found on a topic. Returns JSON with citation handles (paper, section, page).
+description: Search and read corpora of parsed academic papers (a local copy of a sample of the arXiv index). Use when the user asks what papers say about X, wants passages, sections, tables, equations, figures, results or references from them, or wants papers found on a topic. Returns JSON with citation handles (paper, section, page).
 ---
 
 # Papers corpus
@@ -33,14 +35,12 @@ description: Search and read corpora of parsed academic papers (a local sample a
 Every command prints one JSON object on stdout. Run them with Bash:
 
     C={corpus_cmd}
-    R={remote_cmd}
 {repo_note}
 
-Two corpora, same arguments, same JSON:
-- the local sample (5 000 papers; fast, for trying things): `$C --corpus <sample dir> …`;
-- the full corpus (85k papers, on the server): `$R …` (no `--corpus`; `$R serve-status` says whether dense
-  search and rerank are up there; expect `degraded` notes when they are not). `remote_unreachable` (exit 5):
-  use the sample and say so.
+The corpus here is the local sample copy (5 000 papers, imported from the server's transfer directory):
+`$C --corpus <sample dir> …`. The full corpus (85k papers) stays on the server; reaching it needs SSH
+(`scripts/paperparse-corpus-remote`, `--remote`), which this setup does not have: answer from the sample and
+say so when a question needs the full corpus.
 
 ## Commands
 
@@ -50,16 +50,17 @@ Two corpora, same arguments, same JSON:
   `--category`, `--filters JSON`. `--target paper` for "which papers"; paper hits carry a `card`.
 - `$C get-paper ID`, `$C get-section ID SECTION_ID`, `$C get-object ID OBJECT_ID`, `$C get-chunk CHUNK_ID` —
   outline, a section's Markdown, a table / equation / figure / reference, one hit in full with its neighbours.
-  `tier_missing` (exit 3): this copy has no text; read it through `$R`.
+  `tier_missing` (exit 3): this copy lacks that tier (the owner imports it with `paperparse-index pull --from-dir`);
+  say so.
 - `$C list [--match TEXT]`, `$C facets --kind task|dataset|metric|… [--match TEXT]`.
 - `$C find-results --task T [--dataset D] [--metric M] [--language L]` — reported results (grounded tuples,
   else table rows).
 - `$C graph related|expand|path WORK …` — citation candidates (to judge, never a ranking); `cited-as` style
   questions: `graph related WORK --direction cited-by`.
-- `$C session start|search|expand|pending|status|report …`, `$C judge …` — the find-papers protocol;
-  `--remote` sends a session's search / expand to the full corpus.
+- `$C session start|search|expand|pending|status|report …`, `$C judge …` — the find-papers protocol on the sample
+  (`--remote` needs SSH to the server: not available in this setup).
 
-Exit codes: 0 ok, 2 usage, 3 not found / tier missing, 4 locked or remote failure, 5 remote unreachable.
+Exit codes: 0 ok, 2 usage, 3 not found / tier missing, 4 locked.
 
 ## Rules
 
@@ -72,7 +73,7 @@ Exit codes: 0 ok, 2 usage, 3 not found / tier missing, 4 locked or remote failur
   meaning; read `degraded` before trusting a weak result.
 - To find papers ("find papers on X", "all work on X") follow `references/find-papers.md`: criteria,
   per-criterion judgments, citation chasing from relevant papers; stop when a round adds nothing new.
-- Never run `add`, `rebuild`, `embed` or `index` unless the user asks; the remote wrapper refuses them.
+- Never run `add`, `rebuild`, `embed` or `index` unless the user asks.
 - Never pass a hosted opt-in (`--query-embedder allow-hosted`, `--rerank-fallback allow-hosted`,
   `--allow-hosted-embed`, a hosted `--rerank` model) unless the user asks for it: they are paid calls.
 """
@@ -86,8 +87,7 @@ def render(repo: Path | None = None) -> str:
     path (``skill-text --repo DIR --out FILE`` at install time, written outside the repository): that checkout."""
     base = ENV_REPO if repo is None else str(Path(repo))
     note = ("\nSet `PAPERPARSE_REPO` to the paperparse checkout (e.g. in the shell profile)." if repo is None else "")
-    return TEMPLATE.format(corpus_cmd=f"{base}/scripts/paperparse-corpus",
-                           remote_cmd=f"{base}/scripts/paperparse-corpus-remote", repo_note=note)
+    return TEMPLATE.format(corpus_cmd=f"{base}/scripts/paperparse-corpus", repo_note=note)
 
 
 def _help_ok(words: tuple[str, ...]) -> tuple[bool, str]:

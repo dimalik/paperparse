@@ -37,7 +37,8 @@ Remote output is shape-checked (lists of objects, non-empty string ``paper_id``,
 The session is named by ``--session SID`` or ``$PAPERPARSE_FIND_SESSION``. ``--remote``: the search or
 graph call goes through ``$PAPERPARSE_REMOTE_WRAPPER`` (default ``scripts/paperparse-corpus-remote``,
 PKG-184: runs ``paperparse-corpus`` on the server and returns its JSON) with the same argv as the local
-call (a list, no shell); the session file stays local. Exit codes: 0 ok, 2 usage / malformed input
+call (a list, no shell); the session file stays local. It needs SSH to the server, which the current setup does
+not have (PKG-20261128-189): sessions there run on the local sample. Exit codes: 0 ok, 2 usage / malformed input
 (``error.field`` names it), 3 unknown session, 4 the remote wrapper is missing or failed; a failing
 search / graph call passes its own exit code and error on (``error.code`` ``backend_error``).
 """
@@ -94,7 +95,9 @@ def add_parsers(sub, cmd) -> None:
                    help="hybrid / dense use a local query embedder only; without one the round is bm25 (degraded)")
     p.add_argument("--allow-hosted-embed", action="store_true",
                    help="accept the hosted query embedder when no local one runs (a paid call)")
-    p.add_argument("--remote", action="store_true", help="search through the remote wrapper (full index)")
+    p.add_argument("--remote", action="store_true",
+                   help="search through the remote wrapper (full index; needs SSH to the server, not available in "
+                        "the current setup)")
     p = s("expand", "one citation round from the papers judged relevant")
     p.add_argument("-k", type=int, default=30, help=f"papers returned (1-{MAX_EXPAND_K})")
     p.add_argument("--per-seed", type=int, default=50,
@@ -102,7 +105,9 @@ def add_parsers(sub, cmd) -> None:
     p.add_argument("--hops", type=int, default=1, help="1 or 2 (graph expand)")
     p.add_argument("--damping", type=float, default=1.0, help="exponent on log(2 + in-degree) (0: none)")
     p.add_argument("--hub-percentile", type=float, default=99.9, help="in-degree percentile above which hubs are cut")
-    p.add_argument("--remote", action="store_true", help="graph call through the remote wrapper (full index)")
+    p.add_argument("--remote", action="store_true",
+                   help="graph call through the remote wrapper (full index; needs SSH to the server, not available "
+                        "in the current setup)")
     from .session_ext import add_parsers as _ext_parsers
     _ext_parsers(s)
     s("status", "counts, suggest_stop and the next step")

@@ -9,7 +9,8 @@ grounded result tuples of ``enrich.sqlite``, else table rows; ``corpus.results``
 Citation graph (PKG-175): graph related | path | co-cited | coupled | ppr | expand | stats (``refs.tools``).
 Find sessions (PKG-183, ``session_cli``): session start | search | expand | status | report, judge — the
 bookkeeping of the agent's find-papers protocol (criteria, per-criterion judgments, citation chasing from
-relevant papers); ``--remote`` runs the search / graph call through ``scripts/paperparse-corpus-remote``.
+relevant papers); ``--remote`` runs the search / graph call through ``scripts/paperparse-corpus-remote`` (SSH;
+not available in the current setup, PKG-20261128-189).
 Rerank (PKG-179): ``search --rerank [MODEL]`` resolves through ``rerank.query_reranker`` — a local server
 first (``--rerank-endpoint URL``, ``$PAPERPARSE_RERANK_ENDPOINT``, ``serve-model.sh`` status), else the model's
 hosted fallback (named in ``degraded``; ``--no-rerank-fallback`` refuses it), else none; an explicit hosted model

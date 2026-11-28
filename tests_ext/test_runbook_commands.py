@@ -150,14 +150,98 @@ def test_variables_are_defined_before_use_and_the_order_is_checked():
     assert any("order bench 1-9" in e for e in errs)
 
 
-def test_hosted_arms_live_only_in_appendix_l_and_stay_under_the_ceiling(report):
+def test_hosted_arms_in_3_16_after_the_key_check_and_l3_as_the_fallback(report):
+    """PKG-189: the server provides its keys; 3.16 checks presence without printing, then the four capped lines
+    ($53); Appendix L.3 is the laptop fallback with the same caps; no key is typed, stored or printed anywhere."""
     text = RUNBOOK.read_text()
     operator, appendix = text.split("## Appendix L", 1)
-    assert "--allow-hosted" not in operator and "OPENROUTER_API_KEY" not in operator
+    s316 = operator.split("### 3.16 ", 1)[1].split("### 3.17", 1)[0]
+    check = 'test -n "${OPENROUTER_API_KEY:-}" && echo "hosted key: present" || echo "hosted key: absent'
+    assert check in s316 and s316.index(check) < s316.index("--max-usd 4")
     for m in ("openai/text-embedding-3-small@1024 --max-usd 4", "openai/text-embedding-3-large@1024 --max-usd 22",
-              "google/gemini-embedding-001@1536 --max-usd 26", "bakeoff --index $PP_LOCAL --max-usd 1"):
-        assert m in appendix
+              "google/gemini-embedding-001@1536 --max-usd 26"):
+        assert m in s316 and m in appendix
+    assert "bakeoff --index $PP_INDEX --max-usd 1" in s316 and "bakeoff --index $PP_LOCAL --max-usd 1" in appendix
+    assert "sweep plan --index $PP_INDEX --where S --allow-hosted --max-usd 56" in s316
+    assert "--allow-hosted --max-usd 56" in operator.split("### 3.17 ", 1)[1].split("### 3.18", 1)[0]
+    assert report["hosted_key_check"] is True
     assert report["hosted_usd"] + report["bakeoff_usd"] == 53.0
+    assert report["laptop_hosted_usd"] + report["laptop_bakeoff_usd"] == 53.0
+    named = [ln for ln in text.splitlines() if "API_KEY" in ln and not ln.startswith(("**", "-", " ", "`"))]
+    assert all(RC.KEY_CHECK.match(ln.strip()) for ln in named if not ln.startswith(("The ", "First"))), named
+    assert "read -rs" not in text and "export OPENROUTER_API_KEY" not in text and "printenv" not in text
+
+
+@pytest.mark.parametrize("line", [
+    'echo "$OPENROUTER_API_KEY"', "read -rs OPENROUTER_API_KEY && export OPENROUTER_API_KEY", "printenv",
+    "export OPENROUTER_API_KEY", 'test -n "${OPENROUTER_API_KEY:-}" && echo "$OPENROUTER_API_KEY" || echo no', "env"])
+def test_a_key_is_never_typed_stored_or_printed(line):
+    four = "**Takes:** s.\n**Writes:** n.\n**Check:** ok.\n**If it fails:** x.\n"
+    rb = f"## 3. X\n### 3.16 K\n```bash\n{line}\n```\n{four}"
+    errs = RC.check_runbook_text(rb)["errors"]
+    assert any("key" in e or "environment" in e for e in errs), (line, errs)
+
+
+def test_hosted_arms_only_after_the_key_check_in_3_16():
+    four = "**Takes:** s.\n**Writes:** n.\n**Check:** ok.\n**If it fails:** x.\n"
+    arm = "scripts/paperparse-index run embed --index $PP_INDEX --model openai/text-embedding-3-small@1024 --max-usd 4"
+    key = 'test -n "${OPENROUTER_API_KEY:-}" && echo "present" || echo "absent"'
+    no_check = f"## 3. X\n### 3.16 H\n```bash\n{arm}\n```\n{four}"
+    assert any("before 3.16's key-present check" in e for e in RC.check_runbook_text(no_check)["errors"])
+    elsewhere = f"## 3. X\n### 3.16 H\n```bash\n{key}\n```\n{four}\n### 3.12 Q\n```bash\n{arm}\n```\n{four}"
+    assert any("outside the optional server step" in e for e in RC.check_runbook_text(elsewhere)["errors"])
+    ok = f"## 3. X\n### 3.16 H\n```bash\n{key}\n```\n{four}\n```bash\n{arm}\n```\n{four}"
+    rep = RC.check_runbook_text(ok)
+    assert not [e for e in rep["errors"] if "hosted" in e or "key" in e] and rep["hosted_usd"] == 4.0
+
+
+@pytest.mark.parametrize("cmd", [
+    "ssh $PP_SERVER true", "scp $PP_SERVER:/srv/x .", "rsync -a $PP_INDEX/ owner@laptop:/srv/copy/",
+    "rsync -a --partial --files-from=$PP_INDEX/release-files-sample.txt $PP_INDEX/ laptop:/srv/x",
+    "rsync -a -e ssh $PP_INDEX/ /srv/x", "scripts/paperparse-index pull --from $PP_SERVER:$PP_INDEX --to $PP_LOCAL",
+    "scripts/paperparse-corpus-remote serve-status",
+    "scripts/paperparse-corpus --corpus $PP_LOCAL session search q --remote --session s1"])
+def test_anything_needing_ssh_is_refused(cmd):
+    rb = f"## L. X\n```bash\n{cmd}\n```\n**Takes:** s.\n**Writes:** n.\n**Check:** ok.\n**If it fails:** x.\n"
+    errs = RC.check_runbook_text(rb.replace("## L. X", "## Appendix L — x"))["errors"]
+    assert any("needs SSH" in e for e in errs), (cmd, errs)
+    assert RC.ssh_error(RC.split_commands("rsync -a $PP_INDEX/ /srv/local/copy/")[0]) is None
+
+
+def test_the_runbook_has_no_ssh_and_hands_back_one_exported_directory():
+    text = RUNBOOK.read_text()
+    for b in RC.blocks(text):
+        if b["lang"] == "bash":
+            for c in RC.split_commands(b["body"]):
+                assert RC.ssh_error(c) is None, c["raw"]
+    assert not re.search(r"\brsync\b|\bssh \w|scp ", text.split("## 9.", 1)[0].replace("needs SSH", ""))
+    s4 = text.split("## 4. ", 1)[1].split("## 5. ", 1)[0]
+    s6 = text.split("## 6. ", 1)[1].split("## 7. ", 1)[0]
+    assert "scripts/paperparse-index export --index $PP_INDEX --out $PP_OUT/transfer-s1" in s4 and "--tier B" in s4
+    assert "scripts/paperparse-index export --index $PP_SAMPLE --out $PP_OUT/transfer-s2" in s6
+    assert "Give the directory" in s4 and "Give the directory" in s6
+    appendix = text.split("## Appendix L", 1)[1]
+    assert "scripts/paperparse-index pull --from-dir $PP_BUNDLE --to $PP_LOCAL" in appendix
+    assert "not available in this setup" in appendix.split("### L.5", 1)[1]
+
+
+@pytest.mark.parametrize("cmd,needle", [
+    ("scripts/paperparse-index export --index $PP_INDEX", "--out"),
+    ("scripts/paperparse-index export --index $PP_INDEX --out $PP_OUT/t --part-bytes 0", "positive"),
+    ("scripts/paperparse-index pull --to $PP_LOCAL", "--from-dir"),
+    ("scripts/paperparse-index pull --from-dir $PP_BUNDLE --from x:y --to $PP_LOCAL", "not allowed"),
+])
+def test_export_and_pull_from_dir_are_parsed(cmd, needle):
+    err = _one(cmd)
+    assert err and needle in err, err
+    assert _one("scripts/paperparse-index pull --from-dir $PP_BUNDLE --to $PP_LOCAL --tier T1") is None
+
+
+def test_the_rehearsal_exports_and_imports_without_ssh():
+    text = (ROOT / "scripts" / "index-rehearsal.sh").read_text()
+    assert '$PI export --index "$SMP" --out "$DIR/transfer"' in text
+    assert '$PI pull --from-dir "$DIR/transfer" --to "$PUL"' in text
+    assert "pull --from \"localhost" not in text and "with_ssh $PI pull" not in text
 
 
 def _section_commands(section: str) -> list[list[str]]:

@@ -31,8 +31,11 @@
 # Builds: DIR/index (the fold papers as a full build: no sample; the 0.6B embedder, plus the same model at 512
 # dimensions as an extra arm for the bake-off path; the 0.6B reranker; reduced query sets), DIR/ctx (--sample 2 of the
 # same papers: the context-sentence pass and the hdr_llm vectors on a small subset), DIR/sample (--sample 10
-# --sample-of DIR/index), DIR/pulled (the sample pulled through rsync on local paths: `ssh localhost` when key-based
-# login works, else a stub ssh in DIR/bin that runs the command here; the table says which). Each step's stdout /
+# --sample-of DIR/index), DIR/transfer (the sample exported as the operator does in sections 4 / 6: `export`, with
+# the sweeps bundle under extra/), DIR/pulled (that directory imported with `pull --from-dir`, as Appendix L.1: no
+# ssh, no rsync). Steps 89-90 exercise the remote wrapper (kept code, not in the runbook: it needs SSH) through
+# `ssh localhost` when key-based login works, else a stub ssh in DIR/bin that runs the command here; the table says
+# which. Each step's stdout /
 # stderr: DIR/logs/<step>.{out,err}. Table: DIR/rehearsal.tsv (step, phase, seconds, exit, expected exits, verdict,
 # note). An exit 1 whose JSON error.code is stage_failed or error (a crash) is always UNEXPECTED.
 # Exit: 0 every step done with an expected exit code; 3 a GPU switch is needed (NEXT: …); 1 a step exited with an
@@ -317,9 +320,9 @@ step 72-s2-judge L - 0 "freezes the sample's regression pack" -- $PI run bench -
 step 73-s2-release C - 0 "--allow-incomplete-sweeps: build 1 was not made from an emitted config" -- $PI run release --index "$SMP" --allow-incomplete-sweeps
 step 74-s2-verify C - 0 "" -- $PI verify-release --index "$SMP"
 
-# --- the laptop side (Appendix L) ------------------------------------------------------------------------------
-[ -f "$DIR/ssh-mode" ] || ssh_mode > "$DIR/ssh-mode"
-step 80-pull C - 0 "ssh $(cat "$DIR/ssh-mode")" -- with_ssh $PI pull --from "localhost:$SMP" --to "$PUL" --tier T1 --tier T2 --tier T3 --tier T4 --tier B
+# --- the hand-over (sections 4 / 6: export) and the laptop side (Appendix L: pull --from-dir) --------------------
+step 79-export C - 0 "the operator's transfer directory (parts <= 4 GB)" -- $PI export --index "$SMP" --out "$DIR/transfer" --tier T1 --tier T2 --tier T3 --tier T4 --tier B --add "$DIR/sweeps-bundle.tar.gz"
+step 80-pull C - 0 "offline import: no ssh, no rsync" -- $PI pull --from-dir "$DIR/transfer" --to "$PUL"
 step 81-verify-pulled C - 0 "" -- $PI verify-release --index "$PUL"
 step 82-regress-update-pulled Gq "$PUL" 0 "freezes the sample baseline" -- $FB regress --index "$PUL" --update
 step 83-regress-pulled Gq "$PUL" 0 "" -- $FB regress --index "$PUL"
@@ -328,6 +331,7 @@ step 85-latency Gq "$PUL" 0,1 "G-REL thresholds on the laptop" -- $PI latency --
 step 86-search-paper Gq "$PUL" 0 "" -- $PC --corpus "$PUL" search "gradient boosting trees" --target paper -k 5
 step 87-search-table Gq "$PUL" 0 "" -- $PC --corpus "$PUL" search "top-1 accuracy ImageNet" --target table -k 5
 step 88-graph-related Gq "$PUL" 0 "" -- $PC --corpus "$PUL" graph related "$(first_work)" --direction cited-by
+[ -f "$DIR/ssh-mode" ] || ssh_mode > "$DIR/ssh-mode"
 step 89-remote-status Gq "$PUL" 0 "ssh $(cat "$DIR/ssh-mode")" -- with_ssh env PAPERPARSE_REMOTE=localhost PAPERPARSE_REMOTE_REPO="$REPO" PAPERPARSE_REMOTE_CORPUS="$IDX" scripts/paperparse-corpus-remote serve-status
 step 90-remote-search Gq "$PUL" 0 "ssh $(cat "$DIR/ssh-mode")" -- with_ssh env PAPERPARSE_REMOTE=localhost PAPERPARSE_REMOTE_REPO="$REPO" PAPERPARSE_REMOTE_CORPUS="$IDX" scripts/paperparse-corpus-remote search "batch normalization" --target paper -k 5
 
