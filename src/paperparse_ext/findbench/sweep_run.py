@@ -1408,6 +1408,11 @@ def hosted_estimate(root: Path, cfg: dict, *, only=None, strict: bool = False) -
             "ceiling_usd": S.HOSTED_CEILING_USD}
 
 
+def free_bytes(root: Path) -> int:
+    """Free bytes on the index's filesystem (the preflight's disk probe; tests replace it)."""
+    return shutil.disk_usage(root).free
+
+
 def preflight(root: Path, cfg: dict, *, where: str = "S", allow_hosted: bool = False, max_usd: float = 0.0,
               only=None) -> dict:
     """Checks before a run: benchsets passed, the ladder's first pass (C-rules PKG-181 run order; a warning on
@@ -1475,7 +1480,7 @@ def preflight(root: Path, cfg: dict, *, where: str = "S", allow_hosted: bool = F
             errors.append(f"no rerank smoke reference for {m}: paperparse-index rerank-smoke --profile <p> "
                           f"--make-reference --weights <dir>")
     need_bytes = _disk_estimate(root, scope)
-    free = shutil.disk_usage(root).free
+    free = free_bytes(root)
     checks["disk"] = {"free_bytes": free, "needed_bytes": need_bytes}
     if free < need_bytes + BYTES_MARGIN:
         errors.append(f"free disk {free / 1e9:.1f} GB < estimated {need_bytes / 1e9:.1f} GB + 1 GB margin")

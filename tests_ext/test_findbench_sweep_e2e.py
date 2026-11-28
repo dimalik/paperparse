@@ -18,6 +18,13 @@ from paperparse_ext.findbench import sweep_run as SR
 from test_findbench_sweep import QS, SA, SW, _ev, _file, _table, idx  # noqa: F401
 from test_findbench_sweep_state import SN, _dense_index, _match, force
 
+
+@pytest.fixture(autouse=True)
+def _plenty_of_disk(monkeypatch):
+    """The disk preflight never reads the real filesystem in tests (its refusal path is tested explicitly)."""
+    monkeypatch.setattr(SR, "free_bytes", lambda root: 1 << 50)
+
+
 N = 80
 FILL = " ".join(["widgets", "of", "the", "large", "scale", "study"])
 JUDGE_URL = "http://127.0.0.1:9/v1"

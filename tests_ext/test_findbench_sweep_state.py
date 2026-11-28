@@ -17,6 +17,13 @@ from paperparse_ext.findbench import sweep_report as R
 from paperparse_ext.findbench import sweep_run as SR
 from test_findbench_sweep import ARMS, QS, SA, SPLIT, SW, _ev, _file, _table, idx, q  # noqa: F401
 
+
+@pytest.fixture(autouse=True)
+def _plenty_of_disk(monkeypatch):
+    """The disk preflight never reads the real filesystem in tests (its refusal path is tested explicitly)."""
+    monkeypatch.setattr(SR, "free_bytes", lambda root: 1 << 50)
+
+
 M = "qwen3-embedding-0.6b"
 SPP = dict(SA, id="S-P", title="pool", params={"pool": [50, 100, 400]}, default={"pool": 100},
            sets={"primary": ["qs-g"], "must_not_lose": []}, primary_metric="primary_ndcg@10", resweep_on_full=True)

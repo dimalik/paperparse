@@ -13,6 +13,13 @@ from paperparse_ext.findbench import sweep as S
 from paperparse_ext.findbench import sweep_run as SR
 
 
+@pytest.fixture(autouse=True)
+def _plenty_of_disk(monkeypatch):
+    """The disk preflight never reads the real filesystem in tests (its refusal path is tested explicitly)."""
+    monkeypatch.setattr(SR, "free_bytes", lambda root: 1 << 50)
+
+
+
 def _sweep(**kw):
     s = {"id": "S-Z", "title": "test", "kind": "search", "params": {"a": [1, 2, 3], "b": [1, 2, 3], "c": [1, 2, 3]},
          "joint": False, "default": {"a": 1, "b": 1, "c": 1}, "sets": {"primary": ["qs-g"], "must_not_lose": []},
@@ -350,3 +357,17 @@ def test_header_fail20_branch_is_evaluated_when_the_ndcg_branch_is_not_confirmed
     ev.split = split
     g = G.header(ev)
     assert g["verdict"] == "pass" and g["choice"] == "hdr_llm" and g["fail20_cut_qsq"] == pytest.approx(0.6, abs=0.01)
+
+
+
+def test_disk_preflight_refuses_when_the_probe_reports_too_little(idx, monkeypatch):
+    from paperparse_ext.index.layout import repo_root
+    cfg = S.load(repo_root() / S.DEFAULT_FILE)
+    monkeypatch.setattr(SR, "_disk_estimate", lambda root, scope: 5 << 30)
+    monkeypatch.setattr(SR, "free_bytes", lambda root: 2 << 30)
+    pf = SR.preflight(idx, cfg, where="L", only=["S-A"])
+    assert any(e.startswith("free disk 2.1 GB < estimated 5.4 GB") for e in pf["errors"]), pf["errors"]
+    code, out = SR.drive(idx, where="L", only=["S-A"])
+    assert code == S.EXIT_USAGE and out["error"]["code"] == "preflight" and "free disk" in out["error"]["message"]
+    monkeypatch.setattr(SR, "free_bytes", lambda root: (5 << 30) + (2 << 30))
+    assert not [e for e in SR.preflight(idx, cfg, where="L", only=["S-A"])["errors"] if "free disk" in e]
