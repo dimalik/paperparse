@@ -18,6 +18,10 @@ OpenAI-compatible endpoints (vLLM / llama.cpp, PKG-173).
 - ``query_embedder(model_id)``: a running local endpoint for the model's serve profile
   (``$PAPERPARSE_EMBED_ENDPOINT`` or ``scripts/serve-model.sh <profile> status``), else the
   registry's hosted fallback when a key exists, else the reason (the search layer reports it).
+- PKG-191: the cache's model id is ``spec.cache_id`` (``model_id`` plus the document task type of an arm that has
+  one). ``query_embedder(..., direct=...)``: a hosted arm's query vectors through its direct provider
+  (``corpus.batch_embed.direct_embedder``; key from ``OPENAI_API_KEY`` / ``GEMINI_API_KEY``): ``"auto"`` when the key
+  is present, else OpenRouter; an arm with a task type (Gemini) always goes direct (OpenRouter cannot send one).
 """
 
 from __future__ import annotations
@@ -320,6 +324,10 @@ class Embedder:
     def model_id(self) -> str:
         return self.cfg.model_id
 
+    @property
+    def cache_id(self) -> str:
+        return self.cfg.spec.cache_id
+
     def _batches(self, items: list[tuple[str, str]]) -> list[list[tuple[str, str]]]:
         out, cur, tok = [], [], 0
         for sha, text in items:
@@ -401,7 +409,7 @@ class Embedder:
         want = list(dict.fromkeys(items))
         out: dict = {}
         if self.cache is not None and want:
-            for sha, (dim, dtype, blob) in self.cache.get_many(self.model_id, [s for s, _ in want]).items():
+            for sha, (dim, dtype, blob) in self.cache.get_many(self.cache_id, [s for s, _ in want]).items():
                 out[sha] = np.frombuffer(blob, dtype=dtype).reshape(dim)
         self.stats["cached"] += len(out)
         todo = [(s, self.spec.doc_text(t) if purpose != "query" else t) for s, t in want if s not in out]
@@ -409,7 +417,7 @@ class Embedder:
             m = self._call(batch, purpose).astype(np.float16)
             new = {sha: m[i] for i, (sha, _) in enumerate(batch)}
             if self.cache is not None:
-                self.cache.put_many(self.model_id, [(s, v.shape[0], DTYPE, v.tobytes()) for s, v in new.items()])
+                self.cache.put_many(self.cache_id, [(s, v.shape[0], DTYPE, v.tobytes()) for s, v in new.items()])
             out.update(new)
             with self._stats_lock:
                 self.stats["embedded"] += len(batch)
@@ -430,13 +438,13 @@ class Embedder:
         twice."""
         if self.cache is None:
             return self.embed_texts([t for _, t in items], purpose=purpose)
-        got = self.cache.get_many(self.model_id, [s for s, _ in items])
+        got = self.cache.get_many(self.cache_id, [s for s, _ in items])
         todo = [(s, t) for s, t in items if s not in got]
         new = {}
         if todo:
             m = self.embed_texts([t for _, t in todo], purpose=purpose)
             new = {s: m[i] for i, (s, _) in enumerate(todo)}
-            self.cache.put_many(self.model_id, [(s, v.shape[0], DTYPE, v.astype(np.float16).tobytes())
+            self.cache.put_many(self.cache_id, [(s, v.shape[0], DTYPE, v.astype(np.float16).tobytes())
                                                 for s, v in new.items()])
         with self._stats_lock:
             self.stats["cached"] += len(items) - len(todo)
@@ -469,7 +477,7 @@ def embed_store(store, embedder: Embedder, *, paper_id: str | None = None) -> di
         error = str(e)
         # keep whatever the cache got before the failure
         if embedder.cache is not None:
-            got = embedder.cache.get_many(embedder.model_id, [r["text_sha256"] for r in todo])
+            got = embedder.cache.get_many(embedder.cache_id, [r["text_sha256"] for r in todo])
             vecs = {s: np.frombuffer(b, dtype=dt).reshape(d) for s, (d, dt, b) in got.items()}
     rows = [{"chunk_id": r["chunk_id"], "paper_id": r["paper_id"], "model_id": embedder.model_id,
              "dim": int(vecs[r["text_sha256"]].shape[0]), "dtype": DTYPE, "text_sha256": r["text_sha256"],
@@ -529,7 +537,8 @@ def local_endpoints(profile: str | None, status_fn=None, index: str | None = Non
 
 
 def query_embedder(model_id: str, *, budget: Budget | None = None, cache=None, transport: Transport | None = None,
-                   status_fn=None, query_template: str | None = None, index: str | None = None) -> QueryEmbedder:
+                   status_fn=None, query_template: str | None = None, index: str | None = None,
+                   direct: str | None = None, direct_transport=None) -> QueryEmbedder:
     """The embedder for queries against vectors of ``model_id`` (design §8, U5): a running local
     endpoint for the model's ``serve_profile``, else the registry's ``hosted_fallback`` (a hosted
     model itself for hosted ids) when a key exists, else ``QueryEmbedder(None, None, reason)``.
@@ -555,6 +564,15 @@ def query_embedder(model_id: str, *, budget: Budget | None = None, cache=None, t
         emb = Embedder(EmbedConfig(fbase, fdims or dims, query_template), OpenRouterClient(key, transport),
                        budget or Budget(), cache, source=f"hosted fallback {fb}")
         return QueryEmbedder(emb, "hosted_fallback", fb)
+    if sp.direct_provider and (direct == "auto" or not sp.openrouter_ok):
+        from .batch_embed import PROVIDER_ENV, direct_embedder
+        emb = direct_embedder(model_id, budget or Budget(), purpose="query", cache=cache, transport=direct_transport)
+        if emb is not None:
+            emb.cfg = EmbedConfig(base, dims, query_template)
+            return QueryEmbedder(emb, "hosted", model_id)
+        if not sp.openrouter_ok:
+            return QueryEmbedder(None, None, f"{model_id} has task types (OpenRouter cannot send them): its query "
+                                             f"vectors need {PROVIDER_ENV[sp.direct_provider][0]} in the environment")
     key = load_key()
     if not key:
         return QueryEmbedder(None, None, f"no OpenRouter key for the hosted model {model_id} "

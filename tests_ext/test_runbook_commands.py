@@ -152,25 +152,37 @@ def test_variables_are_defined_before_use_and_the_order_is_checked():
 
 
 def test_hosted_arms_in_3_16_after_the_key_check_and_l3_as_the_fallback(report):
-    """PKG-189: the server provides its keys; 3.16 checks presence without printing, then the four capped lines
-    ($53); Appendix L.3 is the laptop fallback with the same caps; no key is typed, stored or printed anywhere."""
+    """PKG-189: the server provides its keys; 3.16 checks presence without printing, then the capped lines;
+    Appendix L.3 is the laptop fallback with the same caps; no key is typed, stored or printed anywhere.
+    PKG-191: the hosted subset, the batch parity per provider, then the arms with --mode auto on the subset under
+    --max-usd 2 / 10 / 11 (the approved caps 4 / 22 / 26 unchanged): $24 with the bake-off."""
     text = RUNBOOK.read_text()
     operator, appendix = text.split("## Appendix L", 1)
     s316 = operator.split("### 3.16 ", 1)[1].split("### 3.17", 1)[0]
-    check = 'test -n "${OPENROUTER_API_KEY:-}" && echo "hosted key: present" || echo "hosted key: absent'
-    assert check in s316 and s316.index(check) < s316.index("--max-usd 4")
-    for m in ("openai/text-embedding-3-small@1024 --max-usd 4", "openai/text-embedding-3-large@1024 --max-usd 22",
-              "google/gemini-embedding-001@1536 --max-usd 26"):
-        assert m in s316 and m in appendix
-    assert "bakeoff --index $PP_INDEX --max-usd 1" in s316 and "bakeoff --index $PP_LOCAL --max-usd 1" in appendix
+    for key in ("OPENAI", "GEMINI", "OPENROUTER"):
+        check = f'test -n "${{{key}_API_KEY:-}}" && echo "'
+        assert check in s316 and s316.index(check) < s316.index("hosted-subset --index")
+    for where, sec in (("$PP_INDEX", s316), ("$PP_LOCAL", appendix)):
+        assert f"hosted-subset --index {where}" in sec
+        assert sec.index("hosted-subset --index") < sec.index("batch-parity") < sec.index("run embed")
+        for m in ("openai/text-embedding-3-small@1024", "google/gemini-embedding-001@1536"):
+            assert f"batch-parity --index {where} --model {m} --n 200 --max-usd 0.01" in sec
+        for m, usd in (("openai/text-embedding-3-small@1024", 2), ("openai/text-embedding-3-large@1024", 10),
+                       ("google/gemini-embedding-001@1536", 11)):
+            assert f"--model {m} --mode auto --papers {where}/bench/hosted-subset.json --max-usd {usd}" in sec
+        assert f"bakeoff --index {where} --max-usd 1" in sec
     assert "sweep plan --index $PP_INDEX --where S --allow-hosted --max-usd 56" in s316
     assert "--allow-hosted --max-usd 56" in operator.split("### 3.17 ", 1)[1].split("### 3.18", 1)[0]
+    from paperparse_ext.index.stage_embed import HOSTED_CAPS
+    assert HOSTED_CAPS == {"openai/text-embedding-3-small": 4.0, "openai/text-embedding-3-large": 22.0,
+                           "google/gemini-embedding-001": 26.0}  # the approved caps are unchanged
     assert report["hosted_key_check"] is True
-    assert report["hosted_usd"] + report["bakeoff_usd"] == 53.0
-    assert report["laptop_hosted_usd"] + report["laptop_bakeoff_usd"] == 53.0
+    assert report["hosted_usd"] + report["bakeoff_usd"] == 24.0
+    assert report["laptop_hosted_usd"] + report["laptop_bakeoff_usd"] == 24.0
     named = [ln for ln in text.splitlines() if "API_KEY" in ln and not ln.startswith(("**", "-", " ", "`"))]
     assert all(RC.KEY_CHECK.match(ln.strip()) for ln in named if not ln.startswith(("The ", "First"))), named
     assert "read -rs" not in text and "export OPENROUTER_API_KEY" not in text and "printenv" not in text
+    assert "export OPENAI_API_KEY" not in text and "export GEMINI_API_KEY" not in text
 
 
 @pytest.mark.parametrize("line", [

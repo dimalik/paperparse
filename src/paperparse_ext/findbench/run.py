@@ -18,6 +18,13 @@ expressed as this variant's units), ``timings`` gives the per-stage milliseconds
 sent), so no embedder is needed once they are cached. A variant whose effective embedder or reranker is
 not the requested local model, or whose result degrades (a requested list unavailable, another mode),
 is a failed variant: its lines stop there and ``run-meta.json`` says why.
+
+PKG-20261128-191: ``paper_subset`` (a path relative to the index, e.g. ``bench/hosted-subset.json``; exact search
+only: ``first_stage`` ``exact`` / ``flat``) scores the variant on the papers of that subset only. Every other paper is
+passed to ``search()`` as excluded, so the restriction is applied before the cut (``corpus.search._refill`` fetches
+deeper until the depth is filled with subset papers; with an exact first stage the result is the exact ranking over
+the subset). Queries with a gold paper outside the subset are not planned (``subset_skipped`` in ``run-meta.json``).
+The subset's sha256 is part of the variant's content signature.
 """
 
 from __future__ import annotations
@@ -35,7 +42,7 @@ import numpy as np
 __all__ = ["load_queries", "load_variants", "kinds_for", "query_text", "query_order", "run",
            "missing_gold", "BY_TARGET", "RETRIES", "RETRY_PAUSE_S", "VARIANTS_SCHEMA", "VARIANTS_SCHEMA_V3",
            "run_variants", "check_variant_v3", "LADDER_TARGETS", "QvecCache", "CachedEmbedder", "vector_set_of",
-           "lists_for", "target_for", "SCORE_K", "POOL_KEEP"]
+           "lists_for", "target_for", "SCORE_K", "POOL_KEEP", "subset_ids"]
 
 VARIANTS_SCHEMA = "findbench-variants/2"
 # Bump when run.py, metrics.py, report.py or judge.py change what a ladder run line holds or how it is scored
@@ -328,7 +335,7 @@ V3_MODES = ("bm25", "dense", "hybrid")
 V3_KEYS = {"name", "step", "target_from_query", "target", "lists", "mode", "embedder", "vector_form", "text_form",
            "first_stage", "card_profile", "agg", "rerank", "sets", "baseline", "params", "db", "chunk_variant",
            "vector_set", "pool", "add_kinds", "paper_mode", "planner", "query_field", "note", "derived_from",
-           "query_template"}
+           "query_template", "paper_subset"}
 TEXT_FORMS = ("hdr", "nohdr", "hdr_llm", "hdr_ctx")
 FIRST_STAGE_TYPES = (None, "exact", "flat", "hnsw", "binary", "ivfpq")
 # query target -> (search target, kinds); kinds None = the target's own (corpus.search.TARGET_KINDS)
@@ -387,7 +394,28 @@ def check_variant_v3(v: dict) -> dict:
         raise ValueError(f"{name}: params must be an object")
     if v.get("sets") is not None and not (isinstance(v["sets"], list) and all(isinstance(x, str) for x in v["sets"])):
         raise ValueError(f"{name}: sets must be a list of set names or null")
+    if v.get("paper_subset") is not None:
+        if not isinstance(v["paper_subset"], str) or not v["paper_subset"]:
+            raise ValueError(f"{name}: paper_subset must be a file path relative to the index")
+        if v.get("first_stage") not in ("exact", "flat"):
+            raise ValueError(f"{name}: paper_subset needs an exact first stage (first_stage exact)")
     return dict(v)
+
+
+def subset_ids(store, v: dict) -> tuple[set, str]:
+    """``(paper ids, sha256)`` of a variant's ``paper_subset`` file (relative to the store's index directory)."""
+    from .hosted_subset import load_subset
+    root = Path(getattr(store, "path", None) or ".").parent
+    p = Path(v["paper_subset"])
+    rec = load_subset(p if p.is_absolute() else root / p)
+    return set(rec["paper_ids"]), rec["sha256"]
+
+
+def _all_papers(store) -> list[str]:
+    conn = getattr(store, "conn", None)
+    if conn is None:
+        raise ValueError("paper_subset needs a SQLite store (its paper table)")
+    return [r[0] for r in conn.execute("SELECT paper_id FROM paper ORDER BY paper_id")]
 
 
 def vector_set_of(v: dict) -> str | None:
@@ -724,6 +752,11 @@ def content_signature(store, v: dict, vset: str | None) -> dict:
         sig["enrich"] = manifest("enrich")
     if lists & {"cited-bm25", "cited-dense", "row-bm25", "row-dense"}:
         sig["chunk"] = manifest("chunk")
+    if v.get("paper_subset"):
+        try:
+            sig["paper_subset"] = subset_ids(store, v)[1]
+        except ValueError as e:
+            sig["paper_subset"] = f"unreadable: {e}"
     return sig
 
 
@@ -934,6 +967,35 @@ def run_variants(store, queries: Sequence[dict], variants: Sequence[dict], out: 
                 vm["rerank"].update({x: prev_vm["rerank"].get(x) for x in ("ran", "doc_chars", "pool")})
         bmap = BlockMap(st) if skey else None
         sets = set(v["sets"]) if v.get("sets") else None
+        sub_ids, outside = None, None
+        if v.get("paper_subset"):
+            try:
+                sub_ids, _ = subset_ids(st, v)
+                outside = [p for p in _all_papers(st) if p not in sub_ids]
+            except (ValueError, OSError) as e:
+                vm.update(status="failed", reason=f"paper_subset: {e}")
+                say(f"{name}: failed ({vm['reason']})")
+                continue
+            from paperparse_ext.corpus.search import MAX_ROWS
+            if len(outside) > MAX_ROWS:
+                vm.update(status="failed", reason=f"paper_subset: {len(outside)} papers outside the subset; at most "
+                                                  f"{MAX_ROWS} can be excluded")
+                continue
+            vm["paper_subset"] = {"file": v["paper_subset"], "n": len(sub_ids), "excluded": len(outside)}
+            vm["subset_skipped"] = 0
+        owners: dict = {}
+
+        def gold_inside(q) -> bool:
+            from .hosted_subset import gold_papers
+
+            def owner(cids):
+                miss = [c for c in cids if c not in owners]
+                if miss:
+                    got = st.get_chunks(miss)
+                    owners.update({c: (got.get(c) or {}).get("paper_id") for c in miss})
+                return {c: owners[c] for c in cids}
+            g = gold_papers(q, owner)
+            return bool(g) and g <= sub_ids
         # the plan: every query this variant scores, with its fingerprint
         plan = []
         for q in order:
@@ -946,6 +1008,9 @@ def run_variants(store, queries: Sequence[dict], variants: Sequence[dict], out: 
                 if len(gp) != 1 or q.get("target") == "paper":
                     continue
                 paper_id = gp[0]
+            if sub_ids is not None and not gold_inside(q):
+                vm["subset_skipped"] += 1
+                continue
             text = query_text(v, q)
             if not text:
                 continue
@@ -979,9 +1044,13 @@ def run_variants(store, queries: Sequence[dict], variants: Sequence[dict], out: 
             if not ftsplan.query_tokens(text, tok):  # every arm scores such a query alike: an empty line
                 res, err, latency = {"mode": expected, "hits": [], "pool": []}, NO_WORDS, 0.0
             else:
+                ex_run = exclude
+                if outside is not None:  # the subset: every other paper excluded, before the cut
+                    ex_run = dict(exclude or {})
+                    ex_run["paper_ids"] = list(dict.fromkeys(list(ex_run.get("paper_ids") or []) + outside))
                 kw = dict(k=k, max_chars=max_chars, kinds=kinds, target=target, lists=lists,
                           mode=_expected_mode(lists), embedder=emb, embedder_error=None if emb else "no embedder",
-                          reranker=reranker, card_profile=v.get("card_profile"), exclude=exclude, return_pool=True,
+                          reranker=reranker, card_profile=v.get("card_profile"), exclude=ex_run, return_pool=True,
                           timings=True, paper_id=paper_id, planner=v.get("planner") or "auto", params=params or None,
                           pool=int(v.get("pool") or 100))
                 if rr:

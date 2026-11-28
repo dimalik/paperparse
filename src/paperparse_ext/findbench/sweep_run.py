@@ -41,6 +41,14 @@ a default arm waiting for it makes the sweep ``blocked`` (R12); an arm whose art
 key gains the sorted marked profiles its variants reference (only when there are any; R14). S-N on a derived adopted
 set queues ``derive`` then ``ann`` with the set's width / int8 (R7).
 
+**Hosted subset (PKG-20261128-191).** When ``bench/hosted-subset.json`` exists, a sweep's hosted comparison arms (S-E,
+``--allow-hosted``) are scored on that subset H only (``findbench.run`` ``paper_subset``: exact search restricted before
+the cut; their vectors cover H only) and the default arm is re-scored on H beside them (``<default>@H``, never
+selectable); the record's ``hosted_subset`` holds each comparison arm against the default on H (the full-pilot
+default never meets a subset-only arm). ``hosted_estimate`` counts only the ``chunk-dense`` kinds (base kinds and
+``section``) of the subset's papers (all papers without one) at the price of the mode the embed stage would use
+(``index.json: hosted.mode``; batch when the provider key is present under ``auto``).
+
 **Drive**: rounds of (evaluate as ``run_stage("sweeps")`` → perform the build requests whose server is up, each
 through ``run_stage`` of its own stage) until nothing more can be built. Exit 0: every sweep in scope is final;
 5: something waits for a server (``next`` names it); 1: an arm, a build or a sweep failed; 2: usage / preflight;
@@ -355,8 +363,11 @@ def prerequisites(root: Path, v: dict, services: Services, texts: Sequence[str],
         base_set = _set_name(v)
         if not (root / "vectors" / base_set / "meta.json").is_file():
             if not sp.local:  # never embedded here (C-rules PKG-186): the embed stage's hosted path, own cap
+                from .hosted_subset import subset_path
+                papers = f" --mode auto --papers {idx}/bench/hosted-subset.json" if subset_path(root).is_file() else ""
                 needs.append(Need(f"hosted vector set vectors/{base_set}/ (made beforehand)", None,
-                                  f"paperparse-index run embed --model {mid} --max-usd X --index {idx}", hosted=True))
+                                  f"paperparse-index run embed --model {mid}{papers} --max-usd X --index {idx}",
+                                  hosted=True))
                 return needs
             prof = sp.serve_profile
             form = v.get("text_form") or "hdr"
@@ -668,6 +679,56 @@ def _not_final_judge(rec: dict, sel: dict, jm: str, note: dict | None, *, requir
 
 # --- search sweeps ----------------------------------------------------------------------------------
 
+def _subset_arms(ctx: _Ctx, kept: list, variants: list) -> dict | None:
+    """PKG-191: the comparison arms among ``kept`` are scored on the hosted subset (when its file exists) and the
+    default arm is added again on it (``<default>@H``, never selectable); ``kept`` and ``variants`` are extended in
+    step. None when there is nothing to do."""
+    comp = [a for a in kept if a.get("comparison") and (a.get("variant") or {}).get("first_stage") in ("exact", "flat")]
+    if not comp:
+        return None
+    from .hosted_subset import SUBSET_FILE, load_subset, subset_path
+    p = subset_path(ctx.root)
+    if not p.is_file():
+        return None
+    try:
+        sub = load_subset(p)
+    except ValueError as e:
+        ctx.services.say(f"warning: hosted subset not used: {e}")
+        return None
+    d = next((a for a in kept if a.get("default")), None)
+    for a in comp:
+        a["variant"]["paper_subset"] = SUBSET_FILE
+    info = {"file": SUBSET_FILE, "sha256": sub["sha256"], "n": len(sub["paper_ids"]), "arms": [a["name"] for a in comp],
+            "default_on_subset": None}
+    if d is not None and (d.get("variant") or {}).get("first_stage") in ("exact", "flat"):
+        dv = {**copy.deepcopy(d["variant"]), "name": d["name"] + "@H", "paper_subset": SUBSET_FILE}
+        kept.append({"name": dv["name"], "values": dict(d["values"]), "changed": [], "default": False,
+                     "selectable": False, "comparison": False, "on_subset": True, "variant": dv})
+        variants.append(dv)
+        info["default_on_subset"] = dv["name"]
+    return info
+
+
+def _subset_rows(sweep: dict, ev, info: dict) -> dict:
+    """Each comparison arm against the default re-scored on the hosted subset (primary metric, selection queries)."""
+    metric = sweep.get("primary_metric")
+    qids = S._primary_qids(sweep, ev)
+    ref = info.get("default_on_subset")
+    rows = {}
+    for a in info["arms"] + ([ref] if ref else []):
+        if not ev.has(a):
+            rows[a] = {"status": "absent"}
+            continue
+        m = ev.mean(a, metric, qids)
+        r = {"mean": m.get("mean"), "n": m.get("n"), "n_units": m.get("n_units")}
+        if ref and a != ref and ev.has(ref):
+            c = ev.cmp(a, ref, metric, qids)
+            r["vs_default_on_subset"] = {"diff": c.get("diff"), "interval": [c.get("lo"), c.get("hi")],
+                                         "excludes_zero": c.get("excludes_zero"), "n_units": c.get("n_units")}
+        rows[a] = r
+    return {**info, "metric": metric, "rows": rows}
+
+
 def _variants_of(ctx: _Ctx, sweep: dict, base: dict, inv: dict, arms) -> tuple[list, list, dict]:
     """``(arms kept, variants, notes)``: each arm's variant (twins included); not applicable / duplicates named."""
     notes = {"not_applicable": {}}
@@ -790,6 +851,7 @@ def _eval_search(ctx: _Ctx, sweep: dict, base: dict, inv: dict, acc: dict, *, fi
     if notes.get("blocked"):
         return {**rec, "status": "blocked", "why": notes["blocked"],
                 "key": _key(kind="blocked", sweep=S.sweep_sha256(sweep), base=base, why=notes["blocked"])}
+    sub_info = _subset_arms(ctx, kept, variants)
     jm = _judge_mode(ctx)
     key = _search_key(ctx, sweep, base, ref, variants, jm)
     if old is not None and old.get("status") in S.FINAL and old.get("key") in (
@@ -849,6 +911,8 @@ def _eval_search(ctx: _Ctx, sweep: dict, base: dict, inv: dict, acc: dict, *, fi
     sel = S.select(sweep, ev, run_a + twins)
     adoption = S.confirm(sweep, sel, ev)
     rec = _finish(rec, sel, adoption, run_a, jm, sweep)
+    if sub_info:
+        rec["hosted_subset"] = _subset_rows(sweep, ev, sub_info)
     if rec.get("dropped") and not any(a["selectable"] and not a.get("default") for a in run_a) and \
             rec.get("status") in (None, "default kept"):
         rec.update(status="default kept", why=f"no candidate left: {len(rec['not_applicable'])} arm(s) not applicable, "
@@ -1507,24 +1571,40 @@ def next_server(state: dict, scope: Sequence[str]) -> str | None:
 # --- plan, preflight, estimates ---------------------------------------------------------------------
 
 def hosted_estimate(root: Path, cfg: dict, *, only=None, strict: bool = False) -> dict:
-    """Dollars to embed the hosted comparison arms that lack vectors (corpus characters / 4 tokens × the registry
-    price × 1.25), per arm. ``strict``: an unreadable corpus raises (never a silent $0)."""
+    """Dollars to embed the hosted comparison arms that lack vectors (characters of the ``chunk-dense`` kinds of the
+    hosted subset's papers — every paper without a subset file — / 4 tokens × the price of the mode the embed stage
+    would use × 1.25), per arm. ``strict``: an unreadable corpus raises (never a silent $0)."""
     from paperparse_ext.corpus import models
+    from paperparse_ext.corpus.batch_embed import provider_available
+    from paperparse_ext.corpus.search import DEFAULT_KINDS
     from paperparse_ext.corpus.vectors import slug
+
+    from .hosted_subset import hosted_config, load_subset, subset_path
     root = Path(root)
+    sub, sub_note = None, None
+    if subset_path(root).is_file():
+        try:
+            sub = set(load_subset(subset_path(root))["paper_ids"])
+        except ValueError as e:
+            sub_note = str(e)
     try:
         import sqlite3
         con = sqlite3.connect(f"file:{root / 'corpus.sqlite'}?mode=ro", uri=True)
         try:
-            row = con.execute("SELECT coalesce(sum(length(coalesce(header,'')) + length(coalesce(body,''))), 0) "
-                              "FROM chunk").fetchone()
-            chars = int(row[0] or 0)
+            rows = con.execute("SELECT paper_id, coalesce(sum(length(coalesce(header,'')) + length(coalesce(body,''))), 0) "
+                               f"FROM chunk WHERE kind IN ({','.join('?' * len(DEFAULT_KINDS))}) GROUP BY paper_id",
+                               list(DEFAULT_KINDS)).fetchall()
+            chars = int(sum(int(n or 0) for p, n in rows if sub is None or p in sub))
         finally:
             con.close()
     except Exception as e:  # noqa: BLE001 - no database: no estimate
         if strict:
             raise ValueError(f"hosted estimate: corpus.sqlite unreadable ({type(e).__name__}: {e})")
         chars = 0
+    try:
+        mode = hosted_config(_index_cfg(root))["mode"]
+    except ValueError:
+        mode = "auto"
     out = {}
     for s in cfg["sweeps"]:
         if only and s["id"] not in only:
@@ -1533,14 +1613,27 @@ def hosted_estimate(root: Path, cfg: dict, *, only=None, strict: bool = False) -
             mid = c.get("embedder")
             if not mid or models.spec(mid).local:
                 continue
+            sp = models.spec(mid)
             have = (root / "vectors" / slug(mid) / "meta.json").is_file()
-            price = models.spec(mid).price_per_token
+            batch = bool(sp.batch_price_per_token) and (mode == "batch" or (mode == "auto" and provider_available(sp)))
+            price = sp.batch_price_per_token if batch else sp.price_per_token
             usd = 0.0 if have else chars / 4.0 * price * 1.25
+            idx = shlex_index(root)
+            papers = f" --papers {idx}/bench/hosted-subset.json" if sub is not None else ""
             out[mid] = {"vectors_present": have, "usd": round(usd, 4), "price_per_token": price,
-                        "command": None if have else f"paperparse-index run embed --model {mid} --max-usd X --index "
-                                                     f"{shlex_index(root)}"}
+                        "mode": "batch" if batch else "interactive",
+                        "command": None if have else f"paperparse-index run embed --model {mid} --mode {mode}{papers} "
+                                                     f"--max-usd X --index {idx}"}
     return {"arms": out, "total_usd": round(sum(x["usd"] for x in out.values()), 4), "corpus_chars": chars,
-            "ceiling_usd": S.HOSTED_CEILING_USD}
+            "kinds": list(DEFAULT_KINDS), "subset_papers": len(sub) if sub is not None else None,
+            "subset_note": sub_note, "ceiling_usd": S.HOSTED_CEILING_USD}
+
+
+def _index_cfg(root: Path) -> dict:
+    try:
+        return json.loads((Path(root) / "index.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
 
 
 def free_bytes(root: Path) -> int:

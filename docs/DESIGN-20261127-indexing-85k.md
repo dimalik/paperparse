@@ -152,6 +152,32 @@ Prices are those quoted in [AR §6.1] and [unverified]; each command reads the l
 refuses to start above its cap. A hosted embed of the full corpus is **not** in the plan.
 Everyday caps ($2 a month, $0.50 a command) stay; bulk arms book to a separate ledger line.
 
+**PKG-20261128-191 (cheaper arms; the caps above and the $56 ceiling are unchanged).** Three changes cut the
+hosted arms' cost to about a tenth: (1) **batch processing** at the providers' half price (OpenAI 3-small $0.01,
+3-large $0.065, gemini-embedding-001 $0.075 per M tokens; standard $0.02 / $0.13 / $0.15; checked 2026-11-28, from
+the providers' pricing pages as quoted by the research report — [re-check before a paid run]), keys from the server's
+environment (`OPENAI_API_KEY`, `GEMINI_API_KEY`), `--mode auto` falling back to OpenRouter at the standard price when a
+provider key is absent (Gemini: no fallback, its task types `RETRIEVAL_DOCUMENT` / `RETRIEVAL_QUERY` need the direct
+API); (2) only the kinds `chunk-dense` searches (base kinds + `section`; no `table_row` / `cite_context`): about half
+the tokens; (3) a gold-anchored **hosted subset** of ≈ 2 000 pilot papers (`bench/hosted-subset.json`: every gold
+paper of the sets G4 / S-E read, both splits and G150, then distractors in `sample_key` order up to
+min(5000, max(2000, ⌈1.6 × gold⌉))), local arms re-scored on it with a calibration check (the bake-off labels a
+subset whose local ranking or gaps differ "not comparable at subset size"). Local selection (G4) stays on the full
+pilot.
+
+| Arm (subset, chunk-dense kinds) | Tokens [est.] | Batch [est.] | OpenRouter fallback [est.] | `--max-usd` (runbook) | Approved cap |
+|---|---|---|---|---|---|
+| E-H1 OpenAI 3-small @1024 | ≈ 25–35 M | $0.25–0.35 | $0.50–0.70 | 2 | 4 |
+| E-H3 OpenAI 3-large @1024 | ≈ 25–35 M | $1.6–2.3 | $3.3–4.6 | 10 | 22 |
+| E-H2 gemini-embedding-001 @1536 | ≈ 25–35 M | $1.9–2.6 | — (direct API only) | 11 | 26 |
+| bake-off query vectors | | ≤ $1 | | 1 | 1 |
+| batch parity, 200 texts per provider | | < $0.01 each | | 0.01 | — |
+
+A batch job is a **committed reservation** in the ledger at submit (worst case: estimated tokens × batch price ×
+1.5), settled with the actual cost when its results are downloaded; until then the pending amount counts toward the
+command cap, the monthly cap and the $56 ceiling, also for another command. The `--max-usd` values leave room for
+the estimate's pessimism (characters / 3 tokens) and for the OpenRouter fallback.
+
 ---
 
 ## 1. Scale estimates

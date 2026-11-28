@@ -9,12 +9,13 @@
 # The ladder and its tools (paperparse_ext.findbench.eval_cli; PKG-20261127-181).
 #   scripts/paperparse-findbench ladder --index $PP_INDEX [--steps 1-9,report] [--rerank-profile P]
 #   scripts/paperparse-findbench bakeoff --index $PP_INDEX --max-usd 1
+#   scripts/paperparse-findbench hosted-subset --index $PP_INDEX [--min 2000]
 #   scripts/paperparse-findbench regress --index $PP_INDEX [--update]
 #   scripts/paperparse-findbench audit-apply --index $PP_INDEX --pools SHEET --agreement SHEET
 #   scripts/paperparse-findbench add-set --index $PP_INDEX --file FILE --name QS-U
 R=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
 case "${1:-}" in
-  ladder|bakeoff|regress|audit-apply|add-set|sweep)
+  ladder|bakeoff|hosted-subset|regress|audit-apply|add-set|sweep)
     exec "$R/.venv/bin/python" -m paperparse_ext.findbench.eval_cli "$@" ;;
 esac
 exec "$R/.venv/bin/python" -m paperparse_ext.findbench.sets_cli "$@"

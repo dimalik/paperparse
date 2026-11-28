@@ -129,6 +129,13 @@ def _build() -> argparse.ArgumentParser:
                    help="embed / cards: an OpenAI-compatible base URL (repeatable; default: serve-model.sh <profile> "
                         "status)")
     p.add_argument("--max-usd", type=float, metavar="X", help="embed: the cap for a hosted comparison arm (required)")
+    p.add_argument("--mode", choices=["interactive", "batch", "auto"], default=None,
+                   help="embed, hosted arms: the provider's batch API, interactive, or batch when the provider key "
+                        "is in the environment (default: index.json hosted.mode, else auto)")
+    p.add_argument("--papers", metavar="FILE", help="embed, hosted arms: only the papers of this hosted subset "
+                                                    "(paperparse-findbench hosted-subset)")
+    p.add_argument("--wave-tokens", type=_positive, metavar="N",
+                   help="embed --mode batch: estimated tokens per provider batch (the enqueued-token budget)")
     p.add_argument("--variant", metavar="NAME", help="build a variant named in index.json (lex_variants, chunk_variants); embed: the chunk set chunks.<NAME>/")
     p.add_argument("--types", metavar="T,T", help="ann: first stages to build and measure (hnsw,binary,ivfpq)")
     p.add_argument("--adopted", action="store_true",
@@ -235,6 +242,11 @@ def _build() -> argparse.ArgumentParser:
                         "(paperparse-corpus rerank-parity on bench/runs; at most --queries hosted calls)")
     p.add_argument("--n", type=_positive, default=200, help="records (default 200)")
     p.add_argument("--queries", type=_positive, default=50, help="regression queries for the overlap (default 50)")
+    p = cmd("batch-parity", "a hosted arm's provider batch against its direct interactive endpoint on N texts of the "
+                            "hosted subset (cosine >= 0.999; < $0.01)")
+    p.add_argument("--model", required=True, metavar="ID", help="a hosted comparison arm with a direct provider")
+    p.add_argument("--n", type=_positive, default=200, help="texts (default 200)")
+    p.add_argument("--max-usd", type=float, default=0.01, metavar="X", help="the cap (default 0.01)")
     p = cmd("latency", "G-REL: the regression queries through the CLI as subprocesses with the release defaults")
     p.add_argument("--n", type=_positive, default=100)
     p = sub.add_parser("skill-text", help="the papers-corpus skill text from its template; every named command is "
@@ -470,6 +482,8 @@ def _run(a) -> int:
                                       "refetch_missing": a.refetch_missing,
                                       "model": a.model, "text_form": a.text_form, "endpoint": a.endpoint,
                                       "max_usd": a.max_usd, "types": a.types, "allow_full": a.allow_full,
+                                      "mode": a.mode, "papers": _index_relative(a.index, a.papers),
+                                      "wave_tokens": a.wave_tokens,
                                       "steps": a.steps, "rerank_profile": a.rerank_profile,
                                       "allow_incomplete_sweeps": a.allow_incomplete_sweeps,
                                       "adopted": a.adopted, "dims": a.dims, "int8": a.int8,
@@ -482,6 +496,24 @@ def _run(a) -> int:
     for c in report["checks"]:
         _say(f"  {Check(c['name'], c['value'], c['threshold'], c['op'], advisory=c.get('advisory', False)).line()}")
     _say(f"next: {report['next']}")
+    return code
+
+
+def _index_relative(index, path) -> str | None:
+    """A path inside the index directory as a path relative to it (portable to the sample copy); else as given."""
+    if not path:
+        return None
+    p = Path(path)
+    try:
+        return p.resolve().relative_to(Path(index).resolve()).as_posix()
+    except ValueError:
+        return str(p if p.is_absolute() else p.resolve())
+
+
+def _batch_parity(a) -> int:
+    from .batch_parity import batch_parity
+    code, out = batch_parity(Path(a.index), a.model, n=a.n, max_usd=a.max_usd, log=_say)
+    _print(out)
     return code
 
 
@@ -888,6 +920,8 @@ def main(argv: list[str] | None = None) -> int:
             return _compact(a)
         if a.cmd == "mark-profile":
             return _mark_profile(a)
+        if a.cmd == "batch-parity":
+            return _batch_parity(a)
         if a.cmd in ("verify-release", "pull", "export", "defaults", "parity", "latency", "skill-text"):
             from . import release_cli
             return release_cli.dispatch(a, _print, _say, _fail)

@@ -21,6 +21,16 @@ MRL support, instruction-aware queries ``Instruct: {task}\\nQuery:{q}`` (no spac
 and ``config_sentence_transformers.json``), documents plain, EOS appended by the tokenizer,
 widths 1024 / 2560 / 4096, 32k context; OpenAI text-embedding-3: ``dimensions``, 8 191 tokens;
 gemini-embedding-001: 2 048 tokens, 3072 / 1536 / 768).
+
+PKG-20261128-191 (hosted comparison arms, cheaply): ``direct_provider`` (``openai`` | ``gemini`` | None) and
+``direct_model`` name the provider's own API (batch processing at half price, ``corpus/batch_embed.py``, and its
+direct interactive endpoint for query vectors and the parity check); ``batch_price_per_token`` is the batch price
+and ``price_checked`` says when and where the prices were last checked. ``doc_task_type`` / ``query_task_type``
+(Gemini: ``RETRIEVAL_DOCUMENT`` / ``RETRIEVAL_QUERY``) change the vectors, so they are hashed with the arm
+(``stage_embed.HASHED_SPEC_FIELDS``; ``None`` values are left out of the hash, so arms without a task type keep
+their input hash) and they are part of the embedding cache's id (``cache_id``): a vector made without the task type
+(e.g. through OpenRouter, which has no task-type field) is never reused for the arm. OpenRouter cannot send a task
+type, so an arm with one runs only through its direct provider.
 """
 
 from __future__ import annotations
@@ -28,11 +38,18 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 
 __all__ = ["ModelSpec", "MODELS", "ARMS", "LOCAL_ARMS", "HOSTED_ARMS", "DEFAULT_MODEL_ID", "spec", "split_id",
-           "QUERY_TEMPLATE_NAMES", "UNKNOWN_PRICE", "DEFAULT_MAX_CHARS", "TARGET_TASKS"]
+           "QUERY_TEMPLATE_NAMES", "UNKNOWN_PRICE", "DEFAULT_MAX_CHARS", "TARGET_TASKS", "PRICES_CHECKED",
+           "DIRECT_PROVIDERS"]
 
 UNKNOWN_PRICE = 0.20e-6           # conservative worst case for a model not in the registry (as before)
 DEFAULT_MAX_CHARS = 16_000        # today's character cut for hosted inputs
 DEFAULT_MODEL_ID = "openai/text-embedding-3-small"
+DIRECT_PROVIDERS = ("openai", "gemini")
+# Standard and batch prices of the direct providers (per input token). Checked 2026-11-28 against the providers'
+# pricing pages as quoted by the PKG-191 research report (OpenAI embeddings: 3-small $0.02 / batch $0.01 per M,
+# 3-large $0.13 / batch $0.065 per M; Gemini API: gemini-embedding-001 $0.15 / batch $0.075 per M) [re-check before
+# a paid run; the stage logs the price it books with].
+PRICES_CHECKED = "2026-11-28 (provider pricing pages, as quoted by the PKG-191 research report)"
 
 # Qwen3-Embedding instruction tasks (one sentence each; ``{q}`` is the query)
 PAPER_TASK = ("Given a question about scientific papers, retrieve passages from scientific papers "
@@ -84,6 +101,12 @@ class ModelSpec:
     send_dimensions: bool = True    # the endpoint honours ``dimensions``
     note: str = ""
     known: bool = True              # False: not in the registry (today's fallback)
+    direct_provider: str | None = None   # "openai" | "gemini": the provider's own API (batch, direct interactive)
+    direct_model: str | None = None      # the model name at that provider
+    batch_price_per_token: float | None = None
+    price_checked: str = ""
+    doc_task_type: str | None = None     # gemini: RETRIEVAL_DOCUMENT (hashed with the arm)
+    query_task_type: str | None = None   # gemini: RETRIEVAL_QUERY (hashed with the arm)
 
     @property
     def model_id(self) -> str:
@@ -99,6 +122,17 @@ class ModelSpec:
     @property
     def local(self) -> bool:
         return self.provider == "local"
+
+    @property
+    def cache_id(self) -> str:
+        """The embedding cache's model id: ``model_id``, plus ``#<doc task type>`` when the arm has one (vectors
+        made without the task type are never reused for it)."""
+        return self.model_id + (f"#{self.doc_task_type}" if self.doc_task_type else "")
+
+    @property
+    def openrouter_ok(self) -> bool:
+        """OpenRouter can make this arm's vectors (it has no task-type field)."""
+        return self.provider == "openrouter" and not self.doc_task_type and not self.query_task_type
 
     @property
     def out_dim(self) -> int | None:
@@ -144,14 +178,21 @@ MODELS: dict[str, ModelSpec] = {
     "openai/text-embedding-3-small": ModelSpec(
         name="openai/text-embedding-3-small", provider="openrouter", api_model="openai/text-embedding-3-small",
         native_dim=1536, max_tokens=8191, price_per_token=0.02e-6,
+        direct_provider="openai", direct_model="text-embedding-3-small", batch_price_per_token=0.01e-6,
+        price_checked=PRICES_CHECKED,
         note="today's default (2026-11-24 choice); comparison arm E-H1 at @1024"),
     "openai/text-embedding-3-large": ModelSpec(
         name="openai/text-embedding-3-large", provider="openrouter", api_model="openai/text-embedding-3-large",
-        native_dim=3072, max_tokens=8191, price_per_token=0.13e-6, note="comparison arm E-H3 at @1024"),
+        native_dim=3072, max_tokens=8191, price_per_token=0.13e-6, note="comparison arm E-H3 at @1024",
+        direct_provider="openai", direct_model="text-embedding-3-large", batch_price_per_token=0.065e-6,
+        price_checked=PRICES_CHECKED),
     "google/gemini-embedding-001": ModelSpec(
         name="google/gemini-embedding-001", provider="openrouter", api_model="google/gemini-embedding-001",
         native_dim=3072, max_tokens=2048, price_per_token=0.15e-6, send_dimensions=False,
-        note="comparison arm E-H2 at @1536; 2 048-token input; 3072/1536/768; truncated here and re-normalised"),
+        direct_provider="gemini", direct_model="gemini-embedding-001", batch_price_per_token=0.075e-6,
+        price_checked=PRICES_CHECKED, doc_task_type="RETRIEVAL_DOCUMENT", query_task_type="RETRIEVAL_QUERY",
+        note="comparison arm E-H2 at @1536; 2 048-token input; 3072/1536/768; truncated here and re-normalised; "
+             "task types RETRIEVAL_DOCUMENT / RETRIEVAL_QUERY (PKG-191): direct provider only"),
     "qwen3-embedding-0.6b": _qwen3("0.6b", 1024, "embed-qwen3-0.6b", None, "E-L3, laptop development embedder; "
                                    "not hosted on OpenRouter (2026-11-27): no hosted fallback"),
     "qwen3-embedding-4b": _qwen3("4b", 2560, "embed-qwen3-4b", "qwen/qwen3-embedding-4b", "E-L2"),

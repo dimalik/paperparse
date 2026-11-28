@@ -11,7 +11,7 @@ one JSON object whose keys must be ``index.json`` keys (``KNOWN_KEYS``); an unkn
 ``"{{sweep:…}}"`` / ``"{{sweeps:…}}"`` / ``"{{review:…}}"`` placeholder) is refused naming it: the full template is
 filled by ``sweep emit-config`` (sweep knobs) and the review (``review:`` choices) before it can be used. Every key is
 type- and shape-checked; every stage's own validator checks its key (``enrich``, ``results``, ``benchsets``,
-``ann``, ``ann_grid``, ``rich``). Embedders must be local registry models; a non-sample build has exactly one.
+``ann``, ``ann_grid``, ``rich``, ``hosted``: ``{subset_min: 2000, mode: "auto"}`` — PKG-191). Embedders must be local registry models; a non-sample build has exactly one.
 ``sample``, ``seed``, ``shard_papers``, ``workers`` and ``expected_papers`` may come from the file or the command line;
 given in both with different values is an error. ``reranker: "none"`` (the S-R default) is stored as ``null``.
 Every adopted value of ``sweeps_adopted`` is applied by the build (PKG-20261128-188: ``lex`` and ``chunk`` build the
@@ -65,7 +65,7 @@ KNOWN_KEYS: dict[str, str] = {
     "equation_dense": "stage", "rich": "stage", "models": "stage", "gates": "stage", "arxiv_api": "stage",
     "embedders": "stage", "text_forms": "stage", "dense_kinds": "stage", "ann": "stage", "ann_grid": "stage",
     "lex_variants": "stage", "chunk_variants": "stage", "enrich": "stage", "benchsets": "stage",
-    "results": "stage", "reranker": "stage",
+    "results": "stage", "reranker": "stage", "hosted": "stage",
     "sweeps_sha256": "sweeps", "sweeps_adopted": "sweeps", "resweep": "sweeps", "unsupported_profiles": "sweeps",
     "rerank_profiles": "plan", "gpu_layout": "plan",
     "vector_form": "info", "text_form": "info", "first_stage": "info", "card_profile": "info", "rerank": "info",
@@ -281,6 +281,15 @@ def _check_gpu_layout(v) -> dict:
     return v
 
 
+def _check_hosted(v) -> None:
+    """``hosted: {subset_min, mode}`` (PKG-191): the hosted subset's minimum size and the hosted arms' default mode."""
+    from ..findbench.hosted_subset import hosted_config
+    try:
+        hosted_config({"hosted": v})
+    except ValueError as e:
+        raise ConfigError(str(e))
+
+
 def validate_config(cfg: dict, *, name: str = "config") -> dict:
     """``cfg`` checked key by key against ``KNOWN_KEYS``, the shapes below and the stages' own validators; returns the
     normalised copy (``reranker: "none"`` → null, duplicate list entries dropped). ConfigError names the problem."""
@@ -338,7 +347,8 @@ def validate_config(cfg: dict, *, name: str = "config") -> dict:
             _obj(cfg[k], k)
     checks = {"vector_form": _check_vector_form, "rerank": _check_rerank, "sweeps_adopted": _check_sweeps_adopted,
               "resweep": _check_resweep, "lex_variants": _check_lex_variants, "chunk_variants": _check_chunk_variants,
-              "gpu_layout": _check_gpu_layout, "unsupported_profiles": _check_unsupported_profiles}
+              "gpu_layout": _check_gpu_layout, "unsupported_profiles": _check_unsupported_profiles,
+              "hosted": _check_hosted}
     for k, fn in checks.items():
         if k in cfg:
             fn(cfg[k])

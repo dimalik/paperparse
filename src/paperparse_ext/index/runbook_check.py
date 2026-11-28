@@ -18,7 +18,8 @@
   --from`` (the SSH form; the runbook uses ``export`` and ``pull --from-dir``), ``scripts/paperparse-corpus-remote``
   and ``session … --remote``;
 - keys come from the server's own environment: the only line naming one is the present / absent check
-  ``test -n "${OPENROUTER_API_KEY:-}" && echo "…" || echo "…"`` (never typed, stored or printed: no ``read`` /
+  ``test -n "${OPENROUTER_API_KEY:-}" && echo "…" || echo "…"`` (PKG-191: also for the batch providers'
+  ``OPENAI_API_KEY`` / ``GEMINI_API_KEY``) (never typed, stored or printed: no ``read`` /
   ``export`` / ``echo`` of a key, no ``printenv``, no bare ``env``); a hosted (paid) arm in the operator's part only
   in 3.16 / 3.17 and only after 3.16's key check;
 - requires the four lines **Takes / Writes / Check / If it fails** after every ``bash`` block, the ``preflight``
@@ -58,7 +59,7 @@ VARS = {"PP_REPO": "/srv/pp/repo", "PP_PARSED": "/srv/pp/parsed", "PP_INDEX": "/
         "PP_EMBED_PROFILE": "embed-qwen3-4b", "PP_TEXT_FORM": "hdr", "PP_LLM_PROFILE": "llm-qwen3.8-27b",
         "PP_RERANK_PROFILE": "rerank-qwen3-4b", "PP_SERVER": "server", "PP_LOCAL": "/srv/laptop/sample",
         "PP_REPO_REMOTE": "/srv/pp/repo", "PP_BUNDLE": "/srv/laptop/transfer-s1", "PP_RECEIVED": "/srv/laptop/extra",
-        "OPENROUTER_API_KEY": "", "HOME": "/srv/pp"}
+        "OPENROUTER_API_KEY": "", "OPENAI_API_KEY": "", "GEMINI_API_KEY": "", "HOME": "/srv/pp"}
 SUBSHELLS = {"llm_eps": "--endpoint http://127.0.0.1:8412/v1"}
 SEPARATORS = {";", "&&", "||", "|", "&"}
 SKIP_FIRST = {"export", "eval", "read", "unset", "cd", "mkdir", "cp", "tar", "ls", "du", "df", "env", "grep", "sort",
@@ -74,8 +75,10 @@ FUNC_DEF = re.compile(r"^\s*[A-Za-z_][A-Za-z0-9_]*\(\)\s*\{")
 ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 KEY_VALUE = re.compile(r"(sk-[A-Za-z0-9_-]{8,}|API_KEY=\S+|hf_[A-Za-z0-9]{20,})")
 # the one allowed line naming a key: present / absent, never its value (PKG-189 rule 0)
-KEY_CHECK = re.compile(r'^test -n "\$\{OPENROUTER_API_KEY:-\}" && echo "[^"$`\\]*" \|\| echo "[^"$`\\]*"$')
-SERVER_ENV = {"OPENROUTER_API_KEY"}  # provided by the server's own environment (never defined by the runbook)
+KEY_CHECK = re.compile(r'^test -n "\$\{(OPENROUTER|OPENAI|GEMINI)_API_KEY:-\}" && echo "[^"$`\\]*" \|\| '
+                       r'echo "[^"$`\\]*"$')
+# provided by the server's own environment (never defined by the runbook); PKG-191: the batch providers' keys too
+SERVER_ENV = {"OPENROUTER_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY"}
 HOSTED_STEP = "3.16"
 HOSTED_STEPS = ("3.16", "3.17")  # the optional server step and the sweeps that read its vectors
 NO_SSH = ("needs SSH, which this setup does not have (GitHub is the only laptop → server channel; files come back "
@@ -294,7 +297,7 @@ def _index_check(argv: list[str]) -> str | None:
 
 def _findbench_check(argv: list[str]) -> str | None:
     from ..findbench import eval_cli, sets_cli
-    if argv and argv[0] in ("ladder", "bakeoff", "regress", "audit-apply", "add-set", "sweep"):
+    if argv and argv[0] in ("ladder", "bakeoff", "hosted-subset", "regress", "audit-apply", "add-set", "sweep"):
         return _parse(eval_cli.build_parser(), argv)
     return _parse(sets_cli._parser(), argv)
 

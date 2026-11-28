@@ -200,6 +200,8 @@ def inventory(root: Path, store) -> dict:
         if name == own:
             a["dim"] = int(m.get("dim") or 0)
             a["sets"]["hdr"] = name
+            if m.get("papers"):  # PKG-191: a hosted set of the hosted subset only (run embed --papers)
+                a["subset_only"] = True
         elif name.startswith(own + "~") and "@" not in name and "+" not in name and not name.endswith(".i8"):
             a["sets"][name[len(own) + 1:]] = name
         elif name.startswith(own) and (name[len(own):].startswith("@") or name[len(own):] == ".i8"):
@@ -320,7 +322,8 @@ def _from_base(b: dict, name: str, step: int, **over) -> dict:
     return _v(name, step, lists, mode, **kw)
 
 
-def plan_step(step: int, inv: dict, state: dict, *, rerank_profile: str | None = None) -> tuple[list[dict], list[str]]:
+def plan_step(step: int, inv: dict, state: dict, *, rerank_profile: str | None = None,
+              subset_arms: bool = False) -> tuple[list[dict], list[str]]:
     """``(variants, notes)`` for one step; skipped variants and steps are named in ``notes``."""
     notes: list[str] = []
     out: list[dict] = []
@@ -338,6 +341,10 @@ def plan_step(step: int, inv: dict, state: dict, *, rerank_profile: str | None =
             mid, lab = a["model_id"], arm_label(a["model_id"])
             if "hdr" not in a["sets"]:
                 notes.append(f"dense-exact-{lab} skipped: no default (hdr) vector set")
+                continue
+            if a.get("subset_only") and not subset_arms:  # PKG-191: never scored on the full pilot
+                notes.append(f"dense-exact-{lab} not in the ladder: its vectors cover the hosted subset only (the "
+                             f"bake-off scores it there, beside the local arms re-scored on it)")
                 continue
             if mid not in have_q:
                 notes.append(f"dense-exact-{lab} skipped: no cached query vectors"
@@ -560,7 +567,7 @@ def derive_vector_set(root: Path, src_set: str, *, dims: int | None = None, int8
 
 def embed_qvecs(root: Path, model_id: str, queries: Sequence[dict], *, endpoints: Sequence[str] | None = None,
                 index: str | None = None, transport=None, budget=None, allow_hosted: bool = False, log=None,
-                template: str | None = None) -> dict:
+                template: str | None = None, direct: str | None = None, direct_transport=None) -> dict:
     """Embed the queries' texts for ``model_id`` into ``bench/sets/qvecs`` (only the missing ones).
     Local arms: a local endpoint only (``endpoints`` or the serve profile's running servers); a hosted
     fallback is refused (no substituted model). Hosted arms only with ``allow_hosted`` (the bake-off,
@@ -591,7 +598,8 @@ def embed_qvecs(root: Path, model_id: str, queries: Sequence[dict], *, endpoints
     else:
         if not allow_hosted:
             raise ValueError(f"{model_id} is a hosted arm: its query vectors come from the bake-off (--max-usd)")
-        qe = query_embedder(model_id, budget=budget, transport=transport)
+        qe = query_embedder(model_id, budget=budget, transport=transport, direct=direct,
+                            direct_transport=direct_transport)
         if qe.embedder is None or qe.source != "hosted":
             raise LookupError(f"{model_id}: {qe.detail}")
         emb, res["source"] = qe.embedder, "hosted"

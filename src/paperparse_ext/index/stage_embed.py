@@ -59,9 +59,25 @@ it was made with (local; blocking); provenance current and identical texts in di
 (nearly) identical vectors (advisory). Numbers: texts and tokens per second per endpoint, cut inputs,
 seconds, versions, spend.
 
+PKG-20261128-191, cheaper hosted arms: ``--mode interactive|batch|auto`` (default ``index.json: hosted.mode``, else
+``auto``), ``--papers FILE`` (the hosted subset of ``paperparse-findbench hosted-subset``; a path inside the index is
+recorded relative to it) and ``--wave-tokens N`` (the enqueued-token budget of one provider batch). A hosted arm embeds
+only the kinds ``chunk-dense`` searches (``corpus.search.DEFAULT_KINDS``: the base kinds and ``section``; never
+``table_row`` or ``cite_context``) of ``dense_kinds``, and with ``--papers`` only the records of those papers (coverage
+is checked by id set over them). ``batch``: the provider's batch API (``corpus/batch_embed.py``; key and base URL from
+``OPENAI_API_KEY`` / ``GEMINI_API_KEY``, ``OPENAI_BASE_URL`` / ``GEMINI_BASE_URL``; refused without the key) at the
+registry's batch price (no live price exists there; the date it was checked is logged), its state in
+``state/embed.<dir>.batch.jsonl`` (a rerun resumes the jobs, never creating one twice), spend as committed
+reservations settled on completion; vectors go through the embedding cache, then into the shards as usual.
+``interactive``: OpenRouter as before (live price), or for an arm with task types (Gemini) its direct provider at the
+registry price (OpenRouter cannot send a task type). ``auto``: ``batch`` when the provider's key is present, else
+OpenRouter interactive, named as degraded in the log and report (an arm with task types and no provider key is
+refused). The mode is recorded in ``meta.json`` and the report only (it changes no stored byte within the parity
+tolerance); the subset's digest and the trimmed kinds are part of the input hash.
+
 The input hash covers only what changes stored bytes: the chunk shards, the selection keys, the text
 form and variant, and the model's ``provider, api_model, native_dim, dims, doc_template, max_tokens,
-send_dimensions``. Query templates, prices and serve profiles are written to ``meta.json`` as
+send_dimensions`` (plus ``doc_task_type`` / ``query_task_type`` when set). Query templates, prices and serve profiles are written to ``meta.json`` as
 information. Heavy modules are imported inside functions. The code hash is this module plus
 ``VECTORS_FORMAT`` and ``EMBED_FORMAT``.
 """
@@ -108,12 +124,17 @@ DEFAULT_DENSE_KINDS = ("paper", "passage", "table", "equation", "figure")
 # base kinds (corpus/chunker.py) and the rich records PKG-176 / 178 add (design §4.2)
 KNOWN_KINDS = DEFAULT_DENSE_KINDS + ("section", "context", "cite_context", "table_row", "card0", "card1")
 EQUATION_MODES = ("all", "numbered", "none")
-HASHED_SPEC_FIELDS = ("provider", "api_model", "native_dim", "dims", "doc_template", "max_tokens", "send_dimensions")
+HASHED_SPEC_FIELDS = ("provider", "api_model", "native_dim", "dims", "doc_template", "max_tokens", "send_dimensions",
+                      "doc_task_type", "query_task_type")
+_OPTIONAL_HASHED = ("doc_task_type", "query_task_type")  # hashed only when set: other arms keep their input hash
+MODES = ("interactive", "batch", "auto")
 # Hosted comparison arms and their approved per-command caps (design §0.5, user decision U2).
 HOSTED_CAPS = {"openai/text-embedding-3-small": 4.0, "openai/text-embedding-3-large": 22.0,
                "google/gemini-embedding-001": 26.0}
 _NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 TRANSPORT = None  # tests: a fake ``(url, body | None, key | None) -> (status, json)``; None = HTTP
+BATCH_TRANSPORT = None  # tests: a fake ``(method, url, headers, data) -> (status, headers, bytes)`` (batch + direct)
+BATCH_POLL_S = None     # tests: the poll interval (None: batch_embed.POLL_S)
 _sleep = time.sleep  # tests replace it
 
 
@@ -215,11 +236,11 @@ def ctx_sentences(chunk_dir: Path, shard: str) -> dict:
 
 
 def iter_records(path: Path, kinds, equation_dense: str, form: str, owners: set | None = None,
-                 ctx: dict | None = None):
+                 ctx: dict | None = None, papers: set | None = None):
     """``(chunk_id, text_sha256, text)`` of every selected record of a chunk shard, in order
     (empty texts included: the caller counts and skips them). ``owners``: the loadable paper ids; a
     ``cite_context`` record whose cited paper is not one of them is skipped. ``ctx``: the context
-    sentences of the shard (form ``hdr_llm``)."""
+    sentences of the shard (form ``hdr_llm``). ``papers``: only the records of these papers (PKG-191)."""
     kinds = set(kinds)
     with gzip.open(path, "rt", encoding="utf-8") as f:
         for line in f:
@@ -233,6 +254,8 @@ def iter_records(path: Path, kinds, equation_dense: str, form: str, owners: set 
                                         (equation_dense == "numbered" and not (c.get("meta") or {}).get("number"))):
                     continue
                 if k == "cite_context" and owners is not None and c.get("paper_id") not in owners:
+                    continue
+                if papers is not None and c.get("paper_id") not in papers:
                     continue
                 t = _text(c, form, ctx)
                 sha = c.get("text_sha256") if t == c.get("text_embed") and c.get("text_sha256") else \
@@ -396,6 +419,10 @@ class _LockedCache:
         with self._lock:
             return self._c.put_many(*a)
 
+    def has_many(self, *a):
+        with self._lock:
+            return self._c.has_many(*a)
+
 
 # --- the stage ----------------------------------------------------------------------------------
 
@@ -405,7 +432,7 @@ class EmbedStage(Stage):
     needs = NEEDS
     config_keys = ("dense_kinds", "equation_dense")
     formats = ("VECTORS_FORMAT", "EMBED_FORMAT")
-    options = ("model", "text_form", "endpoint", "max_usd", "variant")
+    options = ("model", "text_form", "endpoint", "max_usd", "variant", "mode", "papers", "wave_tokens")
 
     model_id: str | None = None
     text_form = "hdr"
@@ -413,6 +440,10 @@ class EmbedStage(Stage):
     endpoints_opt: list | None = None
     max_usd: float | None = None
     vecdir = ""
+    mode: str | None = None          # requested (None: index.json hosted.mode); meta only
+    papers_file: str | None = None   # the hosted subset file (relative to the index when inside it)
+    wave_tokens: int | None = None
+    _papers_cache: tuple | None = None
 
     # --- configuration ------------------------------------------------------------------------
 
@@ -458,6 +489,10 @@ class EmbedStage(Stage):
         if sp.local:
             if options.get("max_usd") is not None:
                 raise StageError("usage", f"{model} is local ($0); --max-usd is for hosted comparison arms", EXIT_USAGE)
+            for o in ("mode", "papers", "wave_tokens"):
+                if options.get(o) is not None:
+                    raise StageError("usage", f"--{o.replace('_', '-')} is for hosted comparison arms; {model} is "
+                                              f"local (local arms embed the whole pilot)", EXIT_USAGE)
             return
         cap = HOSTED_CAPS.get(sp.name)
         if cap is None:
@@ -475,10 +510,55 @@ class EmbedStage(Stage):
         if options.get("endpoint"):
             raise StageError("usage", "--endpoint is for local servers; a hosted arm always uses OpenRouter",
                              EXIT_USAGE)
+        wt = options.get("wave_tokens")
+        if wt is not None and (isinstance(wt, bool) or not isinstance(wt, int) or wt <= 0):
+            raise StageError("usage", "--wave-tokens must be a positive integer", EXIT_USAGE)
+        mode = self._requested_mode(options.get("mode"), cfg)
+        self.resolve_mode(sp, mode)  # refuses a mode this machine cannot run (no key)
+
+    @staticmethod
+    def _requested_mode(mode: str | None, cfg: dict) -> str:
+        from ..findbench.hosted_subset import hosted_config
+        try:
+            hc = hosted_config(cfg)
+        except ValueError as e:
+            raise StageError("usage", f"index.json {e}", EXIT_USAGE)
+        mode = mode or hc["mode"]
+        if mode not in MODES:
+            raise StageError("usage", f"--mode must be one of {list(MODES)}, not {mode!r}", EXIT_USAGE)
+        return mode
+
+    @staticmethod
+    def resolve_mode(sp, mode: str) -> tuple[str, str | None]:
+        """``(how, degraded note)``: ``batch`` (the provider's batch API), ``openrouter`` (interactive, live price) or
+        ``direct`` (the provider's interactive API: an arm with task types). StageError (exit 2) when this machine
+        lacks what the mode needs; keys are only tested for presence, never shown."""
+        from ..corpus.batch_embed import PROVIDER_ENV, provider_available
         from ..corpus.embed import load_key
+        env = PROVIDER_ENV[sp.direct_provider][0] if sp.direct_provider in PROVIDER_ENV else None
+        have = provider_available(sp)
+        if mode == "batch":
+            if not have:
+                raise StageError("usage", f"--mode batch needs the provider key {env or '(no direct provider)'} in "
+                                          f"the environment (the provider's batch API); none is set", EXIT_USAGE)
+            return "batch", None
+        if mode == "auto" and have:
+            return "batch", None
+        if not sp.openrouter_ok:
+            if mode == "interactive" and have:
+                return "direct", None
+            raise StageError("usage", f"{sp.model_id} has task types ({sp.doc_task_type} / {sp.query_task_type}) "
+                                      f"that OpenRouter cannot send: it needs the provider key {env} in the "
+                                      f"environment (batch or direct interactive); none is set", EXIT_USAGE)
         if not load_key():
+            if mode == "auto":
+                raise StageError("usage", f"no provider key ({env}) for batch and no OpenRouter key "
+                                          f"(OPENROUTER_API_KEY or the key file) for a hosted arm", EXIT_USAGE)
             raise StageError("usage", "no OpenRouter key (OPENROUTER_API_KEY or the key file) for a hosted arm",
                              EXIT_USAGE)
+        note = (f"auto: no {env} in the environment: OpenRouter interactive at the standard price (degraded: "
+                f"batch would cost half)") if mode == "auto" else None
+        return "openrouter", note
 
     def instance(self, options: dict, cfg: dict) -> "EmbedStage":
         model = options.get("model")
@@ -494,7 +574,13 @@ class EmbedStage(Stage):
         st.vecdir = vector_dir_name(st.model_id, st.text_form, st.variant)
         st.name = f"{NAME}.{st.vecdir}"
         st.variant_of = NAME
+        st.mode = options.get("mode") or None
+        st.papers_file = str(options["papers"]) if options.get("papers") else None
+        st.wave_tokens = int(options["wave_tokens"]) if options.get("wave_tokens") else None
+        st._papers_cache = None
         st.instance_options = {"model": st.model_id, "text_form": st.text_form, "variant": st.variant}
+        if st.papers_file:  # identifies the instance's input (status / verify rebuild it from the manifest)
+            st.instance_options["papers"] = st.papers_file
         return st
 
     def config_needs(self, cfg: dict) -> list[str]:
@@ -548,9 +634,34 @@ class EmbedStage(Stage):
                                    for k, v in sorted((cm.get("shards") or {}).items())}
         if self.model_id:
             sp = self.spec
-            ins["instance"] = {"model": {f: getattr(sp, f) for f in HASHED_SPEC_FIELDS},
+            ins["instance"] = {"model": {f: getattr(sp, f) for f in HASHED_SPEC_FIELDS
+                                         if f not in _OPTIONAL_HASHED or getattr(sp, f) is not None},
                                "text_form": self.text_form, "variant": self.variant}
+            kinds = self._selection(ctx.cfg)[0]
+            if kinds != list(ctx.cfg.get("dense_kinds") or DEFAULT_DENSE_KINDS):
+                ins["instance"]["kinds"] = kinds  # a hosted arm: chunk-dense kinds only
+            if self.papers_file:
+                sub = self._subset(ctx.layout)
+                ins["instance"]["papers"] = {"sha256": sub["sha256"], "n": len(sub["paper_ids"])}
         return ins
+
+    def _subset_path(self, L: Layout) -> Path:
+        p = Path(self.papers_file)
+        return p if p.is_absolute() else L.root / p
+
+    def _subset(self, L: Layout) -> dict:
+        """The ``--papers`` subset file (digest re-checked); StageError exit 2 when it is unusable."""
+        from ..findbench.hosted_subset import load_subset
+        path = self._subset_path(L)
+        if self._papers_cache is None or self._papers_cache[0] != str(path):
+            try:
+                self._papers_cache = (str(path), load_subset(path))
+            except ValueError as e:
+                raise StageError("usage", f"--papers: {e}", EXIT_USAGE)
+        return self._papers_cache[1]
+
+    def _papers(self, L: Layout) -> set | None:
+        return set(self._subset(L)["paper_ids"]) if self.papers_file else None
 
     def outputs(self, ctx):
         return [ctx.layout.vectors / self.vecdir] if self.model_id else []
@@ -566,7 +677,14 @@ class EmbedStage(Stage):
     # --- run helpers --------------------------------------------------------------------------
 
     def _selection(self, cfg):
-        return list(cfg.get("dense_kinds") or DEFAULT_DENSE_KINDS), cfg.get("equation_dense") or "all"
+        kinds = list(cfg.get("dense_kinds") or DEFAULT_DENSE_KINDS)
+        if self.model_id and not self.spec.local:  # PKG-191: only the kinds chunk-dense searches
+            from ..corpus.search import DEFAULT_KINDS
+            kinds = [k for k in kinds if k in DEFAULT_KINDS]
+            if not kinds:
+                raise StageError("usage", f"dense_kinds has none of the kinds chunk-dense searches "
+                                          f"({list(DEFAULT_KINDS)}): nothing for a hosted arm", EXIT_USAGE)
+        return kinds, cfg.get("equation_dense") or "all"
 
     def _shard_names(self, ctx) -> list[str]:
         man = load_manifest(ctx.layout, self.chunk_stage)
@@ -596,13 +714,20 @@ class EmbedStage(Stage):
         files = [lock_path()] + ([refvec_source(self.model_id)[0]] if self.spec.local else [])
         return {_rel(f): _file_sha(f) for f in files}
 
-    def _make_embedders(self, budget):
+    def _make_embedders(self, budget, how: str | None = None):
         from ..corpus import models
         from ..corpus.embed import (API_BASE, EmbedConfig, Embedder, EndpointClient, OpenRouterClient,
                                     default_cache_path, load_key, local_endpoints)
         sp = self.spec
         base, dims = models.split_id(self.model_id)
         cfg = EmbedConfig(base, dims)
+        if how == "batch":  # no interactive endpoint: the provider's batch API (_run_batch)
+            return []
+        if how == "direct":
+            from ..corpus.batch_embed import direct_embedder, provider_base
+            emb = direct_embedder(self.model_id, budget, cache=_LockedCache(default_cache_path()),
+                                  transport=BATCH_TRANSPORT)
+            return [_Endpoint(provider_base(sp.direct_provider), emb)]
         if not sp.local:
             client = OpenRouterClient(load_key(), TRANSPORT)
             return [_Endpoint(API_BASE, Embedder(cfg, client, budget, _LockedCache(default_cache_path())))]
@@ -728,32 +853,54 @@ class EmbedStage(Stage):
         endpoints_info: list = []
         t_start = time.monotonic()
         budget = None
-        vs.set_meta(**self._meta_info())
+        how, note, papers = None, None, self._papers(L)
+        if not sp.local:
+            requested = self._requested_mode(self.mode, ctx.cfg)
+            how, note = self.resolve_mode(sp, requested)
+            numbers.update(mode_requested=requested, mode={"batch": "batch", "openrouter": "interactive (OpenRouter)",
+                                                           "direct": "interactive (direct)"}[how], kinds=kinds)
+            if note:
+                numbers["degraded"] = [note]
+                ctx.log(f"degraded: {note}")
+            if papers is not None:
+                sub = self._subset(L)
+                numbers["papers"] = {"file": self.papers_file, "sha256": sub["sha256"], "n": len(papers)}
+        vs.set_meta(**self._meta_info(), **({"mode": numbers.get("mode"), "mode_requested": numbers.get("mode_requested"),
+                                             "kinds": kinds, "papers": numbers.get("papers")} if not sp.local else {}))
+        cache = None
         if todo or resmoke:
             if not sp.local:
                 budget = Budget(scope="bulk", command_cap=self.max_usd)
             self._root = L.root
-            eps = self._make_embedders(budget)
+            eps = self._make_embedders(budget, how)
             pre: dict = {}
             if not sp.local:
-                live = self._live_price(eps[0])
+                if how == "openrouter":
+                    price = live = self._live_price(eps[0])
+                    numbers["live_price_per_mtok"] = round(live * 1e6, 6)
+                    ctx.log(f"live price ${live * 1e6:.4f}/M tokens (registry ${sp.price_per_token * 1e6:.4f}/M)")
+                    if live > sp.price_per_token * PRICE_TOLERANCE:
+                        raise StageError("price", f"live price ${live * 1e6:.4f}/M is above the registry's "
+                                                  f"${sp.price_per_token * 1e6:.4f}/M × {PRICE_TOLERANCE}; not starting",
+                                         EXIT_USAGE, live_price=live)
+                else:  # the provider's own price (no live price there): the registry's, with the date it was checked
+                    price = sp.batch_price_per_token if how == "batch" else sp.price_per_token
+                    if not price or price <= 0:
+                        raise StageError("price", f"no registry {how} price for {sp.name}; not starting", EXIT_USAGE)
+                    numbers["price_per_mtok"] = round(price * 1e6, 6)
+                    numbers["price_checked"] = sp.price_checked
+                    ctx.log(f"{how} price ${price * 1e6:.4f}/M tokens (registry, checked {sp.price_checked})")
                 est_tok = 0
                 for n in todo:
                     seen = set()
                     for _, sha, t in iter_records(cdir / f"{n}.jsonl.gz", kinds, eq, self.text_form, owners,
-                                                  self._ctx(L, n)):
+                                                  self._ctx(L, n), papers):
                         if t.strip() and sha not in seen:
                             seen.add(sha)
                             est_tok += _est_tokens(t[:sp.max_chars])
-                est = round(est_tok * live, 4)
-                numbers.update(live_price_per_mtok=round(live * 1e6, 6), estimate_tokens=est_tok, estimate_usd=est,
-                               max_usd=self.max_usd)
-                ctx.log(f"live price ${live * 1e6:.4f}/M tokens (registry ${sp.price_per_token * 1e6:.4f}/M); "
-                        f"estimate {est_tok} tokens = ${est:.4f}; cap ${self.max_usd:g}")
-                if live > sp.price_per_token * PRICE_TOLERANCE:
-                    raise StageError("price", f"live price ${live * 1e6:.4f}/M is above the registry's "
-                                              f"${sp.price_per_token * 1e6:.4f}/M × {PRICE_TOLERANCE}; not starting",
-                                     EXIT_USAGE, live_price=live)
+                est = round(est_tok * price, 4)
+                numbers.update(estimate_tokens=est_tok, estimate_usd=est, max_usd=self.max_usd)
+                ctx.log(f"estimate {est_tok} tokens = ${est:.4f}; cap ${self.max_usd:g}")
                 if est > self.max_usd:
                     raise StageError("estimate", f"estimate ${est:.4f} exceeds --max-usd {self.max_usd:g}; not starting",
                                      EXIT_USAGE, estimate_usd=est)
@@ -768,24 +915,34 @@ class EmbedStage(Stage):
             shard_info = {"vllm_version": pre.get("vllm_version"), "lock_version": pre.get("lock_version"),
                           "smoke_min_cosine": pre.get("smoke_min_cosine")} if sp.local else {}
             try:
+                if how == "batch":
+                    from ..corpus.embed import default_cache_path
+                    cache = _LockedCache(default_cache_path())
+                    numbers["batch"] = self._run_batch(ctx, todo, kinds, eq, owners, papers, budget, price, cache)
                 for n in todo:
-                    recs = list(iter_records(cdir / f"{n}.jsonl.gz", kinds, eq, self.text_form, owners, self._ctx(L, n)))
+                    recs = list(iter_records(cdir / f"{n}.jsonl.gz", kinds, eq, self.text_form, owners, self._ctx(L, n),
+                                             papers))
                     keep = [(cid, sha, t) for cid, sha, t in recs if t.strip()]
                     uniq: dict = {}
                     for _, sha, t in keep:
                         uniq.setdefault(sha, t)
                     items = sorted(uniq.items(), key=lambda kv: (len(kv[1]), kv[0]))
-                    batches = make_batches(items, lambda t: _est_tokens(t[:sp.max_chars]))
-                    cut0 = sum(ep.embedder.stats["cut"] for ep in eps)
-                    try:
-                        vec = _run_pool(eps, batches, threads, ctx.log) if batches else {}
-                    except InputRejected as e:
-                        ids = [cid for cid, sha, _ in keep if sha == e.sha]
-                        raise StageError("input_rejected", f"{n}: the endpoint refuses the text of chunk(s) {ids} "
-                                                           f"({e}); finished shards are kept. A rerun will not help: send "
-                                                           f"this JSON and logs/{self.name}.log",
-                                         EXIT_GATE, chunk_ids=ids, shard=n)
-                    cut = sum(ep.embedder.stats["cut"] for ep in eps) - cut0
+                    if how == "batch":
+                        vec = self._from_cache(cache, n, list(uniq))
+                        batches = []
+                        cut = sum(1 for t in uniq.values() if len(sp.doc_text(t)) > sp.max_chars)
+                    else:
+                        batches = make_batches(items, lambda t: _est_tokens(t[:sp.max_chars]))
+                        cut0 = sum(ep.embedder.stats["cut"] for ep in eps)
+                        try:
+                            vec = _run_pool(eps, batches, threads, ctx.log) if batches else {}
+                        except InputRejected as e:
+                            ids = [cid for cid, sha, _ in keep if sha == e.sha]
+                            raise StageError("input_rejected", f"{n}: the endpoint refuses the text of chunk(s) {ids} "
+                                                               f"({e}); finished shards are kept. A rerun will not help: "
+                                                               f"send this JSON and logs/{self.name}.log",
+                                             EXIT_GATE, chunk_ids=ids, shard=n)
+                        cut = sum(ep.embedder.stats["cut"] for ep in eps) - cut0
                     mat = (np.stack([vec[sha] for _, sha, _ in keep]).astype(np.float16) if keep
                            else np.zeros((0, sp.out_dim or 0), dtype=np.float16))
                     e = vs.write_shard(n, [cid for cid, _, _ in keep], mat, selected=len(recs),
@@ -799,6 +956,12 @@ class EmbedStage(Stage):
                             f"{' (estimate)' if sp.local else ''})")
             except CapExceeded as e:
                 raise StageError("cap", f"spend cap reached: {e}; finished shards are kept", EXIT_USAGE)
+            except _batch_errors() as e:
+                from ..corpus.batch_embed import BatchPending
+                if isinstance(e, BatchPending):
+                    raise StageError("batch_pending", f"{e}; finished shards are kept", EXIT_SERVICE)
+                raise StageError("batch", f"{e}; finished shards are kept, the state is in "
+                                          f"state/{self.name}.batch.jsonl (rerun the same command)", EXIT_GATE)
             finally:
                 secs = time.monotonic() - t_start
                 for ep in eps:
@@ -810,6 +973,8 @@ class EmbedStage(Stage):
                         "tokens_per_second": round(st["tokens"] / secs, 2) if secs > 0 else None})
                 if budget is not None:
                     numbers["spent_usd"] = round(budget.spent, 6)
+                    if budget.committed:
+                        numbers["pending_reservations_usd"] = round(budget.committed, 6)
                     numbers["bulk_total_usd"] = round(budget.bulk_total(), 6)
                     ctx.log(f"spent ${budget.spent:.4f} (bulk ledger total ${budget.bulk_total():.4f})")
         elif old_prov:
@@ -840,6 +1005,48 @@ class EmbedStage(Stage):
                                    "threads_per_endpoint": threads,
                                    "endpoints": len(endpoints_info) or None})
 
+    def batch_state_path(self, L: Layout) -> Path:
+        return L.root / "state" / f"{self.name}.batch.jsonl"
+
+    def _run_batch(self, ctx, todo, kinds, eq, owners, papers, budget, price, cache) -> dict:
+        """Every text of the shards to do that the cache lacks, through the provider's batch API (waves, state,
+        reservations, resume: ``corpus.batch_embed.run_batches``); the vectors land in the cache."""
+        import numpy as np
+
+        from ..corpus.batch_embed import WaveState, batch_client, run_batches
+        from ..corpus.embed import DTYPE, _est_tokens
+        sp = self.spec
+        L = ctx.layout
+        client = batch_client(sp, BATCH_TRANSPORT)
+        texts: dict = {}
+        for n in todo:
+            for _, sha, t in iter_records(self.chunk_dir(L) / f"{n}.jsonl.gz", kinds, eq, self.text_form, owners,
+                                          self._ctx(L, n), papers):
+                if t.strip() and sha not in texts:
+                    texts[sha] = sp.doc_text(t)[:sp.max_chars]
+        cid = sp.cache_id
+
+        def put(vecs: dict) -> None:
+            cache.put_many(cid, [(s_, int(v.shape[0]), DTYPE, np.asarray(v, dtype=np.float16).tobytes())
+                                 for s_, v in vecs.items()])
+
+        kw = {"poll_s": BATCH_POLL_S} if BATCH_POLL_S is not None else {}
+        ctx.log(f"batch: {len(texts)} unique texts for {self.model_id} through {sp.direct_provider} "
+                f"(state state/{self.name}.batch.jsonl)")
+        st = run_batches(client, sorted(texts.items()), state=WaveState(self.batch_state_path(L)), budget=budget,
+                         have=lambda shas: cache.has_many(cid, shas), put=put, price=price,
+                         wave_tokens=self.wave_tokens, est=_est_tokens, log=ctx.log, sleep=_sleep, **kw)
+        return st
+
+    def _from_cache(self, cache, shard: str, shas: list) -> dict:
+        import numpy as np
+        got = cache.get_many(self.spec.cache_id, shas)
+        miss = [s_ for s_ in shas if s_ not in got]
+        if miss:
+            raise StageError("batch", f"{shard}: {len(miss)} text(s) have no vector after the batches (e.g. "
+                                      f"{miss[:3]}); rerun the same command", EXIT_GATE)
+        return {s_: np.frombuffer(b, dtype=dt).reshape(d).astype(np.float32) for s_, (d, dt, b) in got.items()}
+
     # --- checks -------------------------------------------------------------------------------
 
     def checks(self, ctx: Context) -> list[Check]:
@@ -860,9 +1067,10 @@ class EmbedStage(Stage):
         dup_cos: list[float] = []
         smoke_vals, version_bad = [], 0
         meta_shards = {s["name"]: s for s in vs.meta().get("shards") or []}
+        papers = self._papers(L)
         for n in self._shard_names(ctx):
             want = [(cid, sha) for cid, sha, t in
-                    iter_records(cdir / f"{n}.jsonl.gz", kinds, eq, self.text_form, owners, self._ctx(L, n))
+                    iter_records(cdir / f"{n}.jsonl.gz", kinds, eq, self.text_form, owners, self._ctx(L, n), papers)
                     if t.strip()]
             if vs.shard(n) is None:
                 id_diff += len(want)
@@ -916,6 +1124,11 @@ class EmbedStage(Stage):
             checks.append(Check("provenance_current", int(prov == nums.get("provenance_now")), 1, "==",
                                 advisory=True))
         return checks
+
+
+def _batch_errors() -> tuple:
+    from ..corpus.batch_embed import BatchError, BatchPending
+    return (BatchError, BatchPending)
 
 
 def _known(m) -> bool:

@@ -15,6 +15,8 @@ PKG-20261127-181 (on an index directory; also ``scripts/paperparse-findbench <co
 - ``ladder --index DIR [--steps S] [--rerank-profile P] [--model ID] [--endpoint URL]…``: the index stage
   ``bench`` (same as ``paperparse-index run bench``); its exit code.
 - ``bakeoff --index DIR [--max-usd 1]``: the embedder bake-off → ``reports/bakeoff.{json,md}``.
+- ``hosted-subset --index DIR [--min N] [--out FILE]`` (PKG-191): the gold-anchored paper subset the hosted arms are
+  embedded and scored on → ``bench/hosted-subset.json`` (``findbench.hosted_subset``).
 - ``regress --index DIR [--update]``: the regression pack against its baseline (exit 0 / 1; 2 no baseline or
   another build's).
 - ``audit-apply --index DIR --pools SHEET --agreement SHEET``: the user's audit (kappa, corrections,
@@ -178,6 +180,33 @@ def cmd_bakeoff(a) -> int:
         store.close()
     print(json.dumps({k: rep.get(k) for k in ("first_line", "choice", "cost_usd", "notes", "error")}, ensure_ascii=False))
     return code
+
+
+def cmd_hosted_subset(a) -> int:
+    from paperparse_ext.corpus.db import open_db
+
+    from .hosted_subset import build_subset, write_subset
+    root = Path(a.index)
+    if not (root / "index.json").is_file():
+        print(json.dumps({"error": {"code": "not_found", "message": f"no index at {root}"}}))
+        return 3
+    store = open_db(root / "corpus.sqlite") if (root / "corpus.sqlite").is_file() else None  # record gold → papers
+    try:
+        rec = build_subset(root, subset_min=a.min, store=store)
+    except ValueError as e:
+        print(json.dumps({"error": {"code": "usage", "message": str(e)}}))
+        return 2
+    finally:
+        if store is not None:
+            store.close()
+    if not rec["counts"]["gold"]:
+        print(json.dumps({"error": {"code": "no_gold", "message": "no gold paper of the read sets is a pilot paper "
+                                                                  "(build the query sets first: sets build)"}}))
+        return 2
+    path = write_subset(root, rec, Path(a.out) if a.out else None)
+    print(json.dumps({"file": str(path), "sha256": rec["sha256"], "counts": rec["counts"], "rule": rec["rule"]},
+                     ensure_ascii=False))
+    return 0
 
 
 def cmd_regress(a) -> int:
@@ -350,6 +379,12 @@ def build_parser() -> argparse.ArgumentParser:
     bo.add_argument("--index", required=True)
     bo.add_argument("--max-usd", type=float, default=1.0)
     bo.set_defaults(fn=cmd_bakeoff)
+    hs = sub.add_parser("hosted-subset", help="the gold-anchored paper subset of the hosted comparison arms")
+    hs.add_argument("--index", required=True)
+    hs.add_argument("--min", type=int, default=None, help="at least this many papers (default index.json "
+                                                          "hosted.subset_min, else 2000)")
+    hs.add_argument("--out", default=None, help="default bench/hosted-subset.json in the index")
+    hs.set_defaults(fn=cmd_hosted_subset)
     rg = sub.add_parser("regress", help="the regression pack against its baseline")
     rg.add_argument("--index", required=True)
     rg.add_argument("--update", action="store_true", help="rewrite the baseline (explicit)")

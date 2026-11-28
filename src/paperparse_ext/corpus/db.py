@@ -1351,6 +1351,17 @@ class EmbedCache:
                 out[sha] = (dim, dtype, vec)
         return out
 
+    def has_many(self, model_id: str, shas: Sequence[str]) -> set:
+        """The hashes of ``shas`` with a cached vector (no blob read; PKG-191)."""
+        out: set = set()
+        ids = list(dict.fromkeys(shas))
+        for i in range(0, len(ids), 500):
+            part = ids[i:i + 500]
+            out.update(r[0] for r in self.conn.execute(
+                "SELECT text_sha256 FROM emb WHERE model_id = ? "
+                f"AND text_sha256 IN ({','.join('?' * len(part))})", [model_id, *part]))
+        return out
+
     def put_many(self, model_id: str, items: Iterable[tuple[str, int, str, bytes]]) -> None:
         now = time.strftime("%Y-%m-%dT%H:%M:%S")
         with self.conn:

@@ -11,6 +11,14 @@ else the estimate. Ledger: ``$PAPERPARSE_SPEND_LEDGER`` or ``~/.cache/paperparse
 the command cap must be given explicitly, the monthly everyday cap does not apply, its ledger lines
 carry ``"scope": "bulk"`` and ``month_spent()`` does not count them. All bulk spend together is held
 under ``BULK_CEILING`` (the user's approved $56).
+
+PKG-20261128-191, committed reservations (provider batch jobs that finish hours after they are submitted):
+``Budget.commit(worst, **entry)`` checks the caps with the job's worst case and appends a *pending* ledger line
+(``reservation_id``, ``reserved_usd``, ``cost_usd`` 0) before the job is created; ``Budget.settle(rid, cost)`` appends
+the line that settles it with the actual cost (``settles``). Until it is settled a pending line counts at its
+reserved amount: ``month_spent``, ``bulk_spent`` and every cap check (the $56 ceiling included) see it, also from
+another command (a resumed job settles a reservation an earlier command made; ``own=False`` keeps it out of this
+command's own cap). A reservation that is never settled (a kill before the job existed) keeps counting: the safe side.
 """
 
 from __future__ import annotations
@@ -19,10 +27,11 @@ import json
 import os
 import threading
 import time
+import uuid
 from pathlib import Path
 
 __all__ = ["MONTH_CAP", "COMMAND_CAP", "BULK_CEILING", "CapExceeded", "Budget", "default_ledger", "month_spent",
-           "bulk_spent", "SCOPES"]
+           "bulk_spent", "SCOPES", "pending_reservations"]
 
 MONTH_CAP = 2.00
 COMMAND_CAP = 0.50
@@ -43,33 +52,56 @@ def _month(ts: float | None = None) -> str:
     return time.strftime("%Y-%m", time.gmtime(ts))
 
 
-def month_spent(ledger: Path, month: str | None = None) -> float:
-    month = month or _month()
+def _lines(ledger: Path) -> list[dict]:
     if not ledger.is_file():
-        return 0.0
-    total = 0.0
+        return []
+    out = []
     for line in ledger.read_text(encoding="utf-8").splitlines():
         try:
             e = json.loads(line)
         except ValueError:
             continue
+        if isinstance(e, dict):
+            out.append(e)
+    return out
+
+
+def pending_reservations(ledger: Path) -> dict:
+    """``{reservation_id: its pending line}`` of every committed reservation not settled yet."""
+    lines = _lines(ledger)
+    settled = {e.get("settles") for e in lines if e.get("settles")}
+    return {e["reservation_id"]: e for e in lines if e.get("reservation_id") and e["reservation_id"] not in settled}
+
+
+def _amount(e: dict, pending: dict) -> float:
+    """What a line counts: its cost; a pending reservation also its reserved amount."""
+    v = float(e.get("cost_usd") or 0.0)
+    if e.get("reservation_id") in pending:
+        v += float(e.get("reserved_usd") or 0.0)
+    return v
+
+
+def month_spent(ledger: Path, month: str | None = None) -> float:
+    month = month or _month()
+    lines = _lines(ledger)
+    if not lines:
+        return 0.0
+    pending = pending_reservations(ledger) if any(e.get("reservation_id") for e in lines) else {}
+    total = 0.0
+    for e in lines:
         if e.get("month") == month and e.get("scope", "everyday") != "bulk":
-            total += float(e.get("cost_usd") or 0.0)
+            total += _amount(e, pending)
     return total
 
 
 def bulk_spent(ledger: Path) -> float:
-    """Every ``"scope": "bulk"`` ledger line, all months."""
-    if not ledger.is_file():
-        return 0.0
+    """Every ``"scope": "bulk"`` ledger line, all months (pending reservations at their reserved amount)."""
+    lines = _lines(ledger)
+    pending = pending_reservations(ledger) if any(e.get("reservation_id") for e in lines) else {}
     total = 0.0
-    for line in ledger.read_text(encoding="utf-8").splitlines():
-        try:
-            e = json.loads(line)
-        except ValueError:
-            continue
-        if isinstance(e, dict) and e.get("scope") == "bulk":
-            total += float(e.get("cost_usd") or 0.0)
+    for e in lines:
+        if e.get("scope") == "bulk":
+            total += _amount(e, pending)
     return total
 
 
@@ -88,34 +120,83 @@ class Budget:
         self.command_cap = COMMAND_CAP if command_cap is None else command_cap
         self.spent = 0.0          # this command, actual
         self._reserved = 0.0
+        self._committed: dict[str, float] = {}  # this command's pending ledger reservations {rid: worst}
         self._lock = threading.Lock()
         self._month_start = month_spent(self.ledger)
         self._bulk_start = bulk_spent(self.ledger) if scope == "bulk" else 0.0
 
     def month_total(self) -> float:
         """Everyday spend this month (a bulk budget's own spend is not part of it)."""
-        return self._month_start + (self.spent if self.scope == "everyday" else 0.0)
+        return self._month_start + ((self.spent + self.committed) if self.scope == "everyday" else 0.0)
 
     def bulk_total(self) -> float:
-        return self._bulk_start + (self.spent if self.scope == "bulk" else 0.0)
+        return self._bulk_start + ((self.spent + self.committed) if self.scope == "bulk" else 0.0)
+
+    @property
+    def committed(self) -> float:
+        """This command's reservations written to the ledger and not settled yet."""
+        return sum(self._committed.values())
 
     def reserve(self, worst_usd: float) -> None:
         with self._lock:
-            cmd = self.spent + self._reserved + worst_usd
-            month = self._month_start + self.spent + self._reserved + worst_usd
-            if cmd > self.command_cap + 1e-12:
-                raise CapExceeded(f"per-command cap ${self.command_cap:.2f} would be exceeded "
-                                  f"(spent ${self.spent:.4f}, next call up to ${worst_usd:.4f})")
-            if self.scope == "bulk":
-                total = self._bulk_start + self.spent + self._reserved + worst_usd
-                if total > BULK_CEILING + 1e-12:
-                    raise CapExceeded(f"bulk ceiling ${BULK_CEILING:.2f} would be exceeded "
-                                      f"(bulk ledger ${self._bulk_start + self.spent:.4f}, next call up to "
-                                      f"${worst_usd:.4f})")
-            elif month > self.month_cap + 1e-12:
-                raise CapExceeded(f"monthly cap ${self.month_cap:.2f} would be exceeded "
-                                  f"(month ${self._month_start + self.spent:.4f}, next call up to ${worst_usd:.4f})")
+            self._check(worst_usd)
             self._reserved += worst_usd
+
+    def _check(self, worst_usd: float) -> None:
+        """Raise ``CapExceeded`` when ``worst_usd`` more would cross a cap (under the lock)."""
+        held = self.spent + self._reserved + self.committed
+        if held + worst_usd > self.command_cap + 1e-12:
+            raise CapExceeded(f"per-command cap ${self.command_cap:.2f} would be exceeded "
+                              f"(spent ${self.spent:.4f}, pending ${self.committed:.4f}, next call up to "
+                              f"${worst_usd:.4f})")
+        if self.scope == "bulk":
+            if self._bulk_start + held + worst_usd > BULK_CEILING + 1e-12:
+                raise CapExceeded(f"bulk ceiling ${BULK_CEILING:.2f} would be exceeded "
+                                  f"(bulk ledger ${self._bulk_start + self.spent + self.committed:.4f} incl. "
+                                  f"pending reservations, next call up to ${worst_usd:.4f})")
+        elif self._month_start + held + worst_usd > self.month_cap + 1e-12:
+            raise CapExceeded(f"monthly cap ${self.month_cap:.2f} would be exceeded "
+                              f"(month ${self._month_start + self.spent + self.committed:.4f}, next call up to "
+                              f"${worst_usd:.4f})")
+
+    def _append(self, e: dict) -> None:
+        if self.scope == "bulk":
+            e["scope"] = "bulk"
+        self.ledger.parent.mkdir(parents=True, exist_ok=True)
+        with self.ledger.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(e, ensure_ascii=False) + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+
+    def commit(self, worst_usd: float, **entry) -> str:
+        """Check the caps with ``worst_usd`` and append a pending reservation line; returns its id. It counts at
+        ``worst_usd`` everywhere until ``settle``."""
+        with self._lock:
+            self._check(worst_usd)
+            rid = uuid.uuid4().hex
+            e = {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "month": _month(), "cost_usd": 0.0,
+                 "reserved_usd": round(float(worst_usd), 8), "reservation_id": rid, "status": "pending", **entry}
+            self._append(e)
+            self._committed[rid] = float(worst_usd)
+            return rid
+
+    def settle(self, rid: str, cost_usd: float, **entry) -> None:
+        """Settle reservation ``rid`` with the actual cost (a new ledger line ``settles: rid``). A reservation this
+        command committed becomes this command's spend; an earlier command's (a resumed job) only moves the
+        ledger totals read at start (the ceiling), never this command's own cap."""
+        with self._lock:
+            worst = self._committed.pop(rid, None)
+            if worst is not None:
+                self.spent += float(cost_usd)
+            else:
+                prev = float((pending_reservations(self.ledger).get(rid) or {}).get("reserved_usd") or 0.0)
+                if self.scope == "bulk":
+                    self._bulk_start += float(cost_usd) - prev
+                else:
+                    self._month_start += float(cost_usd) - prev
+            e = {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "month": _month(),
+                 "cost_usd": round(float(cost_usd), 8), "settles": rid, **entry}
+            self._append(e)
 
     def record(self, worst_usd: float, cost_usd: float, **entry) -> None:
         """Release the reservation and append the actual cost to the ledger."""
