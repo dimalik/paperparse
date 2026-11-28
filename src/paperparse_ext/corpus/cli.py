@@ -38,6 +38,8 @@ from .read import CorpusError, get_chunk, get_object, get_paper, get_section, li
 from .search import LISTS, MODES, TARGETS, search
 from .spend import COMMAND_CAP, MONTH_CAP, Budget, default_ledger, month_spent
 
+QE_POLICIES = ("local", "allow-hosted")
+NO_LOCAL_QE = "no local query embedder; bm25 only"
 DEFAULT_DOC_CHARS = 2000  # corpus.rerank.DOC_CHARS (not imported here: it pulls NumPy)
 
 __all__ = ["main"]
@@ -99,8 +101,13 @@ def _build() -> argparse.ArgumentParser:
     p = cmd("search", "hybrid (BM25 + dense, RRF) search; `mode` in the output says what ran")
     p.add_argument("query")
     p.add_argument("--db", help="index file (default <corpus>/corpus.sqlite)")
-    p.add_argument("-k", type=int, default=8)
+    p.add_argument("-k", type=int, default=8, help="hits (at most 25; 100 with --target paper)")
     p.add_argument("--mode", choices=MODES, default="hybrid")
+    p.add_argument("--query-embedder", choices=QE_POLICIES, metavar="POLICY",
+                   help="opt-in (PKG-183): resolve the query embedder local-first (embed.query_embedder) for the "
+                        "corpus's vectors. 'local': never a hosted model; with no local endpoint the search is "
+                        "bm25 with a degraded note. 'allow-hosted': its hosted fallback is accepted. Default: "
+                        "today's path")
     p.add_argument("--rerank", nargs="?", const="", default=None, metavar="MODEL",
                    help="rerank the fused pool (off by default). MODEL: a local arm (qwen3-reranker-0.6b|-4b|-8b, "
                         "nemotron-3.5-rerank-8b; default $PAPERPARSE_RERANK_MODEL, else the index's reranker, else "
@@ -485,6 +492,44 @@ def _search_filters(a) -> dict | None:
     return f or None
 
 
+def _qe_model(a, corpus: Path, store) -> str | None:
+    """The model whose vectors the query embedder must match: ``--model`` (``@--dimensions``), else the
+    corpus's only vector set (``vectors/<slug>/``), else the only model of the store's vectors."""
+    if a.model:
+        return f"{a.model}@{a.dimensions}" if a.dimensions else a.model
+    sets = {} if a.db else _vector_sets(corpus)
+    if len(sets) == 1:
+        return next(iter(sets))
+    have = list(store.vector_models())
+    return have[0] if len(have) == 1 else None
+
+
+def _local_first_embedder(a, corpus: Path, store, budget):
+    """``(embedder, why, mode, degraded note, echo)`` under ``--query-embedder`` (PKG-183): the local-first
+    ``query_embedder``; a hosted one only with ``allow-hosted``; none → bm25 with ``NO_LOCAL_QE``."""
+    from . import embed as E
+    from .db import EmbedCache
+    model = _qe_model(a, corpus, store)
+    echo = {"policy": a.query_embedder, "model": model, "source": None, "detail": None, "ran": False}
+    if model is None:
+        echo["detail"] = "no single vector model in the corpus (give --model)"
+        return None, None, "bm25", NO_LOCAL_QE, echo
+    idx = str(corpus) if not a.db and ((corpus / "index.json").is_file() or (corpus / "release.json").is_file()) \
+        else None
+    try:
+        qe = E.query_embedder(model, budget=budget, cache=EmbedCache(E.default_cache_path()), index=idx)
+    except ValueError as e:
+        echo["detail"] = f"{type(e).__name__}: {e}"
+        return None, None, "bm25", NO_LOCAL_QE, echo
+    echo["source"], echo["detail"] = qe.source, qe.detail
+    if qe.embedder is None or (qe.source != "local" and a.query_embedder != "allow-hosted"):
+        echo["source"] = None if qe.embedder is None else f"{qe.source} (refused: --query-embedder local)"
+        return None, None, "bm25", NO_LOCAL_QE, echo
+    echo["ran"] = True
+    note = None if qe.source == "local" else f"hosted query embedder ({qe.source}: {qe.detail})"
+    return qe.embedder, None, a.mode, note, echo
+
+
 def _search(a, corpus: Path) -> int:
     try:
         filters, params = _search_filters(a), _json_arg(a.params, "params")
@@ -497,7 +542,14 @@ def _search(a, corpus: Path) -> int:
     try:
         emb = why = reranker = None
         budget = Budget()
-        if a.mode != "bm25" or a.rerank is not None:
+        mode, qe_echo, qe_note = a.mode, None, None
+        if a.query_embedder:
+            if a.mode != "bm25":
+                emb, why, mode, qe_note, qe_echo = _local_first_embedder(a, corpus, store, budget)
+            else:
+                qe_echo = {"policy": a.query_embedder, "model": None, "source": None, "detail": "mode bm25",
+                           "ran": False}
+        elif a.mode != "bm25" or a.rerank is not None:
             emb, why, _ = _embedder(a, budget, store)
         if a.mode == "bm25":
             emb, why = None, None
@@ -531,13 +583,20 @@ def _search(a, corpus: Path) -> int:
             return _fail("usage", "--rerank-pool must be a positive integer", 2)
         try:
             res = search(store, a.query, k=a.k, kinds=a.kinds, paper_id=a.paper, max_chars=a.max_chars,
-                         mode=a.mode, embedder=emb, embedder_error=why, reranker=reranker, group=a.group,
+                         mode=mode, embedder=emb, embedder_error=why, reranker=reranker, group=a.group,
                          pool=max(1, a.pool), filters=filters, planner=a.planner, params=params,
                          lists=[x.strip() for x in a.lists.split(",") if x.strip()] if a.lists else None,
                          target=a.target, card_profile=a.card_profile, agg=a.agg, rerank_pool=a.rerank_pool,
                          exclude={"paper_ids": list(a.exclude_paper)} if a.exclude_paper else None)
         except ValueError as e:
             return _fail("usage", str(e), 2)
+        if qe_echo is not None:
+            qe_echo["ran"] = bool(qe_echo["ran"]) and res.get("mode", "").split("+")[0] in ("dense", "hybrid")
+            res["query_embedder"] = qe_echo
+        if qe_note:
+            res.setdefault("degraded", []).append(qe_note)
+            if mode != a.mode:
+                res["requested_mode"] = a.mode
         if a.rerank is not None and reranker is None:
             res.setdefault("degraded", []).append(f"rerank unavailable: {rerank_why}")
             if requested_rerank:

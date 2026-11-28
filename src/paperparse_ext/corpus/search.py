@@ -64,6 +64,7 @@ DEFAULT_KINDS = BASE_KINDS + ("section",)
 MODES = ("bm25", "dense", "hybrid")
 RRF_K = 60
 PLANNERS = ("auto", "on", "off")
+MAX_K_PAPER = 100  # PKG-183: k bound of target="paper" (other targets and records: 25, as before)
 MAX_ROWS = 32_000  # bound of every caller-given size (pool, re-score depth): SQLite's variable limit
 FILTER_KEYS = ("year_from", "year_to", "categories")
 PARAM_DEFAULTS = {
@@ -850,7 +851,9 @@ def _fused_search(store, query: str, *, k, kinds, paper_id, pool, max_chars, mod
     ``exclude``, papers of this file; deeper fetches when a source cannot apply them itself); a list that
     cannot run is skipped with a ``degraded`` note (requested lists) or listed under ``skipped`` (lists a
     target adds by default when their data is absent); the others are fused (``fuse``) into units of the
-    target, cut to ``pool`` when several lists ran (as today), optionally reranked, cut to ``k`` (≤ 25).
+    target, cut to ``pool`` when several lists ran (as today), optionally reranked, cut to ``k`` (≤ 25;
+    ≤ ``MAX_K_PAPER`` = 100 for ``target="paper"``, where a ``k`` above 25 and ``pool`` raises ``pool`` to ``k``;
+    the effective ``k`` is echoed as ``params.k`` when it is above 25, PKG-183).
     Scores are the fused (RRF / convex) scores, also when a single list ran.
 
     Units: ``target`` None / passage / figure / equation → records (only ``chunk-*``; paper-level and row
@@ -901,11 +904,13 @@ def _fused_search(store, query: str, *, k, kinds, paper_id, pool, max_chars, mod
         tk = TARGET_KINDS.get(target) if target else None
         kinds = list(tk) if tk else list(DEFAULT_KINDS)
     ex_papers, ex_citing = _check_exclude(exclude)
-    k = max(1, min(25, int(k)))
+    k = max(1, min(MAX_K_PAPER if target == "paper" else 25, int(k)))
     filters = check_filters(filters)
     if rp["pool"] is not None:
         pool = rp["pool"]
     pool = max(1, min(int(pool), MAX_ROWS))
+    if k > 25 and k > pool:  # only target=paper allows k > 25: the fused pool must hold k units
+        pool = k
     pool, rpool, rerank_echo, pool_raised = _rerank_setup(rp, rerank_pool, params, reranker, pool)
     tok = getattr(store, "tokenizer", None)
     q = fts_query(query, tok)
@@ -1414,6 +1419,8 @@ def _fused_search(store, query: str, *, k, kinds, paper_id, pool, max_chars, mod
         eff["dense"] = {key: v for key, v in dense_info.items() if key not in DENSE_KEYS and key != "notes"}
     if rerank_echo:
         eff.update(_rerank_echo(rr_info, pool_raised))
+    if k > 25:
+        eff["k"] = k  # the effective k (PKG-183); absent at today's sizes so default outputs stay byte-identical
     out["params"] = eff
     return out
 

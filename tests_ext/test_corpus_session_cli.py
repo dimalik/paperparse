@@ -185,7 +185,7 @@ def test_errors_exit_codes_and_one_json_object(corpus):
     rc, o = _cli("judge", "--session", "t-err", "--json", "-", "--corpus", corpus,
                  stdin=json.dumps([{"paper_id": pid, "judgments": {"topic": 1}}]))
     assert rc == 2 and o["error"]["field"] == "[0].judgments.eval"
-    rc, o = _cli("session", "search", "widgets", "-k", "26", "--session", "t-err", "--corpus", corpus)
+    rc, o = _cli("session", "search", "widgets", "-k", "101", "--session", "t-err", "--corpus", corpus)
     assert rc == 2 and o["error"]["field"] == "k"
     rc, o = _cli("session", "search", "widgets", "--mode", "nope", "--session", "t-err", "--corpus", corpus)
     assert rc == 2 and o["error"]["code"] == "usage"
@@ -286,3 +286,107 @@ def test_reference_names_only_existing_commands():
         assert e.value.code == 0, c
     skill = (ROOT / "skills" / "papers-corpus" / "SKILL.md").read_text(encoding="utf-8")
     assert "references/find-papers.md" in skill
+
+
+# --- PKG-183 rulings: k cap of target=paper; no paid query embedding by default ----------------------
+
+@pytest.fixture(scope="module")
+def big(tmp_path_factory):
+    """60 papers sharing the word widget (record units only; no cards, no vectors)."""
+    from enrich_helpers import make_enrich_doc
+
+    from paperparse_ext.corpus.chunker import chunk_paper
+    from paperparse_ext.corpus.db import index_paper
+
+    d = tmp_path_factory.mktemp("big") / "corpus"
+    d.mkdir()
+    st = open_db(d / "corpus.sqlite")
+    try:
+        for i in range(60):
+            doc = make_enrich_doc(f"{i:02x}" * 32)
+            for b in doc["blocks"]:
+                if b["role"] == "title":
+                    b["text"] = b["md"] = f"Widget study {i}"
+            index_paper(st, chunk_paper(doc))
+    finally:
+        st.close()
+    return d
+
+
+def test_paper_target_k_up_to_100_echoed_and_defaults_unchanged(big):
+    st = open_db(big / "corpus.sqlite")
+    try:
+        r50 = search(st, "widget", target="paper", k=50, mode="bm25")
+        assert len(r50["hits"]) == 50 and r50["params"]["k"] == 50 and r50["params"]["pool"] == 50
+        r55 = search(st, "widget", target="paper", k=55, mode="bm25")
+        assert len(r55["hits"]) == 55 and r55["params"]["pool"] == 55  # the fused pool holds k units
+        r200 = search(st, "widget", target="paper", k=200, mode="bm25")
+        assert len(r200["hits"]) == 60 and r200["params"]["k"] == 100
+        r25 = search(st, "widget", target="paper", k=25, mode="bm25")
+        assert len(r25["hits"]) == 25 and "k" not in r25["params"]  # today's sizes: output unchanged
+        assert [h["paper_id"] for h in r50["hits"][:25]] == [h["paper_id"] for h in r25["hits"]]
+        assert "k" not in search(st, "widget", target="paper", mode="bm25")["params"]
+        assert len(search(st, "widget", target="section", k=50, mode="bm25")["hits"]) <= 25  # other targets: 25
+        assert len(search(st, "widget", lists=["chunk-bm25"], k=50, mode="bm25")["hits"]) <= 25
+    finally:
+        st.close()
+    rc, o = _cli("search", "widget", "--target", "paper", "-k", "50", "--mode", "bm25", "--corpus", big)
+    assert rc == 0 and len(o["hits"]) == 50 and o["params"]["k"] == 50
+
+
+class _Spy:
+    """A query embedder that records its calls (stands in for a hosted one)."""
+
+    def __init__(self, inner, model_id):
+        self.inner, self.model_id, self.calls = inner, model_id, 0
+
+    def embed_query(self, text, **kw):
+        self.calls += 1
+        return self.inner.embed_query(text)
+
+
+def _fake_qe(monkeypatch, embedder, source, detail):
+    import paperparse_ext.corpus.embed as E
+
+    seen = []
+
+    def fake(model_id, **kw):
+        seen.append(model_id)
+        return E.QueryEmbedder(embedder, source, detail)
+
+    monkeypatch.setattr(E, "query_embedder", fake)
+    return seen
+
+
+def test_session_search_uses_a_local_query_embedder(corpus, monkeypatch):
+    from cards_helpers import MODEL, StubEmbedder
+
+    seen = _fake_qe(monkeypatch, StubEmbedder(), "local", "http://127.0.0.1:9/v1")
+    _start(corpus, "t-qe-local")
+    rc, o = _cli("session", "search", "error correction", "-k", "3", "--session", "t-qe-local", "--corpus", corpus)
+    assert rc == 0 and o["mode"] == ["hybrid"] and "degraded" not in o
+    assert o["query_embedder"] == {"policy": "local", "model": MODEL, "source": "local",
+                                   "detail": "http://127.0.0.1:9/v1", "ran": True}
+    assert seen == [MODEL] and len(o["candidates"]) == 3
+
+
+def test_session_search_without_local_embedder_is_bm25_and_never_paid(corpus, monkeypatch):
+    from cards_helpers import MODEL, StubEmbedder
+
+    _fake_qe(monkeypatch, None, None, "no local endpoint for stub/hash-64")
+    _start(corpus, "t-qe-none")
+    rc, o = _cli("session", "search", "error correction", "-k", "3", "--session", "t-qe-none", "--corpus", corpus)
+    assert rc == 0 and o["mode"] == ["bm25"] and o["degraded"] == ["no local query embedder; bm25 only"]
+    assert o["query_embedder"]["ran"] is False and len(o["candidates"]) == 3
+    spy = _Spy(StubEmbedder(), MODEL)
+    _fake_qe(monkeypatch, spy, "hosted_fallback", "some/hosted-model")
+    rc, o = _cli("session", "search", "widgets", "-k", "3", "--session", "t-qe-none", "--corpus", corpus)
+    assert rc == 0 and o["mode"] == ["bm25"] and o["degraded"] == ["no local query embedder; bm25 only"]
+    assert spy.calls == 0 and o["query_embedder"]["source"].startswith("hosted_fallback (refused")
+    rc, o = _cli("session", "search", "widgets", "-k", "1", "--allow-hosted-embed", "--session", "t-qe-none",
+                 "--corpus", corpus)
+    assert rc == 0 and o["mode"] == ["hybrid"] and spy.calls == 1 and o["query_embedder"]["ran"] is True
+    assert o["degraded"] == ["hosted query embedder (hosted_fallback: some/hosted-model)"]
+    rc, o = _cli("session", "search", "widgets", "-k", "1", "--mode", "bm25", "--session", "t-qe-none",
+                 "--corpus", corpus)
+    assert rc == 0 and spy.calls == 1 and "query_embedder" not in o  # bm25 asks for no embedder

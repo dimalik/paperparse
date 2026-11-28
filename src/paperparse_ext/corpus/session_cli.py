@@ -3,8 +3,11 @@ protocol over ``corpus.session``. One JSON object on stdout each.
 
 - ``session start --json FILE|- [--session SID]``: ``{need, criteria: [{id?, text, must?}]}`` (1-6
   criteria, at least one ``must``); prints the session id.
-- ``session search "Q" [--q ALT]… [-k 20] [--mode M] [--remote]``: one round. Each phrasing runs
-  ``search --target paper`` (depth ``PER_QUERY``, judged papers excluded before the cut); the lists are
+- ``session search "Q" [--q ALT]… [-k 20] [--mode M] [--allow-hosted-embed] [--remote]``: one round. Each
+  phrasing runs ``search --target paper`` (depth max(``PER_QUERY``, k), judged papers excluded before the
+  cut; hybrid / dense with ``--query-embedder local``: a local query embedder or bm25 with the degraded
+  note "no local query embedder; bm25 only" — a hosted query embedding only with
+  ``--allow-hosted-embed``); the lists are
   fused by RRF (``search.rrf``); the best ``k`` papers not judged yet are recorded and returned, each
   with its card cut to ``CARD_CHARS`` characters and its best supporting record.
 - ``judge --json FILE|-``: ``[{paper_id, judgments: {criterion_id: 0|1|2}}]``; the verdict is computed.
@@ -39,10 +42,10 @@ from .search import MODES, rrf
 
 __all__ = ["add_parsers", "run", "remote_wrapper", "PER_QUERY", "CARD_CHARS", "MAX_PHRASINGS"]
 
-PER_QUERY = 25          # papers per phrasing (search()'s cap on k)
+PER_QUERY = 25          # papers per phrasing (at least; k when k is larger)
 CARD_CHARS = 600        # card text and the supporting record's text, as shown to the agent
 MAX_PHRASINGS = 5
-MAX_K = 25
+MAX_K = 100             # search()'s cap on k for target=paper (PKG-183 ruling)
 MAX_EXPAND_K = 100
 REMOTE_TIMEOUT_S = 600
 EXIT_REMOTE = 4
@@ -68,7 +71,10 @@ def add_parsers(sub, cmd) -> None:
     p.add_argument("query")
     p.add_argument("--q", action="append", default=[], metavar="ALT", help="another phrasing (repeatable)")
     p.add_argument("-k", type=int, default=20, help=f"papers returned (1-{MAX_K})")
-    p.add_argument("--mode", choices=MODES, default="hybrid")
+    p.add_argument("--mode", choices=MODES, default="hybrid",
+                   help="hybrid / dense use a local query embedder only; without one the round is bm25 (degraded)")
+    p.add_argument("--allow-hosted-embed", action="store_true",
+                   help="accept the hosted query embedder when no local one runs (a paid call)")
     p.add_argument("--remote", action="store_true", help="search through the remote wrapper (full index)")
     p = s("expand", "one citation round from the papers judged relevant")
     p.add_argument("-k", type=int, default=30, help=f"papers returned (1-{MAX_EXPAND_K})")
@@ -187,11 +193,14 @@ def _search(a, corpus: Path) -> int:
         raise S.BadInput("k", f"an integer in 1..{MAX_K}")
     done = S.judged(s)
     excl = [x for pid in done for x in ("--exclude-paper", pid)]
-    lists, info, modes, degraded = [], {}, [], []
+    lists, info, modes, degraded, qe_echo = [], {}, [], [], []
     for q in queries:
-        out = _backend(["search", q, "--target", "paper", "-k", str(PER_QUERY), "--max-chars", str(CARD_CHARS),
-                        "--mode", a.mode, *excl], corpus, a.remote)
+        qe = [] if a.mode == "bm25" else ["--query-embedder", "allow-hosted" if a.allow_hosted_embed else "local"]
+        out = _backend(["search", q, "--target", "paper", "-k", str(max(PER_QUERY, a.k)), "--max-chars",
+                        str(CARD_CHARS), "--mode", a.mode, *qe, *excl], corpus, a.remote)
         modes.append(out.get("mode"))
+        if out.get("query_embedder"):
+            qe_echo.append(out["query_embedder"])
         for d in out.get("degraded") or []:
             if d not in degraded:
                 degraded.append(d)
@@ -230,6 +239,8 @@ def _search(a, corpus: Path) -> int:
            "backend": "remote" if a.remote else "local",
            "note": "card text is model-written (a lead); record text is the paper's. Judge every candidate "
                    "against every criterion, then `judge`."}
+    if qe_echo:
+        res["query_embedder"] = qe_echo[0]
     if degraded:
         res["degraded"] = degraded
     _print(res)

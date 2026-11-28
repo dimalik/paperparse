@@ -4,7 +4,8 @@ Use this when the user wants papers: "find papers on X", "all work on X", "what 
 X". Do not use it for one fact or one number; use `search` and the reading pattern in SKILL.md.
 `$C` is the `paperparse-corpus` command from SKILL.md. Every command prints one JSON object.
 Add `--remote` to `session search` and `session expand` to search the full index on the server
-(the session file stays here).
+(the session file stays here); the remote wrapper must pass the argv through unchanged (a
+phrase stays one argument). Without a local query embedder a round is bm25 only (`degraded`).
 
 ## 1. Write the criteria, start a session
 
@@ -62,9 +63,9 @@ why it matches (quote the record), and say what the search did not cover.
 ## Runbook: G-AG evaluation (orchestrator)
 
 For each set-style query (QS-U rows with target `paper`, LitSearch-overlap queries with ≥ 2 gold
-papers): arm A = one `search --target paper -k 50` saved as a run file (search caps `-k` at 25
-today: note it with the result); arm B = this protocol with `--session QID`. Pool both arms'
-papers, judge them, then:
+papers): arm A = one `search --target paper -k 50` saved as a run file (target `paper` allows
+`-k` up to 100; `params.k` echoes it); arm B = this protocol with `--session QID`. Pool both
+arms' papers, judge them, then:
 
 ```
 $F agent-score --sessions CORPUS/sessions --queries QUERIES.jsonl --judgments POOLED.jsonl --baseline-run ARM_A.jsonl
