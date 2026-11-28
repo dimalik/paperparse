@@ -1059,25 +1059,37 @@ def _run_one(ctx: _Ctx, sweep: dict, base: dict, inv: dict, acc: dict, old: dict
     return rec
 
 
-MAX_ITERATE = 8
-
-
 def _iterate(ctx: _Ctx, sweep: dict, base: dict, inv: dict, acc: dict, old: dict | None) -> dict:
     """S-T (ruling): adopt the first passing switch, then evaluate again around the new state with that switch held,
-    until no candidate passes; each switch toggled at most once per run, at most ``MAX_ITERATE`` steps."""
-    first = _eval_search(ctx, sweep, base, inv, acc, old=old)
-    if first.pop("_current", False):
-        return {**first, "_current": True}
+    until no candidate passes; each switch toggled at most once per run, at most ``MAX_ITERATE`` steps. Every
+    evaluated step (the last, non-adopting one included) keeps its own key; the record's key hashes them all, so a
+    change that touches only a later step's arms re-runs the sweep."""
+    olds = list((old or {}).get("step_records") or [])
+
+    def step(i, b_, **kw):
+        prev = olds[i] if i < len(olds) else None
+        r = _eval_search(ctx, sweep, b_, inv, acc, old=prev, **kw)
+        cur = r.pop("_current", False)
+        return r, cur
+    first, cur = step(0, base)
+    currents = [cur]
+    records = [first]
     if first.get("status") != "adopted":
+        if all(currents) and old and len(olds) == 1:
+            return {**old, "_current": True}
+        first["step_records"] = [{k: first.get(k) for k in ("key", "status", "adopted_values", "adopted_arm", "why")}]
+        first["key"] = _key(kind="iterate", steps=[first.get("key")])
         return first
     values = dict(first["adopted_values"])
     ref0 = S.reference_values(sweep, {"adopted": {"values": acc.get("values") or {}}}, base)
     held = {p: values[p] for p in sweep["params"] if S._canon(values[p]) != S._canon(ref0[p])}
     steps = [{k: first.get(k) for k in ("adopted_arm", "why")}]
     last = first
-    while len(steps) < MAX_ITERATE and len(held) < len(sweep["params"]):
+    while len(records) < MAX_ITERATE and len(held) < len(sweep["params"]):
         base2 = apply_values(base, values, None, inv)
-        rec = _eval_search(ctx, sweep, base2, inv, acc, pass_ref=values, fix=dict(held))
+        rec, cur = step(len(records), base2, pass_ref=values, fix=dict(held))
+        currents.append(cur)
+        records.append(rec)
         if rec.get("status") not in S.FINAL:
             return rec  # a later step cannot finish now: the sweep stays pending / failed (retried)
         if rec.get("status") != "adopted":
@@ -1090,10 +1102,18 @@ def _iterate(ctx: _Ctx, sweep: dict, base: dict, inv: dict, acc: dict, old: dict
         held.update(new)
         steps.append({k: rec.get(k) for k in ("adopted_arm", "why")})
         last = rec
+    if all(currents) and old and len(olds) == len(records):
+        return {**old, "_current": True}
     out = dict(last)
     out.update(status="adopted", adopted_values=values, adopted_arm=steps[-1]["adopted_arm"], steps=steps,
-               key=first["key"], why="; ".join(f"step {i + 1}: {st['adopted_arm']}" for i, st in enumerate(steps)))
+               step_records=[{k: r.get(k) for k in ("key", "status", "adopted_values", "adopted_arm", "why")}
+                             for r in records],
+               key=_key(kind="iterate", steps=[r.get("key") for r in records]),
+               why="; ".join(f"step {i + 1}: {st['adopted_arm']}" for i, st in enumerate(steps)))
     return out
+
+
+MAX_ITERATE = 8
 
 
 def _walk(ctx: _Ctx, scope: set, services: Services) -> None:

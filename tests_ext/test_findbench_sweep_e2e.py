@@ -280,3 +280,31 @@ def test_record_type_sweep_removes_two_failing_lists_in_one_run(idx, tmp_path, m
     rec = S.load_state(idx)["sweeps"]["S-T"]
     assert rec["status"] == "adopted" and rec["adopted_values"] == {"lists.row-bm25": False, "lists.cited-bm25": False}
     assert len(rec["steps"]) == 2
+
+
+def test_iterate_key_covers_every_step(idx, tmp_path, monkeypatch):
+    """A change seen only by a later step's arms re-runs the sweep (the record's key hashes every step's key)."""
+    cfg = json.loads((idx / "index.json").read_text())
+    cfg["sweeps_adopted"] = {"values": {"lists.row-bm25": True, "lists.cited-bm25": True}, "params": {}}
+    (idx / "index.json").write_text(json.dumps(cfg))
+    force(monkeypatch, lambda sweep, arms: next((a for a in arms if not a.get("default") and a["changed"] and all(
+        a["values"][p] is False for p in a["changed"])), None))
+    stt = dict(SA, id="S-T", iterate=True, params={"lists.row-bm25": [True, False], "lists.cited-bm25": [True, False]},
+               default={"lists.row-bm25": "@base", "lists.cited-bm25": "@base"}, tiebreak=[{"changed_to": False}])
+    f = _file(tmp_path, [stt])
+    SR.drive(idx, sweeps_file=f, where="L", judge="off", check_preflight=False)
+    rec = S.load_state(idx)["sweeps"]["S-T"]
+    keys = [r["key"] for r in rec["step_records"]]
+    assert len(keys) == 2 and rec["key"] == SR._key(kind="iterate", steps=keys)  # both switches: 2 steps
+    SR.drive(idx, sweeps_file=f, where="L", judge="off", check_preflight=False)
+    assert "S-T: adopted (current; not re-run)" in (idx / "logs" / "sweeps.log").read_text()
+    for i in (1, 0):  # as if only that step's inputs had changed (1: the later step only)
+        st = S.load_state(idx)
+        st["sweeps"]["S-T"]["step_records"][i]["key"] = "changed"
+        S.save_state(idx, st)
+        n0 = (idx / "logs" / "sweeps.log").read_text().count("S-T: adopted —")
+        SR.drive(idx, sweeps_file=f, where="L", judge="off", check_preflight=False)
+        rec = S.load_state(idx)["sweeps"]["S-T"]
+        assert (idx / "logs" / "sweeps.log").read_text().count("S-T: adopted —") == n0 + 1  # re-evaluated
+        assert [r["key"] for r in rec["step_records"]] == keys and rec["adopted_values"] == {
+            "lists.row-bm25": False, "lists.cited-bm25": False}
