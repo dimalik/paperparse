@@ -53,10 +53,28 @@ Transport = Callable[[dict], dict]
 
 
 def http_transport(body: dict, url: str = QWEN_URL, timeout: float = 120) -> dict:
+    """POST to a local chat endpoint only: the enrich pass's allow-list (``enrich.llm.check_local``; a
+    non-local URL raises ``NotLocal``, an ``OSError``) and its opener (no proxy, no redirect)."""
+    from paperparse_ext.enrich.llm import NotLocal, check_local
+    try:
+        check_local(url)
+    except NotLocal as e:
+        raise OSError(f"judge endpoint refused: {e}") from None
     req = urllib.request.Request(url, data=json.dumps(body).encode(), method="POST",
                                  headers={"Content-Type": "application/json"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
+    with _opener().open(req, timeout=timeout) as r:
         return json.loads(r.read())
+
+
+_OPENER = None
+
+
+def _opener():
+    global _OPENER
+    if _OPENER is None:
+        from paperparse_ext.enrich.llm import local_opener
+        _OPENER = local_opener()
+    return _OPENER
 
 
 def _jsonl(path: Path) -> list[dict]:
@@ -151,21 +169,16 @@ def judge_pool(pool: Sequence[dict], store, out: Path, *, max_pairs: int = 2000,
                log=None, endpoints: Sequence[str] | None = None) -> dict:
     """Grade unjudged pool pairs; append to ``out``; write ``flags.tsv`` beside it. ``endpoints``: chat
     completion URLs, one worker each (more than one: concurrent)."""
-    if endpoints and len(endpoints) > 1:
+    if endpoints:
         return _judge_concurrent(pool, store, out, max_pairs=max_pairs, transport=transport, prompt=prompt,
                                  judge=judge, log=log, endpoints=list(endpoints))
-    if endpoints and transport is None:
-        url = endpoints[0]
-        transport = lambda body: http_transport(body, url)  # noqa: E731
     send = transport or http_transport
     out = Path(out)
-    done = {(j["qid"], j["chunk_id"]) for j in _jsonl(out)}
+    done = {(j["qid"], j["chunk_id"]): j.get("prompt_sha256") for j in _jsonl(out)}
     n_new = n_err = 0
     out.parent.mkdir(parents=True, exist_ok=True)
     for row in pool:
         key = (row["qid"], row["chunk_id"])
-        if key in done:
-            continue
         if n_new >= max_pairs:
             break
         c = store.get_chunk(row["chunk_id"])
@@ -173,70 +186,132 @@ def judge_pool(pool: Sequence[dict], store, out: Path, *, max_pairs: int = 2000,
             n_err += 1
             continue
         text = prompt.format(query=row["query"], header=c.get("header") or "", body=(c.get("body") or "")[:BODY_CHARS])
+        if done.get(key) == hashlib.sha256(text.encode("utf-8")).hexdigest():
+            continue  # judged with this very prompt (another prompt or record text: asked again)
         try:
-            grade = _grade(send(_body(text)))
+            resp = send(_body(text))
+            grade = _grade(resp)
         except (OSError, ValueError, KeyError, IndexError, TypeError) as e:
             n_err += 1
             if log:
                 log(f"judge failed for {key}: {type(e).__name__}: {e}")
             continue
         with out.open("a", encoding="utf-8") as f:
-            f.write(json.dumps({"qid": row["qid"], "chunk_id": row["chunk_id"], "grade": grade, "judge": judge,
+            f.write(json.dumps({"qid": row["qid"], "chunk_id": row["chunk_id"], "grade": grade,
+                                "judge": _model_of(resp, judge),
                                 "prompt_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
                                 "gold": bool(row.get("gold")), "best_rank": row.get("best_rank"),
                                 "query": row["query"]}, ensure_ascii=False) + "\n")
-        done.add(key)
+        done[key] = hashlib.sha256(text.encode("utf-8")).hexdigest()
         n_new += 1
     flags = write_flags(out, out.parent / "flags.tsv")
     return {"judged": n_new, "errors": n_err, "flags": flags}
 
 
+def _model_of(resp: dict, default: str) -> str:
+    """The model that answered (the server's ``model`` field), else ``default``."""
+    m = resp.get("model") if isinstance(resp, dict) else None
+    return m if isinstance(m, str) and m else default
+
+
+RETIRE_AFTER = 5        # consecutive failures that retire an endpoint's worker
+MAX_ATTEMPTS = 3        # attempts per pair before it is a per-item failure
+SYSTEMATIC_FIRST = 5    # the first answers all failing with the same error: stop (a configuration problem)
+
+
+class JudgeDown(OSError):
+    """Every judge worker retired with pairs left (the servers stopped answering)."""
+
+
+class JudgeSystematic(ValueError):
+    """The first answers all failed the same way (e.g. HTTP 400 on every request)."""
+
+
 def _judge_concurrent(pool, store, out: Path, *, max_pairs, transport, prompt, judge, log, endpoints) -> dict:
+    """One worker per endpoint over a shared queue; a pair judged with the same prompt sha256 is reused;
+    a worker retires after ``RETIRE_AFTER`` consecutive failures and its pair goes back to the queue (at most
+    ``MAX_ATTEMPTS`` tries per pair); ``JudgeSystematic`` when the first ``SYSTEMATIC_FIRST`` answers all failed
+    alike; ``JudgeDown`` when every worker retired with pairs left. Appends are flushed under one lock."""
+    from collections import deque
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    done = {(j["qid"], j["chunk_id"]) for j in _jsonl(out)}
-    todo = []
+    done = {(j["qid"], j["chunk_id"]): j.get("prompt_sha256") for j in _jsonl(out)}
+    chunks = {r["chunk_id"]: store.get_chunk(r["chunk_id"]) for r in pool}  # the store stays on this thread
+    todo: deque = deque()
+    seen: set = set()
+    n_missing = 0
     for row in pool:
         key = (row["qid"], row["chunk_id"])
-        if key not in done:
-            todo.append(row)
-            done.add(key)
-    todo = todo[:max_pairs]
-    chunks = {r["chunk_id"]: store.get_chunk(r["chunk_id"]) for r in todo}  # the store stays on this thread
+        c = chunks.get(row["chunk_id"])
+        if c is None:
+            n_missing += 1
+            continue
+        text = prompt.format(query=row["query"], header=c.get("header") or "", body=(c.get("body") or "")[:BODY_CHARS])
+        sha = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        if done.get(key) == sha or key in seen:
+            continue
+        seen.add(key)
+        todo.append([row, text, sha, 0])
+        if len(todo) >= max_pairs:
+            break
     lock = threading.Lock()
     stop = threading.Event()
-    counts = {"judged": 0, "errors": 0}
+    counts = {"judged": 0, "errors": n_missing, "failed_items": 0, "retired": []}
+    first: list = []
     failure: list = []
-    it = iter(todo)
+    active = [len(endpoints)]
 
     def worker(url: str) -> None:
-        send = transport or (lambda body: http_transport(body, url))
+        if transport is None:
+            send = lambda body: http_transport(body, url)  # noqa: E731
+        elif getattr(transport, "takes_url", False):  # a transport that serves several endpoints (tests)
+            send = lambda body: transport(body, url)  # noqa: E731
+        else:
+            send = transport
+        consecutive = 0
         try:
             while not stop.is_set():
                 with lock:
-                    row = next(it, None)
-                if row is None:
-                    return
-                c = chunks.get(row["chunk_id"])
-                if c is None:
-                    with lock:
-                        counts["errors"] += 1
-                    continue
-                text = prompt.format(query=row["query"], header=c.get("header") or "",
-                                     body=(c.get("body") or "")[:BODY_CHARS])
+                    if not todo:
+                        return
+                    item = todo.popleft()
+                row, text, sha, attempts = item
                 try:
-                    grade = _grade(send(_body(text)))
+                    resp = send(_body(text))
+                    grade = _grade(resp)
                 except (OSError, ValueError, KeyError, IndexError, TypeError) as e:
+                    msg = f"{type(e).__name__}: {e}"
                     with lock:
                         counts["errors"] += 1
+                        if len(first) < SYSTEMATIC_FIRST:
+                            first.append(msg)
+                            if len(first) == SYSTEMATIC_FIRST and len(set(first)) == 1:
+                                failure.append(JudgeSystematic(f"the first {SYSTEMATIC_FIRST} judge answers all "
+                                                               f"failed with {msg}"))
+                                stop.set()
+                        item[3] = attempts + 1
+                        if item[3] < MAX_ATTEMPTS:
+                            todo.append(item)
+                        else:
+                            counts["failed_items"] += 1
                     if log:
-                        log(f"judge failed for {(row['qid'], row['chunk_id'])} at {url}: {type(e).__name__}: {e}")
+                        log(f"judge failed for {(row['qid'], row['chunk_id'])} at {url}: {msg}")
+                    consecutive += 1
+                    if consecutive >= RETIRE_AFTER:
+                        with lock:
+                            counts["retired"].append(url)
+                        if log:
+                            log(f"judge worker for {url} retired after {consecutive} consecutive failures")
+                        return
                     continue
-                line = json.dumps({"qid": row["qid"], "chunk_id": row["chunk_id"], "grade": grade, "judge": judge,
-                                   "prompt_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+                consecutive = 0
+                line = json.dumps({"qid": row["qid"], "chunk_id": row["chunk_id"], "grade": grade,
+                                   "judge": _model_of(resp, judge), "prompt_sha256": sha,
                                    "gold": bool(row.get("gold")), "best_rank": row.get("best_rank"),
                                    "query": row["query"], "endpoint": url}, ensure_ascii=False)
                 with lock:
+                    if len(first) < SYSTEMATIC_FIRST:
+                        first.append(None)
                     with out.open("a", encoding="utf-8") as f:
                         f.write(line + "\n")
                         f.flush()
@@ -244,6 +319,9 @@ def _judge_concurrent(pool, store, out: Path, *, max_pairs, transport, prompt, j
         except BaseException as e:  # noqa: BLE001 - recorded, the others stop, the main thread re-raises
             failure.append(e)
             stop.set()
+        finally:
+            with lock:
+                active[0] -= 1
 
     threads = [threading.Thread(target=worker, args=(u,), daemon=True) for u in endpoints]
     for t in threads:
@@ -252,6 +330,8 @@ def _judge_concurrent(pool, store, out: Path, *, max_pairs, transport, prompt, j
         t.join()
     if failure:
         raise failure[0]
+    if todo:
+        raise JudgeDown(f"every judge worker retired ({counts['retired']}) with {len(todo)} pair(s) left")
     flags = write_flags(out, out.parent / "flags.tsv")
     return {**counts, "flags": flags, "endpoints": len(endpoints)}
 

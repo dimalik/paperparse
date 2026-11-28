@@ -35,7 +35,7 @@ class Store:
 
 
 def _fixture(root: Path) -> None:
-    for mid, dim in ((A06, 8), (A4, 16)):
+    for mid, dim in ((A06, 1024), (A4, 2560)):
         d = root / "vectors" / mid
         d.mkdir(parents=True)
         (d / "meta.json").write_text(json.dumps({"model_id": mid, "dim": dim, "n": 3, "shards": []}))
@@ -44,8 +44,8 @@ def _fixture(root: Path) -> None:
         b.mkdir(parents=True)
         (b / "meta.json").write_text("{}")
     cache = QvecCache(root / ladder.QVECS_DIR)
-    for mid, dim in ((A06, 8), (A4, 16)):
-        cache.add(mid, {cache.key(cache.text_sent(mid, "q one")): np.ones(dim, np.float32)})
+    for mid, dim in ((A06, 1024), (A4, 2560)):
+        cache.add(mid, {cache.key_for(mid, "q one"): np.ones(dim, np.float32)})
 
 
 def test_plan_names_per_step_and_skips_missing_inputs(tmp_path):
@@ -68,7 +68,8 @@ def test_plan_names_per_step_and_skips_missing_inputs(tmp_path):
     assert names[1] == ["bm25-raw", "bm25", "bm25@paper"]
     # 4B is stored wider than 1024: the cut form; both arms get the int8 form (no dims change)
     assert names[2] == ["dense-exact-qwen3-embedding-0.6b", "dense-exact-qwen3-embedding-0.6b@int8",
-                        "dense-exact-qwen3-embedding-4b", "dense-exact-qwen3-embedding-4b@int8"]
+                        "dense-exact-qwen3-embedding-4b", "dense-exact-qwen3-embedding-4b@1024",
+                        "dense-exact-qwen3-embedding-4b@int8", "dense-exact-qwen3-embedding-4b@1024@int8"]
     assert names[3] == ["hdr"] and any("nohdr skipped" in n for n in notes[3])
     assert names[4] == ["dense-exact", "dense-ann-binary", "dense-ann-hnsw"]
     assert names[5] == ["hybrid", "hybrid@paper"]
@@ -142,7 +143,7 @@ def test_truncation_equals_an_endpoint_returning_prefixes(tmp_path):
     # the query side: a cached 2048-d query vector cut to 1024 and renormalised
     cache = QvecCache(tmp_path / "qv")
     q = vec("a query", 2048)
-    cache.add("qwen3-embedding-8b", {cache.key(cache.text_sent("qwen3-embedding-8b", "a query")): q})
+    cache.add("qwen3-embedding-8b", {cache.key_for("qwen3-embedding-8b", "a query"): q})
     e = CachedEmbedder(cache, "qwen3-embedding-8b", dims=1024)
     qq = q[:1024] / np.linalg.norm(q[:1024])
     assert np.allclose(e.embed_query("a query"), qq, atol=1e-6)
@@ -175,7 +176,7 @@ def _corpus(root: Path, n=200):
         s.conn.executemany(f"INSERT INTO chunk_fts({', '.join(cols)}) VALUES ({','.join('?' * len(cols))})",
                            [(r["chunk_id"], r["paper_id"], r["kind"],
                              *[r["text_embed"] if c == "body" else "" for c in s.fts_columns]) for r in recs])
-    vecs = clustered(n, 16, seed=1, clusters=10)
+    vecs = clustered(n, 1024, seed=1, clusters=10)
     write_vectors(root / "vectors" / "qwen3-embedding-0.6b", recs, vecs, model_id="qwen3-embedding-0.6b")
     return s, recs, vecs
 
@@ -201,7 +202,7 @@ def test_runner_lines_pool_gold_units_and_failed_substitution(tmp_path):
            "query": recs[i]["text_embed"], "gold": {"chunk_ids": [recs[i]["chunk_id"]], "paper_ids": [recs[i]["paper_id"]],
                                                      "sections": []}} for i in range(0, 50, 7)]
     cache = QvecCache(tmp_path / "qv")
-    cache.add(A06, {cache.key(cache.text_sent(A06, q["query"])): vecs[int(q["qid"][1:])] for q in qs})
+    cache.add(A06, {cache.key_for(A06, q["query"]): vecs[int(q["qid"][1:])] for q in qs})
     vs = [check_variant_v3({"name": "bm25", "mode": "bm25", "lists": ["chunk-bm25"]}),
           check_variant_v3({"name": "dense", "mode": "dense", "lists": ["chunk-dense"], "embedder": A06,
                             "first_stage": "exact"}),
@@ -317,3 +318,181 @@ def test_sweeps_adopted_params_enter_the_base(tmp_path):
     inv = ladder.inventory(tmp_path, Store())
     vs, _ = ladder.plan_step(6, inv, {"chosen": {"arm": A06}})
     assert vs and all(v["params"] == {"rrf_k": 30} for v in vs)
+
+
+# --- review fixes: errors, fingerprints, block ids, choices per step (C-rules PKG-181) -------------------
+
+def _qs(recs, idx):
+    return [{"qid": f"q{i}", "set": "qs-g", "_sets": ["qs-g"], "type": "T2", "target": "passage",
+             "query": recs[i]["text_embed"], "source": {"paper_ids": [recs[i]["paper_id"]]},
+             "gold": {"chunk_ids": [recs[i]["chunk_id"]], "paper_ids": [recs[i]["paper_id"]], "sections": []}}
+            for i in idx]
+
+
+def _lines(path):
+    return [json.loads(x) for x in path.read_text().splitlines()] if path.is_file() else []
+
+
+def test_only_no_searchable_words_is_scored_other_errors_fail_the_arm(tmp_path):
+    store, recs, vecs = _corpus(tmp_path)
+    qs = _qs(recs, range(0, 40, 7)) + [{"qid": "qz", "set": "qs-g", "_sets": ["qs-g"], "type": "T2",
+                                         "target": "passage", "query": "?? !!", "gold": {"chunk_ids": []}}]
+    m = run_variants(store, qs, [check_variant_v3({"name": "bm25", "mode": "bm25", "lists": ["chunk-bm25"]})],
+                     tmp_path / "runs")
+    lines = {x["qid"]: x for x in _lines(tmp_path / "runs" / "bm25.jsonl")}
+    assert m["bm25"]["status"] == "ok" and lines["qz"]["error"] == "no searchable words" and lines["qz"]["hits"] == []
+    # a bad knob fails the variant before any query; nothing is written
+    m = run_variants(store, qs, [check_variant_v3({"name": "bad", "mode": "bm25", "lists": ["chunk-bm25"],
+                                                   "params": {"fusion": "bogus"}})], tmp_path / "runs")
+    assert m["bad"]["status"] == "failed" and m["bad"]["reason"].startswith("params:")
+    assert not (tmp_path / "runs" / "bad.jsonl").exists()
+    # a first stage that was never built is refused by the store: the arm fails, no line
+    cache = QvecCache(tmp_path / "qv")
+    cache.add(A06, {cache.key_for(A06, q["query"]): vecs[int(q["qid"][1:])] for q in qs if q["qid"] != "qz"})
+    v = check_variant_v3({"name": "novs", "mode": "dense", "lists": ["chunk-dense"], "embedder": A06,
+                          "first_stage": "hnsw"})
+    m = run_variants(store, qs[:-1], [v], tmp_path / "runs", embedders={"novs": (CachedEmbedder(cache, A06), "")})
+    assert m["novs"]["status"] == "failed" and "DenseRefused" in m["novs"]["reason"]
+    assert _lines(tmp_path / "runs" / "novs.jsonl") == []
+
+
+def test_fingerprints_rerun_a_redefined_variant_and_changed_queries(tmp_path):
+    store, recs, vecs = _corpus(tmp_path)
+    qs = _qs(recs, range(0, 50, 7))
+    v1 = check_variant_v3({"name": "base@6", "mode": "bm25", "lists": ["chunk-bm25"]})
+    run_variants(store, qs, [v1], tmp_path / "runs")
+    first = _lines(tmp_path / "runs" / "base@6.jsonl")
+    assert len(first) == len(qs) and all(x["fp"] for x in first)
+    cache = QvecCache(tmp_path / "qv")
+    cache.add(A06, {cache.key_for(A06, q["query"]): vecs[int(q["qid"][1:])] for q in qs})
+    v2 = check_variant_v3({"name": "base@6", "mode": "dense", "lists": ["chunk-dense"], "embedder": A06,
+                           "first_stage": "exact"})
+    m = run_variants(store, qs, [v2], tmp_path / "runs", embedders={"base@6": (CachedEmbedder(cache, A06), "")})
+    now = _lines(tmp_path / "runs" / "base@6.jsonl")
+    assert m["base@6"]["n_done"] == len(qs) and {x["mode"] for x in now} == {"dense"} and len(now) == len(qs)
+    assert not {x["fp"] for x in now} & {x["fp"] for x in first}
+    # one query's text and another's hold-out change: only those two run again
+    qs2 = [dict(q) for q in qs]
+    qs2[0]["query"] = recs[1]["text_embed"]
+    qs2[1]["exclude"] = {"paper_ids": [recs[0]["paper_id"]], "citing_paper_ids": []}
+    calls = []
+    import paperparse_ext.corpus.search as S
+    orig = S.search
+
+    def spy(*a, **k):
+        calls.append(a[1])
+        return orig(*a, **k)
+    S.search = spy
+    try:
+        cache.add(A06, {cache.key_for(A06, qs2[0]["query"]): vecs[1]})
+        run_variants(store, qs2, [v2], tmp_path / "runs", embedders={"base@6": (CachedEmbedder(cache, A06), "")})
+    finally:
+        S.search = orig
+    assert sorted(calls) == sorted([qs2[0]["query"], qs2[1]["query"]])
+    assert len(_lines(tmp_path / "runs" / "base@6.jsonl")) == len(qs)
+
+
+def test_chunk_variant_arm_is_scored_through_gold_block_ids(tmp_path):
+    from paperparse_ext.findbench.report import score_runs_v3
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    store, recs, _ = _corpus(tmp_path / "a")
+    for r in recs[:20]:
+        store.conn.execute("UPDATE chunk SET block_ids = ? WHERE chunk_id = ?", (json.dumps([f"b{r['chunk_id']}"]),
+                                                                              r["chunk_id"]))
+    store.conn.commit()
+    # the variant chunking: other ids, same parser blocks, other text
+    other = [dict(r, chunk_id="v" + r["chunk_id"][1:], text_embed=r["text_embed"] + " extra") for r in recs[:20]]
+    vstore = write_db(tmp_path / "b" / "corpus.sqlite", other)
+    for r, o in zip(recs[:20], other):
+        vstore.conn.execute("UPDATE chunk SET block_ids = ? WHERE chunk_id = ?", (json.dumps([f"b{r['chunk_id']}"]),
+                                                                               o["chunk_id"]))
+    cols = ("chunk_id", "paper_id", "kind", *vstore.fts_columns)
+    vstore.conn.executemany(f"INSERT INTO chunk_fts({', '.join(cols)}) VALUES ({','.join('?' * len(cols))})",
+                            [(o["chunk_id"], o["paper_id"], o["kind"],
+                              *[o["text_embed"] if c == "body" else "" for c in vstore.fts_columns]) for o in other])
+    vstore.conn.commit()
+    qs = _qs(recs, [1, 3, 6, 8])
+    for q in qs:
+        q["gold"]["block_ids"] = [f"b{q['gold']['chunk_ids'][0]}"]
+    v = check_variant_v3({"name": "c400", "mode": "bm25", "lists": ["chunk-bm25"], "chunk_variant": "c400"})
+    m = run_variants(store, qs, [v], tmp_path / "runs", stores={"chunk:c400": vstore})
+    assert m["c400"]["status"] == "ok", m
+    lines = {x["qid"]: x for x in _lines(tmp_path / "runs" / "c400.jsonl")}
+    for q in qs:
+        want = "v" + q["gold"]["chunk_ids"][0][1:]
+        assert lines[q["qid"]]["gold_chunk_ids"] == [want] and lines[q["qid"]]["gold_units"] == [want]
+        assert lines[q["qid"]]["space"] == "chunk:c400"
+    sc = score_runs_v3({"c400": lines}, qs, {})
+    assert all(s["primary_hit@1"] == 1.0 for s in sc["c400"].values())  # graded against the mapped gold
+    # without block ids the arm is refused
+    for q in qs:
+        q["gold"].pop("block_ids")
+    m = run_variants(store, qs, [dict(v, name="c400b")], tmp_path / "runs", stores={"chunk:c400": vstore})
+    assert m["c400b"]["status"] == "failed" and "block_ids" in m["c400b"]["reason"]
+
+
+def test_cached_embedder_and_qvec_cache_guards(tmp_path):
+    cache = QvecCache(tmp_path / "qv")
+    v = np.ones(1024, np.float32)
+    cache.add(A06, {cache.key_for(A06, "a query"): v})
+    e = CachedEmbedder(cache, A06)
+    assert e.embed_query("a query").shape == (1024,)
+    with pytest.raises(TypeError, match="takes no"):
+        e.embed_query("a query", template="none")
+    with pytest.raises(ValueError, match="different widths"):
+        cache.add(A06, {cache.key_for(A06, "other"): np.ones(16, np.float32)})
+    # another weights revision / model tag: the file is not reused
+    ids = json.loads((tmp_path / "qv" / f"{A06}.ids.json").read_text())
+    ids["tag"] = ids["tag"].replace("max_tokens", "rev-x|max_tokens")
+    (tmp_path / "qv" / f"{A06}.ids.json").write_text(json.dumps(ids))
+    assert QvecCache(tmp_path / "qv").has(A06) == 0
+    assert QvecCache(tmp_path / "qv").get(A06, "a query") is None
+
+
+def test_choices_are_rebuilt_per_step_and_later_steps_go_stale():
+    from paperparse_ext.findbench import gates as G
+    qs = [{"qid": f"s{i}", "_sets": ["qs-g"], "type": "T5", "target": "section", "origin": "llm",
+           "source": {"paper_ids": [f"P{i}"]}, "gold": {"paper_ids": []}} for i in range(30)]
+    flat = {x["qid"]: {G.NDCG: 0.5} for x in qs}
+    ev = G.Evidence(scored={"base@6": flat, "+section": flat}, qmap={x["qid"]: x for x in qs},
+                    units={x["qid"]: x["qid"] for x in qs}, counts={"qs-g": True},
+                    ops={"+section": {"baseline": "base@6"}, "base@6": {}})
+    c5: dict = {}  # step 6 was planned on the empty choice set (no earlier step in this state)
+    state = {"chosen": {}, "steps": {
+        "6": {"variants": [{"name": "base@6"}, {"name": "+section"}], "chosen_in": c5,
+              "chosen_after": {**c5, "add_kinds": ["section"]}},  # adopted earlier, on other numbers
+        "7": {"variants": [], "chosen_in": {**c5, "add_kinds": ["section"]}, "chosen_after": {**c5, "add_kinds": ["section"]}}}}
+    changes, stale = ladder.replay(ev, state, {"arms": {}})
+    assert state["steps"]["6"]["chosen_after"] == c5  # the keep rule fails now: the adoption is dropped
+    assert stale == [7] and state["steps"]["7"]["stale"] and state["chosen"] == c5
+    assert any("step 6: choices" in x for x in changes)
+    assert ladder.chosen_before(state, 7) == c5
+
+
+def test_g_rr_merges_rerank_arms_of_every_profile(tmp_path, monkeypatch):
+    store, recs, _ = _corpus(tmp_path)
+    qs = _qs(recs, range(0, 60, 3))
+
+    class FakeRR:
+        source = "local"
+
+        def __init__(self, model):
+            self.model_id = self.requested_model = model
+
+        def rerank(self, query, docs, **kw):
+            return [float(len(set(query.split()) & set(d.split()))) for d in docs]
+
+    def fake_rerankers(variants, **kw):
+        return {v["name"]: (FakeRR(v["rerank"]["model"]), "local", "") for v in variants if v.get("rerank")}
+    monkeypatch.setattr(ladder, "_rerankers", fake_rerankers)
+    ladder.run_ladder(tmp_path, store, [10], queries=qs, rerank_profile="rerank-qwen3-0.6b", links=())
+    ladder.run_ladder(tmp_path, store, [10], queries=qs, rerank_profile="rerank-qwen3-4b", links=())
+    st = ladder.load_state(tmp_path)
+    names = [v["name"] for v in st["steps"]["10"]["variants"]]
+    assert names[0] == "R-0" and len(names) == 7
+    assert {n.rsplit("@", 1)[0] for n in names[1:]} == {"rerank-qwen3-reranker-0.6b", "rerank-qwen3-reranker-4b"}
+    rr = next(g for g in st["steps"]["10"]["gates"] if g["gate"] == "G-RR")
+    assert len(rr["arms"]) == 6  # decided over every arm that ran against the one shared R-0
+    from paperparse_ext.findbench.gates import _rr_cost
+    assert _rr_cost("rerank-qwen3-reranker-0.6b@200") < _rr_cost("rerank-qwen3-reranker-4b@50")

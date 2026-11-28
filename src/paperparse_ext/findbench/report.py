@@ -389,29 +389,72 @@ AUDIT_COLUMNS = ("qid", "query_sha256", "chunk_id", "query", "text", "human_grad
 AUDIT_N = 30
 
 
+def _q_in_space(q: dict, line: dict) -> dict:
+    """The query as the line's chunking sees it: a chunk / db variant's line carries its mapped gold records."""
+    if "gold_chunk_ids" not in line:
+        return q
+    return {**q, "gold": {**(q.get("gold") or {}), "chunk_ids": list(line["gold_chunk_ids"])}}
+
+
 def score_runs_v3(runs: dict, queries: Sequence[dict], judged: dict, store=None) -> dict:
-    """``score_runs`` plus ``recall@100``, ``recall@pool`` (the fused units against ``gold_units``),
-    ``paper_recall@20`` and ``fail@20`` per query."""
+    """Per-query scores of v3 run lines: ``score_query`` (the ideal DCG shared by every variant of the same
+    chunking, ``space``) plus ``recall@100``, ``recall@pool`` (the fused units against ``gold_units``; the
+    denominator uses the requested pool size), ``paper_recall@20`` (relevant papers the same for every
+    variant) and ``fail@20``."""
     from .metrics import fail_at_20, paper_recall_at, recall_at
-    scored = score_runs(runs, queries, judged, store)
-    qmap = {q["qid"]: q for q in queries}
-    rel: dict[str, set] = {}  # per query, the same for every variant: papers of records judged 2 anywhere
+    qmap = {q["qid"]: q for q in queries if q.get("status") != "dropped"}
+    bodies: dict = {}
+
+    def body_of(cid):
+        if store is None:
+            return None
+        if cid not in bodies:
+            c = store.get_chunk(cid)
+            bodies[cid] = c.get("body") if c else None
+        return bodies[cid]
+
+    known: dict = {}
+    known_p: dict = {}
+    rel: dict[str, set] = {}
     for v, lines in runs.items():
         for qid, line in lines.items():
-            jq = judged.get(qid) or {}
+            q = qmap.get(qid)
+            if q is None:
+                continue
+            qe = _q_in_space(q, line)
+            sp = line.get("space") or "default"
+            jq = judged.get(qid, {})
+            kq = known.setdefault((qid, sp), {})
+            kp = known_p.setdefault(qid, {})
+            gp = set((q.get("gold") or {}).get("paper_ids") or [])
             for h in line["hits"]:
+                g = record_grade(qe, h, jq)
+                kq[h["chunk_id"]] = max(kq.get(h["chunk_id"], 0), g)
+                pg = 2 if h["paper_id"] in gp else int(jq.get(h["chunk_id"], 0))
+                kp[h["paper_id"]] = max(kp.get(h["paper_id"], 0), pg)
                 if int(jq.get(h.get("chunk_id"), 0)) >= 2:
                     rel.setdefault(qid, set()).add(h.get("paper_id"))
-    for v, sc in scored.items():
-        for qid, s in sc.items():
-            line, q, jq = runs[v][qid], qmap[qid], judged.get(qid, {})
+    out: dict = {}
+    for v, lines in runs.items():
+        for qid, line in lines.items():
+            q = qmap.get(qid)
+            if q is None:
+                continue
+            qe = _q_in_space(q, line)
+            jq = judged.get(qid, {})
+            s = score_query(qe, line["hits"], jq, known=known.get((qid, line.get("space") or "default")),
+                            known_papers=known_p.get(qid), body_of=body_of if q.get("type") == "T3" else None)
+            s["latency_ms"] = line.get("latency_ms")
+            s["mode"] = line.get("mode")
             pool, gold = line.get("pool") or [], line.get("gold_units") or []
+            size = int(line.get("pool_size") or max(1, len(pool)))
             s["recall@100"] = recall_at(pool, gold, 100) if "pool" in line else None
-            s["recall@pool"] = recall_at(pool, gold, max(1, len(pool))) if "pool" in line else None
+            s["recall@pool"] = recall_at(pool, gold, size) if "pool" in line else None
             s["paper_recall@20"] = paper_recall_at(q, line["hits"], 20, jq, relevant=rel.get(qid, set()))
-            s["fail@20"] = fail_at_20(q, line["hits"], jq)
+            s["fail@20"] = fail_at_20(qe, line["hits"], jq)
             s["timings"] = line.get("timings")
-    return scored
+            out.setdefault(v, {})[qid] = s
+    return out
 
 
 def ops_v3(runs: dict, meta: dict) -> dict:
@@ -511,25 +554,28 @@ def _groups(ev, info: dict) -> dict[str, set]:
     return g
 
 
-def _split(root: Path) -> dict | None:
+def _split(root: Path) -> tuple[dict | None, dict | None]:
+    """``({qid: tuning | held_out}, {qid: unit} | None)`` from ``bench/sets/split.json`` (``(None, None)``
+    without it); the units when the file carries them (``units``), else the caller derives components."""
     from .ladder import SPLIT_FILE
     from .sets_common import read_text
     p = Path(root) / SPLIT_FILE
     if not p.is_file():
-        return None
+        return None, None
     d = json.loads(read_text(p))
     sides: dict = {}
     for _, m in (d.get("queries") or {}).items():
         for qid, side in m.items():
             sides[qid] = side
-    return sides
+    units = d.get("units") if isinstance(d.get("units"), dict) else None
+    return sides, units
 
 
 def build_bench_report(root: Path, ev, runs: dict, state: dict, info: dict, gates: list[dict], *,
                        notes: Sequence[str] = (), added: dict | None = None, flipped: list | None = None) -> dict:
     root = Path(root)
     groups = _groups(ev, info)
-    sides = _split(root)
+    sides, _ = _split(root)
     held = None
     if sides is not None:
         from .gates import PAPER_SETS, RECORD_SETS
@@ -557,7 +603,10 @@ def build_bench_report(root: Path, ev, runs: dict, state: dict, info: dict, gate
                                               "rerank")} for v, o in ev.ops.items()},
             "sets": info.get("sets") or {}, "skipped_sets": info.get("skipped") or {}, "held_out": held,
             "split": "bench/sets/split.json" if sides is not None else None, "bakeoff": bake, "notes": list(notes),
-            "added": added, "flipped": flipped, "sweeps": None}
+            "added": added, "flipped": flipped, "sweeps": None,
+            "coverage": {v: {"covered": sum(m.values()), "n": len(m), "share": (sum(m.values()) / len(m)) if m else 1.0}
+                         for v, m in (ev.coverage or {}).items()},
+            "warnings": list(getattr(ev, "warnings", []) or []), "stale_steps": state.get("stale_steps") or []}
 
 
 def _num(x, nd=3):
@@ -586,8 +635,11 @@ def gate_line(g: dict) -> str:
     elif isinstance(val, float):
         val = f"{val:+.3f}"
     why = str(g.get("why") or "").replace("|", "/")
+    share = "–" if g.get("largest_share") is None else f"{g['largest_share']:.2f}"
     return (f"| {g['gate']} | {g['verdict']} | {val if val is not None else '–'} | {g.get('threshold')} | {ivs} | "
-            f"{_num(g.get('n'))} / {_num(g.get('n_units'))} | {', '.join(g.get('evidence_variants') or [])} | "
+            f"{_num(g.get('n'))} / {_num(g.get('n_units'))} / "
+            f"{share} | "
+            f"{', '.join(g.get('evidence_variants') or [])} | "
             f"{'yes' if g.get('reviewed') else 'unreviewed'} | {why} |")
 
 
@@ -597,12 +649,20 @@ def render_bench_md(r: dict) -> str:
     bake = r.get("bakeoff") or {}
     if bake.get("first_line"):
         L += [f"**{bake['first_line']}**", ""]
-    L += [f"## Gates ({lab})", "", "| gate | verdict | value | threshold | interval (95 %, split units) | n / units | "
-          "evidence | reviewed | why |", "|---|---|---|---|---|---|---|---|---|"]
+    L += [f"## Gates ({lab})", "", "| gate | verdict | value | threshold | interval (95 %, split units) | "
+          "n / units / largest unit share | evidence | reviewed | why |", "|---|---|---|---|---|---|---|---|---|"]
     L += [gate_line(g) for g in r["gates"]]
     ch = r.get("chosen") or {}
     L += ["", "Chosen (mechanically, on the numbers above): " + (", ".join(f"{k} = {v}" for k, v in sorted(ch.items()))
                                                                  or "nothing yet"), ""]
+    if ch.get("storage_form"):
+        L += [f"Storage form chosen for the full run: {ch['storage_form']}; the later steps of this run used the "
+              "arm's full stored form (float16, native width).", ""]
+    if r.get("stale_steps"):
+        L += ["**Stale steps** (their base changed when the choices were re-decided; rerun them): "
+              + ", ".join(str(x) for x in r["stale_steps"]), ""]
+    for w in r.get("warnings") or []:
+        L += [f"- WARN {w}"]
     if r.get("flipped"):
         L += ["## Choices that changed on re-deciding", ""] + [f"- {x}" for x in r["flipped"]] + [""]
     if r.get("held_out"):
@@ -671,7 +731,16 @@ def render_bench_md(r: dict) -> str:
             L.append(f"| {v} | {_civ(c.get('primary_ndcg@10'))} | {_civ(c.get('paper_recall@20'))} | "
                      f"{_civ(c.get('primary_hit@5'))} |")
         L.append("")
-    L += ["## Latency (ms, p50 / p95 per stage)", "", "| variant | " + " | ".join(STAGE_KEYS) + " |",
+    cov = r.get("coverage") or {}
+    if cov:
+        L += ["## Judged coverage of the pools (top 5; G150 top 20)", "",
+              "A gate whose compared pools are not fully judged is not decided (unjudged pairs are not grade 0).", "",
+              "| variant | covered queries | share |", "|---|---|---|"]
+        L += [f"| {v} | {c['covered']} / {c['n']} | {c['share']:.2f} |" for v, c in sorted(cov.items())]
+        L.append("")
+    L += ["## Latency (ms, p50 / p95 per stage)", "",
+          "Query-embedding time is excluded: the ladder's query vectors come from the cache (`bench/sets/qvecs`); "
+          "`embed` measures only the cache lookup.", "", "| variant | " + " | ".join(STAGE_KEYS) + " |",
           "|---|" + "---|" * len(STAGE_KEYS)]
     for v, lat in (r.get("latency") or {}).items():
         L.append(f"| {v} | " + " | ".join(
@@ -810,7 +879,7 @@ def deciding_pairs(ev, gates: Sequence[dict], judged: dict, limit: int = 50) -> 
     return out
 
 
-def audit_apply(root: Path, pools: Path, agreement: Path, *, store=None, links=()) -> dict:
+def audit_apply(root: Path, pools: Path, agreement: Path, *, store=None, links=None) -> dict:
     """Under the index lock: ``_audit_apply``; the bench manifest then records the new file hashes."""
     from paperparse_ext.index.layout import Layout
     from paperparse_ext.index.stage_bench import refresh_manifest
@@ -822,7 +891,7 @@ def audit_apply(root: Path, pools: Path, agreement: Path, *, store=None, links=(
     return out
 
 
-def _audit_apply(root: Path, pools: Path, agreement: Path, *, store=None, links=()) -> dict:
+def _audit_apply(root: Path, pools: Path, agreement: Path, *, store=None, links=None) -> dict:
     """Apply the user's audit sheets: kappa of the agreement sheet (human vs judge, grades ≥ 1 vs 0), the
     human grades of both sheets laid over the judgments (``bench/judgments.human.jsonl``), every gate
     re-decided; ``reviewed`` when kappa ≥ 0.6, else the pairs that decide a gate are listed. A row whose

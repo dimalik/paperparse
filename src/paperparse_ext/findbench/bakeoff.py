@@ -82,7 +82,20 @@ def _cut_share(root: Path, model_id: str) -> float | None:
 
 
 def bakeoff(root: Path, store, *, max_usd: float = 1.0, ledger: Path | None = None, transport=None,
-            links=(), log: Callable | None = None) -> tuple[int, dict]:
+            links=None, log: Callable | None = None) -> tuple[int, dict]:
+    """Under the index lock: ``_bakeoff``; the bench manifest then records the files it wrote."""
+    from paperparse_ext.index.layout import Layout
+    from paperparse_ext.index.stage_bench import refresh_manifest
+    from paperparse_ext.index.stages import Lock
+    with Lock(Layout(root), "bakeoff"):
+        code, rep = _bakeoff(Path(root), store, max_usd=max_usd, ledger=ledger, transport=transport, links=links,
+                             log=log)
+        refresh_manifest(root)
+    return code, rep
+
+
+def _bakeoff(root: Path, store, *, max_usd: float = 1.0, ledger: Path | None = None, transport=None,
+             links=None, log: Callable | None = None) -> tuple[int, dict]:
     """Run the bake-off; ``(exit code, report)``. Exit 2: fewer than two arms with query vectors."""
     from paperparse_ext.corpus.spend import Budget, CapExceeded
 
@@ -113,8 +126,8 @@ def bakeoff(root: Path, store, *, max_usd: float = 1.0, ledger: Path | None = No
     hosted = [v["name"] for v in variants if v.get("note") == "hosted comparison arm"]
     if len(local) + len(hosted) < 2:
         return 2, {"error": "fewer than two arms with vectors and query vectors", "notes": notes}
-    from .run import CachedEmbedder, QvecCache
     from .ladder import QVECS_DIR
+    from .run import CachedEmbedder, QvecCache
     cache = QvecCache(root / QVECS_DIR)
     run_variants(store, queries, variants, root / RUNS_DIR,
                  embedders={v["name"]: (CachedEmbedder(cache, v["embedder"]), "") for v in variants}, log=log)

@@ -121,8 +121,10 @@ def load_bench(root: Path) -> tuple[list[dict], dict]:
         if not recs:
             info["skipped"][name] = "absent (no queries)"
             continue
+        from .sets_common import SETS
         info["sets"][name] = {"label": m.get("label", name.upper()), "n": len(recs), "counts": bool(m.get("counts")),
-                              "minimum": m.get("minimum"), "source": "benchsets"}
+                              "minimum": m.get("minimum"), "source": "benchsets",
+                              "held_out_only": bool(m.get("held_out_only", (SETS.get(name) or {}).get("held_out_only")))}
         for q in recs:
             q = dict(q)
             q["_sets"] = [name]
@@ -133,7 +135,8 @@ def load_bench(root: Path) -> tuple[list[dict], dict]:
         for name, e in sorted((am.get("sets") or {}).items()):
             recs = read_jsonl(adir / f"{name}.jsonl")
             info["sets"][name] = {"label": e.get("label", name.upper()), "n": len(recs), "counts": bool(e.get("counts")),
-                                  "minimum": e.get("minimum"), "source": "add-set", "sha256": e.get("sha256")}
+                                  "minimum": e.get("minimum"), "source": "add-set", "sha256": e.get("sha256"),
+                                  "held_out_only": bool(e.get("held_out_only", True))}
             info["skipped"].pop(name, None)
             for q in recs:
                 q = dict(q)
@@ -151,7 +154,7 @@ def load_bench(root: Path) -> tuple[list[dict], dict]:
     for b, e in sorted(buckets.items()):
         n = sum(1 for q in core if q.get("bucket") == b)
         info["sets"][b] = {"label": b, "n": n, "counts": bool(e.get("complete")) and n > 0, "minimum": e.get("size"),
-                           "source": "core"}
+                           "source": "core", "held_out_only": True}
     if not core:
         info["skipped"]["core"] = "absent (no G150)"
     info["core"] = {"n": len(core), "complete": bool((man.get("core") or {}).get("complete"))}
@@ -336,6 +339,10 @@ def plan_step(step: int, inv: dict, state: dict, *, rerank_profile: str | None =
                                   derived_from=f"dense-exact-{lab}"))
                 out.append(_v(f"dense-exact-{lab}@int8", 2, ["chunk-dense"], "dense", embedder=mid, first_stage="exact",
                               vector_form={"dims": None, "dtype": "int8"}, derived_from=f"dense-exact-{lab}"))
+                if width > DERIVED_DIMS:  # both: the smallest stored form
+                    out.append(_v(f"dense-exact-{lab}@{DERIVED_DIMS}@int8", 2, ["chunk-dense"], "dense", embedder=mid,
+                                  first_stage="exact", vector_form={"dims": DERIVED_DIMS, "dtype": "int8"},
+                                  derived_from=f"dense-exact-{lab}"))
         notes.append("QS-L′ rows of the bake-off: not run (LitSearch's own corpus is not searchable through this index)")
         return out, notes
     if step == 3:
@@ -539,7 +546,7 @@ def embed_qvecs(root: Path, model_id: str, queries: Sequence[dict], *, endpoints
     cache = QvecCache(Path(root) / QVECS_DIR)
     sp = models.spec(model_id)
     texts = query_texts(queries)
-    sent = {cache.key(sp.query_text(t)): sp.query_text(t) for t in texts}
+    sent = {cache.key(sp.query_text(t), model_id): sp.query_text(t) for t in texts}
     idx, _ = cache.load(model_id)
     todo = [(k, t) for k, t in sorted(sent.items()) if k not in idx]
     res = {"model": model_id, "source": None, "embedded": 0, "cached": len(sent) - len(todo), "cost_usd": 0.0}
@@ -575,11 +582,14 @@ def embed_qvecs(root: Path, model_id: str, queries: Sequence[dict], *, endpoints
 
 # --- decisions -----------------------------------------------------------------------------------
 
-def decide(step: int, ev, state: dict, inv: dict, variants: Sequence[dict]) -> list[dict]:
-    """Apply the step's gates / keep rules to ``ev`` (``gates.Evidence``), update ``state['chosen']``;
-    returns the gate results."""
+def decide(step: int, ev, chosen_in: dict, inv: dict, variants: Sequence[dict]) -> tuple[list[dict], dict]:
+    """Apply the step's gates / keep rules to ``ev`` (``gates.Evidence``) starting from the choices the step
+    was planned on (``chosen_in``); ``(gate results, choices after the step)``. Only a ``pass`` adopts; a
+    rerun of a step can therefore also drop an earlier adoption (C-rules PKG-181)."""
+    import copy
+
     from . import gates as G
-    c = state.setdefault("chosen", {})
+    c = copy.deepcopy(chosen_in or {})
     names = {v["name"] for v in variants}
     res: list[dict] = []
     if step == 1:
@@ -591,19 +601,17 @@ def decide(step: int, ev, state: dict, inv: dict, variants: Sequence[dict]) -> l
         hosted = [v["name"] for v in variants if v.get("note") == "hosted comparison arm"]
         g4 = G.g4(ev, local, hosted)
         res.append(g4)
-        chosen = g4.get("choice")
+        chosen = g4.get("choice") or (local[0] if local else None)
         if chosen:
-            arm = next(v["embedder"] for v in variants if v["name"] == chosen)
-            c["arm"] = arm
+            c["arm"] = next(v["embedder"] for v in variants if v["name"] == chosen)
             forms = [v["name"] for v in variants if v.get("derived_from") == chosen]
-            res.append(G.storage_form(ev, chosen, forms))
-        elif local:
-            c["arm"] = next(v["embedder"] for v in variants if v["name"] == local[0])
+            sf = G.storage_form(ev, chosen, forms)
+            res.append(sf)
+            c["storage_form"] = sf.get("choice") or chosen
     elif step == 3:
         h = G.header(ev)
         res.append(h)
-        if h.get("choice"):
-            c["text_form"] = h["choice"]
+        c["text_form"] = "hdr_llm" if h["verdict"] == "pass" else (c.get("text_form") or "hdr")
     elif step == 4:
         types = [v["first_stage"] for v in variants if v["name"].startswith("dense-ann-")]
         g = G.g_ann2(ev, types)
@@ -611,8 +619,9 @@ def decide(step: int, ev, state: dict, inv: dict, variants: Sequence[dict]) -> l
         c["first_stage"] = g.get("choice") or "exact"
     elif step == 5:
         res += [G.g1(ev), G.g2(ev)]
-        if res[-1]["verdict"] != "fail":  # hybrid stays unless G2 fails (not decided keeps the design default)
+        if res[-1]["verdict"] != "fail":  # hybrid is the design default; only a failed G2 drops the dense list
             c["lists"] = ["chunk-bm25", "chunk-dense"]
+            c.pop("note_g2", None)
         else:
             c["lists"] = ["chunk-bm25"]
             c["note_g2"] = "G2 failed: later steps build on BM25 only"
@@ -657,13 +666,49 @@ def decide(step: int, ev, state: dict, inv: dict, variants: Sequence[dict]) -> l
         if "agg-sum3" in names:
             r = G.agg_default(ev)
             res.append(r)
-            c["agg"] = r.get("choice") if r.get("choice") != "max" else None
+            c["agg"] = "sum3" if r["verdict"] == "pass" else None
     elif step == 10:
         arms = [v["name"] for v in variants if v.get("rerank")]
         r = G.g_rr(ev, arms)
         res.append(r)
         c["rerank"] = r.get("choice")
-    return res
+    return res, c
+
+
+def chosen_before(state: dict, step: int) -> dict:
+    """The choices a step is planned on: those after the nearest earlier step that ran (else none)."""
+    import copy
+    prev = [int(k) for k in (state.get("steps") or {}) if int(k) < step]
+    if not prev:
+        return {}
+    return copy.deepcopy(state["steps"][str(max(prev))].get("chosen_after") or {})
+
+
+def replay(ev, state: dict, inv: dict) -> tuple[list[str], list[int]]:
+    """Re-decide every step in order on ``ev``; a step planned on other choices than the chain now gives is
+    stale (its adoptions are not applied; rerun it). Updates ``state`` (gates, ``chosen_after``, ``chosen``,
+    ``stale_steps``); returns ``(changed choices, stale steps)``."""
+    from .report import gate_flips
+    prev: dict = {}
+    changes: list[str] = []
+    stale: list[int] = []
+    for k in sorted((state.get("steps") or {}), key=int):
+        st = state["steps"][k]
+        variants = st.get("variants") or []
+        if (st.get("chosen_in") or {}) != prev:
+            stale.append(int(k))
+            st["stale"] = True
+            continue
+        st.pop("stale", None)
+        gres, after = decide(int(k), ev, prev, inv, variants) if variants else ([], dict(prev))
+        changes += [f"step {k}: {x}" for x in gate_flips(st.get("gates") or [], gres)]
+        if (st.get("chosen_after") or {}) != after:
+            changes.append(f"step {k}: choices {st.get('chosen_after')} → {after}")
+        st["gates"], st["chosen_after"] = gres, after
+        prev = after
+    state["chosen"] = prev
+    state["stale_steps"] = stale
+    return changes, stale
 
 
 # --- the run -------------------------------------------------------------------------------------
@@ -696,10 +741,12 @@ def _rerankers(variants: Sequence[dict], *, endpoints=None, index=None, transpor
 
 
 def run_ladder(root: Path, store, steps: Sequence[int], *, queries: Sequence[dict] | None = None, judged=None,
-               rerank_profile: str | None = None, rerank_endpoints=None, rerank_transport=None, links=(),
+               rerank_profile: str | None = None, rerank_endpoints=None, rerank_transport=None, links=None,
                log: Callable | None = None, clock=None) -> dict:
-    """Run the numbered ``steps`` in order; returns ``{step: {variants, notes, gates, meta}}`` (also kept
-    in ``bench/ladder.json``)."""
+    """Run the numbered ``steps`` in order; each is planned on the choices after the previous step
+    (``chosen_before``) and records ``chosen_in`` / ``chosen_after``; later steps planned on other choices are
+    marked stale. Step 10 keeps the rerank arms of other profiles that share the same ``R-0``. Returns
+    ``{step: {variants, notes, gates, …}}`` (also kept in ``bench/ladder.json``)."""
     from . import gates as G
     from .run import run_variants
     root = Path(root)
@@ -709,7 +756,18 @@ def run_ladder(root: Path, store, steps: Sequence[int], *, queries: Sequence[dic
     state = load_state(root)
     out: dict = {}
     for step in [s for s in steps if isinstance(s, int)]:
-        variants, notes = plan_step(step, inv, state, rerank_profile=rerank_profile)
+        cin = chosen_before(state, step)
+        variants, notes = plan_step(step, inv, {"chosen": cin}, rerank_profile=rerank_profile)
+        if step == 10 and variants:
+            old = (state["steps"].get("10") or {})
+            r0 = next(v for v in variants if v["name"] == "R-0")
+            r0_old = next((v for v in old.get("variants") or [] if v["name"] == "R-0"), None)
+            names = {v["name"] for v in variants}
+            if r0_old is not None and old.get("chosen_in") == cin and \
+                    {k: x for k, x in r0_old.items()} == {k: x for k, x in r0.items()}:
+                variants += [v for v in old.get("variants") or [] if v["name"] not in names]
+            elif r0_old is not None:
+                notes.append("rerank arms of other profiles dropped: their R-0 differs (rerun those profiles)")
         for n in notes:
             if log:
                 log(f"step {step}: {n}")
@@ -719,13 +777,24 @@ def run_ladder(root: Path, store, steps: Sequence[int], *, queries: Sequence[dic
                 if vf:
                     src = vector_set_of({"embedder": v["embedder"]})
                     derive_vector_set(root, src, dims=vf.get("dims"), int8=vf.get("dtype") == "int8")
-        meta = run_variants(store, queries, variants, root / RUNS_DIR, embedders=_embedders(root, variants, inv),
-                            rerankers=_rerankers(variants, endpoints=rerank_endpoints, index=str(root),
-                                                 transport=rerank_transport), log=log, clock=clock) if variants else {}
+        run_now = [v for v in variants if step != 10 or not v.get("rerank")
+                   or (v["rerank"].get("endpoint_profile") == rerank_profile)]
+        meta = run_variants(store, queries, run_now, root / RUNS_DIR, embedders=_embedders(root, run_now, inv),
+                            rerankers=_rerankers(run_now, endpoints=rerank_endpoints, index=str(root),
+                                                 transport=rerank_transport), log=log, clock=clock) if run_now else {}
         ev = G.Evidence.load(root, queries, judged=judged, links=links)
-        gres = decide(step, ev, state, inv, variants) if variants else []
-        state["steps"][str(step)] = {"title": STEPS[step], "variants": variants, "notes": notes,
-                                     "gates": gres, "status": {k: v.get("status") for k, v in meta.items()}}
+        gres, after = decide(step, ev, cin, inv, variants) if variants else ([], dict(cin))
+        prev_status = (state["steps"].get(str(step)) or {}).get("status") or {}
+        status = {**{k: x for k, x in prev_status.items() if k in {v["name"] for v in variants}},
+                  **{k: v.get("status") for k, v in meta.items()}}
+        state["steps"][str(step)] = {"title": STEPS[step], "variants": variants, "notes": notes, "gates": gres,
+                                     "status": status, "chosen_in": cin, "chosen_after": after}
+        stale = [int(k) for k in state["steps"] if int(k) > step and
+                 state["steps"][k].get("chosen_in") != chosen_before(state, int(k))]
+        for k in stale:
+            state["steps"][str(k)]["stale"] = True
+        state["stale_steps"] = sorted(set(stale))
+        state["chosen"] = state["steps"][str(max(int(k) for k in state["steps"]))].get("chosen_after") or {}
         save_state(root, state)
         out[step] = state["steps"][str(step)]
     return out
@@ -752,7 +821,7 @@ def added_gates(before: Sequence[dict], after: Sequence[dict]) -> list[dict]:
 
 
 def add_set(root: Path, store, file: Path, name: str, *, embed_endpoints=None, embed_transport=None,
-            judge_endpoints=None, judge_transport=None, links=(), log: Callable | None = None) -> tuple[int, dict]:
+            judge_endpoints=None, judge_transport=None, links=None, log: Callable | None = None) -> tuple[int, dict]:
     """``paperparse-findbench add-set``: validate a user query file (PKG-180's validator), freeze it with its
     sha256 into ``bench/sets/added/<set>.jsonl`` (+ ``manifest.json``; ``bench/sets/`` itself belongs to the
     ``benchsets`` stage), embed its queries for the arms in use when a local endpoint is available, run the
@@ -818,10 +887,11 @@ def _add_set(root: Path, store, file: Path, name: str, *, embed_endpoints, embed
     inv = inventory(root, store)
     run_variants(store, queries, variants, root / RUNS_DIR, embedders=_embedders(root, variants, inv), log=log,
                  only_qids=qids)
-    pool = build_pool(root / RUNS_DIR, added, depth=10, judgments=root / "bench" / "judgments.jsonl")
+    pool = build_pool(root / RUNS_DIR, added, depth=10)
     try:
+        from .judge import QWEN_URL
         jr = judge_pool(pool, store, root / "bench" / "judgments.jsonl", transport=judge_transport,
-                        endpoints=judge_endpoints, log=log)
+                        endpoints=judge_endpoints or [QWEN_URL], log=log)
         if jr.get("errors"):
             notes.append(f"judge: {jr['errors']} pair(s) failed")
     except OSError as e:

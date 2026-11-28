@@ -65,7 +65,7 @@ def test_offline_bakeoff_run_embeds_hosted_queries_under_the_cap(tmp_path, monke
     root.mkdir()
     recs = records(100, rows_per_paper=10)
     store = write_db(root / "corpus.sqlite", recs)
-    write_vectors(root / "vectors" / "qwen3-embedding-0.6b", recs, clustered(100, 16, seed=1),
+    write_vectors(root / "vectors" / "qwen3-embedding-0.6b", recs, clustered(100, 1024, seed=1),
                   model_id="qwen3-embedding-0.6b")
     write_vectors(root / "vectors" / "openai--text-embedding-3-large@1024", recs, clustered(100, 1024, seed=2),
                   model_id="openai/text-embedding-3-large@1024")
@@ -78,8 +78,8 @@ def test_offline_bakeoff_run_embeds_hosted_queries_under_the_cap(tmp_path, monke
     (sdir / "manifest.json").write_text(json.dumps({"sets": {"qs-g": {"n": len(qs), "counts": True, "minimum": 1}}}))
     cache = QvecCache(root / QVECS_DIR)
     rng = np.random.default_rng(0)
-    cache.add("qwen3-embedding-0.6b", {cache.key(cache.text_sent("qwen3-embedding-0.6b", x["query"])):
-                                       rng.standard_normal(16) for x in qs})
+    cache.add("qwen3-embedding-0.6b", {cache.key_for("qwen3-embedding-0.6b", x["query"]):
+                                       rng.standard_normal(1024) for x in qs})
     fake = FakeEndpoint(1024)
     code, rep = bakeoff(root, store, max_usd=1.0, ledger=tmp_path / "ledger.jsonl", transport=fake)
     assert code == 0, rep

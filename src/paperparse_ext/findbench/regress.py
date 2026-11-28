@@ -24,7 +24,7 @@ import numpy as np
 
 from .run import CachedEmbedder, QvecCache, vector_set_of
 
-__all__ = ["PACK", "N_WIDER", "freeze_pack", "measure", "regress", "compare", "first_stage_recall",
+__all__ = ["PACK", "N_WIDER", "freeze_pack", "measure", "regress", "compare", "first_stage_recall", "pack_sha256",
            "MAX_POOLED_DROP", "MAX_SLICE_DROP", "MIN_FIRST_STAGE_RECALL", "MAX_P95_RISE"]
 
 PACK = "bench/regress"
@@ -72,7 +72,7 @@ def freeze_pack(root: Path, queries: Sequence[dict], variants: Sequence[dict], *
         for q in pick:
             v = src.get(model, q["query"])
             if v is not None:
-                vecs[src.key(src.text_sent(model, q["query"]))] = v
+                vecs[src.key_for(model, q["query"])] = v
         if vecs:
             dst.add(model, vecs)
         n_vec[model] = dst.has(model)
@@ -84,12 +84,15 @@ def freeze_pack(root: Path, queries: Sequence[dict], variants: Sequence[dict], *
 
 
 def first_stage_recall(store, variant: dict, cache: QvecCache, queries: Sequence[dict], *, k: int = 100) -> float | None:
-    """Mean recall@k of the variant's first stage against exact search (flat shards) on the pack's
-    query vectors; None when the variant has no first stage."""
+    """Mean recall@k of the variant's first stage against exact search (flat shards) on the pack's query
+    vectors, symmetric as the ann stage measures it (``index.annrecall``): both lists fetched to 2k rows,
+    deduplicated by the record's text hash, cut to k distinct texts, tie-aware, denominator min(k, |truth|).
+    None when the variant has no first stage."""
     fs = variant.get("first_stage")
     if fs not in FIRST_STAGES or not variant.get("embedder"):
         return None
     from paperparse_ext.corpus.search import DEFAULT_KINDS
+    from paperparse_ext.index.annrecall import dedupe, recall_at
     emb = CachedEmbedder(cache, variant["embedder"], dims=(variant.get("vector_form") or {}).get("dims"))
     vs = vector_set_of(variant)
     rec = []
@@ -99,14 +102,32 @@ def first_stage_recall(store, variant: dict, cache: QvecCache, queries: Sequence
         except Exception:  # noqa: BLE001 - a query without a vector is not measured
             continue
         base = {"vector_set": vs}
-        exact = store.dense_search(variant["embedder"], qv, kinds=list(DEFAULT_KINDS), limit=k,
+        exact = store.dense_search(variant["embedder"], qv, kinds=list(DEFAULT_KINDS), limit=2 * k,
                                    params={**base, "first_stage": "flat"})
-        got = store.dense_search(variant["embedder"], qv, kinds=list(DEFAULT_KINDS), limit=k,
+        got = store.dense_search(variant["embedder"], qv, kinds=list(DEFAULT_KINDS), limit=2 * k,
                                  params={**base, "first_stage": fs})
-        truth = {c for c, _ in exact}
-        if truth:
-            rec.append(len(truth & {c for c, _ in got}) / len(truth))
+        ids = list(dict.fromkeys([c for c, _ in exact] + [c for c, _ in got]))
+        row = {c: i for i, c in enumerate(ids)}
+        shas = store.chunk_shas(ids) if hasattr(store, "chunk_shas") else {}
+        sha8 = np.array([int((shas.get(c) or "0")[:16] or "0", 16) for c in ids], dtype=np.uint64)
+        t = dedupe([(row[c], sc) for c, sc in exact], sha8, k)
+        if t:
+            rec.append(recall_at(dedupe([(row[c], sc) for c, sc in got], sha8, k), t, k))
     return float(np.mean(rec)) if rec else None
+
+
+def pack_sha256(root: Path) -> str:
+    """sha256 over the pack's queries, variants, judgments and query vectors (what the baseline measured)."""
+    import hashlib
+    pack = Path(root) / PACK
+    h = hashlib.sha256()
+    files = [pack / "queries.jsonl", pack / "variants.json", pack / "judgments.jsonl"]
+    files += sorted((pack / "qvecs").glob("*")) if (pack / "qvecs").is_dir() else []
+    for f in files:
+        if f.is_file():
+            h.update(f.relative_to(pack).as_posix().encode() + b"\0")
+            h.update(hashlib.sha256(f.read_bytes()).hexdigest().encode() + b"\n")
+    return h.hexdigest()
 
 
 def measure(root: Path, store, *, clock: Callable[[], float] | None = None, log=None) -> dict:
@@ -132,7 +153,7 @@ def measure(root: Path, store, *, clock: Callable[[], float] | None = None, log=
     sets = sorted({s for q in queries for s in (q.get("_sets") or [q.get("set")])})
     info = {"sets": {s: {"counts": True} for s in sets}}
     ev = Evidence.load(root, queries, judged=judged, runs=load_runs(last), info=info)
-    out = {"build_id": _build_id(root), "variants": {}}
+    out = {"build_id": _build_id(root), "pack_sha256": pack_sha256(root), "variants": {}}
     for v in variants:
         name = v["name"]
         sc = ev.scored.get(name) or {}
@@ -153,36 +174,61 @@ def measure(root: Path, store, *, clock: Callable[[], float] | None = None, log=
 
 
 def compare(base: dict, now: dict) -> list[str]:
-    """The failures of ``now`` against ``base`` (empty: pass)."""
+    """The failures of ``now`` against ``base`` (empty: pass). A slice, value or count the baseline had and
+    the run lacks (or has fewer queries for) is a failure too."""
     fails = []
     for name, b in (base.get("variants") or {}).items():
         n = (now.get("variants") or {}).get(name)
         if n is None or n.get("status") not in ("ok",):
             fails.append(f"{name}: did not run ({(n or {}).get('status')})")
             continue
-        if b.get("pooled_ndcg10") is not None and n.get("pooled_ndcg10") is not None:
-            d = n["pooled_ndcg10"] - b["pooled_ndcg10"]
-            if d < -MAX_POOLED_DROP - 1e-12:
-                fails.append(f"{name}: pooled nDCG@10 dropped {-d * 100:.1f} points ({b['pooled_ndcg10']:.3f} → "
-                             f"{n['pooled_ndcg10']:.3f}; limit {MAX_POOLED_DROP * 100:g})")
+        if (n.get("n") or 0) < (b.get("n") or 0):
+            fails.append(f"{name}: {n.get('n')} queries scored, the baseline had {b.get('n')}")
+        if b.get("pooled_ndcg10") is not None:
+            if n.get("pooled_ndcg10") is None:
+                fails.append(f"{name}: no pooled nDCG@10 (the baseline had {b['pooled_ndcg10']:.3f})")
+            else:
+                d = n["pooled_ndcg10"] - b["pooled_ndcg10"]
+                if d < -MAX_POOLED_DROP - 1e-12:
+                    fails.append(f"{name}: pooled nDCG@10 dropped {-d * 100:.1f} points ({b['pooled_ndcg10']:.3f} → "
+                                 f"{n['pooled_ndcg10']:.3f}; limit {MAX_POOLED_DROP * 100:g})")
         for sl, bs in (b.get("slices") or {}).items():
             ns = (n.get("slices") or {}).get(sl)
             if ns is None:
+                fails.append(f"{name}: slice {sl} missing (the baseline had n = {bs.get('n')})")
                 continue
+            if ns.get("n", 0) < bs.get("n", 0):
+                fails.append(f"{name}: slice {sl} has {ns.get('n')} queries, the baseline had {bs.get('n')}")
             d = ns["ndcg10"] - bs["ndcg10"]
             if d < -MAX_SLICE_DROP - 1e-12:
                 fails.append(f"{name}: slice {sl} nDCG@10 dropped {-d * 100:.1f} points ({bs['ndcg10']:.3f} → "
                              f"{ns['ndcg10']:.3f}; limit {MAX_SLICE_DROP * 100:g})")
-        r = n.get("first_stage_recall100")
-        if r is not None and r < MIN_FIRST_STAGE_RECALL:
+        r, br = n.get("first_stage_recall100"), b.get("first_stage_recall100")
+        if br is not None and r is None:
+            fails.append(f"{name}: first-stage recall@100 not measured (the baseline had {br:.3f})")
+        elif r is not None and r < MIN_FIRST_STAGE_RECALL:
             fails.append(f"{name}: first-stage recall@100 {r:.3f} < {MIN_FIRST_STAGE_RECALL}")
         bp, np95 = (b.get("latency_ms") or {}).get("p95"), (n.get("latency_ms") or {}).get("p95")
-        if bp and np95 is not None and np95 > bp * (1 + MAX_P95_RISE):
+        if bp and np95 is None:
+            fails.append(f"{name}: no p95 latency measured")
+        elif bp and np95 > bp * (1 + MAX_P95_RISE):
             fails.append(f"{name}: p95 latency {np95:.1f} ms > {bp:.1f} ms × {1 + MAX_P95_RISE:g}")
     return fails
 
 
 def regress(root: Path, store, *, update: bool = False, clock=None, log=None) -> tuple[int, dict]:
+    """Under the index lock: ``_regress``; ``--update`` records the new baseline's hash in the bench manifest."""
+    from paperparse_ext.index.layout import Layout
+    from paperparse_ext.index.stage_bench import refresh_manifest
+    from paperparse_ext.index.stages import Lock
+    with Lock(Layout(root), "regress"):
+        code, rep = _regress(Path(root), store, update=update, clock=clock, log=log)
+        if update and code == 0:
+            refresh_manifest(root)
+    return code, rep
+
+
+def _regress(root: Path, store, *, update: bool = False, clock=None, log=None) -> tuple[int, dict]:
     """``(exit code, report)``: 0 pass (or baseline written), 1 a regression, 2 no pack / no baseline /
     a baseline of another build."""
     from paperparse_ext.index.layout import write_json_atomic
@@ -192,6 +238,8 @@ def regress(root: Path, store, *, update: bool = False, clock=None, log=None) ->
     pack = root / PACK
     bpath = pack / "baseline.json"
     build = _build_id(root)
+    if not build:
+        return 2, {"error": "index.json has no build_id: a baseline must name its build"}
     if not update:
         if not bpath.is_file():
             return 2, {"error": f"no baseline {bpath}: run regress --update once (explicit)"}
@@ -199,6 +247,9 @@ def regress(root: Path, store, *, update: bool = False, clock=None, log=None) ->
         if base.get("build_id") != build:
             return 2, {"error": f"the baseline belongs to build {base.get('build_id')!r}, this index is {build!r}: "
                                 f"a baseline is never compared across builds (regress --update writes this index's)"}
+        if base.get("pack_sha256") != pack_sha256(root):
+            return 2, {"error": "the regression pack changed since its baseline (queries, variants, judgments or "
+                                "query vectors): regress --update re-baselines it"}
     try:
         now = measure(root, store, clock=clock, log=log)
     except FileNotFoundError as e:

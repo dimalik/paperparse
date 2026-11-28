@@ -30,7 +30,7 @@ def index(tmp_path, monkeypatch):
     for i, r in enumerate(recs):
         r["text_embed"] = f"widget topic{i % 41} alpha{i} beta{i % 7}"
     store = write_db(root / "corpus.sqlite", recs)
-    vecs = clustered(300, 16, seed=4, clusters=12)
+    vecs = clustered(300, 1024, seed=4, clusters=12)
     write_vectors(root / "vectors" / M, recs, vecs, model_id=M)
     qs = []
     for i in range(0, 300, 5):
@@ -40,7 +40,7 @@ def index(tmp_path, monkeypatch):
                    "gold": {"chunk_ids": [recs[i]["chunk_id"]], "paper_ids": [recs[i]["paper_id"]], "sections": []},
                    "source": {"paper_ids": [recs[i]["paper_id"]]}})
     cache = QvecCache(root / QVECS_DIR)
-    cache.add(M, {cache.key(cache.text_sent(M, q["query"])): vecs[int(q["qid"][1:])] for q in qs})
+    cache.add(M, {cache.key_for(M, q["query"]): vecs[int(q["qid"][1:])] for q in qs})
     variants = [check_variant_v3({"name": "bm25", "mode": "bm25", "lists": ["chunk-bm25"]}),
                 check_variant_v3({"name": "dense", "mode": "dense", "lists": ["chunk-dense"], "embedder": M,
                                   "first_stage": "exact"}),
@@ -104,3 +104,49 @@ def test_doubled_p95_fails(index):
     code, rep = R.regress(root, store, clock=_clock(0.002))
     assert code == 1 and {f.split(":")[0] for f in rep["failures"]} == {"bm25", "dense"}
     assert all("p95 latency" in f and "× 1.5" in f for f in rep["failures"])
+
+
+def test_missing_slice_lower_n_changed_pack_and_no_build_id(index):
+    root, store = index
+    R.regress(root, store, update=True, clock=_clock(0.001))
+    b = json.loads((root / R.PACK / "baseline.json").read_text())
+    b["variants"]["bm25"]["slices"]["qs-z/T9"] = {"ndcg10": 0.5, "n": 3}
+    b["variants"]["dense"]["n"] += 1
+    (root / R.PACK / "baseline.json").write_text(json.dumps(b))
+    code, rep = R.regress(root, store, clock=_clock(0.001))
+    assert code == 1
+    assert "bm25: slice qs-z/T9 missing (the baseline had n = 3)" in rep["failures"]
+    assert any(f.startswith("dense: 40 queries scored, the baseline had 41") for f in rep["failures"])
+    # the pack changed after its baseline: refused until --update
+    with (root / R.PACK / "judgments.jsonl").open("a") as f:
+        f.write(json.dumps({"qid": "q000", "chunk_id": "x", "grade": 1}) + "\n")
+    code, rep = R.regress(root, store)
+    assert code == 2 and "pack changed" in rep["error"]
+    (root / "index.json").write_text(json.dumps({}))
+    assert R.regress(root, store, update=True)[0] == 2
+
+
+def test_first_stage_recall_is_symmetric_on_duplicate_texts():
+    """The first stage returns the twin of a record (same text) instead of the record: recall stays 1."""
+    rows = [(f"c{i}", 1.0 - i / 1000) for i in range(300)]
+    twin = [("t0", rows[0][1])] + rows[1:]
+
+    class Store:
+        def dense_search(self, model, q, *, kinds, limit, params):
+            return (rows if params["first_stage"] == "flat" else twin)[:limit]
+
+        def chunk_shas(self, ids):
+            return {c: ("a" * 64 if c in ("c0", "t0") else f"{abs(hash(c)):064x}"[:64]) for c in ids}
+
+    class Cache:
+        def get(self, *a):
+            return np.ones(4, np.float32)
+
+    import numpy as np
+    v = {"name": "d", "embedder": M, "first_stage": "hnsw"}
+    old = R.CachedEmbedder
+    R.CachedEmbedder = lambda cache, model, dims=None: type("E", (), {"embed_query": lambda self, t: np.ones(4)})()
+    try:
+        assert R.first_stage_recall(Store(), v, Cache(), [{"query": "x"}]) == 1.0
+    finally:
+        R.CachedEmbedder = old

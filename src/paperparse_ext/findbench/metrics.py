@@ -343,7 +343,8 @@ def compare_units(a: dict, b: dict, metric: str, units: dict[str, str] | None = 
     shared = [q for q in shared if a[q].get(metric) is not None and b[q].get(metric) is not None]
     n = len(shared)
     if n == 0:
-        return {"diff": None, "lo": None, "hi": None, "n": 0, "n_units": 0, "excludes_zero": False}
+        return {"diff": None, "lo": None, "hi": None, "n": 0, "n_units": 0, "largest_share": None,
+                "excludes_zero": False}
     units = units or {}
     groups: dict[str, list[float]] = {}
     for q in shared:
@@ -357,7 +358,9 @@ def compare_units(a: dict, b: dict, metric: str, units: dict[str, str] | None = 
     means = sums[idx].sum(axis=1) / cnts[idx].sum(axis=1)
     lo, hi = (float(x) for x in np.percentile(means, [2.5, 97.5]))
     diff = float(sums.sum() / cnts.sum())
-    return {"diff": diff, "lo": lo, "hi": hi, "n": n, "n_units": m, "excludes_zero": bool(lo > 0 or hi < 0)}
+    # one unit has no between-unit variance: its interval is a point and never excludes 0
+    return {"diff": diff, "lo": lo, "hi": hi, "n": n, "n_units": m, "largest_share": float(cnts.max() / cnts.sum()),
+            "excludes_zero": bool(m >= 2 and (lo > 0 or hi < 0))}
 
 
 def mean_ci(scores: dict, metric: str, units: dict[str, str] | None = None, *, n_boot: int = BOOT_N,
@@ -365,7 +368,8 @@ def mean_ci(scores: dict, metric: str, units: dict[str, str] | None = None, *, n
     """Mean of ``metric`` with a 95 % bootstrap interval over split units: ``{mean, lo, hi, n, n_units}``."""
     zero = {q: {metric: 0.0} for q in scores}
     c = compare_units(scores, zero, metric, units, n_boot=n_boot, seed=seed, qids=qids)
-    return {"mean": c["diff"], "lo": c["lo"], "hi": c["hi"], "n": c["n"], "n_units": c["n_units"]}
+    return {"mean": c["diff"], "lo": c["lo"], "hi": c["hi"], "n": c["n"], "n_units": c["n_units"],
+            "largest_share": c["largest_share"]}
 
 
 def cohen_kappa_graded(a: Sequence[int], b: Sequence[int]) -> float | None:

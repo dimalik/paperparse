@@ -113,8 +113,82 @@ def test_split_json_gives_held_out_numbers_in_the_summary(idx):
     assert run_stage_offline(idx, "benchsets", "--redo")[0] in (0, 1)
     rc, out, _ = run("run", "bench", "--index", idx, "--steps", "report")
     assert rc == 2 and out["error"]["code"] == "inputs_changed"
+    before = (idx / "bench" / "runs" / "bm25.jsonl").read_bytes()
     assert run("run", "bench", "--index", idx, "--steps", "1,report", "--redo")[0] == 0
+    assert (idx / "bench" / "runs" / "bm25.jsonl").read_bytes() == before  # same sets: every line reused
     md = (idx / "reports" / "bench.md").read_text()
     assert "## Summary: held-out numbers (unreviewed)" in md and "| bm25 |" in md.split("## Summary", 1)[1]
     rep = json.loads((idx / "reports" / "bench-ladder.json").read_text())
     assert rep["split"] == "bench/sets/split.json" and "tuning" in rep["held_out"]
+
+
+def test_judge_workers_retire_requeue_and_stop(tmp_path):
+    from paperparse_ext.findbench import judge as J
+    from paperparse_ext.corpus.db import open_db
+    from ann_helpers import records, write_db
+    recs = records(30, rows_per_paper=10)
+    store = write_db(tmp_path / "c.sqlite", recs)
+    pool = [{"qid": f"q{i}", "chunk_id": r["chunk_id"], "query": f"query {i}"} for i, r in enumerate(recs)]
+
+    class Fake:
+        takes_url = True
+
+        def __init__(self, bad=(), msg=None):
+            self.bad, self.msg, self.calls = set(bad), msg, []
+
+        def __call__(self, body, url):
+            self.calls.append(url)
+            if url in self.bad or self.msg:
+                raise OSError(self.msg or f"down {len(self.calls)}")
+            return {"model": "Qwen/Qwen3.8-27B", "choices": [{"message": {"content": json.dumps({"grade": 1})}}]}
+
+    f = Fake(bad={"http://a"})
+    out = tmp_path / "j.jsonl"
+    res = J.judge_pool(pool, store, out, endpoints=["http://a", "http://b"], transport=f)
+    lines = [json.loads(x) for x in out.read_text().splitlines()]
+    assert res["judged"] == 30 and res["retired"] == ["http://a"] and res["failed_items"] == 0
+    assert {x["endpoint"] for x in lines} == {"http://b"} and {x["judge"] for x in lines} == {"Qwen/Qwen3.8-27B"}
+    assert f.calls.count("http://a") == J.RETIRE_AFTER
+    # same prompt: reused; another prompt: asked again
+    assert J.judge_pool(pool, store, out, endpoints=["http://b"], transport=f)["judged"] == 0
+    assert J.judge_pool(pool[:3], store, out, endpoints=["http://b"], transport=f,
+                        prompt=J.JUDGE_PROMPT + "\nBe strict.")["judged"] == 3
+    # every answer the same error: a configuration problem
+    with pytest.raises(J.JudgeSystematic):
+        J.judge_pool(pool, store, tmp_path / "k.jsonl", endpoints=["http://b"], transport=Fake(msg="HTTP 400"))
+    # every worker retired with pairs left: the servers are down
+    with pytest.raises(J.JudgeDown):
+        J.judge_pool(pool, store, tmp_path / "m.jsonl", endpoints=["http://a", "http://c"],
+                     transport=Fake(bad={"http://a", "http://c"}))
+    store.close()
+    del open_db
+
+
+def test_endpoint_kinds_must_not_mix(idx):
+    rc, out, _ = run("run", "bench", "--index", idx, "--steps", "judge,10", "--endpoint", "http://127.0.0.1:1/v1",
+                     "--rerank-profile", "rerank-qwen3-4b")
+    assert rc == 2 and "ambiguous" in out["error"]["message"]
+
+
+def test_verify_covers_every_ladder_file(idx):
+    from paperparse_ext.findbench.run import QvecCache
+    import numpy as np
+    QvecCache(idx / "bench" / "sets" / "qvecs").add("qwen3-embedding-0.6b", {"k": np.ones(1024, np.float32)})
+    assert run("run", "bench", "--index", idx, "--steps", "1,report")[0] == 0
+    man = json.loads((idx / "state" / "bench.json").read_text())["shards"]
+    for rel in ("bench/sets/qvecs/qwen3-embedding-0.6b.npy", "bench/regress/queries.jsonl", "bench/gold/agreement.tsv",
+                "bench/ladder.json", "bench/runs/bm25.jsonl"):
+        assert rel in man, rel
+    (idx / "bench" / "regress" / "queries.jsonl").write_text("")
+    rc, v, _ = run("verify", "--index", idx, "--stage", "bench")
+    assert rc == 1 and [b["shard"] for b in v["shards_bad"]] == ["bench/regress/queries.jsonl"]
+
+
+def test_redo_keeps_fingerprinted_runs(idx, monkeypatch):
+    import paperparse_ext.corpus.search as S
+    assert run("run", "bench", "--index", idx, "--steps", "1")[0] == 0
+    calls = []
+    orig = S.search
+    monkeypatch.setattr(S, "search", lambda *a, **k: calls.append(1) or orig(*a, **k))
+    assert run("run", "bench", "--index", idx, "--steps", "1", "--redo")[0] == 0
+    assert calls == [] and (idx / "bench" / "runs" / "bm25.jsonl").read_text()

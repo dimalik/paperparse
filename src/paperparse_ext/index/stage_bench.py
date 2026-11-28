@@ -28,8 +28,9 @@ stage's blocking check is ``run_lines_unaccounted`` = 0 (every planned (variant,
 its variant is marked failed / partial / skipped); ``variants_failed`` = 0 is advisory (a failed variant is
 named in the report, the others continue).
 
-Code hash: this module and the ladder modules (``findbench/ladder.py``, ``gates.py``, ``run.py``,
-``metrics.py``, ``report.py``, ``judge.py``, ``regress.py``) whole.
+Code hash: this module and the ladder's private modules (``findbench/ladder.py``, ``gates.py``, ``regress.py``,
+``bakeoff.py``) whole; the shared findbench modules (``run``, ``metrics``, ``report``, ``judge``) through
+``findbench.run.FINDBENCH_FORMAT`` (bumped by hand when they change run lines or scores).
 """
 
 from __future__ import annotations
@@ -46,7 +47,7 @@ ORDER = 95
 NEEDS = ["lex"]
 
 DEFAULT_STEPS = "1-9,report"
-_FB = ("ladder.py", "gates.py", "run.py", "metrics.py", "report.py", "judge.py", "regress.py")
+_FB = ("ladder.py", "gates.py", "regress.py", "bakeoff.py")  # the ladder's private modules, hashed whole
 OUTPUT_FILES = ("bench/runs/run-meta.json", "bench/ladder.json", "bench/judgments.jsonl", "bench/judgments.human.jsonl",
                 "bench/added-sets.json", "bench/audit.json", "reports/bench-ladder.json")
 _OPTIONAL_UPSTREAM = ("benchsets", "embed", "ann", "cards", "enrich")  # what the ladder reads
@@ -67,6 +68,11 @@ class BenchStage(Stage):
             steps = parse_steps(options.get("steps") or DEFAULT_STEPS)
         except ValueError as e:
             raise StageError("usage", str(e), EXIT_USAGE)
+        kinds = [k for k, on in (("embed (qvecs)", "qvecs" in steps), ("rerank (step 10)", 10 in steps),
+                                 ("chat (judge)", "judge" in steps)) if on]
+        if options.get("endpoint") and len(kinds) > 1:
+            raise StageError("usage", f"--endpoint is ambiguous: these steps need different servers ({', '.join(kinds)}); "
+                                      f"run them separately", EXIT_USAGE)
         if "qvecs" in steps and not options.get("model"):
             raise StageError("usage", "--steps qvecs needs --model ID (a local arm)", EXIT_USAGE)
         if options.get("model"):
@@ -92,6 +98,10 @@ class BenchStage(Stage):
         d = Path(fb.__file__).parent
         return super().code_files() + [d / n for n in _FB]
 
+    def format_versions(self) -> dict:
+        from ..findbench.run import FINDBENCH_FORMAT  # shared findbench modules (run, metrics, report, judge)
+        return {**super().format_versions(), "FINDBENCH_FORMAT": FINDBENCH_FORMAT}
+
     def inputs(self, ctx: Context) -> dict:
         ins = super().inputs(ctx)
         opt = {}
@@ -100,14 +110,16 @@ class BenchStage(Stage):
             name = p.stem
             if name.split(".")[0] in _OPTIONAL_UPSTREAM:
                 man = load_manifest(ctx.layout, name) or {}
-                if man.get("status") == "done":
-                    opt[name] = {k: v.get("sha256") for k, v in sorted((man.get("shards") or {}).items())}
+                if man.get("status") == "done":  # the split is read at report time, never a reason to rerun
+                    opt[name] = {k: v.get("sha256") for k, v in sorted((man.get("shards") or {}).items())
+                                 if not k.startswith("bench/sets/split")}
         ins["optional"] = opt
         return ins
 
     def outputs(self, ctx: Context) -> list[Path]:
         r = ctx.root
-        return [r / "bench" / "runs", r / "bench" / "ladder.json", r / "reports" / "bench-ladder.json"]
+        # run lines survive a redo: each carries the fingerprint of what produced it and is reused only on a match
+        return [r / "bench" / "ladder.json", r / "reports" / "bench-ladder.json"]
 
     def run(self, ctx: Context) -> StageResult:
         from ..findbench import ladder
@@ -152,6 +164,8 @@ class BenchStage(Stage):
             store.close()
         state = ladder.load_state(root)
         numbers["chosen"] = state.get("chosen") or {}
+        numbers["stale_steps"] = state.get("stale_steps") or []
+        numbers["warnings"] = list(getattr(ctx, "result_warnings", []) or [])
         _set_outputs(ctx.manifest, root)
         ctx.save()
         return StageResult(numbers=numbers, summary=summary or _short(numbers),
@@ -173,31 +187,63 @@ class BenchStage(Stage):
             if n < int(m.get("n_planned") or 0):
                 unacc += int(m.get("n_planned") or 0) - n
         ctx.log(f"failed variants: {failed}" if failed else "no failed variant")
+        links_warn = len((ctx.result.numbers or {}).get("warnings") or [])
         return [Check("run_lines_unaccounted", unacc, 0, "=="),
-                Check("variants_failed", len(failed), 0, "==", advisory=True)]
+                Check("variants_failed", len(failed), 0, "==", advisory=True),
+                Check("split_links_unavailable", links_warn, 0, "==", advisory=True)]
+
+
+def _owned_files(root: Path) -> list[str]:
+    """Every file the ladder and its tools write (relative paths)."""
+    root = Path(root)
+    rels: list[str] = []
+
+    def add_dir(rel: str, pattern: str = "*", recursive: bool = False):
+        d = root / rel
+        if d.is_dir():
+            it = d.rglob(pattern) if recursive else d.glob(pattern)
+            rels.extend(sorted(p.relative_to(root).as_posix() for p in it if p.is_file() and not p.name.startswith(".")))
+
+    add_dir("bench/runs", "*.jsonl")
+    rels += [r for r in OUTPUT_FILES if (root / r).is_file()]
+    add_dir("bench/sets/qvecs")
+    add_dir("bench/sets/added")
+    for n in ("queries.jsonl", "variants.json", "judgments.jsonl", "baseline.json"):
+        if (root / "bench" / "regress" / n).is_file():
+            rels.append(f"bench/regress/{n}")
+    add_dir("bench/regress/qvecs")
+    for n in ("audit-pools.tsv", "agreement.tsv", "audit-pools.new.tsv", "agreement.new.tsv"):
+        if (root / "bench" / "gold" / n).is_file():
+            rels.append(f"bench/gold/{n}")
+    for n in ("bakeoff.json", "bakeoff.md"):
+        if (root / "reports" / n).is_file():
+            rels.append(f"reports/{n}")
+    vdir = root / "vectors"
+    for d in sorted(vdir.iterdir()) if vdir.is_dir() else []:  # derived sets (@dims / .i8) are the ladder's
+        try:
+            derived = "derived_from" in json.loads((d / "meta.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            derived = False
+        if derived:
+            add_dir(f"vectors/{d.name}")
+    return list(dict.fromkeys(rels))
 
 
 def output_shards(root: Path) -> dict:
-    """``{relative path: {status, sha256, n}}`` of every file the ladder writes (run files and books), so
-    ``verify`` covers them."""
+    """``{relative path: {status, sha256, n}}`` of every file the ladder and its tools write (run files,
+    books, query vectors, the regression pack, added sets, audit sheets, the bake-off, derived vector sets),
+    so ``verify`` covers them."""
     from .stages import file_sha256
-    root = Path(root)
-    rels = sorted(f"bench/runs/{p.name}" for p in (root / "bench" / "runs").glob("*.jsonl")) \
-        if (root / "bench" / "runs").is_dir() else []
-    rels += [r for r in OUTPUT_FILES if (root / r).is_file()]
     out = {}
-    for rel in rels:
-        p = root / rel
+    for rel in _owned_files(root):
+        p = Path(root) / rel
         n = sum(1 for _ in p.open("rb")) if rel.endswith(".jsonl") else 0
         out[rel] = {"status": "done", "sha256": file_sha256(p), "n": n}
     return out
 
 
 def _set_outputs(man: dict, root: Path) -> None:
-    shards = man.setdefault("shards", {})
-    for k in [k for k in shards if k.startswith("bench/") or k == "reports/bench-ladder.json"]:
-        del shards[k]
-    shards.update(output_shards(root))
+    man["shards"] = output_shards(root)  # the bench manifest holds only the ladder's own files
 
 
 def refresh_manifest(root: Path) -> None:
@@ -206,18 +252,18 @@ def refresh_manifest(root: Path) -> None:
     from .layout import Layout, write_json_atomic
     L = Layout(root)
     man = load_manifest(L, NAME)
-    if man and isinstance(man.get("shards"), dict):
+    if man is not None:
         _set_outputs(man, Path(root))
         write_json_atomic(L.manifest(NAME), man)
 
 
 def _links(root: Path, ctx: Context) -> list:
-    try:
-        from ..findbench.sets_common import Corpus
-        return list(Corpus(root).links())
-    except Exception as e:  # noqa: BLE001 - without links every query paper set is its own unit chain
-        ctx.log(f"split units: corpus links unavailable ({type(e).__name__}: {e}); components from query papers only")
-        return []
+    from ..findbench.gates import _links as load_links
+    links, warn = load_links(root)
+    if warn:
+        ctx.log(f"warning: {warn}")
+        ctx.result_warnings = [warn]
+    return links
 
 
 def _check_rerank(profile: str, endpoints, root: Path) -> None:
@@ -233,54 +279,69 @@ def _check_rerank(profile: str, endpoints, root: Path) -> None:
 
 
 def _judge(root: Path, store, queries, ctx: Context) -> dict:
-    from ..findbench.judge import QWEN_URL, build_pool, judge_pool
+    from ..findbench.judge import QWEN_URL, JudgeDown, JudgeSystematic, build_pool, http_transport, judge_pool
     from ..findbench.ladder import RUNS_DIR
     depths = {q["qid"]: 20 for q in queries if "core" in (q.get("_sets") or [])}
     out = root / "bench" / "judgments.jsonl"
-    pool = build_pool(root / RUNS_DIR, queries, depth=5, judgments=out, depths=depths)
+    pool = build_pool(root / RUNS_DIR, queries, depth=5, depths=depths)  # judge_pool reuses same-prompt pairs
     eps = [e.rstrip("/") + ("/chat/completions" if not e.rstrip("/").endswith("/chat/completions") else "")
            for e in (ctx.options.get("endpoint") or [])] or [QWEN_URL]
     if pool:
-        from ..findbench.judge import http_transport
-        try:
-            http_transport({"messages": [{"role": "user", "content": "ping"}], "max_tokens": 1}, eps[0], timeout=30)
-        except OSError as e:
-            raise StageError("service", f"the judge server at {eps[0]} is not answering ({e}): start it and rerun "
+        down = []
+        for e in eps:  # every endpoint answers before any pair is sent
+            try:
+                http_transport({"messages": [{"role": "user", "content": "ping"}], "max_tokens": 1}, e, timeout=30)
+            except OSError as x:
+                down.append(f"{e} ({x})")
+        if down:
+            raise StageError("service", f"judge server(s) not answering: {'; '.join(down)}: start them and rerun "
                                         f"`run bench --steps judge`", EXIT_SERVICE)
-    res = judge_pool(pool, store, out, max_pairs=10 ** 9, endpoints=eps, log=ctx.log)
+    try:
+        res = judge_pool(pool, store, out, max_pairs=10 ** 9, endpoints=eps, log=ctx.log)
+    except JudgeDown as e:
+        raise StageError("service", f"{e}; the judgments so far are kept: restart the servers and rerun", EXIT_SERVICE)
+    except JudgeSystematic as e:
+        raise StageError("config", f"{e}: check the judge server's model and settings", EXIT_USAGE)
     return {"pool": len(pool), **res}
+
+
+def pack_variants(state: dict, inv: dict) -> list[dict]:
+    """The regression pack's variants: ``bm25``, ``hybrid`` (as planned) and the final chosen configuration
+    (``adopted``), never a rerank arm."""
+    from ..findbench import ladder
+    out = []
+    for st in (state.get("steps") or {}).values():
+        out += [dict(v) for v in st.get("variants") or [] if v["name"] in ("bm25", "hybrid")]
+    if state.get("chosen"):
+        b = ladder._base({"chosen": state["chosen"]}, inv)
+        out.append(ladder._from_base(b, "adopted", None))
+    return [v for v in out if not v.get("rerank")]
 
 
 def _report(root: Path, store, queries, info, links, ctx: Context) -> tuple[dict, str]:
     from ..findbench import ladder, regress
     from ..findbench.gates import Evidence, all_gates
     from ..findbench.judge import load_runs
-    from ..findbench.report import build_bench_report, gate_flips, render_bench_md, write_audit_sheets
+    from ..findbench.report import build_bench_report, render_bench_md, write_audit_sheets
     from ..findbench.sets_common import read_jsonl
     from .layout import write_json_atomic
     state = ladder.load_state(root)
+    inv = ladder.inventory(root, store)
     runs = load_runs(root / ladder.RUNS_DIR)
     ev = Evidence.load(root, queries, runs=runs, info=info, links=links, store=store)
     ev.census = {"table_row": _count_kind(store, "table_row")}
+    for w in ev.warnings:
+        ctx.log(f"warning: {w}")
+    changes, stale = ladder.replay(ev, state, inv)  # every choice re-decided on the judged numbers, persisted
+    ladder.save_state(root, state)
+    flips = changes + ([f"stale steps (planned on other choices; rerun them): {stale}"] if stale else [])
     gates = all_gates(ev, state)
-    before = [g for st in (state.get("steps") or {}).values() for g in st.get("gates") or []]
-    flips = gate_flips(before, gates)
-    if flips:
-        flips = [f + " (rerun the later steps: run bench --steps N-9)" for f in flips]
     jl = root / "bench" / "judgments.jsonl"
     sheets = write_audit_sheets(root, queries, read_jsonl(jl) if jl.is_file() else [], store,
                                 seed=int(ctx.cfg.get("seed") or 0))
-    pack_vars = [v for st in (state.get("steps") or {}).values() for v in st.get("variants") or []
-                 if v["name"] in ("bm25", "hybrid") or v["name"].startswith("base@")]
-    last_base = [v for v in pack_vars if v["name"].startswith("base@")][-1:]
-    pack_vars = [v for v in pack_vars if not v["name"].startswith("base@")] + [dict(v, name="adopted") for v in last_base]
-    if (root / regress.PACK / "baseline.json").is_file():  # a frozen pack stays as its baseline measured it
-        pack = {"note": "pack kept: bench/regress/baseline.json exists (regress --update re-baselines it; delete "
-                        "bench/regress/ to re-freeze the pack with the current choices)"}
-    elif pack_vars:
-        pack = regress.freeze_pack(root, queries, pack_vars, seed=int(ctx.cfg.get("seed") or 0), judgments=jl)
-    else:
-        pack = {"note": "no variant to freeze"}
+    pv = pack_variants(state, inv)
+    pack = regress.freeze_pack(root, queries, pv, seed=int(ctx.cfg.get("seed") or 0), judgments=jl) if pv \
+        else {"note": "no variant to freeze"}
     added_p = root / ladder.ADDED_REPORT
     added = json.loads(added_p.read_text()) if added_p.is_file() else None
     notes = [f"{k}: {v}" for k, v in sorted(info["skipped"].items())]
@@ -289,8 +350,9 @@ def _report(root: Path, store, queries, info, links, ctx: Context) -> tuple[dict
     rep["regress_pack"] = pack
     write_json_atomic(root / "reports" / "bench-ladder.json", rep)
     md = render_bench_md(rep)
-    compact = {"gates": {g["gate"]: g["verdict"] for g in gates}, "flipped": flips, "label": rep["label"],
-               "audit_sheets": sheets, "regress_pack": {k: v for k, v in pack.items() if k != "qvecs"}}
+    compact = {"gates": {g["gate"]: g["verdict"] for g in gates}, "flipped": flips, "stale_steps": stale,
+               "label": rep["label"], "audit_sheets": sheets,
+               "regress_pack": {k: v for k, v in pack.items() if k != "qvecs"}}
     return compact, md
 
 

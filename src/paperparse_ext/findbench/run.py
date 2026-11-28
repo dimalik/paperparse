@@ -38,6 +38,9 @@ __all__ = ["load_queries", "load_variants", "kinds_for", "query_text", "query_or
            "lists_for", "target_for", "SCORE_K", "POOL_KEEP"]
 
 VARIANTS_SCHEMA = "findbench-variants/2"
+# Bump when run.py, metrics.py, report.py or judge.py change what a ladder run line holds or how it is scored
+# (the bench stage's code hash reads it instead of hashing these shared modules whole).
+FINDBENCH_FORMAT = 1
 VARIANTS_SCHEMA_V3 = "findbench-variants/3"
 RETRIES = 3
 RETRY_PAUSE_S = 20.0
@@ -440,16 +443,18 @@ def _expected_mode(lists: Sequence[str]) -> str:
     return "hybrid" if lex and dense else ("dense" if dense else "bm25")
 
 
-def _gold_units(store, q: dict, target: str | None, cache: dict) -> list[str]:
-    """The query's gold as unit ids of ``target`` (records, ``pid#sid``, ``pid#oid`` or papers)."""
+def _gold_units(store, q: dict, target: str | None, cache: dict, chunk_ids=None) -> list[str]:
+    """The query's gold as unit ids of ``target`` (records, ``pid#sid``, ``pid#oid`` or papers); ``chunk_ids``:
+    the gold records in this store (mapped through ``gold.block_ids`` for a chunk / db variant)."""
     g = q.get("gold") or {}
+    cids = list(g.get("chunk_ids") or []) if chunk_ids is None else list(chunk_ids)
     if target == "paper":
         return list(g.get("paper_ids") or [])
     if target == "section":
         return [f"{p}#{s}" for p, s in (g.get("sections") or [])]
     if target == "table":
         out = []
-        for cid in g.get("chunk_ids") or []:
+        for cid in cids:
             if cid not in cache:
                 cache[cid] = store.get_chunk(cid)
             c = cache[cid]
@@ -460,20 +465,68 @@ def _gold_units(store, q: dict, target: str | None, cache: dict) -> list[str]:
                 if oid:
                     out.append(f"{c['paper_id']}#{oid}")
         return list(dict.fromkeys(out))
-    return list(g.get("chunk_ids") or [])
+    return cids
+
+
+class BlockMap:
+    """``gold.block_ids`` → the records of another chunking (a ``chunk_variant`` / ``db`` store) whose parser
+    blocks overlap them, restricted to the kinds the query searches (addendum C-rules PKG-180/181)."""
+
+    def __init__(self, store):
+        self.store = store
+        self._by_paper: dict[str, list[tuple[str, str, set]]] = {}
+
+    def _paper(self, pid: str):
+        if pid not in self._by_paper:
+            rows = self.store.conn.execute("SELECT chunk_id, kind, block_ids FROM chunk WHERE paper_id = ? "
+                                           "ORDER BY chunk_id", (pid,)).fetchall()
+            self._by_paper[pid] = [(r[0], r[1], set(json.loads(r[2] or "[]"))) for r in rows]
+        return self._by_paper[pid]
+
+    def gold(self, q: dict, kinds: Sequence[str] | None) -> list[str] | None:
+        """The mapped gold records; None when the query has record gold but no ``block_ids`` (refused)."""
+        g = q.get("gold") or {}
+        if not g.get("chunk_ids"):
+            return []
+        blocks = set(g.get("block_ids") or [])
+        if not blocks:
+            return None
+        out = []
+        for pid in g.get("paper_ids") or []:
+            for cid, kind, bl in self._paper(pid):
+                if bl & blocks and (kinds is None or kind in kinds) and kind not in ("paper", "section"):
+                    out.append(cid)
+        return out
+
+
+def _model_tag(model_id: str) -> str:
+    """What makes a query vector of ``model_id``: the id, the weights revision of its serve profile (local)
+    or the API model (hosted), the input limit (truncation)."""
+    from paperparse_ext.corpus import models
+    sp = models.spec(model_id)
+    rev = None
+    if sp.serve_profile:
+        try:
+            from paperparse_ext.index.layout import repo_root
+            prof = json.loads((repo_root() / "serve" / "profiles.json").read_text(encoding="utf-8"))
+            rev = ((prof.get("profiles") or {}).get(sp.serve_profile) or {}).get("revision")
+        except (OSError, ValueError, ImportError):
+            rev = None
+    return f"{sp.model_id}|{rev or sp.api_model}|max_tokens={sp.max_tokens}"
 
 
 class QvecCache:
     """Query vectors per model: ``<dir>/<slug>.npy`` (float32 [n, dim], unit rows) and ``<slug>.ids.json``
-    (``{model_id, keys: [sha256 of "query\\n" + the text sent]}``). Keyed by content, never by position."""
+    (``{model_id, tag, dim, keys}``; a key is the sha256 of the model tag — id, weights revision, input limit
+    — and the text sent). A file of another model, tag or width is ignored (not reused) and rewritten."""
 
     def __init__(self, dir: Path):
         self.dir = Path(dir)
         self._sets: dict[str, tuple[dict, np.ndarray]] = {}
 
-    @staticmethod
-    def key(text_sent: str) -> str:
-        return hashlib.sha256(("query\n" + text_sent).encode("utf-8")).hexdigest()
+    def key(self, text_sent: str, model_id: str | None = None) -> str:
+        tag = _model_tag(model_id) if model_id else ""
+        return hashlib.sha256((tag + "\nquery\n" + text_sent).encode("utf-8")).hexdigest()
 
     def _paths(self, model_id: str) -> tuple[Path, Path]:
         from paperparse_ext.corpus.vectors import slug
@@ -481,25 +534,33 @@ class QvecCache:
 
     def load(self, model_id: str) -> tuple[dict, np.ndarray]:
         if model_id not in self._sets:
+            from paperparse_ext.corpus import models
+
             from .sets_common import guard_path, read_text
             vp, ip = self._paths(model_id)
+            self._sets[model_id] = ({}, np.zeros((0, 0), dtype=np.float32))
             if vp.is_file() and ip.is_file():
                 ids = json.loads(read_text(ip))
                 m = np.load(guard_path(vp), allow_pickle=False)
                 if m.shape[0] != len(ids.get("keys") or []):
                     raise ValueError(f"{vp}: {m.shape[0]} vectors for {len(ids.get('keys') or [])} keys")
-                self._sets[model_id] = ({k: i for i, k in enumerate(ids["keys"])}, m)
-            else:
-                self._sets[model_id] = ({}, np.zeros((0, 0), dtype=np.float32))
+                width = models.spec(model_id).out_dim
+                ok = (ids.get("model_id") == model_id and ids.get("tag") == _model_tag(model_id)
+                      and (not m.size or width is None or m.shape[1] == width) and ids.get("dim") in (None, m.shape[1]))
+                if ok:
+                    self._sets[model_id] = ({k: i for i, k in enumerate(ids["keys"])}, m)
         return self._sets[model_id]
 
     def text_sent(self, model_id: str, text: str, template: str | None = None) -> str:
         from paperparse_ext.corpus import models
         return models.spec(model_id).query_text(text, template)
 
+    def key_for(self, model_id: str, text: str, template: str | None = None) -> str:
+        return self.key(self.text_sent(model_id, text, template), model_id)
+
     def get(self, model_id: str, text: str, template: str | None = None) -> np.ndarray | None:
         idx, m = self.load(model_id)
-        i = idx.get(self.key(self.text_sent(model_id, text, template)))
+        i = idx.get(self.key_for(model_id, text, template))
         return None if i is None else np.asarray(m[i], dtype=np.float32)
 
     def has(self, model_id: str) -> int:
@@ -514,6 +575,9 @@ class QvecCache:
         new = [(k, np.asarray(v, dtype=np.float32)) for k, v in sorted(vecs.items()) if k not in idx]
         if not new:
             return 0
+        width = {v.shape[0] for _, v in new} | ({m.shape[1]} if m.size else set())
+        if len(width) != 1:
+            raise ValueError(f"query vectors of {model_id} with different widths {sorted(width)}")
         keys = sorted(idx, key=idx.get) + [k for k, _ in new]
         add = np.stack([v / max(float(np.linalg.norm(v)), 1e-12) for _, v in new])
         mm = add if m.size == 0 else np.concatenate([m, add.astype(m.dtype)])
@@ -523,7 +587,8 @@ class QvecCache:
         buf = io.BytesIO()
         np.save(buf, mm.astype(np.float32), allow_pickle=False)
         write_bytes_atomic(guard_path(vp), buf.getvalue())
-        write_bytes_atomic(guard_path(ip), (json.dumps({"model_id": model_id, "keys": keys}) + "\n").encode())
+        write_bytes_atomic(guard_path(ip), (json.dumps({"model_id": model_id, "tag": _model_tag(model_id),
+                                                        "dim": int(mm.shape[1]), "keys": keys}) + "\n").encode())
         self._sets[model_id] = ({k: i for i, k in enumerate(keys)}, mm)
         return len(new)
 
@@ -538,7 +603,9 @@ class CachedEmbedder:
         self.cache, self.model_id, self.dims, self.live, self.template = cache, base_model, dims, live, template
         self.misses = 0
 
-    def embed_query(self, text: str, **_kw) -> np.ndarray:
+    def embed_query(self, text: str, **kw) -> np.ndarray:
+        if kw:  # a template or target asked here would not be what the cache holds
+            raise TypeError(f"CachedEmbedder.embed_query takes no {sorted(kw)}; the template is set on the embedder")
         v = self.cache.get(self.model_id, text, self.template)
         if v is None:
             if self.live is None:
@@ -546,21 +613,10 @@ class CachedEmbedder:
                 from paperparse_ext.corpus.embed import EmbedError
                 raise EmbedError(f"no cached query vector for {self.model_id} (run bench --steps qvecs)")
             v = np.asarray(self.live.embed_query(text, template=self.template), dtype=np.float32)
-            self.cache.add(self.model_id, {self.cache.key(self.cache.text_sent(self.model_id, text, self.template)): v})
+            self.cache.add(self.model_id, {self.cache.key_for(self.model_id, text, self.template): v})
         if self.dims and v.shape[0] > self.dims:
             v = v[:self.dims]
         return v / max(float(np.linalg.norm(v)), 1e-12)
-
-
-def _repair_tail(path: Path) -> None:
-    """Cut a torn last line (a run killed mid-write) so the next append starts on a fresh line."""
-    if not path.is_file():
-        return
-    data = path.read_bytes()
-    if data and not data.endswith(b"\n"):
-        cut = data.rfind(b"\n") + 1
-        with path.open("r+b") as f:
-            f.truncate(cut)
 
 
 def _degraded_reason(res: dict, lists: Sequence[str], expected: str) -> str | None:
@@ -588,15 +644,74 @@ def _wrap_reranker(inner, form: str):
     return w
 
 
+_FP_SKIP = ("name", "step", "note", "baseline", "derived_from", "sets")
+NO_WORDS = "no searchable words"
+
+
+def _sha(obj) -> str:
+    from paperparse_ext.index.layout import dumps_line
+    return hashlib.sha256(dumps_line(obj).encode("utf-8")).hexdigest()
+
+
+def variant_fingerprint(v: dict, resolved: dict, vset: str | None, build_id, *, k: int, max_chars: int) -> str:
+    """The effective variant: its definition (not its name or bookkeeping), the resolved search params, the
+    vector set, the index build and the scoring depth (addendum C-rules PKG-181)."""
+    return _sha({"def": {key: v.get(key) for key in sorted(v) if key not in _FP_SKIP}, "params": resolved,
+                 "vector_set": vset, "build": build_id, "k": k, "max_chars": max_chars, "pool_keep": POOL_KEEP})
+
+
+def line_fingerprint(vfp: str, text: str, exclude, paper_id) -> str:
+    return _sha({"variant": vfp, "query_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+                 "exclude": exclude, "paper_id": paper_id})
+
+
+def _build_id(store):
+    p = getattr(store, "path", None)
+    if p is None:
+        return None
+    f = Path(p).parent / "index.json"
+    try:
+        return json.loads(f.read_text(encoding="utf-8")).get("build_id") if f.is_file() else None
+    except (OSError, ValueError):
+        return None
+
+
+def _keep_lines(path: Path, keep: dict[str, str]) -> set[str]:
+    """Rewrite ``path`` with only the lines whose fingerprint is the planned one for their qid (a torn last
+    line and stale lines go); returns the qids kept."""
+    if not path.is_file():
+        return set()
+    kept, seen = [], set()
+    for raw in path.read_text(encoding="utf-8").splitlines():
+        try:
+            ln = json.loads(raw)
+        except ValueError:
+            continue
+        q = ln.get("qid")
+        if q in keep and ln.get("fp") == keep[q] and q not in seen:
+            kept.append(raw)
+            seen.add(q)
+    data = "".join(x + "\n" for x in kept)
+    if data != path.read_text(encoding="utf-8"):
+        tmp = path.with_name(f".{path.name}.tmp-{os.getpid()}")
+        tmp.write_text(data, encoding="utf-8")
+        os.replace(tmp, path)
+    return seen
+
+
 def run_variants(store, queries: Sequence[dict], variants: Sequence[dict], out: Path, *,
                  embedders: dict | None = None, rerankers: dict | None = None, stores: dict | None = None,
                  k: int = SCORE_K, max_chars: int = 600, order_seed: int = 20261125, log=None,
                  clock: Callable[[], float] | None = None, only_qids: set | None = None) -> dict:
-    """Run v3 variants; one ``<out>/<variant>.jsonl`` each, resumable per (variant, qid). ``embedders``:
-    ``{variant name: (embedder | None, reason)}``; ``rerankers``: ``{variant name: (reranker | None,
-    source, reason)}``; ``stores``: ``{db name: store}`` for variants with ``db``. Returns the per-variant
+    """Run v3 variants; one ``<out>/<variant>.jsonl`` each, resumable per (variant, qid): a line is reused only
+    when its fingerprint (``variant_fingerprint`` + the query text, exclude and in-paper scope) is the planned
+    one. ``embedders``: ``{variant name: (embedder | None, reason)}``; ``rerankers``: ``{variant name:
+    (reranker | None, source, reason)}``; ``stores``: ``{db name | "chunk:<variant>": store}`` for variants with
+    ``db`` / ``chunk_variant`` (their gold is mapped through ``gold.block_ids``). A query without searchable
+    words gets an empty scored line; any other error fails the variant (no line). Returns the per-variant
     meta (also merged into ``run-meta.json``)."""
-    from paperparse_ext.corpus.search import search
+    from paperparse_ext.corpus import ftsplan
+    from paperparse_ext.corpus.search import resolve_params, search
 
     clock = clock or time.perf_counter
     embedders, rerankers, stores = embedders or {}, rerankers or {}, stores or {}
@@ -617,14 +732,37 @@ def run_variants(store, queries: Sequence[dict], variants: Sequence[dict], out: 
     result: dict = {}
     for v in variants:
         name = v["name"]
-        st = stores.get(v["db"]) if v.get("db") else store
+        skey = v["db"] if v.get("db") else (f"chunk:{v['chunk_variant']}" if v.get("chunk_variant") else None)
+        st = stores.get(skey) if skey else store
         vm = {"status": "ok", "n_done": 0, "n_planned": 0, "reason": None, "step": v.get("step"),
-              "baseline": v.get("baseline"), "embedder": None, "rerank": None}
+              "baseline": v.get("baseline"), "embedder": None, "rerank": None, "space": skey or "default"}
+        prev_vm = meta["variants"].get(name) or {}
         meta["variants"][name] = vm
         result[name] = vm
         if st is None:
-            vm.update(status="skipped", reason=f"no store for db {v.get('db')!r}")
+            vm.update(status="skipped", reason=f"no store for {skey!r}")
             continue
+        params = dict(v.get("params") or {})
+        if v.get("embedder"):
+            vs = vector_set_of(v)
+            if vs and vs != vector_set_of({"embedder": v["embedder"]}):
+                params["vector_set"] = vs
+        if v.get("first_stage") and v["first_stage"] != "exact":
+            params["first_stage"] = v["first_stage"]
+        elif v.get("first_stage") == "exact":
+            params["first_stage"] = "flat"
+        if v.get("agg"):
+            params["agg"] = "max" if v["agg"] == "best" else v["agg"]
+        if v.get("pool"):
+            params.setdefault("pool", int(v["pool"]))
+        try:  # the variant's knobs, checked once (a bad value fails the variant before any query)
+            resolved = resolve_params(params or None)
+        except ValueError as e:
+            vm.update(status="failed", reason=f"params: {e}")
+            say(f"{name}: failed ({vm['reason']})")
+            continue
+        vfp = variant_fingerprint(v, resolved, vector_set_of(v), _build_id(st), k=k, max_chars=max_chars)
+        vm["fingerprint"] = vfp
         emb = None
         if v.get("embedder"):
             emb, why = embedders.get(name, (None, "no query embedder given"))
@@ -642,8 +780,7 @@ def run_variants(store, queries: Sequence[dict], variants: Sequence[dict], out: 
         rr = v.get("rerank")
         reranker = None
         if rr:
-            got = rerankers.get(name, (None, None, "no reranker given"))
-            reranker, source, why = got
+            reranker, source, why = rerankers.get(name, (None, None, "no reranker given"))
             vm["rerank"] = {"requested": rr["model"], "model": getattr(reranker, "model_id", None), "source": source,
                             "pool": rr.get("pool", 100), "doc_chars": None, "input": rr.get("input", "plain"),
                             "ran": False}
@@ -654,24 +791,12 @@ def run_variants(store, queries: Sequence[dict], variants: Sequence[dict], out: 
                 say(f"{name}: failed ({vm['reason']})")
                 continue
             reranker = _wrap_reranker(reranker, rr.get("input", "plain"))
-        path = out / f"{name}.jsonl"
-        _repair_tail(path)
-        done = _done_qids(path)
-        vm["n_done"] = len(done)
+            if prev_vm.get("fingerprint") == vfp and prev_vm.get("rerank"):
+                vm["rerank"].update({x: prev_vm["rerank"].get(x) for x in ("ran", "doc_chars", "pool")})
+        bmap = BlockMap(st) if skey else None
         sets = set(v["sets"]) if v.get("sets") else None
-        params = dict(v.get("params") or {})
-        if v.get("vector_set") or v.get("embedder"):
-            vs = vector_set_of(v)
-            if vs and vs != (vector_set_of({"embedder": v["embedder"]}) if v.get("embedder") else None):
-                params["vector_set"] = vs
-        if v.get("first_stage") and v["first_stage"] != "exact":
-            params["first_stage"] = v["first_stage"]
-        elif v.get("first_stage") == "exact":
-            params["first_stage"] = "flat"
-        if v.get("agg"):
-            params["agg"] = "max" if v["agg"] == "best" else v["agg"]
-        if v.get("pool"):
-            params.setdefault("pool", int(v["pool"]))
+        # the plan: every query this variant scores, with its fingerprint
+        plan = []
         for q in order:
             if sets is not None and not (set(q.get("_sets") or [q.get("set")]) & sets):
                 continue
@@ -691,27 +816,49 @@ def run_variants(store, queries: Sequence[dict], variants: Sequence[dict], out: 
             lists = lists_for(v, target, kinds)
             if not lists:  # none of the variant's lists applies to this target
                 continue
-            vm["n_planned"] += 1
-            if q["qid"] in done:
-                continue
-            expected = _expected_mode(lists) + ("+rerank" if reranker else "")
             ex = q.get("exclude") or {}
             exclude = ({key: list(ex.get(key) or []) for key in ("paper_ids", "citing_paper_ids") if ex.get(key)}
                        or None)
-            kw = dict(k=k, max_chars=max_chars, kinds=kinds, target=target, lists=lists, mode=_expected_mode(lists),
-                      embedder=emb, embedder_error=None if emb else "no embedder", reranker=reranker,
-                      card_profile=v.get("card_profile"), exclude=exclude, return_pool=True, timings=True,
-                      paper_id=paper_id, planner=v.get("planner") or "auto", params=params or None,
-                      pool=int(v.get("pool") or 100))
-            if rr:
-                kw["rerank_pool"] = int(rr.get("pool", 100))
-            t0 = clock()
-            try:
-                res = search(st, text, **kw)
+            plan.append((q, text, target, kinds, lists, exclude, paper_id,
+                         line_fingerprint(vfp, text, exclude, paper_id)))
+        if bmap is not None:
+            unmapped = [q["qid"] for q, _, _, kinds, *_ in plan if bmap.gold(q, kinds) is None]
+            if unmapped:
+                vm.update(status="failed", reason=f"refused: {len(unmapped)} queries have record gold without "
+                                                  f"gold.block_ids (e.g. {unmapped[:3]}); a {skey} arm is scored "
+                                                  f"only through block ids")
+                say(f"{name}: failed ({vm['reason']})")
+                continue
+        vm["n_planned"] = len(plan)
+        path = out / f"{name}.jsonl"
+        done = _keep_lines(path, {p[0]["qid"]: p[-1] for p in plan})
+        vm["n_done"] = len(done)
+        tok = getattr(st, "tokenizer", None)
+        for q, text, target, kinds, lists, exclude, paper_id, fp in plan:
+            if q["qid"] in done:
+                continue
+            expected = _expected_mode(lists) + ("+rerank" if reranker else "")
+            gold_cids = bmap.gold(q, kinds) if bmap is not None else None
+            if any(x in _LEXICAL_LISTS for x in lists) and not ftsplan.query_tokens(text, tok):
+                res, err, latency = {"mode": expected, "hits": [], "pool": []}, NO_WORDS, 0.0
+            else:
+                kw = dict(k=k, max_chars=max_chars, kinds=kinds, target=target, lists=lists,
+                          mode=_expected_mode(lists), embedder=emb, embedder_error=None if emb else "no embedder",
+                          reranker=reranker, card_profile=v.get("card_profile"), exclude=exclude, return_pool=True,
+                          timings=True, paper_id=paper_id, planner=v.get("planner") or "auto", params=params or None,
+                          pool=int(v.get("pool") or 100))
+                if rr:
+                    kw["rerank_pool"] = int(rr.get("pool", 100))
+                t0 = clock()
+                try:
+                    res = search(st, text, **kw)
+                except Exception as e:  # noqa: BLE001 - any error fails the arm (C-rules PKG-181)
+                    vm.update(status="failed" if vm["n_done"] == 0 else "partial",
+                              reason=f"{q['qid']}: {type(e).__name__}: {e}")
+                    say(f"{name}: {vm['status']} after {vm['n_done']} ({vm['reason']})")
+                    break
+                latency = (clock() - t0) * 1000.0
                 err = None
-            except ValueError as e:  # e.g. a query without searchable words: an empty, scored result
-                res, err = {"mode": expected, "hits": [], "pool": []}, str(e)
-            latency = (clock() - t0) * 1000.0
             why = None if err else _degraded_reason(res, lists, expected)
             if why is None and rr and err is None:
                 pe = res.get("params") or {}
@@ -727,19 +874,22 @@ def run_variants(store, queries: Sequence[dict], variants: Sequence[dict], out: 
             hits = []
             for i, h in enumerate(res.get("hits") or [], 1):
                 cid = h.get("chunk_id")
-                if cid not in sections:
+                if (skey, cid) not in sections:
                     c = st.get_chunk(cid) if cid else None
-                    sections[cid] = c.get("section_id") if c else None
+                    sections[(skey, cid)] = c.get("section_id") if c else None
                 hits.append({"rank": i, "chunk_id": cid, "paper_id": h.get("paper_id"),
-                             "section_id": h.get("section_id") or sections[cid], "kind": h.get("kind"),
+                             "section_id": h.get("section_id") or sections[(skey, cid)], "kind": h.get("kind"),
                              "object_id": h.get("object_id"), "unit_id": h.get("unit_id"),
                              "support": h.get("support"),
                              "score": h.get("score"), "fused_score": h.get("fused_score", h.get("score")),
                              "text": (h.get("text") or "")[:max_chars]})
-            line = {"qid": q["qid"], "variant": name, "mode": res.get("mode"), "latency_ms": round(latency, 3),
-                    "timings": res.get("timings"), "target": target, "hits": hits,
-                    "pool": list((res.get("pool") or [])[:POOL_KEEP]),
-                    "gold_units": _gold_units(st, q, target, chunk_cache)}
+            line = {"qid": q["qid"], "variant": name, "fp": fp, "mode": res.get("mode"),
+                    "latency_ms": round(latency, 3), "timings": res.get("timings"), "target": target, "hits": hits,
+                    "pool": list((res.get("pool") or [])[:POOL_KEEP]), "pool_size": POOL_KEEP,
+                    "gold_units": _gold_units(st, q, target, chunk_cache.setdefault(skey, {}), gold_cids)}
+            if gold_cids is not None:
+                line["gold_chunk_ids"] = gold_cids
+                line["space"] = skey
             if res.get("degraded"):
                 line["degraded"] = res["degraded"]
             if v.get("params"):  # the effective values of the variant's own knobs (search()'s echo)
