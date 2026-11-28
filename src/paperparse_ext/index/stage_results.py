@@ -26,7 +26,8 @@ profile's running servers; served model and vLLM version checked before the firs
 Input hash: the bundle shards, the profile (prompt + ``PROMPT_SHA256``, model, sampling, seed, max_chars,
 max_tokens, max_tables) and ``enrich.run.FACTS_GROUND_FORMAT`` (a change grounds stored records again
 without a model call). Manifest shards: ``results-NNNN`` (digest of each kept paper's current record file)
-and ``results-sqlite`` (content digest of the tuple rows), so ``verify`` covers every written file.
+, ``results-sqlite`` (content digest of the tuple rows), ``reports/results-sample.tsv`` and the failed list
+(file digests), so ``verify`` covers every written file.
 
 Checks (blocking): ``coverage_id_mismatch`` = 0 (every kept paper has a current record or a failed entry,
 never both), ``facts_table_mismatch`` = 0 (tuple rows == what the current records imply),
@@ -181,7 +182,7 @@ class ResultsStage(Stage):
             if n == name:
                 recs = current_records(ctx.root, prof, [r["paper_id"] for r in rows], self._require(ctx.cfg))
                 return self._group_digest(rows, recs)[0]
-        return None
+        return super().shard_sha256(ctx, name)  # the sample and the failed list (files under the index)
 
     # --- the pass -----------------------------------------------------------------------------
 
@@ -276,6 +277,14 @@ class ResultsStage(Stage):
         ctx.manifest["ground_format"] = FACTS_GROUND_FORMAT
         ctx.save()
         n_sample = self._write_sample(ctx, loaded)
+        from .stages import file_sha256
+        fp0 = failed_path(ctx.root, self._profile_id(ctx.cfg))
+        for f in (ctx.layout.reports / "results-sample.tsv", fp0):  # verify covers every file the stage writes
+            if f.is_file():
+                with open(f, "rb") as fh:
+                    n_lines = sum(1 for _ in fh)
+                ctx.record_shard(f.relative_to(ctx.root).as_posix(), file_sha256(f), n_lines)
+        ctx.set_shards_total(len(ctx.manifest.get("shards") or {}))
         m = measure_facts(ctx.root, prof, pids, loaded)
         tpm = (run or {}).get("tables_per_minute")
         nums = {**m, "profile_id": self._profile_id(ctx.cfg), "served_model": p["served_model"], "mode": p["mode"],

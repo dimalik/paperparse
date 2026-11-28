@@ -344,9 +344,10 @@ def test_framework_code_is_hashed_and_manifests_record_git(tmp_path, monkeypatch
                                "set_results.py", "set_user.py", "set_probe.py", "gold_core.py"},
                               ("QUALITY_FORMAT", "REFS_FORMAT", "SHARD_FORMAT", "TABLE_GRID_FORMAT", "FILTER_FORMAT",
                                "SETS_FORMAT")),  # PKG-180: private builders whole; shared modules via SETS_FORMAT
-                "bench": ({"stage_bench.py", "ladder.py", "gates.py", "regress.py", "bakeoff.py"},
+                "bench": ({"stage_bench.py", "ladder.py", "gates.py", "regress.py", "bakeoff.py", "results_bench.py"},
                           ("FINDBENCH_FORMAT",)),  # PKG-181: private modules whole; shared ones via FINDBENCH_FORMAT
-                "sweeps": ({"stage_sweeps.py"}, ())}  # PKG-186: an evaluation stage (state is fingerprinted)
+                "sweeps": ({"stage_sweeps.py"}, ()),  # PKG-186: an evaluation stage (state is fingerprinted)
+                "results": ({"stage_results.py"}, ())}  # PKG-182: shared enrich code via the profile + FACTS_GROUND_FORMAT
     for s in stages.registry(reload=True):
         st = s.load()
         files = {p.name for p in st.code_files()}

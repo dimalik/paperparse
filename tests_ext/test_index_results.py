@@ -65,6 +65,12 @@ def test_results_stage_pilot_passes_reports_and_resumes(tmp_path):
     assert "results-sqlite" in man["shards"] and "results-0000" in man["shards"]
     rc, out, _ = run("verify", "--index", idx, "--stage", "results")
     assert rc == 0, out
+    assert "reports/results-sample.tsv" in man["shards"] and f"enrich/failed-{PROF}.jsonl" in man["shards"]
+    sample = idx / "reports" / "results-sample.tsv"
+    keep = sample.read_bytes()
+    sample.write_bytes(keep + b"x\n")
+    assert run("verify", "--index", idx, "--stage", "results")[0] != 0
+    sample.write_bytes(keep)
     db = idx / "enrich.sqlite"  # an edited tuple table is seen by verify
     import sqlite3
     con = sqlite3.connect(db)
