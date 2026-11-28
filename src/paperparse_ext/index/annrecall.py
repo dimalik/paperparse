@@ -37,7 +37,7 @@ from pathlib import Path
 import numpy as np
 
 __all__ = ["RECORD_QUERIES", "TRUTH_K", "TIE_EPS", "THRESHOLDS", "RECALL_RULE", "record_queries", "load_qvecs",
-           "truth", "recall_at", "dedupe", "measure", "choose", "percentile", "LATENCY_HOOK", "clock", "rss_mb",
+           "truth", "recall_at", "dedupe", "measure", "choose", "percentile", "LATENCY_HOOK", "OPEN_HOOK", "clock", "rss_mb",
            "rule_name"]
 
 RECORD_QUERIES = 1000
@@ -49,6 +49,7 @@ RECALL_RULE = ("symmetric: truth and measured lists fetched to 2×100 rows, de-d
 THRESHOLDS = {"ann_recall_at_100": 0.95, "ann_recall_at_10": 0.97, "ann_p95_ms": 120.0}
 clock = time.perf_counter
 LATENCY_HOOK = None  # tests: ``(type, key, combo, measured_ms) -> ms`` (injected timings)
+OPEN_HOOK = None  # tests: ``(type, key, measured_open_ms) -> ms`` (injected open cost)
 
 
 def percentile(values, q: int) -> float:

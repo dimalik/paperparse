@@ -503,7 +503,7 @@ def _sweep(root: Path, vset: str, vs, rm, shards, builds: list[dict], grid: dict
            "builds": sorted([b["type"], b["key"], (b["meta"].get("files") or {}), _search_combos(b["type"], grid)]
                             for b in builds)}
     old = vindex._read_json(adir / "recall.json")
-    if annrecall.LATENCY_HOOK is None and old.get("signature") == json.loads(json.dumps(sig)) and old.get("rows"):
+    if annrecall.LATENCY_HOOK is None and annrecall.OPEN_HOOK is None and old.get("signature") == json.loads(json.dumps(sig)) and old.get("rows"):
         log("recall check: reusing ann/%s/recall.json (same signature)" % vset)
         return old["rows"], old.get("queries") or {}
     di = vindex.DenseIndex(root, vset, vs, shards.n, vindex.FlatShards(shards), [], rm, shards, tomb)
@@ -524,6 +524,8 @@ def _sweep(root: Path, vset: str, vs, rm, shards, builds: list[dict], grid: dict
         r0, t1 = annrecall.rss_mb(), time.perf_counter()
         stage = vindex.open_stage(b["type"], b["dir"], shards, b["meta"])
         open_ms, open_rss = round((time.perf_counter() - t1) * 1000, 3), round(annrecall.rss_mb() - r0, 1)
+        if annrecall.OPEN_HOOK is not None:
+            open_ms = annrecall.OPEN_HOOK(b["type"], b.get("key"), open_ms)
         got = annrecall.measure(di, stage, _search_combos(b["type"], grid), Q, exclude, tscores, n_real=n_real, log=log)
         ram = sum(int(f.get("bytes") or 0) for f in (b["meta"].get("files") or {}).values())
         for r in got:

@@ -96,10 +96,11 @@ def test_default_is_the_passing_type_with_the_lowest_p95(built, monkeypatch, lat
     idx = built
     monkeypatch.setattr(vindex, "EXACT_MAX_ROWS", 10_000)  # as if the set were large: the rule decides
     monkeypatch.setattr(annrecall, "LATENCY_HOOK", lambda kind, key, combo, ms: lat[kind])
+    monkeypatch.setattr(annrecall, "OPEN_HOOK", lambda kind, key, ms: 0.0)  # wall-clock open cost is load-dependent
     rc, out, err = _run_ann(idx, "--types", "hnsw,binary,ivfpq")
     assert rc == 0 and out["gate"] == "pass", err  # G-ANN is advisory: a failure warns, exit 0
     assert out["numbers"]["built_now"] == []  # measured again (injected timings), nothing rebuilt
-    assert all(r["open_ms"] < 10 for r in out["numbers"]["sweep"])  # small next to the injected gaps (rank = p95 + open)
+    assert all(r["open_ms"] == 0.0 for r in out["numbers"]["sweep"])  # injected: ranking depends only on the injected p95
     d = out["numbers"]["default"]
     top = json.loads((idx / "ann" / MODEL / "meta.json").read_text())
     assert top["gate"]["g_ann"] == gate and top["default"] == d
