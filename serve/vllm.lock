@@ -22,6 +22,7 @@
  },
  "unverified": [
   "embed-qwen3-4b",
-  "embed-qwen3-8b"
+  "embed-qwen3-8b",
+  "llm-qwen3.8-27b"
  ]
 }

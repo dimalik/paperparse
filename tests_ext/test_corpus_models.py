@@ -301,7 +301,7 @@ def test_incomplete_read_is_an_embed_error(monkeypatch):
 
     def boom(*a, **k):
         raise http.client.IncompleteRead(b"x")
-    monkeypatch.setattr("urllib.request.urlopen", boom)
+    monkeypatch.setattr(embed_mod._LOCAL_OPENER, "open", boom)  # local endpoints: no-proxy, no-redirect opener
     with pytest.raises(EmbedError, match="IncompleteRead"):
         Embedder(EmbedConfig("qwen3-embedding-0.6b"), EndpointClient("http://127.0.0.1:9/v1"), None).embed_texts(["x"])
     with pytest.raises(OSError):
@@ -316,7 +316,7 @@ def test_retry_after_and_timeouts(monkeypatch):
     def r429(req, timeout):
         assert timeout == embed_mod.LOCAL_TIMEOUT  # local: 600 s
         raise urllib.error.HTTPError(req.full_url, 429, "slow down", hdr, io.BytesIO(b"{}"))
-    monkeypatch.setattr("urllib.request.urlopen", r429)
+    monkeypatch.setattr(embed_mod._LOCAL_OPENER, "open", r429)  # local endpoints: no-proxy, no-redirect opener
     with pytest.raises(EmbedError) as ei:
         Embedder(EmbedConfig("qwen3-embedding-0.6b"), EndpointClient("http://127.0.0.1:9/v1"), None).embed_texts(["x"])
     assert ei.value.status == 429 and ei.value.retry_after == 7.0

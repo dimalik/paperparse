@@ -26,9 +26,20 @@ keywords, 8 items per meta list). ``to_record`` turns an answer into a record wi
 an unknown key is kept (so ``schema.validate`` rejects it) and nothing is invented. Grounding is
 not done here: ``enrich.store.put`` computes it.
 
-``PROMPT_SHA256`` covers the prompt texts, the schema and ``META_INPUT_FORMAT`` (bump it by hand
-when ``render_meta_input`` or ``to_record`` changes what the model sees or what is stored), so a
+``PROMPT_SHA256`` covers the prompt texts, the retry note, the schema, the request shape (non-thinking
+mode, strict JSON schema, the sampling of a retry after a cut) and ``META_INPUT_FORMAT`` (bump it by
+hand when ``render_meta_input`` or ``to_record`` changes what the model sees or what is stored), so a
 record made under other rules is never reused.
+
+Sampling: ``SAMPLING["greedy"]`` (temperature 0, the default) or ``SAMPLING["card"]`` (the model card's
+non-thinking set: temperature 0.7, top-p 0.8, top-k 20, min-p 0, presence penalty 1.5), named in
+``profile.params.sampling``. Greedy decoding is bounded by ``maxLength`` on every schema string; an
+answer cut at ``max_tokens`` is asked once more with ``CUT_RETRY`` (temperature 0.7, top-p 0.8, top-k
+20, no presence penalty) and seed + 1, recorded in the record.
+
+Record run facts: ``profile.params.run`` (``RUN_KEY``) holds what one run, not the profile, decided —
+backend, weights revision, vLLM version, ``ground_format``, the sampling of the stored answer. They are
+left out of profile equality (``base_profile``) and checked separately by the runner.
 """
 
 from __future__ import annotations
@@ -41,11 +52,13 @@ from .render import flow_blocks
 from .schema import META_LISTS, PAPER_TYPES, SCHEMA
 
 __all__ = ["PROMPT_VERSION", "META_INPUT_FORMAT", "SYSTEM", "USER_TEMPLATE", "SCHEMA_JSON", "PROMPT_SHA256",
+           "RETRY_NOTE", "REQUEST_SHAPE", "SAMPLING", "CUT_RETRY", "RUN_KEY", "base_profile", "string_errors",
+           "MAX_LEN",
            "DEFAULT_MAX_CHARS", "DEFAULT_MAX_TOKENS", "SEED", "TEMPERATURE", "LEAD_CHARS", "CONCLUSION_CHARS",
            "render_meta_input", "input_ids", "messages", "retry_messages", "profile", "to_record"]
 
 PROMPT_VERSION = "meta/v1"
-META_INPUT_FORMAT = 1
+META_INPUT_FORMAT = 2  # 2: maxLength bounds, compact-JSON instruction, run facts in params.run
 DEFAULT_MAX_CHARS = 24_000
 # 1 500 (the package's value) cut 7 of 10 answers of the laptop check: a full answer is ≈ 1 500–1 600 tokens
 # when the model indents its JSON (the grammar allows whitespace); answers stop when done, so a higher cap
@@ -92,22 +105,37 @@ USER_TEMPLATE = (
     "Paper:\n{paper}")
 
 
+RETRY_NOTE = "Your answer was rejected:\n{errors}\nAnswer again with the complete corrected JSON object only."
+# maxLength of every string the model writes (grammar-level bounds for greedy decoding)
+MAX_LEN = {"term": 80, "name": 120, "quote": 300, "text": 400, "id": 64, "code": 16, "url": 300}
+SAMPLING = {"greedy": {"temperature": 0.0},
+            "card": {"temperature": 0.7, "top_p": 0.8, "top_k": 20, "min_p": 0.0, "presence_penalty": 1.5}}
+CUT_RETRY = {"temperature": 0.7, "top_p": 0.8, "top_k": 20, "seed_offset": 1}
+REQUEST_SHAPE = {"chat_template_kwargs": {"enable_thinking": False}, "response_format": "json_schema",
+                 "strict": True, "cut_retry": CUT_RETRY, "retry": "first exchange + error list, same sampling"}
+RUN_KEY = "run"
+
+
+def _str(n: str) -> dict:
+    return {"type": "string", "maxLength": MAX_LEN[n]}
+
+
 def _ev_schema() -> dict:
-    return {"type": "object", "properties": {"id": {"type": "string"}, "quote": {"type": "string"}},
+    return {"type": "object", "properties": {"id": _str("id"), "quote": _str("quote")},
             "required": ["id", "quote"], "additionalProperties": False}
 
 
 def _item_schema(lang: bool) -> dict:
-    props = {"name": {"type": "string"}}
+    props = {"name": _str("name")}
     if lang:
-        props["code"] = {"anyOf": [{"type": "string"}, {"type": "null"}]}
+        props["code"] = {"anyOf": [_str("code"), {"type": "null"}]}
     props["evidence"] = {"type": "array", "items": _ev_schema(), "minItems": 1, "maxItems": 2}
     return {"type": "object", "properties": props, "required": list(props), "additionalProperties": False}
 
 
 def _part_schema() -> dict:
     return {"type": "object",
-            "properties": {"text": {"type": "string"},
+            "properties": {"text": _str("text"),
                            "evidence": {"type": "array", "items": _ev_schema(), "minItems": 1, "maxItems": 1}},
             "required": ["text", "evidence"], "additionalProperties": False}
 
@@ -116,13 +144,13 @@ def _schema() -> dict:
     meta = {k: {"type": "array", "items": _item_schema(k == "languages"), "maxItems": MAX_META_ITEMS}
             for k in META_LISTS}
     meta["paper_type"] = {"type": "string", "enum": list(PAPER_TYPES)}
-    meta["code_urls"] = {"type": "array", "items": {"type": "string"}, "maxItems": MAX_META_ITEMS}
+    meta["code_urls"] = {"type": "array", "items": _str("url"), "maxItems": MAX_META_ITEMS}
     return {"type": "object",
             "properties": {
                 "summary": {"type": "object", "properties": {"tldr": _part_schema(), "problem": _part_schema()},
                             "required": ["tldr", "problem"], "additionalProperties": False},
                 "keywords": {"type": "array", "maxItems": MAX_KEYWORDS,
-                             "items": {"type": "object", "properties": {"term": {"type": "string"}},
+                             "items": {"type": "object", "properties": {"term": _str("term")},
                                        "required": ["term"], "additionalProperties": False}},
                 "meta": {"type": "object", "properties": meta, "required": list(meta), "additionalProperties": False}},
             "required": ["summary", "keywords", "meta"], "additionalProperties": False}
@@ -137,8 +165,8 @@ def _sha(obj) -> str:
 
 
 PROMPT_SHA256 = _sha({"version": PROMPT_VERSION, "format": META_INPUT_FORMAT, "system": SYSTEM,
-                      "user": USER_TEMPLATE, "schema": SCHEMA_JSON, "lead_chars": LEAD_CHARS,
-                      "conclusion_chars": CONCLUSION_CHARS})
+                      "user": USER_TEMPLATE, "retry": RETRY_NOTE, "schema": SCHEMA_JSON, "request": REQUEST_SHAPE,
+                      "sampling": SAMPLING, "lead_chars": LEAD_CHARS, "conclusion_chars": CONCLUSION_CHARS})
 
 
 # --- input --------------------------------------------------------------------------------------
@@ -270,25 +298,57 @@ def retry_messages(msgs: list[dict], raw: str, errors: list[str]) -> list[dict]:
     """The first exchange plus the error list: one more try."""
     errs = list(errors)[:MAX_RETRY_ERRORS]
     more = len(errors) - len(errs)
-    note = ("Your answer was rejected:\n" + "\n".join(f"- {e}" for e in errs)
-            + (f"\n- … and {more} more" if more > 0 else "")
-            + "\nAnswer again with the complete corrected JSON object only.")
+    note = RETRY_NOTE.format(errors="\n".join(f"- {e}" for e in errs) + (f"\n- … and {more} more" if more > 0 else ""))
     return list(msgs) + [{"role": "assistant", "content": raw or ""}, {"role": "user", "content": note}]
 
 
 def profile(model: str, *, max_chars: int = DEFAULT_MAX_CHARS, max_tokens: int = DEFAULT_MAX_TOKENS,
-            seed: int = SEED, temperature: float = TEMPERATURE) -> dict:
-    """The record's ``profile`` (the effective parameters; its ``profile_id`` is prompt + model)."""
+            seed: int = SEED, sampling: str = "greedy") -> dict:
+    """The record's ``profile`` without run facts (the effective parameters; its ``profile_id`` is prompt
+    + model). ``sampling``: a name of ``SAMPLING``."""
+    if sampling not in SAMPLING:
+        raise ValueError(f"unknown sampling {sampling!r}; known: {sorted(SAMPLING)}")
     return {"prompt": PROMPT_VERSION, "prompt_sha256": PROMPT_SHA256, "model": str(model),
-            "params": {"temperature": temperature, "seed": int(seed), "max_chars": int(max_chars),
-                       "max_tokens": int(max_tokens)}}
+            "params": {"temperature": SAMPLING[sampling]["temperature"], "sampling": sampling, "seed": int(seed),
+                       "max_chars": int(max_chars), "max_tokens": int(max_tokens)}}
 
 
-def to_record(paper_id: str, model_out, profile: dict, usage: dict | None) -> dict:
-    """A ``paperparse-enrich/1`` record from a model answer, unrepaired (``schema.validate`` decides).
-    ``usage``: ``{tokens_in, tokens_out}``; ``cost_usd`` is 0 (local model)."""
+def base_profile(prof) -> dict | None:
+    """``prof`` without the run facts (``params.run``): what profile equality compares."""
+    if not isinstance(prof, dict):
+        return None
+    out = dict(prof)
+    if isinstance(prof.get("params"), dict):
+        out["params"] = {k: v for k, v in prof["params"].items() if k != RUN_KEY}
+    return out
+
+
+def string_errors(obj, path: str = "$") -> list[str]:
+    """Strings that cannot be stored as UTF-8 (lone surrogates)."""
+    out = []
+    if isinstance(obj, str):
+        try:
+            obj.encode("utf-8")
+        except UnicodeEncodeError:
+            out.append(f"{path}: not encodable text (lone surrogate)")
+    elif isinstance(obj, dict):
+        for k, v in obj.items():
+            out += string_errors(k, f"{path}.<key>") + string_errors(v, f"{path}.{k}")
+    elif isinstance(obj, list):
+        for i, v in enumerate(obj):
+            out += string_errors(v, f"{path}[{i}]")
+    return out
+
+
+def to_record(paper_id: str, model_out, profile: dict, usage: dict | None, run: dict | None = None) -> dict:
+    """A ``paperparse-enrich/1`` record from a model answer, unrepaired (``schema.validate`` and
+    ``string_errors`` decide). ``usage``: ``{tokens_in, tokens_out}``; ``cost_usd`` is 0 (local model).
+    ``run``: the run facts, stored under ``profile.params.run``."""
     u = usage or {}
-    rec = {"schema": SCHEMA, "paper_id": paper_id, "profile": dict(profile),
+    prof = json.loads(json.dumps(profile))
+    if run is not None:
+        prof.setdefault("params", {})[RUN_KEY] = dict(run)
+    rec = {"schema": SCHEMA, "paper_id": paper_id, "profile": prof,
            "usage": {"tokens_in": u.get("tokens_in"), "tokens_out": u.get("tokens_out"), "cost_usd": 0}}
     if isinstance(model_out, dict):
         for k, v in model_out.items():

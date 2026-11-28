@@ -1,49 +1,56 @@
 """S10 ``enrich``: the per-paper meta pass (keywords, facets, one-line summary; prompt ``meta/v1``)
 through a local chat model (design §6, gate G-KW1; PKG-177).
 
-``run enrich [--endpoint URL]…`` — every kept paper's bundle goes through
-``enrich.run.run_meta``: one grounded ``paperparse-enrich/1`` record per paper in
-``enrich/<paper_id>/<profile_id>.json`` (written by ``enrich.store.put``, which grounds every item;
-nothing is written under ``papers/``: model-written text is a separate, labelled layer and never
-enters a bundle), ``enrich/failed-<profile_id>.jsonl``, ``enrich/runs-<profile_id>.jsonl``
-(per-attempt timing and provenance, never hashed), ``enrich.sqlite`` rebuilt for the profile
-(``enrich/profile.json`` set to it), ``reports/enrich-sample.tsv`` (40 seeded papers: arXiv id,
-title, keywords, tasks, datasets, methods, languages, tldr — for the user) and
+``run enrich [--endpoint URL]…`` — every kept paper's bundle goes through ``enrich.run.run_meta``:
+one grounded ``paperparse-enrich/1`` record per paper in ``enrich/<paper_id>/<profile_id>.json``
+(grounded by ``enrich.store.compute``; nothing is written under ``papers/``: model-written text is a
+separate, labelled layer and never enters a bundle), ``enrich/failed-<profile_id>.jsonl`` (one
+code per failed paper), ``enrich/runs-<profile_id>.jsonl`` (appended with each record: timing and
+provenance; information only, never needed), ``enrich.sqlite`` rebuilt at the end of **every** run
+from exactly the current records of the kept papers (``enrich/profile.json`` set to the profile),
+``reports/enrich-sample.tsv`` (40 seeded papers, labelled model-written, ungrounded items marked) and
 ``reports/facet-check.jsonl`` (200 seeded papers with their facet items and evidence quotes: the
-input of G-KW3, judged on the laptop). ``run enrich --smoke``: the first 5 papers, no manifest;
-exit 0 when all 5 give valid records.
+input of G-KW3). ``run enrich --smoke``: the first 5 papers, no manifest; exit 0 when all 5 are valid.
 
 Settings (``index.json: enrich``, every key optional; defaults in brackets): ``serve_profile``
 [``llm-qwen3.8-27b``, ``serve/profiles.json``: endpoints, backend, weights revision], ``model`` (the
 served model name, written into every record; [``Qwen/Qwen3.8-27B``], must equal the profile's
 ``served_model_name``), ``threads`` per endpoint [24], ``max_chars`` of the model input [24 000],
-``max_tokens`` of the answer [4 096], ``ctx_max_tokens`` [120]. Temperature 0, seed 20261127. The
-effective values are echoed under ``params``.
+``max_tokens`` of the answer [4 096], ``sampling`` [``greedy`` = temperature 0; ``card`` = the model
+card's non-thinking set], ``ctx_max_tokens`` [120]; seed 20261127. Effective values under ``params``.
 
 Endpoints: ``--endpoint`` URLs, else ``$PAPERPARSE_LLM_ENDPOINT`` (comma-separated), else the running
-servers of the serve profile (``scripts/serve-model.sh <profile> status``). Local URLs only (the
-client refuses any other host). Before the first paper (only when a paper needs a request): every
-endpoint must serve the profile's ``served_model_name`` (``GET /v1/models``) and, for a ``vllm``
-profile, report the version of ``serve/vllm.lock`` (``GET /version``), else exit 5 with nothing
-asked. Provenance (backend, vLLM version, served model, weights revision) is logged per paper and
-summarised per shard (``enrich-NNNN`` = ``shard_papers`` consecutive kept rows) in the manifest.
+servers of the serve profile (``scripts/serve-model.sh <profile> status``). Local URLs only (allow-list,
+no proxy, no redirect: ``enrich.llm``). Before the first request (only when a paper needs one): every
+endpoint must serve the profile's model (``GET /v1/models``, which also gives ``max_model_len``) and,
+for a ``vllm`` profile, report the version of ``serve/vllm.lock`` (``GET /version``), else exit 5.
 
-Resume: a paper whose record was made from the current ``paper.json`` under exactly this profile is
-skipped, so an interrupted run continues with the same command. ``--redo`` deletes only the
-manifest, the reports and the failed list: records are kept and reused by that rule (their bytes are
-a function of the bundle and the profile), so a redo after an edit of this module or after a bundle
-change asks again only for the papers whose input changed.
+Current records and resume: a record is reused when it was made from the current ``paper.json``,
+under this profile, and its run facts (``profile.params.run``) match the serve profile — backend and,
+for vLLM, the locked version. Any other record (another backend, another vLLM, an older bundle, the
+CLI on a plain corpus) is asked again: no state needs hand-deleting files. ``--redo`` deletes only the
+manifest, the reports and the failed list; records are reused by that rule. A change of
+``enrich.run.GROUND_FORMAT`` (hashed) grounds every reused record again without a model call.
 
-Input hash: the bundle shards and the profile (prompt version + ``PROMPT_SHA256``, which covers the
-prompt, the schema and ``META_INPUT_FORMAT``; the served model; temperature, seed, max_chars,
-max_tokens). Threads, endpoints and the weights revision are information only.
+Per-paper failures are bounded (3 attempts across endpoints, then ``endpoint_error``; see
+``enrich.run``); the first 20 answers all the same HTTP 400 stop the stage with ``config_error``
+(exit 2); every endpoint down → exit 5 (finished papers kept; rerun the same command).
 
-Checks: ``coverage_id_mismatch`` = 0 (every kept paper has a current record or a failed entry,
-never both; blocking), ``valid_share`` ≥ 0.99 and ``failed_share`` ≤ 0.01 (blocking), for a vLLM
-profile ``shards_vllm_version_not_lock`` = 0 (blocking), ``meta_grounded_share`` ≥ 0.90 (advisory).
-For ``gate pilot`` this stage must have run to the end and be current; a failed gate is a warning
-(design §2.4: S10–S14 do not stop the pilot). Exit 1 (gate failed): continue the build (cards fall
-back to title + abstract) and send the report; exit 5: check the servers and rerun.
+Input hash: the bundle shards, the profile (prompt version + ``PROMPT_SHA256``; served model;
+sampling, seed, max_chars, max_tokens) and ``GROUND_FORMAT``. Threads, endpoints, weights revision
+and the vLLM lock are run facts checked per record, not hashed. Manifest shards: ``enrich-NNNN``
+(``shard_papers`` kept rows: digest of each paper's record file) and ``enrich-sqlite`` (content digest
+of the facet table), so ``verify`` sees an edited table.
+
+Checks (blocking): ``coverage_id_mismatch`` = 0 (every kept paper has a current record or a failed
+entry, never both), ``facet_table_mismatch`` = 0 (table rows == rows the current records imply),
+``valid_share`` ≥ 0.99, ``failed_share`` ≤ 0.01, for a vLLM profile ``records_vllm_version_not_lock``
+= 0. Advisory: ``meta_grounded_share`` ≥ 0.90, ``cut_share`` ≤ 0.02 (answers cut at ``max_tokens``),
+``backends`` ≤ 1 (one backend per stage). Numbers: negative probes of grounding (another paper's
+bundle, quotes under 3 words, names unsupported by quote and block) and the projected full-run
+GPU-hours from this run's papers per minute per endpoint. For ``gate pilot`` this stage must have run
+to the end and be current; a failed gate is a warning (design §2.4). Exit 1 (gate failed): continue
+the build and send the report.
 """
 
 from __future__ import annotations
@@ -56,8 +63,9 @@ from pathlib import Path
 from .layout import Layout, repo_root, write_text_atomic
 from .stages import EXIT_GATE, EXIT_SERVICE, EXIT_USAGE, Check, Context, Stage, StageError, StageResult
 
-__all__ = ["STAGE", "llm_params", "llm_settings", "llm_endpoints", "llm_preflight", "serve_profile", "DEFAULT_SERVE_PROFILE",
-           "ENDPOINT_ENV", "SAMPLE_ROWS", "FACET_CHECK_PAPERS", "SMOKE_PAPERS"]
+__all__ = ["STAGE", "llm_params", "llm_settings", "llm_require", "run_facts", "FULL_PAPERS", "llm_endpoints",
+           "llm_preflight", "serve_profile", "DEFAULT_SERVE_PROFILE", "ENDPOINT_ENV", "SAMPLE_ROWS",
+           "FACET_CHECK_PAPERS", "SMOKE_PAPERS", "TABLE_SHARD"]
 
 NAME = "enrich"
 ORDER = 92
@@ -73,6 +81,9 @@ SMOKE_PAPERS = 5
 MIN_VALID_SHARE = 0.99
 MAX_FAILED_SHARE = 0.01
 MIN_GROUNDED_SHARE = 0.90
+MAX_CUT_SHARE = 0.02
+FULL_PAPERS = 85_000  # the full run's size when index.json has no expected_papers (GPU-hour projection)
+TABLE_SHARD = "enrich-sqlite"  # the manifest entry of enrich.sqlite (content digest; verify re-hashes it)
 _BOUNDS = {"threads": (1, 256), "max_chars": (2_000, 200_000), "max_tokens": (256, 16_384),
            "ctx_max_tokens": (32, 1_024)}
 _FACET_LISTS = ("tasks", "datasets", "languages", "methods", "metrics", "model_families")
@@ -101,7 +112,7 @@ def llm_params(cfg: dict) -> dict:
         raw = {}
     if not isinstance(raw, dict):
         raise StageError("usage", "index.json enrich must be an object", EXIT_USAGE)
-    known = {"serve_profile", "model", *_BOUNDS}
+    known = {"serve_profile", "model", "sampling", *_BOUNDS}
     bad = sorted(set(raw) - known)
     if bad:
         raise StageError("usage", f"index.json enrich has unknown keys {bad}; known: {sorted(known)}", EXIT_USAGE)
@@ -112,7 +123,9 @@ def llm_params(cfg: dict) -> dict:
     out = {"serve_profile": raw.get("serve_profile") or DEFAULT_SERVE_PROFILE,
            "served_model": raw.get("model") or DEFAULT_MODEL, "threads": DEFAULT_THREADS,
            "max_chars": prompt_meta.DEFAULT_MAX_CHARS, "max_tokens": prompt_meta.DEFAULT_MAX_TOKENS,
-           "ctx_max_tokens": context.MAX_TOKENS}
+           "ctx_max_tokens": context.MAX_TOKENS, "sampling": raw.get("sampling", "greedy")}
+    if out["sampling"] not in prompt_meta.SAMPLING:
+        raise StageError("usage", f"index.json enrich.sampling must be one of {sorted(prompt_meta.SAMPLING)}", EXIT_USAGE)
     for k, (lo, hi) in _BOUNDS.items():
         if k in raw:
             v = raw[k]
@@ -137,6 +150,15 @@ def llm_settings(cfg: dict) -> dict:
     return out
 
 
+def llm_require(s: dict) -> dict:
+    """Run facts a reused record or sentence must have: the serve profile's backend and, for vLLM, the
+    locked version (a record made elsewhere is asked again, never a permanent failure)."""
+    req = {"backend": s["backend"]}
+    if s["backend"] == "vllm":
+        req["vllm_version"] = lock_version()
+    return req
+
+
 def llm_endpoints(options: dict, s: dict, root: Path) -> list[str]:
     urls = list(options.get("endpoint") or [])
     if not urls:
@@ -157,6 +179,7 @@ def llm_preflight(urls: list[str], s: dict, log) -> dict:
     from .refvec import server_version
     lock = lock_version()
     versions = set()
+    lens = []
     for u in urls:
         try:
             c = llm.ChatClient(u, transport=llm.TRANSPORT)
@@ -170,16 +193,23 @@ def llm_preflight(urls: list[str], s: dict, log) -> dict:
                                             f"nothing asked", EXIT_SERVICE, found=v, lock=lock)
             versions.add(v)
         try:
-            served = c.models()
+            info = c.models_info()
+            served = [str(m.get("id")) for m in info if m.get("id")]
         except llm.LLMError as e:
             raise StageError("service", f"{u} does not answer GET /models: {e}; nothing asked", EXIT_SERVICE)
         if s["served_model"] not in served:
             raise StageError("model", f"{u} serves {served}, not {s['served_model']} (serve profile "
                                       f"{s['serve_profile']}); nothing asked", EXIT_SERVICE, served=served)
+        lens += [m["max_model_len"] for m in info if m.get("id") == s["served_model"]
+                 and isinstance(m.get("max_model_len"), int)]
         log(f"endpoint {u}: {s['served_model']}" + (f", vLLM {lock}" if s["backend"] == "vllm" else f", {s['backend']}"))
     return {"backend": s["backend"], "vllm_version": sorted(versions)[0] if versions else None,
-            "lock_version": lock if s["backend"] == "vllm" else None, "served_model": s["served_model"],
-            "weights_revision": s["weights_revision"], "serve_profile": s["serve_profile"]}
+            "weights_revision": s["weights_revision"], "max_model_len": min(lens) if lens else None}
+
+
+def run_facts(pre: dict) -> dict:
+    """What every record / sentence of this run stores under ``run`` (no timing, no host)."""
+    return {"backend": pre["backend"], "vllm_version": pre["vllm_version"], "weights_revision": pre["weights_revision"]}
 
 
 def _tsv(v) -> str:
@@ -203,19 +233,25 @@ class EnrichStage(Stage):
     def _profile(self, cfg: dict) -> dict:
         from ..enrich import prompt_meta
         s = llm_params(cfg)
-        return prompt_meta.profile(s["served_model"], max_chars=s["max_chars"], max_tokens=s["max_tokens"])
+        return prompt_meta.profile(s["served_model"], max_chars=s["max_chars"], max_tokens=s["max_tokens"],
+                                   sampling=s["sampling"])
 
     def inputs(self, ctx: Context) -> dict:
+        from ..enrich.run import GROUND_FORMAT
         ins = super().inputs(ctx)
         try:
             ins["profile"] = self._profile(ctx.cfg)
         except StageError as e:
             ins["profile"] = {"invalid": str(e)}
+        ins["ground_format"] = GROUND_FORMAT  # a change grounds stored records again (no model call)
         return ins
 
     def _profile_id(self, cfg) -> str:
         from ..enrich.schema import profile_id
         return profile_id(self._profile(cfg))
+
+    def _require(self, cfg) -> dict:
+        return llm_require(llm_settings(cfg))
 
     def outputs(self, ctx):
         from ..enrich.run import failed_path
@@ -245,75 +281,50 @@ class EnrichStage(Stage):
         return h.hexdigest(), n
 
     def shard_sha256(self, ctx, name):
-        from ..enrich.run import current_records
+        from ..enrich.run import current_records, table_digest
+        if name == TABLE_SHARD:
+            return table_digest(ctx.root)["sha256"]
         prof = self._profile(ctx.cfg)
         for n, rows in self._groups(ctx):
             if n == name:
-                return self._group_digest(rows, current_records(ctx.root, prof, [r["paper_id"] for r in rows]))[0]
+                recs = current_records(ctx.root, prof, [r["paper_id"] for r in rows], self._require(ctx.cfg))
+                return self._group_digest(rows, recs)[0]
         return None
 
     # --- run ----------------------------------------------------------------------------------
 
-    @staticmethod
-    def _pending(root: Path, pids, prof) -> list[str]:
+    def _meta_pass(self, root: Path, options: dict, cfg: dict, pids: list[str], log, universe=None) -> dict | None:
         from ..corpus.bundle import file_sha256
-        from ..enrich.run import current_record
-        out = []
-        for p in pids:
-            pj = Layout(root).papers / p / "paper.json"
-            if not pj.is_file() or current_record(root, p, prof, file_sha256(pj)) is None:
-                out.append(p)
-        return out
-
-    def _meta_pass(self, ctx_root: Path, options: dict, cfg: dict, pids: list[str], log) -> dict | None:
-        from ..enrich import llm, store
-        from ..enrich.run import run_meta
+        from ..enrich import llm
+        from ..enrich.run import current_record, reground, run_meta
         s = llm_settings(cfg)
         prof = self._profile(cfg)
-        pid_prof = self._profile_id(cfg)
-        L = Layout(ctx_root)
-        pending = self._pending(L.root, pids, prof)
+        req = llm_require(s)
+        L = Layout(root)
+        pending = [p for p in pids if not (L.papers / p / "paper.json").is_file()
+                   or current_record(root, p, prof, file_sha256(L.papers / p / "paper.json"), req) is None]
         if not pending:
-            log(f"all {len(pids)} papers have a current record for {pid_prof}; nothing to ask")
-            if store.records(L.root, pid_prof) and store.current_profile(L.root) != pid_prof:
-                store.use(L.root, pid_prof)
-            return None
-        urls = llm_endpoints(options, s, L.root)
-        prov = llm_preflight(urls, s, log)
+            n = reground(root, prof, pids, req)
+            log(f"all {len(pids)} papers have a current record for {self._profile_id(cfg)}; nothing to ask"
+                + (f"; {n} grounded again (GROUND_FORMAT changed)" if n else ""))
+            return {"requested": 0, "regrounded": n} if n else None
+        urls = llm_endpoints(options, s, root)
+        pre = llm_preflight(urls, s, log)
         try:
-            return run_meta(L.root, endpoints=urls, model_name=s["served_model"], workers=s["threads"], paper_ids=pids,
-                            max_chars=s["max_chars"], max_tokens=s["max_tokens"], transport=llm.TRANSPORT,
-                            provenance=prov, log=log) | {"provenance": prov}
+            return run_meta(root, endpoints=urls, model_name=s["served_model"], workers=s["threads"], paper_ids=pids,
+                            max_chars=s["max_chars"], max_tokens=s["max_tokens"], sampling=s["sampling"],
+                            transport=llm.TRANSPORT, provenance=run_facts(pre), require=req,
+                            max_model_len=pre["max_model_len"], universe=universe if universe is not None else pids,
+                            log=log) | {"provenance": pre}
         except llm.ServiceDown as e:
             raise StageError("service", f"{e}. Check the servers (scripts/serve-model.sh {s['serve_profile']} status "
                                         f"and the last 50 lines of their logs), restart them and rerun the same "
                                         f"command", EXIT_SERVICE)
+        except llm.ConfigError as e:
+            raise StageError("config_error", f"{e}; nothing more asked. Check index.json enrich and the serve "
+                                             f"profile, then rerun", EXIT_USAGE)
         except llm.NotLocal as e:
             raise StageError("usage", str(e), EXIT_USAGE)
-
-    def _shard_provenance(self, ctx, groups, recs: dict) -> dict:
-        from ..enrich.run import _read_jsonl, runs_path
-        last: dict = {}
-        for r in _read_jsonl(runs_path(ctx.root, self._profile_id(ctx.cfg))):
-            if r.get("ok"):
-                last[(r["paper_id"], r.get("bundle_sha256"))] = r.get("provenance") or {}
-        out = {}
-        for name, rows in groups:
-            vers, backends, models = set(), set(), set()
-            for row in rows:
-                got = recs.get(row["paper_id"])
-                if got is None:
-                    continue
-                p = last.get((row["paper_id"], got[0].get("bundle_sha256")))
-                if p is None:  # a record without a logged run: its provenance is unknown
-                    vers.add("unknown")
-                    backends.add("unknown")
-                    continue
-                vers.add(str(p.get("vllm_version")))
-                backends.add(str(p.get("backend")))
-                models.add(str(p.get("served_model")))
-            out[name] = {"vllm_versions": sorted(vers), "backends": sorted(backends), "served_models": sorted(models)}
-        return out
 
     def _write_samples(self, ctx, rows, loaded: dict) -> None:
         from ..enrich import store
@@ -328,16 +339,19 @@ class EnrichStage(Stage):
             return _tsv((t or {}).get("md"))
 
         def names(rec, key):
-            return "; ".join(_tsv(i.get("name")) for i in (rec.get("meta") or {}).get(key) or [])
+            return "; ".join(_tsv(i.get("name")) + ("" if i.get("grounded") else " [ungrounded]")
+                             for i in (rec.get("meta") or {}).get(key) or [])
 
         head = ["arxiv_id", "paper_id", "title", "keywords", "tasks", "datasets", "methods", "languages", "tldr"]
-        lines = ["\t".join(head)]
+        lines = ["# model-written (meta/v1, local LLM), not the paper's text; [ungrounded] = no verbatim quote found "
+                 "in the cited block (kept, not indexed); title = the paper's", "\t".join(head)]
         for _, r, rec in recs[:SAMPLE_ROWS]:
-            tldr = ((rec.get("summary") or {}).get("tldr") or {}).get("text")
+            tl = (rec.get("summary") or {}).get("tldr") or {}
             lines.append("\t".join([_tsv(r.get("arxiv_id")), r["paper_id"], title(r["paper_id"]),
                                     "; ".join(_tsv(k.get("term")) for k in rec.get("keywords") or []),
                                     names(rec, "tasks"), names(rec, "datasets"), names(rec, "methods"),
-                                    names(rec, "languages"), _tsv(tldr)]))
+                                    names(rec, "languages"),
+                                    _tsv(tl.get("text")) + ("" if tl.get("grounded") else " [ungrounded]")]))
         write_text_atomic(ctx.layout.reports / "enrich-sample.tsv", "\n".join(lines) + "\n")
         out = []
         for _, r, rec in recs[:FACET_CHECK_PAPERS]:
@@ -354,73 +368,109 @@ class EnrichStage(Stage):
         write_text_atomic(ctx.layout.reports / "facet-check.jsonl",
                           "".join(json.dumps(x, ensure_ascii=False, sort_keys=True) + "\n" for x in out))
 
+    @staticmethod
+    def _projection(cfg: dict, run: dict | None, papers: int) -> dict | None:
+        """Full-run GPU-hours from this run's papers per minute per endpoint (one endpoint = one GPU)."""
+        if not run or not run.get("endpoints"):
+            return None
+        eps = [e for e in run["endpoints"] if e.get("items")]
+        if not eps:
+            return None
+        busy = sum(e["busy_seconds"] for e in eps)
+        ppm = [e["items_per_minute"] for e in eps if e.get("items_per_minute")]
+        full = int(cfg.get("expected_papers") or FULL_PAPERS)
+        per_gpu = sum(ppm) / len(ppm) if ppm else None
+        secs = run.get("seconds") or 0
+        return {"full_papers": full, "papers_per_minute_per_endpoint": round(per_gpu, 3) if per_gpu else None,
+                "tokens_out_per_second_per_endpoint": round(run.get("tokens_out", 0) / secs / len(eps), 1) if secs else None,
+                "tokens_in_per_second_per_endpoint": round(run.get("tokens_in", 0) / secs / len(eps), 1) if secs else None,
+                "gpu_hours_full": round(full / per_gpu / 60.0, 1) if per_gpu else None,
+                "busy_seconds": round(busy, 1), "basis": f"this run: {run.get('requested')} papers on {len(eps)} "
+                                                         f"endpoint(s); one endpoint = one GPU"}
+
     def run(self, ctx: Context) -> StageResult:
-        from ..enrich.run import current_records, measure
+        from ..enrich.run import (GROUND_FORMAT, current_records, failed_path, measure, negative_probes, read_jsonl,
+                                  rebuild_exact, table_mismatch)
         s = llm_settings(ctx.cfg)
         prof = self._profile(ctx.cfg)
+        req = llm_require(s)
         groups = self._groups(ctx)
         rows = [r for _, g in groups for r in g]
         pids = [r["paper_id"] for r in rows]
-        ctx.set_shards_total(len(groups))
+        ctx.set_shards_total(len(groups) + 1)
         run = self._meta_pass(ctx.root, ctx.options, ctx.cfg, pids, ctx.log)
-        loaded = current_records(ctx.root, prof, pids)  # one read of every paper.json and record from here on
+        loaded = current_records(ctx.root, prof, pids, req)  # one read of every paper.json and record from here on
+        table = rebuild_exact(ctx.root, prof, pids, req, loaded)  # always: exactly the current records of kept papers
         for name, g in groups:
             digest, n = self._group_digest(g, loaded)
             ctx.record_shard(name, digest, n)
-        ctx.manifest["shard_provenance"] = self._shard_provenance(ctx, groups, loaded)
+        ctx.record_shard(TABLE_SHARD, table["sha256"], table["rows"])
+        ctx.manifest["ground_format"] = GROUND_FORMAT
         ctx.save()
         self._write_samples(ctx, rows, loaded)
         m = measure(ctx.root, prof, pids, loaded)
         eps = (run or {}).get("endpoints") or []
         nums = {**m, "profile_id": self._profile_id(ctx.cfg), "served_model": s["served_model"],
-                "backend": s["backend"], "weights_revision": s["weights_revision"],
-                "lock_vllm_version": lock_version(),
-                "run": {k: run.get(k) for k in ("requested", "ok", "ok_first_try", "ok_after_retry", "failed",
-                                                "input_rejected", "tokens_in", "tokens_out", "seconds",
+                "backend": s["backend"], "weights_revision": s["weights_revision"], "require": req,
+                "ground_format": GROUND_FORMAT, "table": table,
+                "facet_table_mismatch": table_mismatch(ctx.root, loaded),
+                "records_not_lock": sum(1 for rec, _ in loaded.values()
+                                        if (rec["profile"]["params"].get("run") or {}).get("vllm_version")
+                                        != req.get("vllm_version")) if s["backend"] == "vllm" else 0,
+                "negative_probes": negative_probes(ctx.root, loaded),
+                "run": {k: run.get(k) for k in ("requested", "ok", "ok_first_try", "ok_after_retry", "ok_after_cut",
+                                                "failed", "failed_by_code", "input_rejected", "cut_at_max_tokens",
+                                                "regrounded", "tokens_in", "tokens_out", "seconds",
                                                 "seconds_per_paper")} if run else None,
                 "papers_per_minute": {e["url"]: e["items_per_minute"] for e in eps},
-                "shard_provenance": ctx.manifest["shard_provenance"]}
-        from ..enrich.run import _read_jsonl, failed_path
+                "projection": self._projection(ctx.cfg, run, len(pids))}
         fp = failed_path(ctx.root, nums["profile_id"])
         sel = set(pids)
-        failed = [r for r in _read_jsonl(fp) if r.get("paper_id") in sel]
+        failed = [r for r in read_jsonl(fp) if r.get("paper_id") in sel and r["paper_id"] not in loaded]
         ppm = ", ".join(f"{u} {v}" for u, v in nums["papers_per_minute"].items()) or "no request in this run"
-        summary = (f"meta pass {nums['profile_id']}: {m['records']} records / {m['papers']} papers, {m['failed']} failed; "
-                   f"grounded meta items {m['meta_grounded']} / {m['meta_items']}; keywords per paper "
-                   f"{m['keywords_per_paper']['mean']}\npapers per minute: {ppm}")
+        pj = nums["projection"]
+        summary = (f"meta pass {nums['profile_id']}: {m['records']} records / {m['papers']} papers, {m['failed']} failed "
+                   f"{m['failed_by_code']}; grounded meta items {m['meta_grounded']} / {m['meta_items']}; keywords per "
+                   f"paper {m['keywords_per_paper']['mean']}\npapers per minute: {ppm}"
+                   + (f"\nprojected full run ({pj['full_papers']} papers): {pj['gpu_hours_full']} GPU-hours at "
+                      f"{pj['papers_per_minute_per_endpoint']} papers/min per endpoint" if pj else ""))
         rel = fp.relative_to(ctx.root).as_posix()
         return StageResult(numbers=nums, examples=failed[:50], summary=summary, errors_file=rel,
                            params={"serve_profile": s["serve_profile"], "served_model": s["served_model"],
                                    "backend": s["backend"], "threads_per_endpoint": s["threads"],
                                    "max_chars": s["max_chars"], "max_tokens": s["max_tokens"],
-                                   "temperature": prof["params"]["temperature"], "seed": prof["params"]["seed"],
-                                   "prompt": prof["prompt"], "prompt_sha256": prof["prompt_sha256"],
+                                   "sampling": s["sampling"], "temperature": prof["params"]["temperature"],
+                                   "seed": prof["params"]["seed"], "prompt": prof["prompt"],
+                                   "prompt_sha256": prof["prompt_sha256"], "ground_format": GROUND_FORMAT,
+                                   "max_model_len": ((run or {}).get("provenance") or {}).get("max_model_len"),
                                    "endpoints": len(eps) or None})
 
     def checks(self, ctx: Context) -> list[Check]:
         n = ctx.result.numbers
         mismatch = len(n["missing"]) + len(n["both"])
         out = [Check("coverage_id_mismatch", mismatch, 0, "=="),  # id sets, fixed threshold
+               Check("facet_table_mismatch", n["facet_table_mismatch"], 0, "=="),  # table == rows of current records
                Check("valid_share", n["valid_share"] if n["papers"] else 1.0, MIN_VALID_SHARE, ">="),
                Check("failed_share", n["failed_share"] if n["papers"] else 0.0, MAX_FAILED_SHARE, "<="),
                Check("meta_grounded_share", n["meta_grounded_share"] if n["meta_items"] else "not measured (0 items)",
-                     MIN_GROUNDED_SHARE, ">=", advisory=True)]
+                     MIN_GROUNDED_SHARE, ">=", advisory=True),
+               Check("cut_share", n["cut_share"] if n["papers"] else 0.0, MAX_CUT_SHARE, "<=", advisory=True),
+               Check("backends", len(n["backends"]), 1, "<=", advisory=True)]  # one backend per stage
         if n["backend"] == "vllm":
-            lock = n["lock_vllm_version"]
-            bad = sum(1 for p in (n["shard_provenance"] or {}).values()
-                      if p["vllm_versions"] and p["vllm_versions"] != [lock])
-            out.append(Check("shards_vllm_version_not_lock", bad, 0, "=="))
+            out.append(Check("records_vllm_version_not_lock", n["records_not_lock"], 0, "=="))
         return out
 
     # --- smoke (no manifest) ------------------------------------------------------------------
 
     def smoke(self, layout: Layout, cfg: dict, options: dict, log) -> tuple[int, dict]:
-        """The first ``SMOKE_PAPERS`` kept papers through the meta pass; exit 0 when all are valid."""
+        """The first ``SMOKE_PAPERS`` kept papers through the meta pass; exit 0 when all are valid.
+        The facet table is rebuilt over every kept paper (as a run would)."""
         from ..enrich.run import measure
         from .stage_inventory import kept_rows
-        pids = [r["paper_id"] for r in kept_rows(layout)][:SMOKE_PAPERS]
-        run = self._meta_pass(layout.root, options, cfg, pids, log)
-        m = measure(layout.root, self._profile(cfg), pids)
+        kept = [r["paper_id"] for r in kept_rows(layout)]
+        pids = kept[:SMOKE_PAPERS]
+        run = self._meta_pass(layout.root, options, cfg, pids, log, universe=kept)
+        m = measure(layout.root, self._profile(cfg), pids, require=self._require(cfg))
         ok = m["records"] == len(pids) and bool(pids)
         return (0 if ok else EXIT_GATE), {"smoke": NAME, "papers": len(pids), "valid_records": m["records"],
                                           "failed": m["failed"], "meta_grounded_share": m["meta_grounded_share"],

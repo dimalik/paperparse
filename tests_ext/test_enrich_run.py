@@ -52,7 +52,8 @@ def test_records_grounded_stored_indexed_and_bundles_untouched(corpus):
     assert _snapshot(corpus) == before  # nothing under papers/ created or modified
     for pid in (PID_A, PID_B, PID_C):
         rec = _rec(corpus, pid)
-        assert validate(rec) == [] and rec["profile"] == PROF and rec["facts"] == []
+        assert validate(rec) == [] and prompt_meta.base_profile(rec["profile"]) == PROF and rec["facts"] == []
+        assert rec["profile"]["params"]["run"] == {"ground_format": 1, "sampling": {"name": "greedy", "seed": 20261127}}
         assert rec["usage"]["cost_usd"] == 0 and rec["usage"]["tokens_in"] > 0 and "created" not in rec
         assert rec["stats"]["meta_items"] == 2 and rec["stats"]["meta_grounded"] == 2
         assert rec["summary"]["tldr"]["grounded"] is True
@@ -175,13 +176,26 @@ def test_input_rejected_is_a_paper_failure_not_an_endpoint_failure(corpus):
     assert len(fake.chat_calls) == 1 and failed_path(corpus, PROF_ID).read_text() == ""
 
 
-def test_endpoint_down_is_service_down_and_finished_papers_are_kept(corpus):
+def test_a_poisoned_paper_is_a_bounded_failure_not_a_pool_death(corpus):
+    """One paper whose request always fails (HTTP 503): 3 attempts, then ``endpoint_error``; the endpoint
+    is not dropped and the others finish."""
     fake = FakeChat(fail_if=_is_b)
+    out = _run(corpus, fake, workers=1)
+    assert out["ok"] == 2 and out["failed_by_code"] == {"endpoint_error": 1}
+    assert out["endpoints"][0]["dropped"] is False
+    assert sum(_is_b(c[1]["messages"][1]["content"]) for c in fake.chat_calls) == 3 * 3  # 3 attempts × (1 + 2 retries)
+    failed = [json.loads(x) for x in failed_path(corpus, PROF_ID).read_text().splitlines()]
+    assert [(f["paper_id"], f["error"]) for f in failed] == [(PID_B, "endpoint_error")]
+
+
+def test_endpoint_down_is_service_down_and_resumes(corpus):
+    """Three distinct papers fail in a row: the endpoint is down (not three poisoned papers)."""
     with pytest.raises(llm.ServiceDown):
-        _run(corpus, fake, workers=1)
-    assert store.record_path(corpus, PID_A, PROF_ID).exists()
+        _run(corpus, FakeChat(status=503), workers=1)
+    assert not store.record_path(corpus, PID_A, PROF_ID).exists()
+    assert failed_path(corpus, PROF_ID).read_text() == ""  # the books are written; nothing failed per paper
     out = _run(corpus, FakeChat())
-    assert out["requested"] == 1 and out["ok"] == 1
+    assert out["requested"] == 3 and out["ok"] == 3
 
 
 def test_hosted_url_is_refused_before_any_request(corpus):

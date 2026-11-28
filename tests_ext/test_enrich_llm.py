@@ -161,3 +161,205 @@ def test_pool_worker_catches_base_exception_and_main_reraises():
 
 def test_pool_with_no_items_does_nothing():
     llm.run_pool(_eps(Spy([_ok("x")])), [], 4, lambda c, it: 1 / 0, lambda *a: None)
+
+
+# --- PKG-177 review: the local-only guard -------------------------------------------------------
+
+ADDRESS_TABLE = [
+    ("http://127.0.0.1:9931/v1", True), ("http://localhost:1/v1", True), ("http://LOCALHOST/v1", True),
+    ("http://[::1]:1/v1", True), ("http://[::ffff:127.0.0.1]/v1", True), ("http://10.0.0.5:8400/v1", True),
+    ("http://172.31.255.1/v1", True), ("http://192.168.1.2/v1", True), ("http://[fc00::1]/v1", True),
+    ("http://[fd12::5]/v1", True), ("  http://127.0.0.1/v1  ", True),
+    ("http://[::ffff:8.8.8.8]:1/v1", False), ("http://[::ffff:169.254.169.254]/v1", False),
+    ("http://[::ffff:0.0.0.0]/v1", False), ("http://[64:ff9b::808:808]/v1", False), ("http://[2002:0808:0808::1]/v1", False),
+    ("http://127.0.0.1@evil.com/v1", False), ("http://evil.com#@127.0.0.1/", False), ("http://127.0.0.1\\@evil.com/v1", False),
+    ("http://2130706433/v1", False), ("http://0x7f.1/v1", False), ("http://127.1/v1", False), ("http://0.0.0.0:1/v1", False),
+    ("http://169.254.169.254/latest", False), ("http://100.64.0.1/v1", False), ("http://192.0.2.1/v1", False),
+    ("http://198.18.0.1/v1", False), ("http://240.0.0.1/v1", False), ("http://[fe80::1]/v1", False),
+    ("http://[fec0::1]/v1", False), ("http://[::]/v1", False), ("http://[2001:db8::1]/v1", False),
+    ("http://[100::1]/v1", False), ("http://localhost.evil.com/v1", False), ("http://localhost./v1", False),
+    ("http://127.0.0.1 .evil.com/v1", False), ("http://127.0.0.1%2eevil.com/", False), ("ftp://127.0.0.1/", False),
+    ("http://127.0.0.1:9931/v1?x=http://evil", False), ("http://127.0.0.1:9931/v1#frag", False),
+    ("https://openrouter.ai/api/v1", False), ("http://11.0.0.1/v1", False), ("http://172.32.0.1/v1", False)]
+
+
+@pytest.mark.parametrize("url,ok", ADDRESS_TABLE)
+def test_address_table(url, ok):
+    if ok:
+        assert llm.check_local(url) == url.strip().rstrip("/")
+    else:
+        with pytest.raises(llm.NotLocal):
+            llm.check_local(url)
+
+
+class _Server:
+    """A real loopback HTTP server: answers chat completions, or redirects (``code``)."""
+
+    def __init__(self, tag, code=None, target=None):
+        import http.server
+        import json
+        import threading
+        seen = self.seen = []
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def _do(self):
+                n = int(self.headers.get("Content-Length") or 0)
+                self.rfile.read(n)
+                seen.append((self.command, self.path))
+                if code:
+                    self.send_response(code)
+                    self.send_header("Location", f"http://127.0.0.1:{target}/stolen")
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                out = json.dumps({"choices": [{"message": {"content": "{}"}, "finish_reason": "stop"}],
+                                  "data": [{"id": "m"}]}).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(out)))
+                self.end_headers()
+                self.wfile.write(out)
+
+            do_GET = do_POST = _do
+
+        self.srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        self.port = self.srv.server_address[1]
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+
+    def close(self):
+        self.srv.shutdown()
+        self.srv.server_close()
+
+
+@pytest.fixture
+def servers():
+    made = []
+
+    def make(*a, **kw):
+        s = _Server(*a, **kw)
+        made.append(s)
+        return s
+    yield make
+    for s in made:
+        s.close()
+
+
+def test_real_server_proxy_environment_is_ignored(servers, monkeypatch):
+    target, proxy = servers("target"), servers("proxy")
+    for var in ("http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY"):
+        monkeypatch.setenv(var, f"http://127.0.0.1:{proxy.port}")
+    monkeypatch.delenv("no_proxy", raising=False)
+    monkeypatch.delenv("NO_PROXY", raising=False)
+    c = llm.ChatClient(f"http://127.0.0.1:{target.port}/v1", retries=0, timeout=5)
+    assert c.complete([{"role": "user", "content": "PAPER TEXT"}], max_tokens=5, seed=1)[0] == "{}"
+    assert c.models() == ["m"]
+    assert proxy.seen == [] and target.seen == [("POST", "/v1/chat/completions"), ("GET", "/v1/models")]
+    # the embed client's local path (no key) has the same guard
+    from paperparse_ext.corpus.embed import EndpointClient
+    status, _ = EndpointClient(f"http://127.0.0.1:{target.port}/v1").get("models")
+    assert status == 200 and proxy.seen == []
+
+
+@pytest.mark.parametrize("code", [301, 302, 303, 307, 308])
+def test_real_server_redirects_are_refused(servers, code):
+    target = servers("target")
+    redir = servers("redir", code=code, target=target.port)
+    c = llm.ChatClient(f"http://127.0.0.1:{redir.port}/v1", retries=0, timeout=5)
+    with pytest.raises(llm.LLMError) as e:
+        c.complete([{"role": "user", "content": "x"}], max_tokens=5, seed=1)
+    assert not isinstance(e.value, llm.InputRejected)
+    with pytest.raises(llm.LLMError):
+        c.models()
+    assert target.seen == [] and len(redir.seen) == 2
+    from paperparse_ext.corpus.embed import EmbedError, EndpointClient
+    with pytest.raises(EmbedError):
+        EndpointClient(f"http://127.0.0.1:{redir.port}/v1").post("embeddings", {"input": ["x"]})
+    assert target.seen == []
+
+
+def test_think_tags_are_bad_output():
+    c = llm.ChatClient("http://127.0.0.1:1/v1", transport=Spy([_ok('<think>hmm</think>{"a": 1}')]))
+    with pytest.raises(llm.BadOutput) as e:
+        c.complete_json([], {}, 10, 1)
+    assert "think" in e.value.reason
+
+
+def test_sampling_is_sent_as_given():
+    spy = Spy([_ok("{}")])
+    llm.ChatClient("http://127.0.0.1:1/v1", transport=spy).complete_json(
+        [], {}, 10, 2, temperature=0.7, sampling={"top_p": 0.8, "top_k": 20})
+    b = spy.calls[0][1]
+    assert b["temperature"] == 0.7 and b["top_p"] == 0.8 and b["top_k"] == 20 and b["seed"] == 2
+    assert "presence_penalty" not in b
+
+
+# --- the pool: bounded attempts, re-probe, interrupts --------------------------------------------
+
+def test_pool_item_gets_at_most_three_attempts_then_fails():
+    fails = []
+    eps = _eps(Spy([(503, {})]))
+
+    def fn(c, it):
+        if it == "poison":
+            return c.complete([], max_tokens=1, seed=1)
+        return it
+
+    got = []
+    llm.run_pool(eps, ["a", "poison", "b", "c", "d"], 1, fn, lambda it, r, ep: got.append(it),
+                 on_fail=lambda it, code, msg: fails.append((it, code)), key=lambda x: x)
+    assert sorted(got) == ["a", "b", "c", "d"] and fails == [("poison", "endpoint_error")]
+    assert eps[0].dropped is False and len(eps[0].client._transport.calls) == 3
+
+
+def test_pool_reprobes_a_dropped_endpoint(monkeypatch):
+    monkeypatch.setattr(llm, "REPROBE_SECONDS", 0.0)
+    state = {"down": True}
+
+    def flaky(url, body, key):
+        if url.endswith("/models"):
+            state["down"] = False  # the re-probe finds it back
+            return 200, {"data": [{"id": "m"}]}
+        return (503, {}) if state["down"] else _ok("x")
+
+    healthy_calls = []
+
+    def slow_ok(url, body, key):
+        import time
+        healthy_calls.append(1)
+        time.sleep(0.02)
+        return _ok("y")
+
+    eps = _eps(flaky, slow_ok)
+    got = []
+    llm.run_pool(eps, list(range(40)), 1, lambda c, it: c.complete([], max_tokens=1, seed=it)[0],
+                 lambda it, r, ep: got.append(r), key=lambda x: x)
+    assert len(got) == 40 and eps[0].reprobes >= 1 and "x" in got
+
+
+def test_pool_ctrl_c_stops_and_joins_workers():
+    import _thread
+    import threading
+    import time
+    started = threading.Event()
+    calls, results = [], []
+
+    def fn(c, it):
+        calls.append(it)
+        started.set()
+        time.sleep(0.2)
+        return it
+
+    def interrupt():
+        started.wait()
+        _thread.interrupt_main()
+
+    threading.Thread(target=interrupt, daemon=True).start()
+    with pytest.raises(KeyboardInterrupt):
+        llm.run_pool(_eps(Spy([_ok("x")])), list(range(50)), 2, fn, lambda it, r, ep: results.append(it))
+    n0 = len(calls)
+    time.sleep(0.5)
+    assert len(calls) == n0 and n0 < 50  # no new item after the interrupt
+    assert not any(t.name.startswith("llm-") and t.is_alive() for t in threading.enumerate())
+    assert len(results) < n0 + 1  # a result that arrives after stop is dropped

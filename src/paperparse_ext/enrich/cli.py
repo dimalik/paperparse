@@ -218,36 +218,76 @@ def _served_model(endpoint: str, given: str | None) -> str:
 
 
 def _llm(a, corpus: Path) -> int:
-    from . import context, llm, prompt_meta
+    """run-meta / run-context. On a plain corpus: the given endpoint, no version rule. On an index
+    directory (``index.json`` present) both take the index lock and run the stage's preflight (served
+    model, vLLM = lock), write the stage's run facts and reuse only what the stage would reuse; the
+    model is the stage's (``index.json: enrich``), ``--model`` must agree."""
+    import contextlib
+    from . import context, llm
     from .run import measure, run_meta
+    root = Path(a.index) if a.cmd == "run-context" else corpus
+    on_index = (root / "index.json").is_file()
     try:
         for u in a.endpoint:
             llm.check_local(u)
-        model = _served_model(a.endpoint[0], a.model)
         if a.workers < 1:
             return _fail("usage", "--workers must be ≥ 1", 2)
-        if a.cmd == "run-meta":
-            ids = sorted({resolve_paper(corpus, p) for p in a.paper}) if a.paper else None
-            kw = {k: v for k, v in (("max_chars", a.max_chars), ("max_tokens", a.max_tokens)) if v is not None}
-            res = run_meta(corpus, endpoints=a.endpoint, model_name=model, workers=a.workers, paper_ids=ids,
-                           max_papers=a.max_papers, transport=llm.TRANSPORT,
-                           provenance={"backend": "cli", "served_model": model}, log=lambda m: print(m, file=sys.stderr),
-                           **kw)
-            sel = ids if ids is not None else [b.name for b in bundle_dirs(corpus)]
-            if a.max_papers is not None:
-                sel = sel[:max(0, a.max_papers)]
-            prof = prompt_meta.profile(model, **kw)
-            m = measure(corpus, prof, sel)
-            res["measure"] = {k: v for k, v in m.items() if k != "facets_top"}
+        kw = {}
+        guard = contextlib.nullcontext()
+        if on_index:
+            from ..index.layout import Layout
+            from ..index.stage_enrich import llm_preflight, llm_require, llm_settings, run_facts
+            from ..index.stages import Lock, StageError, load_config
+            try:
+                s = llm_settings(load_config(Layout(root)))
+                if a.model and a.model != s["served_model"]:
+                    return _fail("usage", f"{root} is an index: its model is {s['served_model']} (index.json enrich), "
+                                          f"not {a.model}", 2)
+                guard = Lock(Layout(root), f"enrich-cli-{a.cmd}")
+                guard.acquire()
+                pre = llm_preflight(a.endpoint, s, lambda m: print(m, file=sys.stderr))
+            except StageError as e:
+                if isinstance(guard, Lock):
+                    guard.release()
+                return _fail(e.code, f"{e} (an index directory: the CLI runs the stage's preflight)", e.exit_code)
+            model = s["served_model"]
+            kw = {"provenance": run_facts(pre), "require": llm_require(s)}
+            if a.cmd == "run-meta":
+                from ..index.stage_inventory import kept_rows
+                kw.update(max_model_len=pre["max_model_len"], universe=[r["paper_id"] for r in kept_rows(Layout(root))],
+                          max_chars=s["max_chars"], max_tokens=s["max_tokens"], sampling=s["sampling"])
+            else:
+                kw["max_tokens"] = s["ctx_max_tokens"]
         else:
-            res = context.run_context(Path(a.index), endpoints=a.endpoint, model_name=model, workers=a.workers,
-                                      allow_full=a.allow_full, transport=llm.TRANSPORT,
-                                      provenance={"backend": "cli", "served_model": model},
-                                      log=lambda m: print(m, file=sys.stderr))
+            model = _served_model(a.endpoint[0], a.model)
+            kw = {"provenance": {"backend": "cli", "vllm_version": None, "weights_revision": None}}
+        try:
+            if a.cmd == "run-meta":
+                ids = sorted({resolve_paper(corpus, p) for p in a.paper}) if a.paper else None
+                for k, v in (("max_chars", a.max_chars), ("max_tokens", a.max_tokens)):
+                    if v is not None:
+                        kw[k] = v
+                res = run_meta(corpus, endpoints=a.endpoint, model_name=model, workers=a.workers, paper_ids=ids,
+                               max_papers=a.max_papers, transport=llm.TRANSPORT,
+                               log=lambda m: print(m, file=sys.stderr), **kw)
+                sel = ids if ids is not None else [b.name for b in bundle_dirs(corpus)]
+                if a.max_papers is not None:
+                    sel = sel[:max(0, a.max_papers)]
+                m = measure(corpus, res["profile"], sel, require=kw.get("require"))
+                res["measure"] = {k: v for k, v in m.items() if k != "facets_top"}
+            else:
+                res = context.run_context(root, endpoints=a.endpoint, model_name=model, workers=a.workers,
+                                          allow_full=a.allow_full, transport=llm.TRANSPORT,
+                                          log=lambda m: print(m, file=sys.stderr), **kw)
+        finally:
+            if hasattr(guard, "release"):
+                guard.release()
     except llm.NotLocal as e:
         return _fail("not_local", str(e), 2)
     except context.ContextRefused as e:
         return _fail("usage", str(e), 2)
+    except llm.ConfigError as e:
+        return _fail("config_error", str(e), 2)
     except (llm.ServiceDown, llm.LLMError) as e:
         return _fail("service", str(e), 5)
     _print(res)

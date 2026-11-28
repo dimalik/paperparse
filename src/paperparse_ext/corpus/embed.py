@@ -120,10 +120,28 @@ def load_key(key_file: Path | None = None) -> str | None:
     return None
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A redirect is an error, never followed (a local endpoint never redirects; following one could
+    send the request body elsewhere)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.URLError(f"HTTP {code} redirect to {newurl!r} refused")
+
+
+def local_opener() -> urllib.request.OpenerDirector:
+    """An opener for local endpoints: no proxy (``http_proxy`` etc. are ignored), no redirect."""
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+
+
+_LOCAL_OPENER = local_opener()
+
+
 def _http_transport(url: str, body: dict | None, key: str | None, timeout: float = HOSTED_TIMEOUT) -> tuple[int, dict]:
     """POST ``body`` as JSON (``body=None``: GET). No ``Authorization`` header without a key. A
     ``Retry-After`` header of an error answer is returned under ``_retry_after``; a broken HTTP
-    exchange (``http.client.HTTPException``, e.g. ``IncompleteRead``) is raised as ``OSError``."""
+    exchange (``http.client.HTTPException``, e.g. ``IncompleteRead``) is raised as ``OSError``.
+    Without a key (a local endpoint) the request goes through ``local_opener()``: no proxy, no
+    redirect (PKG-177 review)."""
     headers = {"Content-Type": "application/json", "X-Title": "paperparse"}
     if key:
         headers = {"Authorization": f"Bearer {key}", **headers}
@@ -131,7 +149,8 @@ def _http_transport(url: str, body: dict | None, key: str | None, timeout: float
     req = urllib.request.Request(url, data=data, method="POST" if body is not None else "GET", headers=headers)
     try:
         try:
-            with urllib.request.urlopen(req, timeout=timeout) as r:
+            with (_LOCAL_OPENER.open(req, timeout=timeout) if not key else
+                  urllib.request.urlopen(req, timeout=timeout)) as r:
                 return r.status, json.loads(r.read())
         except urllib.error.HTTPError as e:
             try:

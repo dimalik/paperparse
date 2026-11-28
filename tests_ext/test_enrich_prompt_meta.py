@@ -110,7 +110,49 @@ def test_schema_limits_and_prompt_hash_covers_the_rules():
     assert len(pm.PROMPT_SHA256) == 64
     p = pm.profile("Qwen/Qwen3.8-27B")
     assert p == {"prompt": "meta/v1", "prompt_sha256": pm.PROMPT_SHA256, "model": "Qwen/Qwen3.8-27B",
-                 "params": {"temperature": 0.0, "seed": 20261127, "max_chars": 24000, "max_tokens": 4096}}
+                 "params": {"temperature": 0.0, "sampling": "greedy", "seed": 20261127, "max_chars": 24000,
+                            "max_tokens": 4096}}
+    card = pm.profile("m", sampling="card")["params"]
+    assert card["sampling"] == "card" and card["temperature"] == 0.7
+    with pytest.raises(ValueError):
+        pm.profile("m", sampling="hot")
+
+
+def _strings(node, path="$"):
+    if node.get("type") == "string":
+        yield path, node
+    for k, v in (node.get("properties") or {}).items():
+        yield from _strings(v, f"{path}.{k}")
+    if isinstance(node.get("items"), dict):
+        yield from _strings(node["items"], f"{path}[]")
+    for i, v in enumerate(node.get("anyOf") or []):
+        yield from _strings(v, f"{path}|{i}")
+
+
+def test_every_schema_string_has_a_max_length():
+    found = dict(_strings(pm.SCHEMA_JSON))
+    unbounded = [p for p, n in found.items() if "maxLength" not in n and "enum" not in n]  # an enum is bounded
+    assert found and not unbounded, unbounded
+    assert found["$.keywords[].term"]["maxLength"] == 80 and found["$.meta.tasks[].name"]["maxLength"] == 120
+    assert found["$.meta.tasks[].evidence[].quote"]["maxLength"] == 300
+    assert found["$.summary.tldr.text"]["maxLength"] == 400
+
+
+def test_prompt_hash_is_pinned_with_its_format():
+    """Any change of the prompt, retry note, schema, request shape or sampling changes the hash: bump
+    META_INPUT_FORMAT and this pair together (stored records are then asked again)."""
+    assert (pm.META_INPUT_FORMAT, pm.PROMPT_SHA256) == (
+        2, "a8f49c25d65436864970b60a0858150dd079cac15e6649739a3cb4569484584f")
+    assert "rejected" in pm.RETRY_NOTE and pm.REQUEST_SHAPE["cut_retry"] == pm.CUT_RETRY
+
+
+def test_string_errors_and_base_profile():
+    assert pm.string_errors({"a": ["ok", "W\ud83dA"]}) == ["$.a[1]: not encodable text (lone surrogate)"]
+    assert pm.string_errors({"a": "fine ü"}) == []
+    p = pm.profile("m")
+    rec = pm.to_record(PID_A, {}, p, None, {"backend": "vllm", "ground_format": 1})
+    assert rec["profile"]["params"]["run"] == {"backend": "vllm", "ground_format": 1}
+    assert pm.base_profile(rec["profile"]) == p and "run" not in p["params"]
 
 
 def test_to_record_valid_for_a_well_formed_answer():

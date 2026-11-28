@@ -1,47 +1,66 @@
 """A local OpenAI-compatible chat endpoint (vLLM or llama.cpp) for the enrich passes (PKG-177).
 
-``ChatClient(base_url)`` accepts only local base URLs: the host must be ``localhost``, a loopback
-address or a private address (10/8, 172.16/12, 192.168/16, fc00::/7); anything else (a hosted
-API, a public address, any other host name — no name is resolved) raises ``NotLocal`` before a
-request is made. No key is ever sent. The transport is ``corpus.embed.EndpointClient``'s
-(``(url, body | None, key | None) -> (status, json)``); tests set ``TRANSPORT``.
+Local only. ``check_local(base_url)`` accepts ``http(s)://`` URLs whose host is ``localhost`` or an
+IP address (an IPv4-mapped IPv6 address is unmapped first) in the allow-list ``ALLOWED_NETWORKS``:
+127.0.0.0/8, ::1, 10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, fc00::/7. No host name other than
+``localhost`` is accepted (nothing is resolved); user info, a query, a fragment, a backslash or
+percent-encoding in the host are refused; surrounding whitespace is stripped. ``ChatClient`` checks
+before anything else, so a refused URL never gets a request. Requests go through this module's own
+opener: no proxy (``http_proxy`` and friends are ignored), no redirect (a 3xx answer is an error).
+No key is ever sent. Tests replace the transport (``TRANSPORT``: ``(url, body | None, key) ->
+(status, json)``).
 
-Requests follow the model card of Qwen3.8-27B for the non-thinking mode: ``chat_template_kwargs:
-{"enable_thinking": false}``; output is constrained with ``response_format: {type: json_schema}``
-(both vLLM and llama-server accept it). Temperature and seed are the caller's (the passes use 0 and a
-fixed seed; the card's suggested sampling for non-thinking mode is 0.7 / top-p 0.8, which would not
-be reproducible).
+Requests follow the model card of Qwen3.8-27B for the non-thinking mode (``chat_template_kwargs:
+{"enable_thinking": false}``) and constrain the answer with ``response_format: json_schema``.
+Sampling is the caller's: ``temperature`` and ``seed``, plus an optional ``sampling`` dict
+(``top_p``, ``top_k``, ``min_p``, ``presence_penalty``) sent as given.
 
-Errors: HTTP 400 → ``InputRejected`` (this one input; never an endpoint failure, never retried);
-HTTP 429 / 5xx / a broken connection → retried ``retries`` times (``Retry-After`` honoured up to
-600 s), then ``LLMError`` (the caller counts it against the endpoint); a malformed response body
-(no ``choices``, no string ``content``) → ``LLMError``; an answer that is not one JSON object or was
-cut by ``max_tokens`` → ``BadOutput`` (carries the raw text, so the caller can ask once more).
+Errors: HTTP 400 → ``InputRejected`` (this input only; never an endpoint failure, never retried);
+HTTP 408 / 409 / 429 / 5xx / a broken connection / a refused redirect → retried ``retries`` times
+(``Retry-After`` honoured up to 600 s), then ``LLMError``; another 4xx → ``LLMError`` at once; a
+malformed body → ``LLMError``; an answer that is cut by ``max_tokens``, empty, holds a think tag, or
+is not one JSON object → ``BadOutput`` (with the raw text and the usage).
 
-``run_pool`` drives many items over many endpoints: ``threads`` worker threads per endpoint; an
-``LLMError`` puts the item back and counts against its endpoint (3 in a row drop it; none left →
-``ServiceDown``); every worker catches everything, records it and stops the pool; the main thread
-re-raises the first error.
+``run_pool(endpoints, items, threads, fn, on_result, on_fail=…)``: ``threads`` workers per endpoint.
+``LLMError`` from ``fn`` puts the item back; an item gets at most ``MAX_ITEM_ATTEMPTS`` (3)
+attempts across endpoints, then ``on_fail(item, "endpoint_error", message)``. An endpoint is dropped
+after failing ``MAX_CONSECUTIVE_FAILURES`` (3) *distinct* items in a row (one poisoned item cannot
+drop it) and re-probed (``GET /models``) every ``REPROBE_SECONDS`` (60) while others keep working;
+every endpoint dropped at once → ``ServiceDown``. Every worker catches everything, records it and
+stops the pool; the main thread re-raises the first error. On any exit (also Ctrl-C) the pool sets
+``stop`` in ``finally`` and joins its workers for at most ``JOIN_SECONDS``; a result that arrives
+after ``stop`` is dropped, so the caller's books are written after the workers end.
 """
 
 from __future__ import annotations
 
+import http.client
 import ipaddress
 import json
 import queue
 import threading
 import time
-from urllib.parse import urlparse
+import urllib.error
+import urllib.request
+from urllib.parse import urlsplit
 
-__all__ = ["ChatClient", "LLMError", "InputRejected", "BadOutput", "NotLocal", "ServiceDown", "check_local",
-           "run_pool", "TRANSPORT", "MAX_CONSECUTIVE_FAILURES"]
+__all__ = ["ChatClient", "LLMError", "InputRejected", "BadOutput", "NotLocal", "ServiceDown", "ConfigError",
+           "check_local", "run_pool", "Endpoint", "TRANSPORT", "ALLOWED_NETWORKS", "MAX_CONSECUTIVE_FAILURES",
+           "MAX_ITEM_ATTEMPTS", "REPROBE_SECONDS", "JOIN_SECONDS", "local_opener", "THINK_TAGS"]
 
 TRANSPORT = None  # tests: a fake ``(url, body | None, key | None) -> (status, json)``; None = HTTP
 MAX_CONSECUTIVE_FAILURES = 3
+MAX_ITEM_ATTEMPTS = 3
+REPROBE_SECONDS = 60.0
+JOIN_SECONDS = 30.0
 MAX_RETRY_AFTER = 600.0
 DEFAULT_TIMEOUT = 900.0  # a long prompt on a busy server can take minutes
+RETRY_AFTER_KEY = "_retry_after"
+THINK_TAGS = ("<think>", "</think>")
+ALLOWED_NETWORKS = tuple(ipaddress.ip_network(n) for n in
+                         ("127.0.0.0/8", "::1/128", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"))
 _sleep = time.sleep  # tests replace it
-_LOCAL_NAMES = {"localhost", "localhost.localdomain"}
+_now = time.monotonic  # tests replace it
 
 
 class NotLocal(ValueError):
@@ -59,39 +78,96 @@ class InputRejected(LLMError):
 
 
 class BadOutput(Exception):
-    """The model's answer is not usable (not JSON, not an object, cut by ``max_tokens``)."""
+    """The model's answer is not usable (cut by ``max_tokens``, empty, a think tag, not a JSON object)."""
 
-    def __init__(self, reason: str, raw: str = "", usage: dict | None = None):
+    def __init__(self, reason: str, raw: str = "", usage: dict | None = None, cut: bool = False):
         super().__init__(reason)
-        self.reason, self.raw, self.usage = reason, raw, usage or {}
+        self.reason, self.raw, self.usage, self.cut = reason, raw, usage or {}, cut
 
 
 class ServiceDown(RuntimeError):
-    """Every endpoint failed ``MAX_CONSECUTIVE_FAILURES`` requests in a row."""
+    """Every endpoint failed ``MAX_CONSECUTIVE_FAILURES`` distinct requests in a row."""
 
+
+class ConfigError(RuntimeError):
+    """A systematic failure (e.g. the first K answers all the same HTTP 400): a configuration problem."""
+
+
+# --- the local-only guard -----------------------------------------------------------------------
 
 def check_local(base_url: str) -> str:
-    """``base_url`` without a trailing slash, or ``NotLocal``."""
+    """``base_url`` (stripped, no trailing slash) when it names a local endpoint, else ``NotLocal``."""
+    raw = str(base_url if base_url is not None else "").strip()
+    if not raw or "\\" in raw or any(ord(c) < 33 for c in raw):
+        raise NotLocal(f"not a plain URL: {base_url!r}")
     try:
-        u = urlparse(str(base_url))
+        u = urlsplit(raw)
+        port = u.port  # ValueError on a bad port
     except ValueError as e:
-        raise NotLocal(f"not a URL: {base_url!r}") from e
-    host = (u.hostname or "").lower()
-    if u.scheme not in ("http", "https") or not host:
+        raise NotLocal(f"not a URL: {base_url!r} ({e})") from None
+    if u.scheme not in ("http", "https"):
         raise NotLocal(f"not an http(s) URL: {base_url!r}")
-    if host not in _LOCAL_NAMES:
+    if u.query or u.fragment or "?" in raw or "#" in raw:
+        raise NotLocal(f"{base_url!r}: a base URL has no query or fragment")
+    if "@" in u.netloc or u.username is not None or u.password is not None:
+        raise NotLocal(f"{base_url!r}: user info in a base URL is not allowed")
+    host = (u.hostname or "").lower()
+    if not host or "%" in u.netloc:
+        raise NotLocal(f"{base_url!r}: no plain host")
+    if host != "localhost":
         try:
             ip = ipaddress.ip_address(host)
         except ValueError:
-            raise NotLocal(f"{base_url!r}: only local endpoints are allowed (localhost, a loopback or private "
-                           f"address); host {host!r} is a name that is not resolved") from None
-        if not (ip.is_loopback or (ip.is_private and not ip.is_link_local and not ip.is_unspecified)):
-            raise NotLocal(f"{base_url!r}: {ip} is not a loopback or private address; hosted models are not used")
-    return str(base_url).rstrip("/")
+            raise NotLocal(f"{base_url!r}: only localhost or an address of {[str(n) for n in ALLOWED_NETWORKS]} "
+                           f"is allowed; host {host!r} is a name, which is not resolved") from None
+        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+            ip = ip.ipv4_mapped
+        if not any(ip in n for n in ALLOWED_NETWORKS if n.version == ip.version):
+            raise NotLocal(f"{base_url!r}: {ip} is not in the local allow-list {[str(n) for n in ALLOWED_NETWORKS]}; "
+                           f"hosted models are not used")
+    del port
+    return raw.rstrip("/")
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.URLError(f"HTTP {code} redirect to {newurl!r} refused (local endpoints never redirect)")
+
+
+def local_opener() -> urllib.request.OpenerDirector:
+    """No proxy, no redirect."""
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+
+
+_OPENER = local_opener()
+
+
+def _http(url: str, body: dict | None, key, timeout: float = DEFAULT_TIMEOUT) -> tuple[int, dict]:
+    """POST ``body`` as JSON (``None``: GET) through ``_OPENER``; ``(status, json object)``; a
+    ``Retry-After`` header of an error answer under ``RETRY_AFTER_KEY``. ``OSError`` when the exchange breaks."""
+    assert key is None, "a local endpoint never gets a key"
+    data = json.dumps(body).encode() if body is not None else None
+    req = urllib.request.Request(url, data=data, method="POST" if body is not None else "GET",
+                                 headers={"Content-Type": "application/json"})
+    try:
+        try:
+            with _OPENER.open(req, timeout=timeout) as r:
+                return r.status, json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            try:
+                out = json.loads(e.read() or b"{}")
+            except ValueError:
+                out = {}
+            out = out if isinstance(out, dict) else {}
+            ra = e.headers.get("Retry-After") if e.headers is not None else None
+            if ra is not None:
+                out[RETRY_AFTER_KEY] = ra
+            return e.code, out
+    except http.client.HTTPException as e:
+        raise OSError(f"{type(e).__name__}: {e}") from e
 
 
 def _retry_after(resp) -> float | None:
-    from ..corpus.embed import RETRY_AFTER_KEY
     v = resp.get(RETRY_AFTER_KEY) if isinstance(resp, dict) else None
     try:
         return min(MAX_RETRY_AFTER, max(0.0, float(v))) if v is not None else None
@@ -128,37 +204,47 @@ class ChatClient:
 
     def __init__(self, base_url: str, *, model: str | None = None, transport=None, timeout: float = DEFAULT_TIMEOUT,
                  retries: int = 2):
-        self.base = check_local(base_url)  # before anything else: a hosted URL never gets a request
-        from ..corpus.embed import EndpointClient
+        self.base = check_local(base_url)  # before anything else: a refused URL never gets a request
         self.model = model
         self.retries = max(0, int(retries))
-        self._ep = EndpointClient(self.base, None, transport or TRANSPORT, timeout=timeout)
+        self.timeout = timeout
+        self._transport = transport or TRANSPORT
 
     def __repr__(self) -> str:
         return f"ChatClient(base={self.base!r}, model={self.model!r})"
 
-    def get(self, path: str) -> tuple[int, dict]:
-        from ..corpus.embed import EmbedError
+    def _do(self, path: str, body: dict | None) -> tuple[int, dict]:
+        url = f"{self.base}/{path.lstrip('/')}"
         try:
-            return self._ep.get(path)
-        except EmbedError as e:
-            raise LLMError(str(e)) from e
+            if self._transport is not None:
+                status, resp = self._transport(url, body, None)
+            else:
+                status, resp = _http(url, body, None, self.timeout)
+        except (OSError, ValueError, http.client.HTTPException) as e:
+            raise LLMError(f"{self.base}: request failed: {type(e).__name__}: {e}") from e
+        return status, resp if isinstance(resp, dict) else {"_not_an_object": resp}
+
+    def get(self, path: str) -> tuple[int, dict]:
+        return self._do(path, None)
 
     def models(self) -> list[str]:
         """Model ids the server serves (``GET /models``); ``LLMError`` when it does not answer."""
+        return [str(m.get("id")) for m in self.models_info() if m.get("id")]
+
+    def models_info(self) -> list[dict]:
+        """The ``data`` entries of ``GET /models`` (vLLM adds ``max_model_len``)."""
         status, resp = self.get("models")
         if status != 200:
             raise LLMError(f"GET {self.base}/models: HTTP {status} {_message(resp)}", status)
-        return [str(m.get("id")) for m in resp.get("data") or [] if isinstance(m, dict) and m.get("id")]
+        return [m for m in resp.get("data") or [] if isinstance(m, dict)]
 
     def _post(self, body: dict) -> dict:
-        from ..corpus.embed import EmbedError
         last: LLMError | None = None
         for attempt in range(self.retries + 1):
             try:
-                status, resp = self._ep.post("chat/completions", body)
-            except EmbedError as e:  # connection refused, timeout, broken exchange
-                last = LLMError(f"{self.base}: {e}")
+                status, resp = self._do("chat/completions", body)
+            except LLMError as e:  # connection refused, timeout, broken exchange, refused redirect
+                last = e
             else:
                 if status == 200:
                     return resp
@@ -166,16 +252,18 @@ class ChatClient:
                     raise InputRejected(f"{self.base}: HTTP 400 {_message(resp)}", 400)
                 last = LLMError(f"{self.base}: HTTP {status} {_message(resp)}", status, _retry_after(resp))
                 if status not in (408, 409, 429) and status < 500:
-                    raise last  # another 4xx: retrying the same request will not help
+                    raise last  # another 4xx (or a 3xx): retrying the same request will not help
             if attempt < self.retries:
                 _sleep(last.retry_after if last.retry_after is not None else min(30.0, 2.0 ** attempt))
         raise last  # type: ignore[misc]
 
     def complete(self, messages: list[dict], *, max_tokens: int, seed: int, temperature: float = 0.0,
-                 schema: dict | None = None) -> tuple[str, dict, str]:
+                 schema: dict | None = None, sampling: dict | None = None) -> tuple[str, dict, str]:
         """``(content, usage, finish_reason)``; usage = ``{tokens_in, tokens_out}`` (None when absent)."""
         body = {"messages": messages, "max_tokens": int(max_tokens), "temperature": float(temperature),
                 "seed": int(seed), "chat_template_kwargs": {"enable_thinking": False}}
+        for k, v in (sampling or {}).items():
+            body[k] = v
         if self.model:
             body["model"] = self.model
         if schema is not None:
@@ -194,14 +282,17 @@ class ChatClient:
         return content or "", usage, str(ch[0].get("finish_reason") or "")
 
     def complete_json(self, messages: list[dict], schema: dict, max_tokens: int, seed: int,
-                      temperature: float = 0.0) -> tuple[dict, dict]:
-        """``(object, usage)``; ``BadOutput`` when the answer is cut, empty or not one JSON object."""
+                      temperature: float = 0.0, sampling: dict | None = None) -> tuple[dict, dict]:
+        """``(object, usage)``; ``BadOutput`` when the answer is cut, empty, holds a think tag or is not
+        one JSON object."""
         text, usage, finish = self.complete(messages, max_tokens=max_tokens, seed=seed, temperature=temperature,
-                                            schema=schema)
+                                            schema=schema, sampling=sampling)
         if finish == "length":
-            raise BadOutput(f"the answer was cut at max_tokens={max_tokens}", text, usage)
+            raise BadOutput(f"the answer was cut at max_tokens={max_tokens}", text, usage, cut=True)
         if not text.strip():
             raise BadOutput("empty answer", text, usage)
+        if any(t in text for t in THINK_TAGS):
+            raise BadOutput("the answer holds a think tag (thinking mode leaked)", text, usage)
         try:
             return parse_json_answer(text), usage
         except ValueError as e:
@@ -215,7 +306,10 @@ class Endpoint:
         self.client = client
         self.url = client.base
         self.fails = 0
+        self.failed_items: set = set()  # distinct items failed in a row
         self.dropped = False
+        self.dropped_at = 0.0
+        self.reprobes = 0
         self.items = 0
         self.busy = 0.0
         self.last_error = ""
@@ -223,55 +317,92 @@ class Endpoint:
     def info(self, seconds: float) -> dict:
         return {"url": self.url, "items": self.items, "busy_seconds": round(self.busy, 3), "dropped": self.dropped,
                 "items_per_minute": round(self.items * 60.0 / seconds, 3) if seconds > 0 else None,
-                "last_error": self.last_error or None}
+                "reprobes": self.reprobes, "last_error": self.last_error or None}
 
 
-def run_pool(endpoints: list[Endpoint], items: list, threads: int, fn, on_result, log=None) -> None:
-    """``fn(client, item) -> result`` for every item; ``on_result(item, result, endpoint)`` is called
-    under the pool's lock. ``LLMError`` from ``fn``: the item goes back to the queue and counts
-    against its endpoint. Anything else stops the pool and is re-raised here."""
+def run_pool(endpoints: list[Endpoint], items: list, threads: int, fn, on_result, log=None, on_fail=None,
+             stop: threading.Event | None = None, key=None) -> None:
+    """``fn(client, item) -> result`` for every item. ``on_result(item, result, endpoint)`` and
+    ``on_fail(item, code, message)`` are called under the pool's lock and never after ``stop`` is set.
+    ``key(item)`` identifies an item (default ``id``)."""
+    if not items:
+        return
+    stop = stop if stop is not None else threading.Event()
+    key = key or id
     work: queue.Queue = queue.Queue()
     for it in items:
         work.put(it)
     lock = threading.Lock()
     pending = [len(items)]
+    attempts: dict = {}
     errors: list[BaseException] = []
-    stop = threading.Event()
-    if not items:
-        return
+
+    def finish_one():
+        pending[0] -= 1
+        if pending[0] == 0:
+            stop.set()
+
+    def reprobe(ep: Endpoint) -> None:
+        if _now() - ep.dropped_at < REPROBE_SECONDS:
+            stop.wait(0.2)
+            return
+        try:
+            ep.client.models()
+        except LLMError:
+            ep.dropped_at = _now()
+            return
+        with lock:
+            ep.dropped, ep.fails, ep.failed_items = False, 0, set()
+            ep.reprobes += 1
+        if log:
+            log(f"endpoint {ep.url} answers again; back in the pool")
 
     def worker(ep: Endpoint):
         try:
-            while not stop.is_set() and not ep.dropped:
+            while not stop.is_set():
+                if ep.dropped:
+                    reprobe(ep)
+                    continue
                 try:
                     it = work.get(timeout=0.05)
                 except queue.Empty:
-                    with lock:
-                        if pending[0] == 0:
-                            return
                     continue
-                t0 = time.monotonic()
+                t0 = _now()
                 try:
                     res = fn(ep.client, it)
                 except LLMError as e:
-                    work.put(it)
                     with lock:
-                        ep.fails += 1
+                        if stop.is_set():
+                            return
+                        k = key(it)
                         ep.last_error = str(e)[:300]
-                        if ep.fails >= MAX_CONSECUTIVE_FAILURES and not ep.dropped:
-                            ep.dropped = True
+                        if ep.dropped:  # the endpoint's fault, not the item's: not counted against the item
+                            work.put(it)
+                            continue
+                        attempts[k] = attempts.get(k, 0) + 1
+                        if k not in ep.failed_items:
+                            ep.failed_items.add(k)
+                            ep.fails += 1
+                        if ep.fails >= MAX_CONSECUTIVE_FAILURES:
+                            ep.dropped, ep.dropped_at = True, _now()
                             if log:
-                                log(f"endpoint {ep.url} dropped after {ep.fails} failed requests in a row: "
-                                    f"{ep.last_error}")
+                                log(f"endpoint {ep.url} dropped after {ep.fails} distinct failed requests in a row: "
+                                    f"{ep.last_error}; re-probed every {REPROBE_SECONDS:g} s")
+                        if attempts[k] >= MAX_ITEM_ATTEMPTS:
+                            if on_fail is not None:
+                                on_fail(it, "endpoint_error", str(e)[:500])
+                            finish_one()
+                        else:
+                            work.put(it)
                     continue
                 with lock:
-                    ep.fails = 0
+                    if stop.is_set():
+                        return  # the pool is stopping: a late result is dropped
+                    ep.fails, ep.failed_items = 0, set()
                     ep.items += 1
-                    ep.busy += time.monotonic() - t0
+                    ep.busy += _now() - t0
                     on_result(it, res, ep)
-                    pending[0] -= 1
-                    if pending[0] == 0:
-                        stop.set()
+                    finish_one()
         except BaseException as e:  # noqa: BLE001 - recorded, re-raised by the main thread
             with lock:
                 errors.append(e)
@@ -279,16 +410,25 @@ def run_pool(endpoints: list[Endpoint], items: list, threads: int, fn, on_result
 
     ths = [threading.Thread(target=worker, args=(ep,), daemon=True, name=f"llm-{i}-{j}")
            for i, ep in enumerate(endpoints) for j in range(max(1, int(threads)))]
-    for t in ths:
-        t.start()
-    while any(t.is_alive() for t in ths):
+    down = False
+    try:
+        for t in ths:  # inside the try: an interrupt while starting also stops what has started
+            t.start()
+        while any(t.is_alive() for t in ths):
+            for t in ths:
+                t.join(timeout=0.2)
+            with lock:
+                if all(ep.dropped for ep in endpoints) and pending[0] > 0 and not stop.is_set():
+                    down = True
+                    stop.set()
+    finally:
+        stop.set()
+        deadline = time.monotonic() + JOIN_SECONDS
         for t in ths:
-            t.join(timeout=0.2)
-        with lock:
-            if all(ep.dropped for ep in endpoints) and pending[0] > 0:
-                stop.set()
+            if t.ident is not None:
+                t.join(timeout=max(0.0, deadline - time.monotonic()))
     if errors:
         raise errors[0]
-    if pending[0] > 0:
-        raise ServiceDown("every endpoint failed 3 requests in a row; finished work is kept. Last errors: "
+    if down or pending[0] > 0:
+        raise ServiceDown("every endpoint failed 3 distinct requests in a row; finished work is kept. Last errors: "
                           f"{[ep.last_error for ep in endpoints]}")

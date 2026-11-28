@@ -46,13 +46,18 @@ class FakeChat:
     """``(url, body | None, key | None) -> (status, json)``; records every call."""
 
     def __init__(self, *, served: str = SERVED, version: str | None = LOCK_VERSION, answer=None, garbage_if=None,
-                 status: int = 200, fail_if=None, reject_if=None):
+                 status: int = 200, fail_if=None, reject_if=None, cut_if=None, during=None, max_model_len=None,
+                 reject_message: str = "prompt too long"):
         self.served, self.version = served, version
         self.answer = answer  # (user text, n-th attempt) -> dict | str
         self.garbage_if = garbage_if
         self.status = status
         self.fail_if = fail_if  # user text -> True: HTTP 503
         self.reject_if = reject_if  # user text -> True: HTTP 400
+        self.cut_if = cut_if  # (user text, body) -> True: the answer is cut (finish_reason "length")
+        self.during = during  # (user text, body) -> None: called while a request is answered
+        self.max_model_len = max_model_len
+        self.reject_message = reject_message
         self.calls: list = []
         self.lock = threading.Lock()
 
@@ -68,14 +73,19 @@ class FakeChat:
             if url.endswith("/version"):
                 return (200, {"version": self.version}) if self.version else (404, {})
             if url.endswith("/models"):
-                return 200, {"object": "list", "data": [{"id": self.served, "object": "model"}]}
+                m = {"id": self.served, "object": "model"}
+                if self.max_model_len:
+                    m["max_model_len"] = self.max_model_len
+                return 200, {"object": "list", "data": [m]}
             return 404, {}
         user = body["messages"][1]["content"]
         attempt = sum(1 for m in body["messages"] if m["role"] == "user")
         if self.fail_if is not None and self.fail_if(user):
             return 503, {"error": {"message": "overloaded"}}
         if self.reject_if is not None and self.reject_if(user):
-            return 400, {"error": {"message": "prompt too long"}}
+            return 400, {"error": {"message": self.reject_message}}
+        if self.during is not None:
+            self.during(user, body)
         if self.status != 200:
             return self.status, {"error": {"message": f"HTTP {self.status}"}}
         if "situates" in body["messages"][0]["content"]:
@@ -86,8 +96,11 @@ class FakeChat:
         else:
             a = self.answer(user, attempt) if self.answer else good_meta(user)
             content = a if isinstance(a, str) else json.dumps(a)
+        finish = "length" if (self.cut_if is not None and self.cut_if(user, body)) else "stop"
+        if finish == "length":
+            content = content[: len(content) // 2]
         return 200, {"choices": [{"index": 0, "message": {"role": "assistant", "content": content},
-                                  "finish_reason": "stop"}],
+                                  "finish_reason": finish}],
                      "usage": {"prompt_tokens": len(user) // 4, "completion_tokens": len(content) // 4}}
 
 
