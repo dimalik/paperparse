@@ -712,17 +712,18 @@ def facet_values(corpus: Path, kind: str, match: str | None = None, limit: int =
         con.close()
 
 
-def facts_matching(corpus: Path, *, n_task: str, n_dataset: str | None = None, n_metric: str | None = None,
-                   limit: int = 32_000) -> list[dict] | None:
-    """Grounded tuples whose stored norms equal the given ones (already normalised, aliases applied),
-    read-only, by paper id and fact id; at most ``limit`` (≤ 32 000). None without ``enrich.sqlite``."""
+def facts_matching(corpus: Path, *, n_task: str | None = None, n_dataset: str | None = None,
+                   n_metric: str | None = None, limit: int = 32_000) -> list[dict] | None:
+    """Grounded tuples whose stored norms equal the given ones (already normalised, aliases applied; a
+    missing one is not a condition), read-only, by paper id and fact id; at most ``limit`` (≤ 32 000).
+    None without ``enrich.sqlite``."""
     con = _open_ro(corpus)
     if con is None:
         return None
     try:
         cols = {r[1] for r in con.execute("PRAGMA table_info(fact)")}
-        conds, args = ["n_task = ?"], [n_task]
-        for col, v in (("n_dataset", n_dataset), ("n_metric", n_metric)):
+        conds, args = ["1 = 1"], []
+        for col, v in (("n_task", n_task), ("n_dataset", n_dataset), ("n_metric", n_metric)):
             if v:
                 conds.append(f"{col} = ?")
                 args.append(v)

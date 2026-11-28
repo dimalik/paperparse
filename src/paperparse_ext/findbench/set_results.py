@@ -33,7 +33,18 @@ parsed deterministically from the query text by ``query_slots`` (the prompt's fo
 <dataset or language>, <metric>"; the row's label is taken out of the task and given as ``system``; a
 language name in the dataset slot becomes ``language``); ``slots: "parsed"``, or ``"unparsed"`` with all
 null when the query does not follow the form. No model call and no prompt change: logged decisions stay
-current.
+current (orchestrator ruling, PKG-182).
+
+Parser coverage (``query_slots``): the query must start with "results for|of <task> on <dataset or
+language>" (an optional leading "the"); the metric is the text after the first comma (a leading "as",
+"measured by/in", "in terms of", "using", "by", "with" is dropped). The row's label (``row_header``) is cut
+out of the task together with "of/by/for/with/using the … system/model/method/approach/variant"; the
+dataset slot loses leading articles and a trailing "(dev/test/validation) set/split/data/benchmark". A single
+language name (85 ISO 639-1 names of ``corpus.results.LANGUAGES``) becomes ``language``; a language pair
+("English-German") stays the dataset. Not covered (``unparsed``, or a slot left null): any other word
+order ("BLEU of X on Y"), a metric before the dataset, two "on" phrases (the first splits), languages
+outside the list, system names that differ from the row label. ``results_bench.slot_coverage`` reports
+the filled share per slot.
 """
 
 from __future__ import annotations
@@ -446,7 +457,9 @@ def query_slots(query: str, row_header: str | None = None) -> dict:
     rh = " ".join((row_header or "").split())
     if rh and re.search(re.escape(rh), task, re.I):
         out["system"] = rh
-        task = re.sub(r"\s+", " ", re.sub(re.escape(rh), " ", task, flags=re.I)).strip(" ,;:-")
+        phrase = (r"(?i)(?:\b(?:of|by|for|with|using|from)\s+)?(?:\b(?:the|a|an)\s+)?" + re.escape(rh)
+                  + r"(?:\s+(?:system|model|method|approach|variant)s?\b)?")
+        task = re.sub(r"\s+", " ", re.sub(phrase, " ", task)).strip(" ,;:-")
         task = re.sub(r"^(?:the|a|an)\s+|\s+(?:the|a|an|of|for|with|by|using)$", "", task, flags=re.I).strip()
     elif rh and re.search(re.escape(rh), query or "", re.I):
         out["system"] = rh

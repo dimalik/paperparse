@@ -284,12 +284,12 @@ def test_ground_format_change_regrounds_without_requests(corpus, monkeypatch):
     rec = json.loads(store.record_path(corpus, PID_A, PROF_ID).read_text())
     assert rec["meta"]["tasks"][0]["grounded"] is True
     monkeypatch.setattr(ground, "fold", lambda s: "")  # a changed fold rule: nothing grounds any more
-    monkeypatch.setattr(run, "GROUND_FORMAT", 2)
+    monkeypatch.setattr(run, "GROUND_FORMAT", run.GROUND_FORMAT + 1)
     fake = FakeChat()
     out = _run(corpus, fake)
     assert fake.chat_calls == [] and out["regrounded"] == 3
     rec = json.loads(store.record_path(corpus, PID_A, PROF_ID).read_text())
-    assert rec["meta"]["tasks"][0]["grounded"] is False and rec["profile"]["params"]["run"]["ground_format"] == 2
+    assert rec["meta"]["tasks"][0]["grounded"] is False and rec["profile"]["params"]["run"]["ground_format"] == run.GROUND_FORMAT
     assert _facet_papers(corpus) == {PID_A, PID_B, PID_C} and "task" not in {
         k for (k,) in sqlite3.connect(corpus / "enrich.sqlite").execute("SELECT kind FROM facet")}
 

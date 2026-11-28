@@ -2,8 +2,10 @@
 (PKG-20261127-182; design §6c), with table-row retrieval as the fallback.
 
 Tuples path (``path: "tuples"``): the arguments are normalised with ``enrich.store.query_norm`` (aliases of
-``enrich/aliases.json`` applied); a tuple matches on ``n_task`` (required) and, when given, ``n_dataset``,
-``n_metric`` (equal norms) and ``system`` (equal ``norm_term``). ``language``: the tuple's ``n_language``
+``enrich/aliases.json`` applied); every argument given is a condition and none is required (at least one of
+task, metric, dataset, system must be given): ``n_task``, ``n_dataset``, ``n_metric`` (equal norms) and
+``system`` (equal ``norm_term``). The task is optional because the model fills it only when the table, caption
+or mention sentences state it (about 1 tuple in 5 on the fold smoke). ``language``: the tuple's ``n_language``
 is the language, or the language's name (``LANGUAGES``, the ``language`` aliases) occurs as whole words in
 the tuple's dataset, row header or column header — a bare code (``it``) counts there only as an upper-case
 token (``IT``) or inside a pair (``en-it``, ``it→en``), since free text is full of short words.
@@ -157,7 +159,7 @@ def _tuples(corpus: Path, store, *, task, dataset, language, metric, system, k) 
     from ..enrich.schema import norm_term
     from ..enrich.store import current_facts_profile, current_profile, facts_matching, load_aliases, query_norm
     aliases = load_aliases(corpus)
-    q = {"task": query_norm(aliases, "task", task),
+    q = {"task": query_norm(aliases, "task", task) if task else None,
          "dataset": query_norm(aliases, "dataset", dataset) if dataset else None,
          "metric": query_norm(aliases, "metric", metric) if metric else None}
     info = {"normalised": {**q, "system": norm_term(system) if system else None},
@@ -223,13 +225,15 @@ def _rows(corpus: Path, store, query: str, k: int) -> dict:
     return out
 
 
-def find_results(corpus, *, task: str, dataset: str | None = None, language: str | None = None,
+def find_results(corpus, *, task: str | None = None, dataset: str | None = None, language: str | None = None,
                  metric: str | None = None, system: str | None = None, k: int = 20, rows_too: bool = False,
                  store=None) -> dict:
     """See the module notes. ``k``: tables (1–100). ``store``: an open corpus store (default: the corpus's
-    ``corpus.sqlite``, opened and closed here). ``ValueError`` without a task."""
-    if not (task or "").strip():
-        raise ValueError("task is required")
+    ``corpus.sqlite``, opened and closed here). ``ValueError`` without any of task, metric, dataset, system."""
+    task, dataset, language, metric, system = (x.strip() if isinstance(x, str) and x.strip() else None
+                                               for x in (task, dataset, language, metric, system))
+    if not (task or metric or dataset or system):
+        raise ValueError("give at least one of task, metric, dataset, system")
     k = max(1, min(100, int(k)))
     corpus = Path(corpus)
     st, opened = _store(corpus, store)

@@ -145,3 +145,18 @@ def test_step11_runs_scores_and_resumes(tmp_path):
         assert ladder.plan_step(11, {"results_queries": 0, "qvecs": {}}, {"chosen": {}})[0] == []
     finally:
         st.close()
+
+
+def test_slot_parser_coverage():
+    from paperparse_ext.findbench.results_bench import slot_coverage
+    s = query_slots("results for widget translation of the ours plus augmentation system on the WMT widget benchmark, "
+                    "chrF", "ours plus augmentation")
+    assert (s["task"], s["dataset"], s["metric"], s["system"]) == ("widget translation", "WMT widget", "chrF",
+                                                                  "ours plus augmentation")
+    qs = [{"qid": str(i), "target": "result", "query": t, "source": {"locator": {"object_id": "t"}},
+           "gold": {"cell": {"row_header": "X"}}}
+          for i, t in enumerate(["results for parsing on Italian, LAS", "results for NER on CoNLL-2003, F1",
+                                 "BLEU of X on WMT14", "results for X summarization on CNN/DM"])]
+    cov = slot_coverage(qs)
+    assert cov == {"n": 4, "parsed": 0.75, "task": 0.75, "dataset": 0.5, "language": 0.25, "metric": 0.5,
+                   "system": 0.25, "dataset_or_language": 0.75}

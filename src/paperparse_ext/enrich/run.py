@@ -56,7 +56,7 @@ __all__ = ["run_meta", "measure", "failed_path", "runs_path", "current_record", 
 
 # Bump by hand when ``enrich/ground.py`` (or the norms of ``enrich/schema.py``) change a computed field
 # of a stored record: reused records are then grounded again, without a model call.
-GROUND_FORMAT = 1
+GROUND_FORMAT = 2  # 2 (PKG-182): header_path keeps non-bare numeric headers (80%, $k = 0$)
 TOP_FACETS = 30
 CONFIG_K = 20
 MIN_RETRY_TOKENS = 256

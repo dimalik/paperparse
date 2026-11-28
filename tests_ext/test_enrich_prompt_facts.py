@@ -157,3 +157,28 @@ def test_numeric_row_label_and_header_path_metric(tmp_path):
     rec = _put(corpus, [_item(row=2, col=1, value="10914", row_header="2", col_header="Energy / uJ",
                               metric="Energy / uJ", task="", dataset="", language="", system="")])
     assert rec["facts"][0]["grounded"], rec["facts"][0]["checks"]
+
+
+def test_header_path_keeps_non_bare_numeric_headers():
+    from paperparse_ext.enrich.tables import bare_number, header_path
+    g = [["Method", "$k = 0$", "80%", "3"], ["FARCH", "68.1", "**90.1**", "5,926"], ["Other", "51.3%", "1", "2"]]
+    assert header_path(g, 1, 1) == ["$k = 0$"] and header_path(g, 1, 2) == ["80%"]
+    assert header_path(g, 1, 3) == []                     # a bare number is never a header
+    assert header_path(g, 2, 1) == ["$k = 0$"]            # data rows below the first bare number never join
+    assert [bare_number(x) for x in ("61.5", "**90.1**", "5,926", "80%", "$k = 0$", "F0.5")] == [
+        True, True, True, False, False, False]
+
+
+def test_numeric_looking_column_header_grounds(tmp_path):
+    from results_helpers import add_doc
+    doc = make_enrich_doc(SHA_A)
+    _table(doc, RESULTS)["html"] = ("<table><thead><tr><th>Method</th><th>$k = 0$</th><th>80%</th></tr></thead>"
+                                    "<tr><td>FARCH</td><td>68.1</td><td>5,926</td></tr>"
+                                    "<tr><td>Other</td><td>70.2</td><td>6,001</td></tr></table>")
+    corpus = tmp_path / "corpus"
+    add_doc(corpus, tmp_path, doc, "a")
+    rec = _put(corpus, [_item(row=1, col=1, value="68.1", row_header="FARCH", col_header="$k = 0$", metric="F0.5",
+                              task="", dataset="", language="", system=""),
+                        _item(row=1, col=2, value="5,926", row_header="FARCH", col_header="80%", metric="F0.5",
+                              task="", dataset="", language="", system="")])
+    assert [f["grounded"] for f in rec["facts"]] == [True, True], [f["checks"] for f in rec["facts"]]

@@ -164,7 +164,7 @@ def _build() -> argparse.ArgumentParser:
     p.add_argument("--db", help="index file whose directory holds enrich.sqlite (default the corpus)")
     p = cmd("find-results", "results for a task (on a dataset / language): grounded result tuples, else table rows "
                             "(PKG-182)")
-    p.add_argument("--task", required=True)
+    p.add_argument("--task", help="optional; at least one of --task, --metric, --dataset, --system")
     p.add_argument("--dataset")
     p.add_argument("--language", help="a language name or ISO 639 code")
     p.add_argument("--metric")

@@ -6,7 +6,7 @@ import re
 
 from ..chandra.htmlmd import soup_of, table_grid
 
-__all__ = ["grid", "number", "numbers", "numeric_cells", "header_path", "label"]
+__all__ = ["grid", "number", "numbers", "numeric_cells", "header_path", "label", "bare_number"]
 
 _SEP_CELL = re.compile(r"^:?-{2,}:?$")
 _STRIP = re.compile(r"\*\*|__|[*_`$]")
@@ -144,9 +144,35 @@ def numeric_cells(table: dict) -> list[dict]:
     return out
 
 
+_BARE = re.compile(r"[-+]?\d+(?:[.,]\d+)*")
+
+
+def bare_number(text) -> bool:
+    """The cell is a bare number (emphasis and ``$`` stripped): no ``=``, unit, sign word or label —
+    ``61.5``, ``**90.1**``, ``5,926``; not ``80%``, ``$k = 0$``, ``F0.5``."""
+    return bool(_BARE.fullmatch(_clean(text).strip()))
+
+
 def header_path(g: list[list[str]], row: int, col: int) -> list[str]:
-    """The column header components of a cell: non-empty, non-numeric cells above it, top down."""
-    return [g[i][col] for i in range(row) if col < len(g[i]) and g[i][col].strip() and number(g[i][col]) is None]
+    """The column header components of a cell: non-empty cells above it, top down, that are not numbers.
+    A cell holding a number counts as a header (``80%``, ``$k = 0$``) when it is not a bare number
+    (``bare_number``) and lies above the first data row (most of its non-empty cells bare numbers); bare numbers
+    never do."""
+    def data_row(r: list[str]) -> bool:  # most non-empty cells are bare numbers
+        cells = [x for x in r if x.strip()]
+        return bool(cells) and 2 * sum(bare_number(x) for x in cells) > len(cells)
+
+    first = next((i for i, r in enumerate(g) if data_row(r)), len(g))
+
+    def head(i: int) -> bool:
+        x = g[i][col]
+        if not x.strip():
+            return False
+        if number(x) is None:
+            return True
+        return i < first and not bare_number(x)
+
+    return [g[i][col] for i in range(row) if col < len(g[i]) and head(i)]
 
 
 def label(caption_md) -> str | None:

@@ -115,3 +115,16 @@ def test_cli_and_order_by_year(tmp_path):
     years = [x["year"] for x in res["facts"]]
     assert res["path"] == "tuples" and years == sorted(years, reverse=True) and years[0] == 2024
     assert res["facts"][0]["arxiv_id"] == "2401.00001"
+
+
+def test_task_is_optional(tmp_path):
+    import pytest
+    corpus = _corpus(tmp_path)
+    _put_lang(corpus)
+    out = find_results(corpus, metric="F0.5", language="it")
+    assert out["path"] == "tuples" and [f["system"] for f in out["facts"]] == ["Baseline", "GECToR"]
+    assert out["tuples"]["normalised"]["task"] is None
+    assert find_results(corpus, system="GECToR", language="English")["n"] == 1
+    assert find_results(corpus, task="grammatical error correction", metric="BLEU")["path"] == "rows"
+    with pytest.raises(ValueError):
+        find_results(corpus, language="it")

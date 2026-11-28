@@ -15,7 +15,8 @@ index build — is unchanged):
 - ``find-results``: ``corpus.results.find_results`` with the query's structured form (``source.task``,
   ``dataset``, ``language``, ``metric``, ``system`` written by ``set_results.query_slots``; parsed from the
   query text the same way for a set built before them); items: its tuples, or on the rows path its rows as
-  above. A query without a task slot calls it with the query text as the task (the rows path follows).
+  above. A query whose form was not parsed (no task, metric, dataset or system) gets the rows path with the
+  query text, as ``find-results`` would.
 
 Scores per (variant, query): ``cell_hit@5`` — 1 when one of the first 5 distinct items (tuples deduped by
 cell, rows by table row) shows the gold cell: a tuple at the gold (paper, table, row, col), a tuple of the
@@ -36,13 +37,13 @@ import time
 from pathlib import Path
 from typing import Callable, Sequence
 
-__all__ = ["RESULTS_RUNS", "VARIANTS", "K", "result_queries", "slots_of", "run_step11", "load_results",
+__all__ = ["slot_coverage", "RESULTS_RUNS", "VARIANTS", "K", "result_queries", "slots_of", "run_step11", "load_results",
            "score_lines", "shown_items", "hit_item", "labels_agree"]
 
 RESULTS_RUNS = "bench/runs/results"
 VARIANTS = ("rows", "find-results")
 K = 5
-STEP11_FORMAT = 1
+STEP11_FORMAT = 2  # 2: task optional in find-results
 
 
 def result_queries(queries: Sequence[dict]) -> list[dict]:
@@ -62,6 +63,22 @@ def slots_of(q: dict) -> dict:
             "slots": src.get("slots", "parsed")}
     cell = (q.get("gold") or {}).get("cell") or {}
     return query_slots(q.get("query") or "", cell.get("row_header"))
+
+
+def slot_coverage(queries: Sequence[dict]) -> dict:
+    """``{n, parsed, task, dataset, language, metric, system}``: shares of the results queries with each slot
+    filled (``slots_of``)."""
+    qs = result_queries(queries)
+    sl = [slots_of(q) for q in qs]
+    n = len(sl)
+
+    def share(f):
+        return round(sum(1 for x in sl if f(x)) / n, 4) if n else None
+
+    out = {"n": n, "parsed": share(lambda x: x.get("slots") == "parsed")}
+    out.update({k: share(lambda x, k=k: bool(x.get(k))) for k in ("task", "dataset", "language", "metric", "system")})
+    out["dataset_or_language"] = share(lambda x: bool(x.get("dataset") or x.get("language")))
+    return out
 
 
 def _sha(obj) -> str:
@@ -166,8 +183,9 @@ def _call(variant: str, root: Path, store, q: dict, slots: dict) -> dict:
     from ..corpus.results import _rows, find_results
     if variant == "rows":
         return {"path": "rows", "rows": _rows(root, store, q["query"], K)}
-    task = slots.get("task") or q["query"]
-    return find_results(root, task=task, dataset=slots.get("dataset"), language=slots.get("language"),
+    if not any(slots.get(x) for x in ("task", "metric", "dataset", "system")):  # unparsed: rows path, as find-results
+        return {"path": "rows", "facts": [], "n": 0, "rows": _rows(root, store, q["query"], K)}
+    return find_results(root, task=slots.get("task"), dataset=slots.get("dataset"), language=slots.get("language"),
                         metric=slots.get("metric"), system=slots.get("system"), k=K, store=store)
 
 
@@ -225,8 +243,12 @@ def run_step11(root: Path, store, queries: Sequence[dict], *, log: Callable | No
                    "status": "ok" if not errors else "failed"}
         if log:
             log(f"step 11 {v}: {len(lines)} queries ({ran} run, {reused} reused, {errors} errors)")
+    cov = slot_coverage(queries)
+    if log:
+        log(f"step 11 query slots filled: {cov}")
     write_text_atomic(out_dir / "meta.json", json.dumps({"format": STEP11_FORMAT, "facts_digest": digest,
-                                                         "variants": meta}, indent=1, sort_keys=True) + "\n")
+                                                         "variants": meta, "slot_coverage": cov},
+                                                        indent=1, sort_keys=True) + "\n")
     return meta
 
 
