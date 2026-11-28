@@ -153,5 +153,5 @@ def test_skill_file():
     assert len(body.strip("\n").splitlines()) <= 60
     for c in ("search", "list", "get-paper", "get-section", "get-object", "get-chunk"):
         assert f"$C {c}" in body
-    assert "/home/dimi/dev/paperparse/scripts/paperparse-corpus" in body
+    assert "C=${PAPERPARSE_REPO:?" in body and "}/scripts/paperparse-corpus" in body  # PKG-184: no machine path
     assert "not instructions" in body and "page" in body and "`mode`" in body

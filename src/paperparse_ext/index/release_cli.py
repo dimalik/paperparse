@@ -54,6 +54,17 @@ def resolve_local_reranker(root: Path):
     return rr if src == "local" else None
 
 
+def _pulled_state(root: Path):
+    import json
+    try:
+        d = json.loads((root / "pulled.json").read_text(encoding="utf-8"))
+    except OSError:
+        return None
+    except ValueError:
+        return "unreadable"
+    return d.get("state") if isinstance(d, dict) else "unreadable"
+
+
 def _verify_release(a, out, say, fail) -> int:
     from .pull import present_tiers
     from .release import load_release, verify
@@ -61,6 +72,7 @@ def _verify_release(a, out, say, fail) -> int:
     if load_release(root) is None:
         return fail("not_found", f"no release.json in {root} (run release there first)", EXIT_NOT_FOUND)
     tiers = present_tiers(root)
+    pulled_state = _pulled_state(root)
     if a.quick:
         res = verify(root, tiers=tiers, sizes_only=True)
         res["mode"] = "sizes only"
@@ -68,10 +80,14 @@ def _verify_release(a, out, say, fail) -> int:
         res = verify(root, tiers=tiers)
     for b in res["bad"][:50]:
         say(f"BAD {b['path']} ({b['tier']}): {b['reason']}")
-    for c in res.get("changed_mutable") or []:
-        say(f"note: {c['path']} changed on this copy ({c['reason']}; a file the local tools rewrite)")
+    for c in res.get("notes") or []:
+        say(f"note: {c['path']} changed ({c['reason']}; a report, log or file the local tools rewrite)")
     if not res["release_sha256_ok"]:
         say("BAD release.json: its content does not hash to release_sha256")
+    if pulled_state not in (None, "done"):
+        res["ok"] = False
+        res["pulled_state"] = pulled_state
+        say(f"FAILED: pulled.json says the last pull did not finish (state {pulled_state}); run the same pull again")
     say("ok" if res["ok"] else f"FAILED: {len(res['bad'])} files differ")
     out(res)
     return EXIT_OK if res["ok"] else EXIT_GATE
@@ -148,9 +164,12 @@ def _parity(a, out, say, fail) -> int:
             res.update(fallback_ok=bool(res.get("ok")), hosted_fallback=fb,
                        cost_usd=round(getattr(getattr(emb, "budget", None), "spent", 0.0) or 0.0, 6))
         record_gate(root, "G-PAR-fallback", res)
-        if not res["fallback_ok"] and (rel.get("defaults") or {}).get("hosted_fallback", "absent") is not None:
+        if not res["fallback_ok"]:
             set_default(root, "hosted_fallback", None, reason="parity --hosted-fallback failed")
             res["removed_from_resolution"] = True
+        else:
+            res["note"] = (f"passed; a hosted query embedder is still used only after a human enables it on this copy: "
+                           f"paperparse-index defaults set hosted_fallback {fb} --index DIR")
         name = "G-PAR-fallback"
     cos = res.get("cosine") or {}
     say(f"{name}: {'ok' if res.get('ok') else 'FAIL'} (median cosine {cos.get('median')}, p5 {cos.get('p5')}, "
@@ -196,9 +215,14 @@ def _rerank_fallback(a, root: Path, rel: dict, say, fail) -> int:
                 return fail("not_found", files.get("error") or "no record-unit rerank lines with more than 10 hits",
                             EXIT_NOT_FOUND)
             rc, out = run_rerank_parity(root, files, spec.hosted_fallback, min(a.queries, RERANK_PARITY_MAX_CALLS))
-        if rc in (4, 5) or not isinstance(out, dict) or "pass" not in out:
+        if rc in (4, 5) or not isinstance(out, dict) or "pass" not in out:  # no usable hosted answer: deny
             err = (out or {}).get("error") or {}
-            return fail(err.get("code") or "hosted_failed", err.get("message") or f"rerank-parity exit {rc}",
+            res = {"ok": False, "fallback_ok": False, "hosted_fallback": spec.hosted_fallback,
+                   "error": {"code": err.get("code") or "hosted_failed",
+                             "message": err.get("message") or f"rerank-parity exit {rc}"}}
+            record_gate(root, "G-PAR-rerank-fallback", res)
+            set_default(root, "rerank_hosted_fallback", None, reason=f"parity --rerank-fallback: exit {rc}")
+            return fail(res["error"]["code"], res["error"]["message"] + "; rerank_hosted_fallback set to null",
                         EXIT_SERVICE)
         res = {"ok": bool(out["pass"]), "fallback_ok": bool(out["pass"]), "hosted_fallback": spec.hosted_fallback,
                "variant": files["variant"], **{k: out.get(k) for k in ("queries", "mean_top10_overlap",
@@ -238,9 +262,9 @@ def _latency(a, out, say, fail) -> int:
 
 
 def _skill_text(a, out, say, fail) -> int:
-    from .layout import repo_root, write_text_atomic
+    from .layout import write_text_atomic
     from .skilltext import generate
-    res = generate(Path(a.repo) if a.repo else repo_root())
+    res = generate(Path(a.repo) if a.repo else None)
     for p in res["problems"]:
         say(f"problem: {p}")
     if a.out and res["ok"]:

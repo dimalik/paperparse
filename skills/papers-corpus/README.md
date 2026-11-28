@@ -1,11 +1,18 @@
 # papers-corpus skill — for the human who installs it
 
-`SKILL.md` is generated; do not edit it by hand:
+`SKILL.md` is generated; do not edit it by hand. The committed text finds the commands through
+`$PAPERPARSE_REPO` (set it to this checkout in your shell profile) and names nothing of a machine:
 
-    scripts/paperparse-index skill-text --repo /path/to/this/checkout --out skills/papers-corpus/SKILL.md
+    scripts/paperparse-index skill-text --out skills/papers-corpus/SKILL.md
 
-The generator checks every command it names with `--help` and refuses a text with a credential path,
-a host name or a `user@host` in it (exit 1, the problems listed).
+To install a copy that names this checkout's path instead (no environment variable needed), render it at
+install time into the skill directory outside the repository, e.g.:
+
+    scripts/paperparse-index skill-text --repo "$PWD" --out ~/.claude/skills/papers-corpus/SKILL.md
+    cp -r skills/papers-corpus/references ~/.claude/skills/papers-corpus/
+
+The generator checks every command it names with `--help` and refuses a committed text with a home
+directory, a user or host name, a `user@host` or a credential path in it (exit 1, the problems listed).
 
 ## Two corpora
 
@@ -33,20 +40,30 @@ a host name or a `user@host` in it (exit 1, the problems listed).
   shows whether the query servers (dense search, rerank) are up; starting them stays a human action on
   the server (`PP_GPUS=0 scripts/serve-model.sh query start`).
 
-## Release defaults and query models
+## Release defaults and paid calls (deny by default)
 
-A release corpus searches with its own defaults (`release.json: defaults`: embedder, vector set, lists
-per target, card profile, rerank model and pool, the sweeps' adopted params, `results`); any option given
-on the command line wins, and the output names what was taken (`release_defaults.applied`). Query
-models are local first (`scripts/serve-model.sh query start`, or `PAPERPARSE_EMBED_ENDPOINT`); the
-registry's hosted fallback is used only when the release's `defaults.hosted_fallback` names one (set to
-`null` by a failed `parity --hosted-fallback`) and is always named in `degraded`. An index directory
-without a release never uses a hosted query embedder unless `--query-embedder allow-hosted` is given.
-Edit a copy's defaults with `scripts/paperparse-index defaults set KEY VALUE --index DIR`.
+A release corpus searches with its own defaults (`release.json: defaults`: embedder, vector set, first
+stage, lists per target, card profile, rerank model and pool, the sweeps' adopted params, `results` for
+`find-results`); any option given on the command line wins, and the output names what was taken
+(`release_defaults.applied`). Precedence when the release is made: the full release's defaults (a sample
+built with `init --sample-of`) < bench choices < the regression pack's adopted variant < the sweeps.
+
+Query models are local first (`scripts/serve-model.sh query start`, or `PAPERPARSE_EMBED_ENDPOINT`). A
+hosted call is never made by default: a release writes `hosted_fallback` and `rerank_hosted_fallback` as
+`null` and records the registry's fallbacks under `*_candidate`. A hosted model is used only
+
+- per call: `--query-embedder allow-hosted`, `--rerank-fallback allow-hosted`, or an explicit hosted
+  `--rerank <provider/model>`; or
+- when a human enables it on that copy, after `parity --hosted-fallback` / `--rerank-fallback` passed:
+  `scripts/paperparse-index defaults set hosted_fallback <candidate> --index DIR`.
+
+A failed parity check sets the field back to `null`. `--no-rerank` turns a default reranker off. The
+remote wrapper refuses every hosted opt-in.
 
 ## Laptop checks on the sample
 
     scripts/paperparse-findbench regress --index <sample> --update   # first time; afterwards without --update
     scripts/paperparse-index parity  --index <sample> --serving       # needs the local query embedder
     scripts/paperparse-index parity  --index <sample> --hosted-fallback   # < $0.01, needs the key
+    scripts/paperparse-index parity  --index <sample> --rerank-fallback   # ≤ 20 hosted rerank calls; needs bench/runs
     scripts/paperparse-index latency --index <sample>

@@ -120,8 +120,10 @@ def _store(corpus: Path, store):
         return store, False
     from .bundle import db_path
     from .db import open_db
+    from .read import release_tiers
+    rel, present = release_tiers(Path(corpus))
     p = db_path(Path(corpus))
-    if not p.is_file():
+    if not p.is_file() or (rel is not None and "T2" not in present):  # a release copy without a verified T2
         return None, False
     return open_db(p), True
 
@@ -242,7 +244,7 @@ def _rows(corpus: Path, store, query: str, k: int) -> dict:
 
 def find_results(corpus, *, task: str | None = None, dataset: str | None = None, language: str | None = None,
                  metric: str | None = None, system: str | None = None, k: int = 20, rows_too: bool = False,
-                 store=None) -> dict:
+                 store=None, results: str = "tuples") -> dict:
     """See the module notes. ``k``: tables (1–100). ``store``: an open corpus store (default: the corpus's
     ``corpus.sqlite``, opened and closed here). ``ValueError`` without any of task, metric, dataset, system."""
     task, dataset, language, metric, system = (x.strip() if isinstance(x, str) and x.strip() else None
@@ -253,12 +255,17 @@ def find_results(corpus, *, task: str | None = None, dataset: str | None = None,
     corpus = Path(corpus)
     st, opened = _store(corpus, store)
     try:
-        facts, info = _tuples(corpus, st, task=task, dataset=dataset, language=language, metric=metric,
-                              system=system, k=k)
+        if results not in ("tuples", "rows"):
+            raise ValueError(f"results must be tuples or rows, not {results!r}")
+        if results == "rows":
+            facts, info = [], {"skipped": "results = rows (release default or --results rows)"}
+        else:
+            facts, info = _tuples(corpus, st, task=task, dataset=dataset, language=language, metric=metric,
+                                  system=system, k=k)
         args = {"task": task, "dataset": dataset, "language": language, "metric": metric, "system": system, "k": k}
         note = NOTE + ("; the candidate tuples were capped at 32 000: narrow the query (more arguments)"
                        if info.get("capped") else "")
-        out: dict = {"path": "tuples" if facts else "rows", "args": args, "note": note}
+        out: dict = {"path": "tuples" if facts else "rows", "args": args, "note": note, "results": results}
         if facts:
             out.update(facts=facts, n=len(facts), n_tables=len({(f["paper_id"], f["table_id"]) for f in facts}),
                        labels_note=LABELS_NOTE)

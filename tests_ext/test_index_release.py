@@ -92,7 +92,14 @@ def test_mutable_files_are_notes_not_failures(sample, tmp_path):
     m["note"] = "rewritten by regress --update"
     (idx / "state" / "lex.json").write_text(json.dumps(m))
     rc, out, _ = run("verify-release", "--index", idx)
-    assert rc == 0 and out["changed_mutable"][0]["path"] == "state/lex.json"
+    assert rc == 0 and out["notes"][0]["path"] == "state/lex.json"
+    rep = idx / "reports" / "lex.md"  # R0 (wall-clock values): not part of the hash, a change is a note
+    rep.write_text(rep.read_text() + "edited\n")
+    rc, out, _ = run("verify-release", "--index", idx)
+    assert rc == 0 and {n["path"] for n in out["notes"]} == {"state/lex.json", "reports/lex.md"}
+    rel = release(idx)
+    body = R.release_sha256({**rel, "files": [e for e in rel["files"] if e["tier"] != "R0"]})
+    assert body == rel["release_sha256"]  # R0 entries do not enter the hash
 
 
 def test_defaults_set_keeps_release_sha256(sample, tmp_path):
@@ -145,31 +152,93 @@ def test_refused_while_sweeps_not_final_then_allowed(sample, tmp_path):
     rc, out, err = run("run", "release", "--index", idx, "--redo")
     assert rc == 0, err[-2000:]
     d = release(idx)["defaults"]
-    assert d["params"] == {"rrf_k": 30} and d["source"]["sweeps"] == "state" and d["source"]["sweeps_status"] == "final"
+    assert d["params"] == {"rrf_k": 30} and d["source"]["params"] == "sweeps state" and d["source"]["sweeps_status"] == "final"
 
 
-def test_defaults_from_bench_choices_regress_pack_and_results(tmp_path):
+def _layers(root, *, full=None, chosen=None, adopted=None, sweeps=None):
+    if chosen is not None:
+        write_json_atomic(root / "reports" / "bench.json", {"numbers": {"chosen": chosen}})
+    if adopted is not None:
+        write_json_atomic(root / "bench" / "regress" / "variants.json", {"variants": [{"name": "adopted", **adopted}]})
+    if sweeps is not None:
+        write_json_atomic(root / "bench" / "sweeps" / "state.json", {"sweeps": {"S-E": {"status": "adopted"}},
+                                                                     "adopted": sweeps})
+    return {"sample_of": {"build_id": "full", "defaults": full}} if full is not None else {}
+
+
+FULL = {"embedder": "qwen3-embedding-8b", "vector_form": {"dims": 512, "dtype": "float16"}, "text_form": "hdr_ctx",
+        "first_stage": "binary", "lists": {"paper": ["chunk-bm25", "facet"]}, "card_profile": "card0",
+        "rerank": {"model": "qwen3-reranker-8b", "pool": 100}, "results": "rows", "params": {"rrf_k": 10}}
+CHOSEN = {"arm": "qwen3-embedding-4b", "text_form": "hdr_llm", "first_stage": "exact", "card_profile": "card1",
+          "lists": ["chunk-bm25", "chunk-dense", "card-bm25", "row-bm25"], "rerank": "rerank-qwen3-reranker-4b@50",
+          "results": "tuples"}
+ADOPTED = {"embedder": "qwen3-embedding-0.6b", "vector_form": {"dims": 256, "dtype": "float16"}, "text_form": "hdr",
+           "first_stage": "hnsw", "lists": ["chunk-bm25", "chunk-dense"], "card_profile": "card0",
+           "params": {"rrf_k": 30}}
+SWEEPS = {"values": {"embedder": "qwen3-embedding-4b", "dims": 1024, "precision": "int8", "text_form": "hdr_llm",
+                     "ann.type": "ivfpq", "lists.facet": True, "lists.chunk-dense": False, "card_profile": "card1",
+                     "rerank_model": "qwen3-reranker-0.6b", "rerank_pool": 20},
+          "params": {"fusion": "wrrf"}}
+
+
+def test_defaults_precedence_one_rule_for_every_field(tmp_path):
+    """Ruling (review item 8): full release < bench chosen < regress adopted < sweeps, field by field."""
     root = tmp_path / "idx"
-    write_json_atomic(root / "reports" / "bench.json", {"numbers": {"chosen": {
-        "arm": "qwen3-embedding-4b", "text_form": "hdr_llm", "first_stage": "exact", "card_profile": "card1",
-        "lists": ["chunk-bm25", "chunk-dense", "card-bm25", "row-bm25"], "rerank": "rerank-qwen3-reranker-4b@50",
-        "results": "tuples"}}})
-    write_json_atomic(root / "bench" / "regress" / "variants.json", {"variants": [
-        {"name": "adopted", "embedder": "qwen3-embedding-4b", "vector_form": {"dims": 1024, "dtype": "float16"},
-         "text_form": "hdr_llm", "lists": ["chunk-bm25", "chunk-dense", "card-bm25", "row-bm25"]}]})
-    cfg = {"sweeps_adopted": {"params": {"fusion": "wrrf"}}, "sweeps_sha256": "abc"}
+    d = R.release_defaults(root, _layers(root, full=FULL))  # a sample of a full release: its defaults are the base
+    assert {k: d[k] for k in ("embedder", "first_stage", "card_profile", "results", "params")} == {
+        "embedder": "qwen3-embedding-8b", "first_stage": "binary", "card_profile": "card0", "results": "rows",
+        "params": {"rrf_k": 10}}
+    assert d["rerank"] == {"model": "qwen3-reranker-8b", "pool": 100} and d["source"]["embedder"] == "full release"
+    cfg = _layers(root, full=FULL, chosen=CHOSEN)
     d = R.release_defaults(root, cfg)
-    assert d["embedder"] == "qwen3-embedding-4b" and d["vector_form"] == {"dims": 1024, "dtype": "float16"}
-    assert d["first_stage"] == "flat" and d["card_profile"] == "card1" and d["text_form"] == "hdr_llm"
-    assert d["rerank"] == {"model": "qwen3-reranker-4b", "pool": 50} and d["reranker"] == "qwen3-reranker-4b"
-    assert d["lists"]["paper"] == ["chunk-bm25", "chunk-dense", "card-bm25", "row-bm25"]
-    assert d["lists"]["record"] == ["chunk-bm25", "chunk-dense"] and d["lists"]["table"][-1] == "row-bm25"
-    assert d["params"] == {"fusion": "wrrf"} and d["sweeps_sha256"] == "abc" and d["source"]["sweeps"] == "index.json"
-    assert d["hosted_fallback"] == "qwen/qwen3-embedding-4b"
-    # G-RES2 chose tuples, but the results stage has not passed here: rows, with a note
-    assert d["results"] == "rows" and "results stage" in d["results_note"]
+    assert d["embedder"] == "qwen3-embedding-4b" and d["first_stage"] == "flat" and d["text_form"] == "hdr_llm"
+    assert d["vector_form"] == FULL["vector_form"] and d["source"]["vector_form"] == "full release"
+    assert d["rerank"] == {"model": "qwen3-reranker-4b", "pool": 50} and d["source"]["rerank"] == "bench"
+    assert d["lists"]["table"][-1] == "row-bm25" and d["params"] == {"rrf_k": 10}
+    assert d["results"] == "rows" and "results stage" in d["results_note"]  # tuples chosen, results stage not passed
     write_json_atomic(root / "state" / "results.json", {"status": "done", "gate": "pass"})
     assert R.release_defaults(root, cfg)["results"] == "tuples"
+    cfg = _layers(root, full=FULL, chosen=CHOSEN, adopted=ADOPTED)
+    d = R.release_defaults(root, cfg)
+    assert (d["embedder"], d["first_stage"], d["card_profile"], d["text_form"]) == ("qwen3-embedding-0.6b", "hnsw",
+                                                                                     "card0", "hdr")
+    assert d["vector_form"] == {"dims": 256, "dtype": "float16"} and d["params"] == {"rrf_k": 30}
+    assert d["lists"]["paper"] == ["chunk-bm25", "chunk-dense"] and d["source"]["lists"] == "regress adopted"
+    assert d["rerank"]["model"] == "qwen3-reranker-4b"  # the pack has no rerank: bench stands
+    cfg = _layers(root, full=FULL, chosen=CHOSEN, adopted=ADOPTED, sweeps=SWEEPS)
+    d = R.release_defaults(root, cfg)
+    assert (d["embedder"], d["first_stage"], d["card_profile"], d["text_form"]) == ("qwen3-embedding-4b", "ivfpq",
+                                                                                     "card1", "hdr_llm")
+    assert d["vector_form"] == {"dims": 1024, "dtype": "int8"} and d["params"] == {"fusion": "wrrf"}
+    assert d["lists"]["paper"] == ["chunk-bm25", "facet"] and d["rerank"] == {"model": "qwen3-reranker-0.6b",
+                                                                              "pool": 20}
+    assert set(d["source"].values()) == {"sweeps state", "bench"}  # results stays with bench
+    # consent: never enabled by a release; the registry's fallbacks are candidates only
+    assert d["hosted_fallback"] is None and d["hosted_fallback_candidate"] == "qwen/qwen3-embedding-4b"
+    assert d["rerank_hosted_fallback"] is None and d["rerank_hosted_fallback_candidate"]
+    # an emitted config (index.json sweeps_adopted) stands in for a missing sweep state
+    (root / "bench" / "sweeps" / "state.json").unlink()
+    d = R.release_defaults(root, {**cfg, "sweeps_adopted": {"values": {"card_profile": "card0"}, "params": {"a": 1}}})
+    assert d["card_profile"] == "card0" and d["params"] == {"a": 1} and d["source"]["params"].startswith("sweeps emitted")
+
+
+def test_stray_versions_refused_before_anything_is_written(sample, tmp_path):
+    idx = copy(sample, tmp_path / "idx")
+    import shutil
+    shutil.rmtree(idx / "text")
+    (idx / "release.json").unlink()
+    from paperparse_ext.lit.catalog import open_catalog
+    cat = open_catalog(idx / "catalog.sqlite")
+    try:
+        from paperparse_ext.lit.resolve import upsert
+        w = upsert(cat, {"source": "local", "ids": {"arxiv": "2499.00001"}, "title": "Dropped"}, title_match=False)
+        cat.add_version(w.work_id, kind="local", paper_id="dropped0000000000", fidelity="chandra",
+                        pdf_sha256="d" * 64)
+    finally:
+        cat.close()
+    rc, out, _ = run("run", "release", "--index", idx, "--allow-incomplete-sweeps", "--redo")
+    assert rc == 2 and out["error"]["code"] == "catalog_stray_versions"
+    assert not (idx / "text").exists() and not (idx / "release.json").exists()
 
 
 def test_full_release_without_query_profile_records_not_run(tmp_path):
@@ -199,10 +268,20 @@ def test_init_sample_of_takes_the_full_config(tmp_path):
     assert sc["sample"] == 2 and sc["build_id"] == "pilot-2" and sc["embedders"] == ["qwen3-embedding-4b"]
     assert sc["sweeps_adopted"] == {"params": {"a": 1}} and sc["lex_variants"] == cfg["lex_variants"]
     assert sc["sample_of"]["build_id"] == "full" and len(sc["sample_of"]["index_sha256"]) == 64
+    assert sc["sample_of"]["defaults"] is None  # the full build has no release yet
     rc, out, _ = run("init", "--index", tmp_path / "s2", "--parsed", root, "--sample-of", full)
     assert rc == 2  # --sample-of needs --sample
     rel = R.build_release(s, sc, files=[], defaults={}, counts={})
     assert rel["kind"] == "sample" and rel["sample_of"] == "full"
+    write_json_atomic(full / "release.json", {"schema": "paperparse-release/1", "release_sha256": "a" * 64,
+                                              "defaults": {"card_profile": "card1", "params": {"rrf_k": 7}}})
+    s3 = tmp_path / "s3"
+    rc, out, err = run("init", "--index", s3, "--parsed", root, "--sample", "2", "--sample-of", full)
+    sc = json.loads((s3 / "index.json").read_text())
+    assert sc["sample_of"]["release_sha256"] == "a" * 64 and sc["sample_of"]["defaults"]["card_profile"] == "card1"
+    d = R.release_defaults(s3, sc)  # the sample's defaults start from the full release's
+    assert d["card_profile"] == "card1" and d["source"]["card_profile"] == "full release"
+    assert d["params"] == {"a": 1} and d["source"]["params"] == "sweeps emitted (index.json)"  # the sweeps win
 
 
 def test_identity_removes_versions_of_dropped_papers(tmp_path):
@@ -247,20 +326,24 @@ def test_identity_stage_prunes_after_a_paper_is_dropped(tmp_path):
 
 def test_skill_text_generated_and_checked():
     """The skill text names no command that fails ``--help``, has only name / description in its frontmatter, no
-    credential path, host or ``user@host``; the committed SKILL.md is the generated text."""
-    import re
+    credential path, home directory, user / host name or ``user@host``; the committed SKILL.md is the generated text
+    (commands through ``$PAPERPARSE_REPO``)."""
+    import getpass
 
     from paperparse_ext.index import skilltext
     from paperparse_ext.index.layout import repo_root
-    res = skilltext.generate(repo_root())
+    res = skilltext.generate()
     assert res["ok"], res["problems"]
     assert {c["command"] for c in res["commands"]} >= {"search", "find-results", "graph expand", "session search",
                                                         "judge", "paperparse-corpus-remote"}
     committed = (repo_root() / "skills" / "papers-corpus" / "SKILL.md").read_text(encoding="utf-8")
-    c_path = re.search(r"^    C=(\S+)$", committed, re.M).group(1)
-    assert committed == skilltext.render(Path(c_path).parents[1])
-    assert skilltext.forbidden(committed) == []
-    assert skilltext.forbidden("key in .config/paperparse/openrouter.env") != []
-    assert skilltext.forbidden("ssh me@gpu-box.example.org") != []
+    assert committed == skilltext.render() == res["text"]
+    assert "${PAPERPARSE_REPO:?" in committed and skilltext.forbidden(committed) == []
+    assert "allow-hosted" in committed and "unless the user asks" in committed
+    for bad in ("key in .config/paperparse/openrouter.env", "ssh me@gpu-box.example.org", "C=/Users/x/pp",
+                "/home" + "/someone/pp", f"path of {getpass.getuser()} here"):
+        assert skilltext.forbidden(bad) != [], bad
     rc, out, _ = run("skill-text")
     assert rc == 0 and out["ok"] and out["text"].startswith("---\nname: papers-corpus\ndescription: ")
+    inst = skilltext.generate(Path("/opt/pp"))  # install time: names that checkout, still checked
+    assert inst["ok"] and "C=/opt/pp/scripts/paperparse-corpus" in inst["text"] and "PAPERPARSE_REPO" not in inst["text"]

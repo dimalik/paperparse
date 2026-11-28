@@ -83,6 +83,10 @@ def _p1(page):
 
 
 def open_index(corpus: Path):
+    rel, present = release_tiers(corpus)
+    if rel is not None and "T2" not in present:  # a copy without a verified T2 (absent, or a pull not finished)
+        raise TierMissing(f"this copy of the release has no verified record index (tier T2): pull it "
+                          f"(paperparse-index pull --tier T2) or use scripts/paperparse-corpus-remote", tier="T2")
     db = db_path(corpus)
     if not db.is_file():
         raise NotFound(f"no index at {db}; run `add` or `rebuild`")
@@ -122,6 +126,15 @@ def _caption(by_id: dict, cid) -> str:
 
 
 def list_papers(corpus: Path, *, match: str | None = None, limit: int = 50) -> dict:
+    rel, present = release_tiers(corpus)
+    if rel is not None and "T2" not in present:
+        from .partial import PartialStore
+        st = PartialStore(corpus)
+        try:
+            return {"papers": st.list_papers(match=match, limit=max(1, int(limit))),
+                    "degraded": ["partial corpus: titles from arXiv metadata (no record index in this copy)"]}
+        finally:
+            st.close()
     if not db_path(corpus).is_file():
         return {"papers": []}
     store = open_index(corpus)

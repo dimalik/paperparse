@@ -26,7 +26,9 @@ Not listed: ``release.json`` itself and the release stage's own manifest, log an
 (text tars and figure trees stand for it), ``run/``, ``sessions/``, hidden names (temporary files, set-aside
 profiles), SQLite ``-shm`` files.
 
-``release_sha256`` is the sha256 of the canonical ``release.json`` without ``created`` (the only wall-clock value),
+``release_sha256`` is the sha256 of the canonical ``release.json`` with only the entries that are neither mutable
+nor R0 (``hashed``: reports and logs carry wall-clock values; a change there is a ``verify`` note), without
+``counts`` / ``tiers`` and without ``created`` (the only wall-clock value of the file),
 ``gates`` (measurements about the release, made on each machine), ``release``, ``release_sha256`` and the edit
 bookkeeping of ``defaults set``; with ``defaults_released`` (when present) standing for ``defaults``.
 A sample release's default pull set is T1–T4 with every vector set; a full release has none (it stays on the server).
@@ -51,7 +53,7 @@ __all__ = ["RELEASE_SCHEMA", "RELEASE_FILE", "PULLED_FILE", "TAR_PAPERS", "TIERS
            "tier_of", "tier_key", "build_text_tars", "build_enrich_tars", "list_files", "figure_trees",
            "release_defaults", "sweeps_status", "build_release", "release_sha256", "verify", "load_release",
            "set_default", "link_sample", "default_pull_set", "stray_versions", "file_list_text", "tree_sha256",
-           "tar_bytes", "MUTABLE_PREFIXES", "SAMPLE_STATS_NOTE", "FULL_STAYS", "record_gate", "write_release"]
+           "tar_bytes", "safe_rel", "safe_paper_id", "unsafe_entry", "hashed", "FIELDS", "MUTABLE_PREFIXES", "SAMPLE_STATS_NOTE", "FULL_STAYS", "record_gate", "write_release"]
 
 RELEASE_SCHEMA = "paperparse-release/1"
 RELEASE_FILE = "release.json"
@@ -111,9 +113,38 @@ def tier_of(rel: str, paper_ids: set | frozenset = frozenset()) -> tuple[str, st
     return "X", None
 
 
+_CTRL = re.compile(r"[\x00-\x1f\x7f]")
+_PID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
+
+
+def safe_rel(path) -> bool:
+    """A manifest path is used only when it is relative, has no ``..`` / empty / ``.`` part, does not start with
+    ``/`` or ``-`` and holds no control character (PKG-184 review: a release.json is untrusted input)."""
+    if not isinstance(path, str) or not path or path.startswith(("/", "-")) or _CTRL.search(path) or "\\" in path:
+        return False
+    return all(p not in ("", ".", "..") for p in path.split("/"))
+
+
+def safe_paper_id(pid) -> bool:
+    return isinstance(pid, str) and bool(_PID_RE.match(pid))
+
+
+def unsafe_entry(e) -> str | None:
+    """Why a ``release.json: files`` entry must not be used (None: it may)."""
+    if not isinstance(e, dict) or not safe_rel(e.get("path")):
+        return f"unsafe path {str((e or {}).get('path') if isinstance(e, dict) else e)[:80]!r}"
+    if not isinstance(e.get("bytes"), int) or e["bytes"] < 0 or not re.fullmatch(r"[0-9a-f]{64}", str(e.get("sha256"))):
+        return "unsafe entry (bytes / sha256)"
+    if e.get("kind") == "tree" and not all(safe_paper_id(p) for p in e.get("papers") or []):
+        return "unsafe paper id in a figure tree"
+    return None
+
+
 def tier_key(entry: dict) -> str:
     """``T3:<set>`` for a vector set's files, else the tier."""
-    return f"T3:{entry['slug']}" if entry.get("tier") == "T3" and entry.get("slug") else entry["tier"]
+    if not isinstance(entry, dict):
+        return "?"
+    return f"T3:{entry['slug']}" if entry.get("tier") == "T3" and entry.get("slug") else str(entry.get("tier"))
 
 
 # --- deterministic tars -----------------------------------------------------------------------------
@@ -206,8 +237,9 @@ def _sha256_file(path: Path) -> str:
     return h.hexdigest()
 
 
-def _walk(root: Path):
-    """Relative paths of regular files (links followed for files, never for directories), pruning excluded trees."""
+def _walk(root: Path, warn=None):
+    """Relative paths of regular files (links followed for files, never for directories: a linked directory is
+    skipped with a warning), pruning excluded trees."""
     for d, dirs, files in os.walk(root):
         rel_d = Path(d).relative_to(root).as_posix()
         rel_d = "" if rel_d == "." else rel_d
@@ -215,6 +247,10 @@ def _walk(root: Path):
         for x in sorted(dirs):
             r = f"{rel_d}/{x}" if rel_d else x
             if x.startswith(".") or (not rel_d and x in _EXCLUDED_TOP) or r in ("bench/sets/cache", "bench/regress/last"):
+                continue
+            if (Path(d) / x).is_symlink():
+                if warn:
+                    warn(f"warning: {r} is a linked directory: not part of the release (copy it in place)")
                 continue
             keep.append(x)
         dirs[:] = keep
@@ -224,12 +260,12 @@ def _walk(root: Path):
                 yield f"{rel_d}/{f}" if rel_d else f
 
 
-def list_files(root: Path, paper_ids: set, *, workers: int = 1, stamps: dict | None = None) -> list[dict]:
+def list_files(root: Path, paper_ids: set, *, workers: int = 1, stamps: dict | None = None, warn=None) -> list[dict]:
     """Every file of the release with its tier, bytes and sha256 (hashed on ``workers`` threads), sorted by path.
     ``stamps`` (a dict) receives ``{path: (size, mtime_ns)}`` as hashed (the stage's quick self-verify)."""
     root = Path(root)
     todo = []
-    for rel in _walk(root):
+    for rel in _walk(root, warn):
         t = tier_of(rel, paper_ids)
         if t is not None:
             todo.append((rel, t))
@@ -327,11 +363,74 @@ def _lists_by_target(lists) -> dict | None:
     return out or None
 
 
+def _vector_form(dims, precision) -> dict | None:
+    if dims is None and precision in (None, "float16"):
+        return None
+    return {"dims": dims, "dtype": "int8" if precision == "int8" else "float16"}
+
+
+def _apply_lists(base: list | None, values: dict) -> list | None:
+    """Sweep ``lists.<name>`` booleans (S-T) applied to a list set: true adds, false removes."""
+    keys = {k[len("lists."):]: v for k, v in values.items() if k.startswith("lists.")}
+    if not keys:
+        return None
+    out = list(base or ["chunk-bm25", "chunk-dense"])
+    for name, on in sorted(keys.items()):
+        if on and name not in out:
+            out.append(name)
+        if not on and name in out:
+            out.remove(name)
+    return out
+
+
+def _layer_full(d: dict) -> dict:
+    """The full release's defaults (a sample's base, ``sample_of.defaults``) as layer fields."""
+    lists = d.get("lists")
+    if isinstance(lists, dict):
+        lists = lists.get("paper") or lists.get("record")
+    return {"embedder": d.get("embedder"), "vector_form": d.get("vector_form"), "text_form": d.get("text_form"),
+            "first_stage": d.get("first_stage"), "lists": lists, "card_profile": d.get("card_profile"),
+            "rerank": d.get("rerank"), "results": d.get("results"), "params": d.get("params")}
+
+
+def _layer_chosen(c: dict) -> dict:
+    fs = c.get("first_stage")
+    return {"embedder": c.get("arm"), "text_form": c.get("text_form"), "first_stage": _FS_MAP.get(fs, fs),
+            "lists": c.get("lists"), "card_profile": c.get("card_profile"), "rerank": _rerank_of(c.get("rerank")),
+            "results": c.get("results") if c.get("results") in ("tuples", "rows") else None}
+
+
+def _layer_adopted(v: dict) -> dict:
+    fs = v.get("first_stage")
+    return {"embedder": v.get("embedder"), "vector_form": v.get("vector_form"), "text_form": v.get("text_form"),
+            "first_stage": _FS_MAP.get(fs, fs), "lists": v.get("lists"), "card_profile": v.get("card_profile"),
+            "params": v.get("params") or None}
+
+
+def _layer_sweeps(ad: dict, lists_base) -> dict:
+    vals = ad.get("values") or {}
+    rr = None
+    if vals.get("rerank_model"):
+        rr = {"model": vals["rerank_model"], "pool": vals.get("rerank_pool")}
+    vf = _vector_form(vals.get("dims"), vals.get("precision")) if ("dims" in vals or "precision" in vals) else None
+    return {"embedder": vals.get("embedder"), "vector_form": vf, "text_form": vals.get("text_form"),
+            "first_stage": vals.get("ann.type"), "lists": _apply_lists(lists_base, vals),
+            "card_profile": vals.get("card_profile"), "rerank": rr, "params": ad.get("params") or None}
+
+
+FIELDS = ("embedder", "vector_form", "text_form", "first_stage", "lists", "card_profile", "rerank", "results", "params")
+
+
 def release_defaults(root: Path, cfg: dict) -> dict:
-    """``release.json: defaults``: the bench choices (``reports/bench.json: numbers.chosen``, else
-    ``bench/ladder.json: chosen``) and the regression pack's ``adopted`` variant, the sweeps' adopted ``params``
-    (``bench/sweeps/state.json``, else ``index.json: sweeps_adopted``); without a bench, ``index.json``
-    (``embedders[0]``, ``reranker``). ``source`` says where each came from."""
+    """``release.json: defaults``, one precedence rule for every field (ruling, PKG-184 review): the full release's
+    defaults (a sample built with ``--sample-of``: ``index.json: sample_of.defaults``) are the base, the bench
+    choices (``reports/bench.json: numbers.chosen``, else ``bench/ladder.json: chosen``) override them, the
+    regression pack's ``adopted`` variant overrides those, and the sweeps' adopted values and params
+    (``bench/sweeps/state.json``, else ``index.json: sweeps_adopted``) override last. A field no layer sets falls
+    back to ``index.json`` (``embedders[0]``) or the only vector set. ``source.<field>`` names the layer used.
+
+    Consent (deny by default): ``hosted_fallback`` and ``rerank_hosted_fallback`` are always written ``null``; the
+    registry's fallbacks are recorded as ``*_candidate`` for a human to enable with ``defaults set``."""
     root = Path(root)
     from ..findbench.ladder import STATE_FILE as LADDER
     from ..findbench.sweep import STATE_FILE as SWEEPS
@@ -342,56 +441,58 @@ def release_defaults(root: Path, cfg: dict) -> dict:
     adopted = next((v for v in pack.get("variants") or [] if v.get("name") == "adopted"), None) or {}
     sw = _json(root / SWEEPS) or {}
     sw_adopted = (sw.get("adopted") or {}) if isinstance(sw, dict) else {}
-    em = cfg.get("sweeps_adopted") or {}
-    params = sw_adopted.get("params") if sw_adopted.get("params") else (em.get("params") or None)
-    if not params and adopted.get("params"):
-        params = adopted["params"]
-    embedders = cfg.get("embedders") or []
-    sets = sorted({(_json(m) or {}).get("model_id") for m in (root / "vectors").glob("*/meta.json")
-                   if (_json(m) or {}).get("shards") and ((_json(m) or {}).get("text_form") or "hdr") == "hdr"
-                   and not (_json(m) or {}).get("variant")} - {None})
-    embedder = adopted.get("embedder") or chosen.get("arm") or (embedders[0] if embedders else None) or \
-        (sets[0] if len(sets) == 1 else None)
-    fs = chosen.get("first_stage") or adopted.get("first_stage")
-    rerank = _rerank_of(chosen.get("rerank"))
-    if rerank is None and cfg.get("reranker") and not chosen:
-        rerank = None  # index.json names a reranker for serving, not a release default (bench decides)
-    hosted = None
-    if embedder:
+    sweeps_src = "sweeps state" if (sw_adopted.get("values") or sw_adopted.get("params")) else None
+    if not sweeps_src and cfg.get("sweeps_adopted"):
+        sw_adopted, sweeps_src = cfg["sweeps_adopted"], "sweeps emitted (index.json)"
+    full = (cfg.get("sample_of") or {}).get("defaults") if isinstance(cfg.get("sample_of"), dict) else None
+    out: dict = {f: None for f in FIELDS}
+    source: dict = {}
+    layers = [("full release", _layer_full(full) if isinstance(full, dict) else {}), ("bench", _layer_chosen(chosen)),
+              ("regress adopted", _layer_adopted(adopted))]
+    for name, layer in layers:
+        for f, v in layer.items():
+            if v is not None:
+                out[f], source[f] = copy.deepcopy(v), name
+    if sweeps_src:
+        for f, v in _layer_sweeps(sw_adopted, out["lists"]).items():
+            if v is not None:
+                out[f], source[f] = copy.deepcopy(v), sweeps_src
+    if out["embedder"] is None:
+        embedders = cfg.get("embedders") or []
+        sets = sorted({(_json(m) or {}).get("model_id") for m in (root / "vectors").glob("*/meta.json")
+                       if (_json(m) or {}).get("shards") and ((_json(m) or {}).get("text_form") or "hdr") == "hdr"
+                       and not (_json(m) or {}).get("variant")} - {None})
+        if embedders:
+            out["embedder"], source["embedder"] = embedders[0], "index.json"
+        elif len(sets) == 1:
+            out["embedder"], source["embedder"] = sets[0], "only vector set"
+    if out["embedder"] and not out["text_form"]:
+        out["text_form"] = "hdr"
+    results_note = None
+    res_man = _json(root / "state" / "results.json") or {}
+    if out["results"] == "tuples" and not (res_man.get("status") == "done" and res_man.get("gate") == "pass"):
+        out["results"], results_note = "rows", "tuples was chosen, but the results stage has not passed on this build"
+    out["results"] = out["results"] or "rows"
+    candidate = rr_candidate = None
+    if out["embedder"]:
         try:
             from ..corpus import models
-            hosted = models.spec(embedder).hosted_fallback if models.spec(embedder).local else None
+            sp = models.spec(out["embedder"])
+            candidate = sp.hosted_fallback if sp.local else None
         except ValueError:
-            hosted = None
-    rr_fb = None
-    if rerank:
+            candidate = None
+    if out["rerank"]:
         from ..corpus.rerank import RERANK_MODELS
-        rr_fb = getattr(RERANK_MODELS.get(rerank["model"]), "hosted_fallback", None)
-    sweeps_sha = None
-    sman = _json(root / "state" / "sweeps.json") or {}
+        rr_candidate = getattr(RERANK_MODELS.get(out["rerank"].get("model")), "hosted_fallback", None)
     srep = _json(root / "reports" / "sweeps.json") or {}
     sweeps_sha = ((srep.get("numbers") or {}).get("sweeps_sha256") if isinstance(srep, dict) else None) \
-        or cfg.get("sweeps_sha256") or (sman.get("sweeps_sha256") if isinstance(sman, dict) else None)
-    results = chosen.get("results") if chosen.get("results") in ("tuples", "rows") else "rows"
-    res_man = _json(root / "state" / "results.json") or {}
-    results_note = None
-    if results == "tuples" and not (res_man.get("status") == "done" and res_man.get("gate") == "pass"):
-        results, results_note = "rows", "G-RES2 chose tuples, but the results stage has not passed on this build: rows"
-    return {
-        "embedder": embedder, "vector_form": adopted.get("vector_form"),
-        "text_form": adopted.get("text_form") or chosen.get("text_form") or ("hdr" if embedder else None),
-        "first_stage": _FS_MAP.get(fs, fs) if fs else None,
-        "lists": _lists_by_target(adopted.get("lists") or chosen.get("lists")),
-        "card_profile": chosen.get("card_profile") or adopted.get("card_profile"),
-        "rerank": rerank, "reranker": (rerank or {}).get("model") or cfg.get("reranker"),
-        "results": results, **({"results_note": results_note} if results_note else {}),
-        "params": params or None, "sweeps_sha256": sweeps_sha, "hosted_fallback": hosted,
-        **({"rerank_hosted_fallback": rr_fb} if rerank else {}),
-        "source": {"bench": bool(chosen), "regress_adopted": bool(adopted),
-                   "sweeps": "state" if sw_adopted.get("params") else ("index.json" if em else None),
-                   "index_json": not chosen and not adopted,
-                   "embedder": "bench" if (adopted.get("embedder") or chosen.get("arm")) else
-                   ("index.json" if embedders else ("only vector set" if embedder else None))}}
+        or cfg.get("sweeps_sha256")
+    out.update(lists=_lists_by_target(out["lists"]), reranker=(out["rerank"] or {}).get("model"),
+               sweeps_sha256=sweeps_sha, hosted_fallback=None, hosted_fallback_candidate=candidate,
+               rerank_hosted_fallback=None, rerank_hosted_fallback_candidate=rr_candidate, source=source)
+    if results_note:
+        out["results_note"] = results_note
+    return out
 
 
 # --- identity follow-up (addendum C-rules PKG-175) -----------------------------------------------------
@@ -431,8 +532,17 @@ def stray_versions(root: Path, paper_ids: set) -> list[str]:
 
 # --- release.json ---------------------------------------------------------------------------------
 
+def hashed(e: dict) -> bool:
+    """Entries the release hash and ``verify`` hold fixed: not mutable (local tools rewrite them) and not R0 (reports
+    and logs, which carry wall-clock values); a change to the others is a note."""
+    return not e.get("mutable") and e.get("tier") != "R0"
+
+
 def release_sha256(rel: dict) -> str:
     body = {k: v for k, v in rel.items() if k not in _HASH_EXCLUDE}
+    body["files"] = [e for e in rel.get("files") or [] if isinstance(e, dict) and hashed(e)]
+    for k in ("counts", "tiers"):  # sizes of R0 / mutable files are not part of the identity either
+        body.pop(k, None)
     if "defaults_released" in rel:
         body["defaults"] = rel["defaults_released"]
     return hashlib.sha256(dumps_line(body).encode("utf-8")).hexdigest()
@@ -534,7 +644,8 @@ def verify(root: Path, *, tiers: set | None = None, workers: int = 4, stamps: di
     """Re-hash the release's files (``tiers``: only these tier keys, e.g. the present tiers of a pulled copy).
     ``stamps`` (``{path: (size, mtime_ns)}``): compare size and mtime instead of re-hashing (the stage's quick
     self-check right after hashing). Returns ``{ok, release_sha256_ok, checked, bad: [{path, reason}], changed:
-    [mutable paths that changed], skipped}``."""
+    [{path, reason} of unhashed (mutable / R0) files that changed], skipped}``. Every entry is validated first
+    (``unsafe_entry``): an unsafe one is never opened and fails."""
     root = Path(root)
     rel = load_release(root)
     if rel is None:
@@ -548,6 +659,9 @@ def verify(root: Path, *, tiers: set | None = None, workers: int = 4, stamps: di
         todo.append(e)
 
     def one(e):
+        why = unsafe_entry(e)
+        if why:
+            return e, why
         p = root / e["path"]
         if e.get("kind") == "tree":
             if sizes_only:
@@ -567,11 +681,13 @@ def verify(root: Path, *, tiers: set | None = None, workers: int = 4, stamps: di
 
     with ThreadPoolExecutor(max(1, workers)) as ex:
         res = list(ex.map(one, todo))
-    bad = [{"path": e["path"], "tier": tier_key(e), "reason": why} for e, why in res if why and not e.get("mutable")]
-    changed = [{"path": e["path"], "reason": why} for e, why in res if why and e.get("mutable")]
+    bad = [{"path": str(e.get("path")), "tier": tier_key(e), "reason": why} for e, why in res
+           if why and (hashed(e) or why.startswith("unsafe"))]
+    changed = [{"path": e["path"], "reason": why} for e, why in res if why and not hashed(e)
+               and not why.startswith("unsafe")]
     return {"ok": sha_ok and not bad, "release_sha256_ok": sha_ok, "release_sha256": rel.get("release_sha256"),
             "build_id": rel.get("build_id"), "kind": rel.get("kind"), "checked": len(todo), "bad": bad,
-            "changed_mutable": changed, "skipped": skipped}
+            "notes": changed, "skipped": skipped}
 
 
 # --- defaults set ---------------------------------------------------------------------------------
@@ -631,7 +747,8 @@ _SAMPLE_OWN = ("schema", "build_id", "created", "git_commit", "parsed_roots", "e
 def link_sample(cfg: dict, full_dir: Path) -> dict:
     """``init --sample-of DIR``: the sample's ``index.json`` takes every setting of the full build's (models,
     embedders, variants, gates, the emitted sweep values, …) except its own build keys, and records
-    ``sample_of = {build_id, index_sha256, release_sha256}`` of the full build."""
+    ``sample_of = {build_id, index_sha256, release_sha256, defaults}`` of the full build (its release's defaults are
+    the base of the sample's, ``release_defaults``)."""
     full_dir = Path(full_dir)
     full = read_config(full_dir)
     if full.get("sample"):
@@ -643,7 +760,8 @@ def link_sample(cfg: dict, full_dir: Path) -> dict:
     rel = load_release(full_dir)
     out["sample_of"] = {"build_id": full.get("build_id"),
                         "index_sha256": hashlib.sha256((full_dir / "index.json").read_bytes()).hexdigest(),
-                        "release_sha256": (rel or {}).get("release_sha256")}
+                        "release_sha256": (rel or {}).get("release_sha256"),
+                        "defaults": copy.deepcopy((rel or {}).get("defaults_released") or (rel or {}).get("defaults"))}
     return out
 
 

@@ -10,13 +10,16 @@
 # the server), PAPERPARSE_REMOTE_CORPUS (the full index directory there). Optional: PAPERPARSE_REMOTE_SSH_OPTS
 # (extra ssh options, split on spaces).
 #
-# The remote command is "$REPO/scripts/paperparse-corpus" --corpus "$CORPUS" ARGS..., every element quoted for a
-# POSIX shell (single quotes; a quote inside becomes '\''), so a query with spaces, quotes, ;, $(...) or newlines
-# arrives as one argument and nothing in it is run. stdin is forwarded (--json -); stdout and the exit code pass
-# through unchanged. Refused before connecting (exit 2, JSON error like the CLI's): maintenance and bookkeeping
-# subcommands (add, rebuild, embed, index, spend, rerank-parity, session, judge; anything not read-only), any
-# --corpus or --db option (also abbreviated). No connection (ssh exit 255, no ssh): {"error": {"code":
-# "remote_unreachable"}} and exit 5. Starting / stopping the query servers stays a human action on the server.
+# The remote command is env PP_... "$REPO/scripts/paperparse-corpus" --corpus "$CORPUS" ARGS..., every element in
+# single quotes; a quote inside becomes '\'' and a backslash '\\' (outside the quotes), which reads the same in
+# POSIX sh / dash, bash, ksh, zsh and fish (the supported remote login shells; csh / tcsh are not). A query with
+# spaces, quotes, ;, $(...), backslashes or newlines arrives as one argument and nothing in it is run. stdin is
+# forwarded (--json -); stdout and the exit code pass through unchanged (a command that itself exits 255 is told
+# apart from ssh's own 255 by a start marker on stderr). Refused before connecting (exit 2, JSON error like the
+# CLI's): maintenance and bookkeeping subcommands (add, rebuild, embed, index, spend, rerank-parity, session, judge;
+# anything not read-only), any --corpus or --db option (also abbreviated), hosted opt-ins (allow-hosted) and hosted
+# --rerank ids (paid calls are decided on the server's copy, not by an agent). No connection (ssh exit 255, no ssh):
+# {"error": {"code": "remote_unreachable"}} and exit 5. Starting / stopping the query servers stays a human action.
 set -u
 
 json_str() {  # a JSON string literal of $1
@@ -42,10 +45,22 @@ fail() {  # code message exit
   exit "$3"
 }
 
-squote() {  # POSIX single-quoted form of $1 (safe for sh, bash, zsh)
-  local s=$1
-  printf "'%s'" "${s//\'/\'\\\'\'}"
+Q_QUOTE="'\\''"   # the four characters '\''  (close, escaped quote, reopen)
+Q_BSLASH="'\\\\'"  # the four characters '\\'  (close, escaped backslash, reopen)
+squote() {  # $1 in single quotes, safe in POSIX shells and fish
+  local s=$1 out="" c i
+  for ((i = 0; i < ${#s}; i++)); do
+    c=${s:i:1}
+    case $c in
+      "'") out+=$Q_QUOTE ;;
+      '\') out+=$Q_BSLASH ;;
+      *) out+=$c ;;
+    esac
+  done
+  printf "'%s'" "$out"
 }
+# self-test: a wrong quoting must never reach a remote shell
+[ "$(squote "a'b\\c")" = "'a'\\''b'\\\\'c'" ] || { echo "paperparse-corpus-remote: quoting self-test failed" >&2; exit 2; }
 
 usage() {
   sed -n '2,20p' "$0" | sed 's/^# \{0,1\}//'
@@ -60,26 +75,37 @@ for v in PAPERPARSE_REMOTE PAPERPARSE_REMOTE_REPO PAPERPARSE_REMOTE_CORPUS; do
   [ -n "${!v:-}" ] || fail usage "$v is not set (see scripts/paperparse-corpus-remote --help)" 2
 done
 case $PAPERPARSE_REMOTE in
-  -*|*[[:space:]]*) fail usage "PAPERPARSE_REMOTE must be user@host or an ssh alias" 2 ;;
+  *[!A-Za-z0-9._@-]*) fail usage "PAPERPARSE_REMOTE must be user@host or an ssh alias (letters, digits, . _ - @)" 2 ;;
 esac
+[[ $PAPERPARSE_REMOTE =~ ^[A-Za-z0-9_][A-Za-z0-9._-]*(@[A-Za-z0-9_][A-Za-z0-9._-]*)?$ ]] \
+  || fail usage "PAPERPARSE_REMOTE must be user@host or an ssh alias; no part may start with '-'" 2
 [ $# -ge 1 ] || fail usage "no subcommand (e.g. search \"query\"; --help)" 2
 
 sub=$1
 case $sub in
-  search|list|get-paper|get-section|get-object|get-chunk|facets|find-results|graph|cited-as|serve-status) ;;
+  search|list|get-paper|get-section|get-object|get-chunk|facets|find-results|graph|serve-status) ;;
   add|rebuild|embed|index|spend|rerank-parity|session|judge)
     fail usage "subcommand '$sub' is not allowed remotely (maintenance and session bookkeeping run on their own machine)" 2 ;;
   *) fail usage "subcommand '$sub' is not allowed remotely" 2 ;;
 esac
+prev=""
 for arg in "$@"; do
   name=${arg%%=*}
   if [ "${#name}" -ge 3 ] && [ "${name#--}" != "$name" ] && { [[ --corpus == "$name"* ]] || [[ --db == "$name"* ]]; }; then
     fail usage "'$name' is not allowed: the remote corpus is PAPERPARSE_REMOTE_CORPUS" 2
   fi
+  case $arg in
+    allow-hosted|*=allow-hosted|--allow-hosted*)
+      fail usage "hosted opt-ins are not allowed remotely (no paid call is decided through the wrapper)" 2 ;;
+  esac
+  if { [ "$prev" = "--rerank" ] && [[ $arg == */* ]]; } || [[ $arg == --rerank=*/* ]]; then
+    fail usage "a hosted --rerank model is not allowed remotely; use a local reranker id" 2
+  fi
+  prev=$arg
 done
 
 if [ "$sub" = "serve-status" ]; then
-  remote="PP_INDEX=$(squote "$PAPERPARSE_REMOTE_CORPUS") $(squote "$PAPERPARSE_REMOTE_REPO/scripts/serve-model.sh") query status"
+  remote="env PP_INDEX=$(squote "$PAPERPARSE_REMOTE_CORPUS") $(squote "$PAPERPARSE_REMOTE_REPO/scripts/serve-model.sh") query status"
 else
   remote="$(squote "$PAPERPARSE_REMOTE_REPO/scripts/paperparse-corpus") --corpus $(squote "$PAPERPARSE_REMOTE_CORPUS")"
   for arg in "$@"; do
@@ -92,10 +118,19 @@ rundir="${XDG_RUNTIME_DIR:-${TMPDIR:-/tmp}}/pp-ssh-$(id -u)"
 mkdir -p -m 700 "$rundir" 2>/dev/null || rundir=""
 ctl=()
 [ -n "$rundir" ] && ctl=(-o ControlMaster=auto -o ControlPersist=10m -o "ControlPath=$rundir/pp-%C")
-# shellcheck disable=SC2086  # PAPERPARSE_REMOTE_SSH_OPTS is a list of options, split on purpose
-ssh -o BatchMode=yes "${ctl[@]}" ${PAPERPARSE_REMOTE_SSH_OPTS:-} "$PAPERPARSE_REMOTE" -- "$remote"
+set -f  # split the options on spaces, never glob them
+# shellcheck disable=SC2206  # PAPERPARSE_REMOTE_SSH_OPTS is a list of options, split on purpose
+opts=(${PAPERPARSE_REMOTE_SSH_OPTS:-})
+set +f
+MARK="PP-REMOTE-STARTED-$$"
+errf=$(mktemp "${TMPDIR:-/tmp}/pp-remote-err.XXXXXX") || fail remote_unreachable "cannot create a temporary file" 5
+trap 'rm -f "$errf"' EXIT
+ssh -o BatchMode=yes "${ctl[@]}" "${opts[@]}" "$PAPERPARSE_REMOTE" -- "printf '%s\n' $MARK >&2; $remote" 2>"$errf"
 rc=$?
-if [ "$rc" -eq 255 ]; then
+started=0
+grep -qx "$MARK" "$errf" && started=1
+grep -vx "$MARK" "$errf" >&2
+if [ "$rc" -eq 255 ] && [ "$started" -eq 0 ]; then
   fail remote_unreachable "ssh to the server failed (exit 255): no connection, or not authorised; use the local sample corpus" 5
 fi
 exit "$rc"

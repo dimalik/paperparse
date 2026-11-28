@@ -15,7 +15,7 @@ thresholds for the registry's hosted fallback of the default embedder; ``fallbac
 
 ``latency --index DIR [--n 100]``: the regression queries through ``scripts/paperparse-corpus search`` as
 subprocesses (process start included) with the release defaults and local query models only
-(``--query-embedder local``). Full: p50 ≤ 1.5 s, p95 ≤ 3 s; sample: p50 ≤ 1.0 s, p95 ≤ 2.0 s (hybrid without
+(``--query-embedder local --no-rerank-fallback`` on both passes; the gated baseline adds ``--no-rerank``). Full: p50 ≤ 1.5 s, p95 ≤ 3 s; sample: p50 ≤ 1.0 s, p95 ≤ 2.0 s (hybrid without
 rerank; nearest-rank percentiles). With rerank: reported, not gated. Without a local query embedder the lexical
 + card path is measured (``--mode bm25``) and the dense part is reported ``not run: no local query embedder``.
 
@@ -97,10 +97,11 @@ def decide(kind: str, cos: dict, overlap: float | None) -> dict:
 
 def regression_queries(root: Path, n: int) -> list[dict]:
     """The first ``n`` queries of the regression pack, by qid."""
+    from ..findbench.sets_common import read_text  # every open of bench files goes through the blind-path guard
     p = Path(root) / "bench" / "regress" / "queries.jsonl"
     if not p.is_file():
         return []
-    rows = [json.loads(x) for x in p.read_text(encoding="utf-8").splitlines() if x.strip()]
+    rows = [json.loads(x) for x in read_text(p).splitlines() if x.strip()]
     return sorted((r for r in rows if r.get("query")), key=lambda r: str(r.get("qid")))[:n]
 
 
@@ -264,14 +265,17 @@ def latency(root: Path, *, n: int = 100, kind: str | None = None, local_qe: bool
     if not qs:
         return {"ok": False, "kind": kind, "error": "no regression queries (bench/regress/queries.jsonl)"}
     base = [str(script or _default_script()), "search"]
-    tail = ["--corpus", str(root), "--query-embedder", "local"]
+    # both passes: local query models only (no hosted embedder, no hosted rerank fallback); the gated baseline
+    # also turns a default reranker off (hybrid without rerank, design §8.2)
+    tail = ["--corpus", str(root), "--query-embedder", "local", "--no-rerank-fallback"]
+    no_rr = ["--no-rerank"]
     if not local_qe:
         tail += ["--mode", "bm25"]
     errors = 0
     secs = []
     for q in qs:
         try:
-            secs.append(float(timer([*base, q["query"], *tail])))
+            secs.append(float(timer([*base, q["query"], *tail, *no_rr])))
         except Exception:  # noqa: BLE001 - a failed search is counted, not timed
             errors += 1
     res = latency_decide(kind, secs)
@@ -283,10 +287,15 @@ def latency(root: Path, *, n: int = 100, kind: str | None = None, local_qe: bool
     if not local_qe:
         res["gated"] = False  # the dense part did not run: reported, exit 0
     if rerank_local and local_qe:
+        from .release import load_release
+        rr = ((load_release(root) or {}).get("defaults") or {}).get("rerank") or {}
+        rr_args = ["--rerank", *([rr["model"]] if rr.get("model") else [])]
+        if isinstance(rr.get("pool"), int):
+            rr_args += ["--rerank-pool", str(rr["pool"])]
         rs = []
         for q in qs:
             try:
-                rs.append(float(timer([*base, q["query"], *tail, "--rerank", "--no-rerank-fallback"])))
+                rs.append(float(timer([*base, q["query"], *tail, *rr_args])))
             except Exception:  # noqa: BLE001
                 pass
         r = latency_decide(kind, rs)
@@ -302,8 +311,9 @@ def rerank_parity_inputs(root: Path, model: str, pool: int | None, out_dir: Path
     """The inputs of ``paperparse-corpus rerank-parity`` from the bench's run file of the adopted rerank variant
     (``bench/runs/rerank-<model>@<pool>.jsonl``, step 10 of PKG-181; tier B of the release): ``queries.jsonl``
     (qid, query) and ``local.jsonl`` (qid, items = the record hits' chunk ids and local rerank scores). Only
-    record-unit lines (no ``unit_id``) are used: their reranked text is the record's header and body, which
-    ``rerank-parity`` reads from the corpus. Returns ``{queries, local_scores, n, variant}`` or ``{error}``."""
+    record-unit lines (no ``unit_id``) of the regression pack's queries are used (query text read only from
+    ``bench/regress/queries.jsonl`` through the blind-path guard; held-out sets are never opened): their reranked
+    text is the record's header and body, which ``rerank-parity`` reads from the corpus. Returns ``{queries, local_scores, n, variant}`` or ``{error}``."""
     from ..findbench.ladder import RUNS_DIR
     root, out_dir = Path(root), Path(out_dir)
     runs = root / RUNS_DIR
@@ -312,18 +322,10 @@ def rerank_parity_inputs(root: Path, model: str, pool: int | None, out_dir: Path
     if f is None:
         return {"error": f"no bench run file of rerank-{model}@{pool or '*'} under {RUNS_DIR} (bring bench/ back, or "
                          f"pull --tier B)"}
-    qtext = {}
-    for p in sorted((root / "bench" / "sets").glob("*.jsonl")) + [root / "bench" / "regress" / "queries.jsonl"]:
-        if p.is_file():
-            for line in p.read_text(encoding="utf-8").splitlines():
-                try:
-                    d = json.loads(line)
-                except ValueError:
-                    continue
-                if isinstance(d, dict) and d.get("qid") and d.get("query"):
-                    qtext.setdefault(str(d["qid"]), d["query"])
+    from ..findbench.sets_common import read_text
+    qtext = {str(q["qid"]): q["query"] for q in regression_queries(root, 10 ** 9)}  # the pack only, never held-out sets
     qs, loc = [], []
-    for line in f.read_text(encoding="utf-8").splitlines():
+    for line in read_text(f).splitlines():
         try:
             d = json.loads(line)
         except ValueError:

@@ -7,8 +7,10 @@ description: Search and read corpora of parsed academic papers (a local sample a
 
 Every command prints one JSON object on stdout. Run them with Bash:
 
-    C=/home/dimi/dev/paperparse/scripts/paperparse-corpus
-    R=/home/dimi/dev/paperparse/scripts/paperparse-corpus-remote
+    C=${PAPERPARSE_REPO:?set PAPERPARSE_REPO to the paperparse checkout}/scripts/paperparse-corpus
+    R=${PAPERPARSE_REPO:?set PAPERPARSE_REPO to the paperparse checkout}/scripts/paperparse-corpus-remote
+
+Set `PAPERPARSE_REPO` to the paperparse checkout (e.g. in the shell profile).
 
 Two corpora, same arguments, same JSON:
 - the local sample (5 000 papers; fast, for trying things): `$C --corpus <sample dir> …`;
@@ -47,3 +49,5 @@ Exit codes: 0 ok, 2 usage, 3 not found / tier missing, 4 locked or remote failur
 - To find papers ("find papers on X", "all work on X") follow `references/find-papers.md`: criteria,
   per-criterion judgments, citation chasing from relevant papers; stop when a round adds nothing new.
 - Never run `add`, `rebuild`, `embed` or `index` unless the user asks; the remote wrapper refuses them.
+- Never pass a hosted opt-in (`--query-embedder allow-hosted`, `--rerank-fallback allow-hosted`,
+  `--allow-hosted-embed`, a hosted `--rerank` model) unless the user asks for it: they are paid calls.

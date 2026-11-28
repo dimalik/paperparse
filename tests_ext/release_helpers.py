@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import shutil
 from pathlib import Path
 
@@ -66,20 +65,25 @@ def fake_embedder(*, rotate: bool = False):
 
 
 class FakeRsync:
-    """Stands in for ``index.pull.run_rsync``: copies the ``--files-from`` list from ``host:DIR`` (a local DIR) to
-    the target, following links like ``--copy-links``. ``stop_after``: copy that many files, then fail (exit 23)."""
+    """Stands in for ``index.pull.run_rsync``: copies the NUL-separated ``--files-from`` list (``--from0``) from
+    ``host:DIR`` (a local DIR) to the target, following links like ``--copy-links``; ``--ignore-existing`` keeps files
+    that are there. ``stop_after``: copy that many files, then fail (exit 23)."""
 
     def __init__(self, stop_after: int | None = None):
         self.calls: list[list[str]] = []
+        self.lists: list[list[str]] = []
         self.stop_after = stop_after
 
     def __call__(self, argv: list[str]) -> int:
         self.calls.append(list(argv))
+        assert "--from0" in argv and "--protect-args" in argv
         lst = next(a.split("=", 1)[1] for a in argv if a.startswith("--files-from="))
         src, dst = argv[-2], argv[-1]
         assert ":" in src and argv[argv.index(src) - 1] == "--"
         src_dir = Path(src.split(":", 1)[1])
-        names = [x for x in Path(lst).read_text(encoding="utf-8").splitlines() if x]
+        names = [x for x in Path(lst).read_bytes().decode("utf-8").split("\0") if x]
+        self.lists.append(names)
+        keep = "--ignore-existing" in argv
         n = 0
         for name in names:
             s, d = src_dir / name, Path(dst) / name
@@ -94,6 +98,8 @@ class FakeRsync:
                 return 23
             if self.stop_after is not None and n >= self.stop_after:
                 return 23
+            if keep and d.exists():
+                continue
             d.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(s, d)
             n += 1
@@ -110,6 +116,3 @@ def corpus_cli(*args) -> tuple[int, dict]:
         rc = cli.main([str(a) for a in args])
     return rc, json.loads(out.getvalue())
 
-
-def env_without(*names) -> dict:
-    return {k: v for k, v in os.environ.items() if k not in names}

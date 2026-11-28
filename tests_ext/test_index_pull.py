@@ -41,7 +41,8 @@ def test_sample_pull_default_tiers_verified_and_unpacked(sample, tmp_path, rsync
     assert rc == 0, (out, err)
     assert out["tiers_present"] == ["T1", "T2", "T3:qwen3-embedding-0.6b", "T4"]
     argv = rsync.calls[-1]
-    assert argv[:4] == ["rsync", "-a", "--partial", "--copy-links"] and argv[-2] == f"user@server:{sample}/"
+    assert argv[:6] == ["rsync", "-a", "--partial", "--copy-links", "--protect-args", "--from0"]
+    assert argv[-2] == f"user@server:{sample}/" and argv[argv.index("-e") + 1] == "ssh -o BatchMode=yes"
     pulled = json.loads((to / "pulled.json").read_text())
     assert pulled["state"] == "done" and pulled["release_sha256"] == release(sample)["release_sha256"]
     assert not (to / "reports").exists() and not (to / "papers" / "x").exists()
@@ -155,3 +156,101 @@ def test_model_filter_and_unknown_tier(sample, tmp_path, rsync):
                      "--model", "qwen3-embedding-0.6b", "--bwlimit", "500")
     assert rc == 0 and out["tiers_present"] == ["T3:qwen3-embedding-0.6b"]
     assert "--bwlimit=500" in rsync.calls[-1]
+
+
+def _edit_release(src, fn, *, rehash=True):
+    from paperparse_ext.index.release import release_sha256
+    rel = release(src)
+    fn(rel)
+    if rehash:
+        rel["release_sha256"] = release_sha256(rel)
+    (src / "release.json").write_text(json.dumps(rel))
+
+
+@pytest.mark.parametrize("path", ["../evil", "/etc/passwd", "-rf", "a/../../b", "x\nnew", "ok/./x", ""])
+def test_unsafe_manifest_paths_refused_before_any_use(sample, tmp_path, rsync, path):
+    src = copy(sample, tmp_path / "src")
+    _edit_release(src, lambda r: r["files"].append({"path": path, "bytes": 1, "sha256": "0" * 64, "tier": "T1"}))
+    rc, out, _ = run("pull", "--from", _src(src), "--to", tmp_path / "c")
+    assert rc == 2 and out["error"]["code"] == "bad_release" and "unusable" in out["error"]["message"]
+    assert not (tmp_path / "c" / "release.json").exists() and len(rsync.calls) == 1  # only release.json was fetched
+    from paperparse_ext.index.release import verify
+    res = verify(src)  # the same check in verify: never opened, a failure
+    assert not res["ok"] and any(b["reason"].startswith("unsafe") for b in res["bad"])
+
+
+def test_unsafe_paper_id_in_a_figure_tree_is_refused(sample, tmp_path, rsync):
+    src = copy(sample, tmp_path / "src")
+    _edit_release(src, lambda r: next(e for e in r["files"] if e.get("kind") == "tree")["papers"].append("../../x"))
+    rc, out, _ = run("pull", "--from", _src(src), "--to", tmp_path / "c")
+    assert rc == 2 and out["error"]["code"] == "bad_release"
+
+
+def test_release_json_that_does_not_hash_is_refused(sample, tmp_path, rsync):
+    src = copy(sample, tmp_path / "src")
+    _edit_release(src, lambda r: r["files"][0].update(bytes=r["files"][0]["bytes"] + 1), rehash=False)
+    rc, out, _ = run("pull", "--from", _src(src), "--to", tmp_path / "c")
+    assert rc == 2 and out["error"]["code"] == "bad_release" and "release_sha256" in out["error"]["message"]
+
+
+def test_interrupted_repull_with_corpus_sqlite_present(sample, tmp_path, monkeypatch):
+    to = tmp_path / "c"
+    monkeypatch.setattr(P, "run_rsync", FakeRsync())
+    assert run("pull", "--from", _src(sample), "--to", to)[0] == 0
+    calls = {"n": 0}
+
+    def second(argv):
+        calls["n"] += 1
+        return FakeRsync()(argv) if calls["n"] == 1 else 23  # release.json comes, the files do not
+
+    monkeypatch.setattr(P, "run_rsync", second)
+    rc, out, _ = run("pull", "--from", _src(sample), "--to", to)
+    assert rc == 5 and (to / "corpus.sqlite").is_file()
+    pulled = json.loads((to / "pulled.json").read_text())
+    assert pulled["state"] == "pulling" and "T2" not in pulled["tiers_present"]
+    rc, res = corpus_cli("search", "widgets", "--corpus", to, "--mode", "bm25")  # corpus.sqlite is not opened
+    assert rc == 0 and res["degraded"][0].startswith("partial corpus") and res["hits"] == []
+    rc, res = corpus_cli("get-chunk", "anything", "--corpus", to)
+    assert rc == 3 and res["error"]["code"] == "tier_missing"
+    rc, out, _ = run("verify-release", "--index", to)
+    assert rc == 1 and out["pulled_state"] == "pulling"
+    monkeypatch.setattr(P, "run_rsync", FakeRsync())
+    assert run("pull", "--from", _src(sample), "--to", to)[0] == 0
+    assert run("verify-release", "--index", to)[0] == 0
+
+
+def test_mutable_files_are_never_overwritten_by_a_repull(sample, tmp_path, rsync):
+    to = tmp_path / "c"
+    assert run("pull", "--from", _src(sample), "--to", to)[0] == 0
+    mine = to / "state" / "lex.json"
+    mine.write_text('{"local": "regress --update wrote this"}')
+    rc, out, _ = run("pull", "--from", _src(sample), "--to", to)
+    assert rc == 0 and mine.read_text() == '{"local": "regress --update wrote this"}'
+    passes = {tuple(n for n in names): argv for names, argv in zip(rsync.lists, rsync.calls)}
+    mutable = [argv for names, argv in passes.items() if "state/lex.json" in names]
+    assert mutable and all("--ignore-existing" in a for a in mutable)
+    assert not any("state/lex.json" in names for names, argv in passes.items() if "--ignore-existing" not in argv)
+
+
+def test_space_check_counts_same_size_wrong_hash_files(sample, tmp_path, rsync, monkeypatch):
+    to = tmp_path / "c"
+    assert run("pull", "--from", _src(sample), "--to", to)[0] == 0
+    monkeypatch.setattr(P, "free_bytes", lambda p: 1000)
+    assert run("pull", "--from", _src(sample), "--to", to)[0] == 0  # nothing to transfer: no space needed
+    p = to / "corpus.sqlite"
+    b = bytearray(p.read_bytes())
+    b[200] ^= 1
+    p.write_bytes(bytes(b))  # same size, other content
+    rc, out, _ = run("pull", "--from", _src(sample), "--to", to)
+    assert rc == 2 and out["error"]["code"] == "no_space"
+    assert out["error"]["needed"] == int(p.stat().st_size * 1.1)
+
+
+def test_ssh_options_and_figure_trees_with_checksum(sample, tmp_path, rsync, monkeypatch):
+    monkeypatch.setenv("PAPERPARSE_REMOTE_SSH_OPTS", "-p 2222 -o 'ProxyJump=jump host'")
+    rc, out, _ = run("pull", "--from", _src(sample), "--to", tmp_path / "c", "--tier", "T5")
+    assert rc == 0 and out["tiers_present"] == ["T5"]
+    e = rsync.calls[-1][rsync.calls[-1].index("-e") + 1]
+    assert e == "ssh -o BatchMode=yes -p 2222 -o 'ProxyJump=jump host'"
+    assert "--checksum" in rsync.calls[-1] and "-r" in rsync.calls[-1]
+    assert all(n.startswith("papers/") and n.endswith("/figures") for n in rsync.lists[-1])

@@ -3,8 +3,9 @@
 Every command the text names (``COMMANDS``) is checked with ``--help`` before the text is returned: the corpus
 commands in process (``paperparse_ext.corpus.cli.main``), the remote wrapper as a subprocess
 (``scripts/paperparse-corpus-remote --help`` answers locally, without SSH). The frontmatter has only ``name`` and
-``description``; the text names the local checkout's command path and nothing else of a machine: no remote host or
-user (the wrapper reads them from the environment), no credential path.
+``description``. The committed text finds the commands through ``$PAPERPARSE_REPO`` and names nothing of a machine:
+no home directory, user or host name, no ``user@host`` (the wrapper reads the remote from the environment), no
+credential path. ``--repo DIR`` renders an install-time copy naming that checkout (write it outside the repository).
 """
 
 from __future__ import annotations
@@ -33,6 +34,7 @@ Every command prints one JSON object on stdout. Run them with Bash:
 
     C={corpus_cmd}
     R={remote_cmd}
+{repo_note}
 
 Two corpora, same arguments, same JSON:
 - the local sample (5 000 papers; fast, for trying things): `$C --corpus <sample dir> …`;
@@ -71,13 +73,21 @@ Exit codes: 0 ok, 2 usage, 3 not found / tier missing, 4 locked or remote failur
 - To find papers ("find papers on X", "all work on X") follow `references/find-papers.md`: criteria,
   per-criterion judgments, citation chasing from relevant papers; stop when a round adds nothing new.
 - Never run `add`, `rebuild`, `embed` or `index` unless the user asks; the remote wrapper refuses them.
+- Never pass a hosted opt-in (`--query-embedder allow-hosted`, `--rerank-fallback allow-hosted`,
+  `--allow-hosted-embed`, a hosted `--rerank` model) unless the user asks for it: they are paid calls.
 """
 
 
-def render(repo: Path) -> str:
-    repo = Path(repo)
-    return TEMPLATE.format(corpus_cmd=repo / "scripts" / "paperparse-corpus",
-                           remote_cmd=repo / "scripts" / "paperparse-corpus-remote")
+ENV_REPO = '${PAPERPARSE_REPO:?set PAPERPARSE_REPO to the paperparse checkout}'
+
+
+def render(repo: Path | None = None) -> str:
+    """The skill text. ``repo`` None (the committed text): the commands are found through ``$PAPERPARSE_REPO``; a
+    path (``skill-text --repo DIR --out FILE`` at install time, written outside the repository): that checkout."""
+    base = ENV_REPO if repo is None else str(Path(repo))
+    note = ("\nSet `PAPERPARSE_REPO` to the paperparse checkout (e.g. in the shell profile)." if repo is None else "")
+    return TEMPLATE.format(corpus_cmd=f"{base}/scripts/paperparse-corpus",
+                           remote_cmd=f"{base}/scripts/paperparse-corpus-remote", repo_note=note)
 
 
 def _help_ok(words: tuple[str, ...]) -> tuple[bool, str]:
@@ -109,12 +119,20 @@ def check_commands(repo: Path) -> list[dict]:
 
 
 def forbidden(text: str, *, extra: tuple[str, ...] = ()) -> list[str]:
-    """What the skill text must never contain: credential paths, ``user@host`` forms, this machine's host name,
-    the remote settings' values."""
+    """What a committed skill text must never contain: credential paths, home directories (home and Users),
+    the current user's name, ``user@host`` forms, this machine's host name, the remote settings' values."""
+    import getpass
     import os
     import socket
     bad = []
-    for pat in (r"openrouter\.env", r"literature\.env", r"\.config/paperparse", r"_API_KEY", r"\bop\s+(read|item)",
+    try:
+        user = getpass.getuser()
+    except (KeyError, OSError):
+        user = ""
+    if user and len(user) > 2 and re.search(rf"(?<![A-Za-z0-9_]){re.escape(user)}(?![A-Za-z0-9_])", text):
+        bad.append(f"the user name {user}")
+    for pat in (r"/(?:home|Users)/", r"openrouter\.env", r"literature\.env", r"\.config/paperparse", r"_API_KEY",
+                r"\bop\s+(read|item)",
                 r"[A-Za-z0-9._-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}", r"\b[a-z_][a-z0-9_-]*@[A-Za-z0-9.-]+:"):
         if re.search(pat, text):
             bad.append(pat)
@@ -128,15 +146,16 @@ def forbidden(text: str, *, extra: tuple[str, ...] = ()) -> list[str]:
     return bad
 
 
-def generate(repo: Path, *, check_repo: Path | None = None) -> dict:
-    """``{text, commands, ok, problems}``: ok when every command answers ``--help`` and nothing forbidden appears.
-    The commands are checked in this checkout (``check_repo``, default the code's own); ``repo`` is the path the
-    text names."""
+def generate(repo: Path | None = None, *, check_repo: Path | None = None) -> dict:
+    """``{text, commands, ok, problems}``: ok when every command answers ``--help`` and (for the committed text,
+    ``repo`` None) nothing forbidden appears. An install-time text (``repo`` given) names that checkout's path and is
+    meant to be written outside the repository. The commands are checked in ``check_repo`` (default this one)."""
     from .layout import repo_root
     text = render(repo)
     cmds = check_commands(check_repo or repo_root())
-    problems = [f"{c['command']}: --help failed" for c in cmds if not c["ok"]] + \
-        [f"forbidden: {b}" for b in forbidden(text)]
+    problems = [f"{c['command']}: --help failed" for c in cmds if not c["ok"]]
+    scan = text if repo is None else text.replace(str(Path(repo)), "<repo>")
+    problems += [f"forbidden: {b}" for b in forbidden(scan)]
     front = re.match(r"^---\n(.*?)\n---\n", text, re.S)
     keys = [ln.split(":", 1)[0] for ln in (front.group(1).splitlines() if front else [])]
     if keys != ["name", "description"]:

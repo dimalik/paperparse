@@ -148,3 +148,113 @@ def test_add_into_an_index_directory_does_not_embed_hosted(idx, tmp_path, monkey
     monkeypatch.setattr(C, "_embedder", boom)
     rc, out = corpus_cli("add", write_parse_dir(tmp_path / "new", sha="9" * 64), "--corpus", idx)
     assert rc == 0 and "embed" in out["embed"]["skipped"]
+
+
+# --- consent: deny by default (PKG-184 review) ----------------------------------------------------------
+
+@pytest.fixture()
+def no_servers_and_a_key(monkeypatch):
+    """A key exists, no local server answers, and the network raises: any hosted call is a test failure."""
+    import paperparse_ext.corpus.rerank as RR
+    calls = []
+
+    def transport(url, body, key, **kw):
+        calls.append(url)
+        raise AssertionError(f"hosted call to {url}")
+
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key-never-sent")
+    monkeypatch.setattr(E, "_http_transport", transport)
+    monkeypatch.setattr(E, "serve_status", lambda *a, **k: [])
+    monkeypatch.setattr(RR, "serve_status", lambda *a, **k: [])
+    return calls
+
+
+def _fresh_4b_release(sample, tmp_path):
+    """A release made now whose default embedder (qwen3-embedding-4b) and reranker have hosted fallbacks."""
+    from paperparse_ext.index.layout import write_json_atomic
+    idx = copy(sample, tmp_path / "idx4b")
+    cfg = json.loads((idx / "index.json").read_text())
+    cfg["embedders"] = ["qwen3-embedding-4b"]
+    (idx / "index.json").write_text(json.dumps(cfg))
+    write_json_atomic(idx / "reports" / "bench.json", {"numbers": {"chosen": {"rerank": "rerank-qwen3-reranker-4b@20"}}})
+    rc, out, err = run("run", "release", "--index", idx, "--allow-incomplete-sweeps", "--redo")
+    assert rc == 0, (out, err[-2000:])
+    d = json.loads((idx / "release.json").read_text())["defaults"]
+    assert d["embedder"] == "qwen3-embedding-4b" and d["hosted_fallback"] is None
+    assert d["hosted_fallback_candidate"] == "qwen/qwen3-embedding-4b"
+    assert d["rerank"] == {"model": "qwen3-reranker-4b", "pool": 20} and d["rerank_hosted_fallback"] is None
+    assert d["rerank_hosted_fallback_candidate"]
+    return idx
+
+
+def test_fresh_release_with_a_key_makes_no_hosted_call(sample, tmp_path, no_servers_and_a_key):
+    idx = _fresh_4b_release(sample, tmp_path)
+    rc, res = corpus_cli("search", "widgets", "--corpus", idx)
+    assert rc == 0 and no_servers_and_a_key == []
+    assert res["mode"] == "bm25" and NO_LOCAL_QE in res["degraded"]
+    assert res["query_embedder"]["source"].startswith("hosted_fallback (refused")
+    assert res["release_defaults"]["applied"]["rerank"] == "qwen3-reranker-4b"
+    assert any(x.startswith("rerank unavailable") and "not allowed" in x for x in res["degraded"])
+    # a missing field means deny too
+    rel = json.loads((idx / "release.json").read_text())
+    for k in ("hosted_fallback", "rerank_hosted_fallback"):
+        del rel["defaults"][k]
+    (idx / "release.json").write_text(json.dumps(rel))
+    rc, res = corpus_cli("search", "widgets", "--corpus", idx)
+    assert rc == 0 and no_servers_and_a_key == [] and res["mode"] == "bm25"
+
+
+def test_hosted_calls_need_a_per_call_flag_or_a_human_setting(sample, tmp_path, no_servers_and_a_key):
+    idx = _fresh_4b_release(sample, tmp_path)
+    rc, res = corpus_cli("search", "widgets", "--corpus", idx, "--query-embedder", "allow-hosted", "--no-rerank")
+    # the flag accepts the hosted fallback (this fixture has no 4b vectors, so no query is embedded)
+    assert rc == 0 and res["query_embedder"]["source"] == "hosted_fallback"
+    assert "rerank" not in res["release_defaults"]["applied"]
+    no_servers_and_a_key.clear()
+    rc, res = corpus_cli("search", "widgets", "--corpus", idx, "--mode", "bm25", "--rerank-fallback", "allow-hosted")
+    assert rc == 0 and no_servers_and_a_key  # the hosted reranker was tried for this call
+    no_servers_and_a_key.clear()
+    rc, out, _ = run("defaults", "set", "rerank_hosted_fallback", "qwen/qwen3-reranker-8b", "--index", idx)
+    rc, res = corpus_cli("search", "widgets", "--corpus", idx, "--mode", "bm25")
+    assert rc == 0 and no_servers_and_a_key  # a human set it on this copy
+    no_servers_and_a_key.clear()
+    rc, res = corpus_cli("search", "widgets", "--corpus", idx, "--mode", "bm25", "--no-rerank")
+    assert rc == 0 and no_servers_and_a_key == [] and "rerank_model" not in res
+    rc, res = corpus_cli("search", "widgets", "--corpus", idx, "--mode", "bm25", "--no-rerank", "--rerank")
+    assert rc == 2
+
+
+def test_first_stage_default_goes_into_params_unless_given(idx, monkeypatch):
+    _set(idx, "first_stage", "flat")
+    monkeypatch.setattr(E, "query_embedder", lambda model, **kw: E.QueryEmbedder(fake_embedder(), "local", "x"))
+    rc, res = corpus_cli("search", "widgets", "--corpus", idx)
+    assert rc == 0 and res["release_defaults"]["applied"]["first_stage"] == "flat"
+    assert res["params"]["first_stage"] == "flat"
+    rc, res = corpus_cli("search", "widgets", "--corpus", idx, "--params", '{"first_stage": "auto"}')
+    assert rc == 0 and "first_stage" not in res["release_defaults"]["applied"]
+
+
+def test_explicit_dimensions_beat_the_vector_set_default(idx, monkeypatch):
+    _set(idx, "vector_form", {"dims": 256, "dtype": "float16"})
+    import shutil
+    shutil.copytree(idx / "vectors" / "qwen3-embedding-0.6b", idx / "vectors" / "qwen3-embedding-0.6b@256")
+    seen = []
+
+    def qe(model, **kw):
+        seen.append(model)
+        return E.QueryEmbedder(None, None, "none")
+
+    monkeypatch.setattr(E, "query_embedder", qe)
+    rc, res = corpus_cli("search", "widgets", "--corpus", idx)
+    assert res["release_defaults"]["applied"]["vector_set"] == "qwen3-embedding-0.6b@256"
+    rc, res = corpus_cli("search", "widgets", "--corpus", idx, "--dimensions", "512")
+    assert "vector_set" not in res["release_defaults"]["applied"] and "embedder" not in res["release_defaults"]["applied"]
+
+
+def test_find_results_honours_the_release_results_default(idx):
+    _set(idx, "results", "rows")
+    rc, res = corpus_cli("find-results", "--task", "widgets", "--corpus", idx)
+    assert rc == 0 and res["results"] == "rows" and res["path"] == "rows" and "skipped" in res["tuples"]
+    assert res["release_defaults"]["applied"] == {"results": "rows"}
+    rc, res = corpus_cli("find-results", "--task", "widgets", "--corpus", idx, "--results", "tuples")
+    assert rc == 0 and res["results"] == "tuples" and res["release_defaults"]["applied"] == {}

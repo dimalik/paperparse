@@ -7,8 +7,13 @@
    meant to stay on the server"); refuse a target that holds another build (``build_id`` or ``release_sha256`` of
    its ``release.json`` / ``pulled.json`` differ) or unrelated files;
 3. require free space ≥ bytes still missing × 1.1 + the unpacked size of the text tars to unpack;
-4. ``rsync -a --partial --copy-links --files-from=<list>`` (``--bwlimit``); the tiers being pulled are first
-   removed from ``pulled.json``, so an interrupted pull leaves none of them present, and the same command resumes;
+   ``release.json`` is refused (``bad_release``) when it does not hash to its ``release_sha256`` or lists an
+   unusable entry (absolute, ``..``, leading ``-``, control characters, a bad paper id): checked before any use;
+4. ``rsync -a --partial --copy-links --protect-args --from0 --files-from=<NUL list>`` (``--bwlimit``; ssh with
+   ``$PAPERPARSE_REMOTE_SSH_OPTS``) in three passes: plain files; mutable files with ``--ignore-existing`` (a local
+   regress baseline is never overwritten); figure directories with ``--checksum``. The tiers being pulled are first
+   removed from ``pulled.json`` (state ``pulling``), so an interrupted pull leaves none of them present (and
+   ``corpus.sqlite`` is not opened, ``verify-release`` exits 1) until the same command completes it;
 5. verify every file of the requested tiers by sha256; unpack the text and enrich tars whose tier verified
    (``tarfile`` "data" filter, members only under ``papers/<id>/`` or ``enrich/<id>/``);
 6. write ``pulled.json``: the tiers present (a tier only when every one of its files verifies; T3 per vector set).
@@ -28,9 +33,9 @@ import tarfile
 import time
 from pathlib import Path
 
-from .layout import write_json_atomic, write_text_atomic
-from .release import (FULL_STAYS, PULLED_FILE, RELEASE_FILE, RELEASE_SCHEMA, default_pull_set, load_release,
-                      tier_key, verify)
+from .layout import write_json_atomic
+from .release import (FULL_STAYS, PULLED_FILE, RELEASE_FILE, RELEASE_SCHEMA, _sha256_file, default_pull_set,
+                      load_release, release_sha256, tier_key, unsafe_entry, verify)
 
 __all__ = ["PullError", "pull", "run_rsync", "free_bytes", "present_tiers", "PULLED_SCHEMA", "SPACE_FACTOR"]
 
@@ -74,13 +79,33 @@ def _read_pulled(root: Path) -> dict:
         return {}
 
 
-def _rsync_argv(src: str, dst: Path, list_file: Path, bwlimit: int | None, *, recursive: bool = False) -> list[str]:
-    argv = ["rsync", "-a", "--partial", "--copy-links", f"--files-from={list_file}"]
+def _ssh_command() -> str:
+    """The ``-e`` command for rsync: ``ssh -o BatchMode=yes`` plus ``$PAPERPARSE_REMOTE_SSH_OPTS`` (split like a
+    shell would, each word quoted again)."""
+    import shlex
+    opts = shlex.split(os.environ.get("PAPERPARSE_REMOTE_SSH_OPTS", ""))
+    return " ".join(["ssh", "-o", "BatchMode=yes", *(shlex.quote(o) for o in opts)])
+
+
+def _rsync_argv(src: str, dst: Path, list_file: Path, bwlimit: int | None, *, recursive: bool = False,
+                checksum: bool = False, ignore_existing: bool = False) -> list[str]:
+    """``rsync`` with a NUL-separated ``--files-from`` list (``--from0``) and ``--protect-args`` (names never split or
+    expanded by the remote shell)."""
+    argv = ["rsync", "-a", "--partial", "--copy-links", "--protect-args", "--from0", f"--files-from={list_file}"]
     if recursive:
         argv.append("-r")
+    if checksum:
+        argv.append("--checksum")
+    if ignore_existing:
+        argv.append("--ignore-existing")
     if bwlimit:
         argv.append(f"--bwlimit={int(bwlimit)}")
-    return [*argv, "-e", "ssh -o BatchMode=yes", "--", src.rstrip("/") + "/", str(dst) + "/"]
+    return [*argv, "-e", _ssh_command(), "--", src.rstrip("/") + "/", str(dst) + "/"]
+
+
+def _write_list(path: Path, names: list[str]) -> None:
+    from .layout import write_bytes_atomic
+    write_bytes_atomic(path, b"".join(n.encode("utf-8") + b"\0" for n in names))
 
 
 def _fetch_release(src: str, to: Path, bwlimit) -> dict:
@@ -88,7 +113,7 @@ def _fetch_release(src: str, to: Path, bwlimit) -> dict:
     tmp.mkdir(parents=True, exist_ok=True)
     try:
         lst = tmp / "list.txt"
-        lst.write_text(RELEASE_FILE + "\n", encoding="utf-8")
+        _write_list(lst, [RELEASE_FILE])
         rc = run_rsync(_rsync_argv(src, tmp, lst, bwlimit))
         if rc != 0:
             raise PullError("rsync_failed", f"could not fetch {RELEASE_FILE} from {src} (rsync exit {rc}); check "
@@ -100,6 +125,16 @@ def _fetch_release(src: str, to: Path, bwlimit) -> dict:
                                            f"stage there first", 2)
         if not isinstance(rel, dict) or rel.get("schema") != RELEASE_SCHEMA:
             raise PullError("bad_release", f"{src}/{RELEASE_FILE} is not a {RELEASE_SCHEMA} file", 2)
+        if release_sha256(rel) != rel.get("release_sha256"):
+            raise PullError("bad_release", f"{src}/{RELEASE_FILE} does not hash to its release_sha256: damaged or "
+                                           f"edited outside 'defaults set'; refusing it", 2)
+        files = rel.get("files")
+        if not isinstance(files, list):
+            raise PullError("bad_release", f"{src}/{RELEASE_FILE} has no file list", 2)
+        unsafe = [w for w in (unsafe_entry(e) for e in files) if w]
+        if unsafe:
+            raise PullError("bad_release", f"{src}/{RELEASE_FILE} lists {len(unsafe)} unusable entries (first: "
+                                           f"{unsafe[0]}); refusing it before any transfer", 2)
         rel["_raw"] = (tmp / RELEASE_FILE).read_bytes()
         return rel
     finally:
@@ -128,10 +163,19 @@ def _check_target(to: Path, rel: dict) -> None:
                                                 f"{sorted(other)[0]}); pull into a new directory", 2)
 
 
-def _verified_ok(to: Path, e: dict) -> bool:
-    """A file already present with the release's size (sha256 is checked after the transfer)."""
+def _missing_bytes(to: Path, e: dict) -> int:
+    """Bytes the transfer may write for ``e``: all of it unless an identical copy is already there (same size and
+    sha256); a mutable file that exists is never rewritten. Figure trees: all of it."""
+    if e.get("kind") == "tree":
+        return int(e["bytes"])
     p = to / e["path"]
-    return p.is_file() and p.stat().st_size == e["bytes"]
+    if not p.is_file():
+        return int(e["bytes"])
+    if e.get("mutable"):
+        return 0
+    if p.stat().st_size != e["bytes"] or _sha256_file(p) != e["sha256"]:
+        return int(e["bytes"])
+    return 0
 
 
 def _unpack(to: Path, e: dict) -> int:
@@ -173,11 +217,11 @@ def pull(src: str, to: Path, *, tiers: list[str] | None = None, models: list[str
         missing = sorted(set(models) - have)
         if missing:
             raise PullError("usage", f"no vector set {missing} in the release (sets: {sorted(have)})", 2)
-    # every file goes into the rsync list (rsync skips what is already there); only missing bytes need space
-    todo = list(entries)
+    # every file goes into an rsync list (rsync skips what is already there); missing, wrong-size and same-size
+    # wrong-hash files count for space
     pulled = _read_pulled(to)
     done_tars = set(pulled.get("unpacked") or [])
-    need = sum(int(e["bytes"]) for e in entries if e.get("kind") == "tree" or not _verified_ok(to, e))
+    need = sum(_missing_bytes(to, e) for e in entries)
     unpacked = sum(int(e.get("unpacked_bytes") or 0) for e in entries
                    if e["path"].endswith(".tar") and e["sha256"] not in done_tars)
     need_total = int(need * SPACE_FACTOR) + unpacked
@@ -195,28 +239,27 @@ def pull(src: str, to: Path, *, tiers: list[str] | None = None, models: list[str
               "from": src, "tiers_present": sorted(set(pulled.get("tiers_present") or []) - set(keys)),
               "unpacked": sorted(done_tars), "state": "pulling", "pulling": keys, "updated": _now()}
     write_json_atomic(to / PULLED_FILE, pulled)
-    plain = [e for e in todo if e.get("kind") != "tree"]
-    if plain:
-        lst = to / f".pull-files.tmp-{os.getpid()}"
-        write_text_atomic(lst, "".join(e["path"] + "\n" for e in plain))
+    passes = [  # (what, names, rsync options)
+        ("files", [e["path"] for e in entries if e.get("kind") != "tree" and not e.get("mutable")], {}),
+        # files the local tools rewrite (the regress baseline, stage manifests): never overwritten once there
+        ("mutable files", [e["path"] for e in entries if e.get("kind") != "tree" and e.get("mutable")],
+         {"ignore_existing": True}),
+        # figure directories: a retry compares content, not size and time
+        ("figures", [f"papers/{p}/figures" for e in entries if e.get("kind") == "tree" for p in e.get("papers") or []],
+         {"recursive": True, "checksum": True})]
+    log(f"pull: {len(entries)} entries, {need / 1e9:.3f} GB to transfer from {src}")
+    for what, names, opts in passes:
+        if not names:
+            continue
+        lst = to / f".pull-list.tmp-{os.getpid()}"
+        _write_list(lst, names)
         try:
-            log(f"pull: {len(plain)} files, {need / 1e9:.3f} GB from {src}")
-            rc = run_rsync(_rsync_argv(src, to, lst, bwlimit))
+            rc = run_rsync(_rsync_argv(src, to, lst, bwlimit, **opts))
         finally:
             lst.unlink(missing_ok=True)
         if rc != 0:
-            raise PullError("rsync_failed", f"rsync exit {rc}: the pull is incomplete (no tier of it is marked present);"
-                                            f" run the same command again to resume", 5, rsync_exit=rc)
-    trees = [e for e in todo if e.get("kind") == "tree"]
-    if trees:
-        lst = to / f".pull-figures.tmp-{os.getpid()}"
-        write_text_atomic(lst, "".join(f"papers/{p}/figures\n" for e in trees for p in e.get("papers") or []))
-        try:
-            rc = run_rsync(_rsync_argv(src, to, lst, bwlimit, recursive=True))
-        finally:
-            lst.unlink(missing_ok=True)
-        if rc != 0:
-            raise PullError("rsync_failed", f"rsync exit {rc} (figures): run the same command again", 5, rsync_exit=rc)
+            raise PullError("rsync_failed", f"rsync exit {rc} ({what}): the pull is incomplete (no tier of it is marked "
+                                            f"present); run the same command again to resume", 5, rsync_exit=rc)
     res = verify(to, tiers=set(keys))
     bad_keys = {b["tier"] for b in res["bad"]}
     for b in res["bad"]:  # a damaged copy would pass rsync's quick check next time: remove it so it is fetched again

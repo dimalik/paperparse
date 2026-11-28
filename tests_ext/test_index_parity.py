@@ -123,6 +123,7 @@ def test_latency_gate_from_injected_timings(kind, secs, ok, sample, tmp_path):
     assert res["ok"] is ok and res["n"] == 10 and res["thresholds_s"] == PA.LATENCY[kind]
     assert res["dense"] == "ran" and res["rerank"] == "not run: no local reranker"
     assert seen[0][1:3] == ["search", "query 0"] and "--query-embedder" in seen[0] and "--mode" not in seen[0]
+    assert "--no-rerank" in seen[0] and "--no-rerank-fallback" in seen[0]
 
 
 def test_latency_without_local_embedder_reports_dense_not_run_and_exits_0(sample, tmp_path, monkeypatch):
@@ -133,7 +134,8 @@ def test_latency_without_local_embedder_reports_dense_not_run_and_exits_0(sample
     monkeypatch.setattr(PA, "_timer", lambda argv: seen.append(argv) or 5.0)  # slow, but not gated
     rc, out, _ = run("latency", "--index", idx)
     assert rc == 0 and out["dense"] == PA.NO_LOCAL_QE and out["gated"] is False and out["ok"] is False
-    assert all(a[-2:] == ["--mode", "bm25"] for a in seen) and len(seen) == 5
+    assert all(a[a.index("--mode"):a.index("--mode") + 2] == ["--mode", "bm25"] for a in seen) and len(seen) == 5
+    assert all("--no-rerank" in a and "--no-rerank-fallback" in a for a in seen)
     assert release(idx)["gates"]["G-REL"]["dense"] == PA.NO_LOCAL_QE
 
 
@@ -188,3 +190,71 @@ def test_rerank_fallback_parity_from_bench_runs_and_its_removal(sample, tmp_path
     monkeypatch.setattr(RR, "query_reranker", qr)
     rc, res = corpus_cli("search", "widgets", "--corpus", idx, "--mode", "bm25")
     assert rc == 0 and seen == {"model": "qwen3-reranker-0.6b", "allow_fallback": False}
+
+
+def test_latency_through_the_real_cli_with_a_default_rerank(sample, tmp_path, monkeypatch):
+    """Review item 2: the gated baseline runs without the release's default reranker; both passes refuse a hosted
+    rerank fallback (the CLI path itself, not argv only)."""
+    import paperparse_ext.corpus.rerank as RR
+    from release_helpers import corpus_cli
+    idx = copy(sample, tmp_path / "idx")
+    write_regress_pack(idx, [f"widgets {i}" for i in range(3)])
+    run("defaults", "set", "rerank", '{"model": "qwen3-reranker-0.6b", "pool": 20}', "--index", idx)
+    calls = []
+
+    def qr(model, **kw):
+        calls.append((model, kw.get("allow_fallback")))
+        return None, None, "no local endpoint"
+
+    monkeypatch.setattr(RR, "query_reranker", qr)
+    outs = []
+
+    def timer(argv):
+        rc, res = corpus_cli(*argv[1:])
+        assert rc == 0, res
+        outs.append(res)
+        return 0.1
+
+    res = PA.latency(idx, kind="sample", local_qe=True, rerank_local=True, timer=timer)
+    assert res["ok"] and res["n"] == 3 and res["rerank"]["n"] == 3
+    assert len(calls) == 3 and all(c == ("qwen3-reranker-0.6b", False) for c in calls)  # rerank pass only, no fallback
+    assert all("rerank" not in o["release_defaults"]["applied"] for o in outs[:3])
+
+
+def test_rerank_parity_service_failure_nulls_the_fallback(sample, tmp_path, monkeypatch):
+    idx = copy(sample, tmp_path / "idx")
+    write_regress_pack(idx, QUERIES)
+    run("defaults", "set", "rerank", '{"model": "qwen3-reranker-0.6b", "pool": 20}', "--index", idx)
+    run("defaults", "set", "rerank_hosted_fallback", "qwen/qwen3-reranker-8b", "--index", idx)
+    import json as _j
+    import sqlite3
+    con = sqlite3.connect(idx / "corpus.sqlite")
+    cids = [r[0] for r in con.execute("SELECT chunk_id FROM chunk ORDER BY chunk_id LIMIT 12")]
+    con.close()
+    (idx / "bench" / "runs").mkdir(parents=True)
+    (idx / "bench" / "runs" / "rerank-qwen3-reranker-0.6b@20.jsonl").write_text(_j.dumps(
+        {"qid": "q000", "hits": [{"chunk_id": c, "score": 1 - i / 20} for i, c in enumerate(cids)]}) + "\n")
+    for code in (4, 5):
+        monkeypatch.setattr(RC, "run_rerank_parity", lambda *a, code=code: (code, {"error": {"code": "hosted_failed",
+                                                                                              "message": "HTTP 503"}}))
+        rc, out, _ = run("parity", "--index", idx, "--rerank-fallback")
+        assert rc == 5 and out["error"]["code"] == "hosted_failed"
+        rel = release(idx)
+        assert rel["defaults"]["rerank_hosted_fallback"] is None
+        assert rel["gates"]["G-PAR-rerank-fallback"]["fallback_ok"] is False
+        run("defaults", "set", "rerank_hosted_fallback", "qwen/qwen3-reranker-8b", "--index", idx)
+
+
+def test_rerank_parity_inputs_read_only_the_regression_queries(sample, tmp_path):
+    import json as _j
+    idx = copy(sample, tmp_path / "idx")
+    write_regress_pack(idx, ["widgets everywhere"])
+    sets = idx / "bench" / "sets"
+    sets.mkdir(parents=True)
+    (sets / "qs-heldout.jsonl").write_text(_j.dumps({"qid": "h1", "query": "held-out text"}) + "\n")
+    (idx / "bench" / "runs").mkdir(parents=True)
+    hits = [{"chunk_id": f"c{i}", "score": 1 - i / 20} for i in range(12)]
+    (idx / "bench" / "runs" / "rerank-m@20.jsonl").write_text(
+        "".join(_j.dumps({"qid": q, "hits": hits}) + "\n" for q in ("q000", "h1")))
+    got = PA.rerank_parity_inputs(idx, "m", 20, tmp_path / "out")
+    assert got["n"] == 1 and "held-out" not in (tmp_path / "out" / "queries.jsonl").read_text()

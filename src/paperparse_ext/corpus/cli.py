@@ -117,6 +117,10 @@ def _build() -> argparse.ArgumentParser:
                         "--rerank meant cohere/rerank-v3.5: PAPERPARSE_RERANK_MODEL=cohere/rerank-v3.5 restores it")
     p.add_argument("--no-rerank-fallback", action="store_true",
                    help="never substitute the hosted fallback for a local reranker (no local server: no rerank)")
+    p.add_argument("--rerank-fallback", choices=["allow-hosted"], default=None, metavar="POLICY",
+                   help="allow-hosted: on an index directory or release, accept the reranker's hosted fallback for "
+                        "this call (a paid call; otherwise denied unless a human set defaults.rerank_hosted_fallback)")
+    p.add_argument("--no-rerank", action="store_true", help="no rerank, also when the release names a default one")
     p.add_argument("--rerank-pool", type=int, metavar="N", help="rerank the fused top N (default: --pool)")
     p.add_argument("--rerank-endpoint", action="append", metavar="URL",
                    help="a running local rerank server (base URL …/v1; repeatable)")
@@ -171,6 +175,9 @@ def _build() -> argparse.ArgumentParser:
     p.add_argument("--system")
     p.add_argument("-k", type=int, default=20, help="tables (default 20; every matching tuple of a table is shown)")
     p.add_argument("--rows-too", action="store_true", help="also the table-row retrieval when tuples were found")
+    p.add_argument("--results", choices=["tuples", "rows"],
+                   help="tuples (grounded tuples, else rows) or rows only; default: the release's defaults.results, "
+                        "else tuples")
     p = cmd("list", "papers in the corpus, newest first")
     p.add_argument("--match", help="title substring")
     p.add_argument("--limit", type=int, default=50)
@@ -573,12 +580,18 @@ def _release_defaults(a, corpus: Path, rel: dict | None, params):
         return tuple(out)
     applied = out[6]
     model = d.get("embedder")
-    if a.model is None and a.dimensions is None and model and a.mode != "bm25":
+    own_model = a.model is None and a.dimensions is None  # an explicit --model / --dimensions wins over every default
+    if own_model and model and a.mode != "bm25":
         out[0] = applied["embedder"] = model
     if params is None and isinstance(d.get("params"), dict) and d["params"]:
         out[1] = applied["params"] = dict(d["params"])
-    if model and a.model is None and a.mode != "bm25" and (d.get("text_form") not in (None, "hdr") or
-                                                             d.get("vector_form")):
+    fs = d.get("first_stage")
+    if isinstance(fs, str) and fs and a.mode != "bm25" and own_model and "first_stage" not in (params or {}):
+        kind, _, key = fs.partition("/")
+        out[1] = {**(out[1] or {}), "first_stage": kind, **({"ann_key": key} if key else {})}
+        applied["first_stage"] = fs
+    if model and own_model and a.mode != "bm25" and (d.get("text_form") not in (None, "hdr") or
+                                                       d.get("vector_form")):
         vf = d.get("vector_form") or {}
         vset = model.replace("/", "--").replace(":", "_") + (f"~{d['text_form']}" if d.get("text_form") not in
                                                              (None, "hdr") else "")
@@ -594,7 +607,7 @@ def _release_defaults(a, corpus: Path, rel: dict | None, params):
     if a.card_profile is None and d.get("card_profile") in ("card0", "card1"):
         out[3] = applied["card_profile"] = d["card_profile"]
     rr = d.get("rerank")
-    if a.rerank is None and isinstance(rr, dict) and rr.get("model"):
+    if a.rerank is None and not a.no_rerank and isinstance(rr, dict) and rr.get("model"):
         out[4] = applied["rerank"] = rr["model"]
         if a.rerank_pool is None and isinstance(rr.get("pool"), int):
             out[5] = applied["rerank_pool"] = rr["pool"]
@@ -613,7 +626,7 @@ def _search(a, corpus: Path) -> int:
     partial_note = None
     if a.db:
         store = open_db(a.db)
-    elif rel is not None and not db_path(corpus).is_file() and "T2" not in (present or set()):
+    elif rel is not None and "T2" not in (present or set()):  # a copy without a verified T2: never open it
         from .partial import PARTIAL_NOTE, PartialStore
         store, partial_note = PartialStore(corpus), PARTIAL_NOTE
     else:
@@ -633,7 +646,8 @@ def _search(a, corpus: Path) -> int:
         elif a.mode != "bm25" and not a.db and _index_like(corpus):
             # PKG-184: index directories and releases never pay a hosted query embedding silently: local first;
             # a release's own hosted fallback (defaults.hosted_fallback, checked by parity) is named in degraded
-            hf = ((rel or {}).get("defaults") or {}).get("hosted_fallback", "registry") if rel else None
+            # consent, deny by default: only a value a human set on this copy (defaults set) allows it; missing = deny
+            hf = ((rel or {}).get("defaults") or {}).get("hosted_fallback") if rel else None
             policy = ("release-hosted-fallback" if hf else "release") if rel else "local"
             emb, why, mode, qe_note, qe_echo = _local_first_embedder(a, corpus, store, budget, model=d_model,
                                                                      policy=policy)
@@ -643,9 +657,16 @@ def _search(a, corpus: Path) -> int:
             emb, why = None, None
         rerank_why = "no OpenRouter key"
         requested_rerank = None
+        if a.no_rerank:
+            if a.rerank is not None:
+                return _fail("usage", "--no-rerank and --rerank contradict each other", 2)
+            rerank_arg = None
         if rerank_arg is not None:
             from .rerank import RERANK_MODELS
-            if rerank_arg and rerank_arg not in RERANK_MODELS:  # an explicit hosted id: as before PKG-179
+            if rerank_arg and rerank_arg not in RERANK_MODELS and a.rerank is None:
+                rerank_why = (f"the release's default reranker {rerank_arg} is a hosted model: give --rerank "
+                              f"{rerank_arg} explicitly to pay for it")  # consent: a default never calls a hosted model
+            elif rerank_arg and rerank_arg not in RERANK_MODELS:  # an explicit hosted id: as before PKG-179
                 if a.rerank_endpoint:
                     return _fail("usage", f"--rerank-endpoint is for local rerankers ({', '.join(RERANK_MODELS)}), "
                                           f"not the hosted {rerank_arg}", 2)
@@ -658,9 +679,13 @@ def _search(a, corpus: Path) -> int:
                 from .rerank import query_reranker
                 idx = corpus if not a.db and ((corpus / "index.json").is_file() or
                                               (corpus / "release.json").is_file()) else None
-                # PKG-184: a release whose rerank fallback failed parity (defaults.rerank_hosted_fallback = null)
-                no_fb = a.no_rerank_fallback or ("rerank_hosted_fallback" in ((rel or {}).get("defaults") or {})
-                                                 and rel["defaults"]["rerank_hosted_fallback"] is None)
+                # PKG-184 consent, deny by default on index directories and releases: the hosted fallback only with
+                # --rerank-fallback allow-hosted or a value a human set (defaults.rerank_hosted_fallback); missing = deny
+                if not a.db and _index_like(corpus):
+                    human = ((rel or {}).get("defaults") or {}).get("rerank_hosted_fallback") if rel else None
+                    no_fb = a.no_rerank_fallback or not (a.rerank_fallback == "allow-hosted" or human)
+                else:
+                    no_fb = a.no_rerank_fallback
                 try:
                     reranker, _, rerank_why = query_reranker(rerank_arg or None, budget=budget, index=idx,
                                                              endpoints=a.rerank_endpoint,
@@ -845,9 +870,17 @@ def main(argv: list[str] | None = None) -> int:
         if a.cmd == "facets":
             return _facets(a, corpus)
         if a.cmd == "find-results":
+            from .read import release_tiers
             from .results import find_results
-            _print(find_results(corpus, task=a.task, dataset=a.dataset, language=a.language, metric=a.metric,
-                                system=a.system, k=a.k, rows_too=a.rows_too))
+            rel, _ = release_tiers(corpus)
+            dflt = ((rel or {}).get("defaults") or {}).get("results")
+            mode = a.results or (dflt if dflt in ("tuples", "rows") else "tuples")
+            res = find_results(corpus, task=a.task, dataset=a.dataset, language=a.language, metric=a.metric,
+                               system=a.system, k=a.k, rows_too=a.rows_too, results=mode)
+            if rel is not None:
+                res["release_defaults"] = {"release": rel.get("release"),
+                                           "applied": {"results": mode} if a.results is None and dflt else {}}
+            _print(res)
             return 0
         if a.cmd == "rerank-parity":
             return _rerank_parity(a, corpus)

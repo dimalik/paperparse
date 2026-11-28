@@ -19,7 +19,8 @@
 
 Blocking checks: ``files_unverified`` = 0 (every listed file present, hashed and unchanged), ``release_sha256_ok`` =
 1, ``catalog_stray_versions`` = 0 (no catalog version of a dropped paper: ``in_corpus`` would count it; addendum
-C-rules PKG-175 — ``identity`` removes them, rerun ``identity`` then ``refs``). Advisory: ``files_tier_x`` = 0 (files
+C-rules PKG-175 — ``identity`` removes them, rerun ``identity`` then ``refs``; ``preflight`` already refuses, exit 2,
+before anything is written). Advisory: ``files_tier_x`` = 0 (files
 no tier rule names), ``G-PAR`` / ``G-REL`` failures. Gate role ``optional``: ``gate pilot`` never waits for it.
 """
 
@@ -57,7 +58,14 @@ class ReleaseStage(Stage):
         return "optional"
 
     def preflight(self, layout, cfg: dict, options: dict) -> None:
-        from .release import sweeps_status
+        from .release import stray_versions, sweeps_status
+        from .stage_inventory import kept_rows
+        stray = stray_versions(layout.root, {r["paper_id"] for r in kept_rows(layout.root)})
+        if stray:  # before any tar or release.json is written (review item 11)
+            raise StageError("catalog_stray_versions", f"catalog.sqlite holds local versions of {len(stray)} papers that "
+                                                       f"are no longer kept (first {stray[0]}): in_corpus would count "
+                                                       f"them. Run identity --redo, then refs, then release",
+                             EXIT_USAGE, stray=stray[:50])
         st, why = sweeps_status(layout.root, cfg)
         if st in ("not final", "absent") and not options.get("allow_incomplete_sweeps"):
             raise StageError("sweeps_not_final", f"{why}: the release's defaults would not be the adopted ones. "
@@ -96,14 +104,14 @@ class ReleaseStage(Stage):
         root = ctx.root
         papers = _papers(ctx)
         pset = set(papers)
-        stray = R.stray_versions(root, pset)
+        stray = R.stray_versions(root, pset)  # 0 after preflight; kept as the blocking check of the report
         ctx.log(f"text tars for {len(papers)} papers")
         text = R.build_text_tars(root, papers, workers=ctx.workers)
         enrich = R.build_enrich_tars(root, papers, workers=ctx.workers)
         tars = {t["path"]: t for t in text + enrich}
         ctx.log("hashing files")
         stamps: dict = {}
-        files = R.list_files(root, pset, workers=max(4, ctx.workers), stamps=stamps)
+        files = R.list_files(root, pset, workers=max(4, ctx.workers), stamps=stamps, warn=ctx.log)
         for e in files:
             if e["path"] in tars:
                 e["unpacked_bytes"] = tars[e["path"]]["unpacked_bytes"]
@@ -154,13 +162,14 @@ class ReleaseStage(Stage):
         if rel["kind"] != "full":
             return {}, []
         model = (rel.get("defaults") or {}).get("embedder")
-        emb = _local_query_embedder(ctx.root, model) if model else None
+        from .release_cli import resolve_local_embedder, resolve_local_reranker
+        emb = resolve_local_embedder(ctx.root, model)[0] if model else None
         if emb is None:
             why = "not run: the query profile is not up (scripts/serve-model.sh query start)" if model else \
                 "not run: no default embedder"
             return {"G-PAR": why, "G-REL": why}, cmds
         from .parity import latency, serving_parity
-        rr = _local_reranker(ctx.root)
+        rr = resolve_local_reranker(ctx.root)
         par = serving_parity(ctx.root, emb, kind="full", reranker=rr)
         lat = latency(ctx.root, kind="full", local_qe=True, rerank_local=rr is not None)
         return {"G-PAR": {"where": "server", **par}, "G-REL": {"where": "server", **lat}}, []
@@ -198,25 +207,6 @@ def _gate_line(name: str, v) -> str:
         cos = v.get("cosine") or {}
         return f"{'ok' if v.get('ok') else 'FAIL'} (median cosine {cos.get('median')}, min {cos.get('min')})"
     return f"{'ok' if v.get('ok') else 'FAIL'} (p50 {v.get('p50_s')} s, p95 {v.get('p95_s')} s)"
-
-
-def _local_query_embedder(root: Path, model: str):
-    """The local query embedder of ``model`` (None when no local endpoint answers; a hosted one is never used)."""
-    from ..corpus.embed import query_embedder
-    try:
-        qe = query_embedder(model, index=str(root))
-    except ValueError:
-        return None
-    return qe.embedder if qe.source == "local" else None
-
-
-def _local_reranker(root: Path):
-    from ..corpus.rerank import query_reranker
-    try:
-        rr, src, _ = query_reranker(None, index=root, allow_fallback=False)
-    except ValueError:
-        return None
-    return rr if src == "local" else None
 
 
 STAGE = ReleaseStage()
