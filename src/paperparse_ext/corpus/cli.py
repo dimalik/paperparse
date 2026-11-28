@@ -3,7 +3,8 @@
 Maintenance: add, rebuild, index (PKG-148, explicit ``--db``), embed, spend. On a corpus with vector
 shards for the model (an index directory), ``embed`` writes the records that lack a current vector
 as a delta part of the shards, through the query-side embedder (a local endpoint first; PKG-174).
-Reads: list, search, get-paper, get-section, get-object, get-chunk, facets (PKG-178).
+Reads: list, search, get-paper, get-section, get-object, get-chunk, facets (PKG-178), find-results (PKG-182:
+grounded result tuples of ``enrich.sqlite``, else table rows; ``corpus.results``).
 ``search --lists A,B --target T --card-profile P --agg A`` fuses named lists (PKG-178, ``search.LISTS``).
 Citation graph (PKG-175): graph related | path | co-cited | coupled | ppr | expand | stats (``refs.tools``).
 Find sessions (PKG-183, ``session_cli``): session start | search | expand | status | report, judge — the
@@ -161,6 +162,15 @@ def _build() -> argparse.ArgumentParser:
     p.add_argument("--match", help="only values containing this text (normalised)")
     p.add_argument("--limit", type=int, default=100)
     p.add_argument("--db", help="index file whose directory holds enrich.sqlite (default the corpus)")
+    p = cmd("find-results", "results for a task (on a dataset / language): grounded result tuples, else table rows "
+                            "(PKG-182)")
+    p.add_argument("--task", required=True)
+    p.add_argument("--dataset")
+    p.add_argument("--language", help="a language name or ISO 639 code")
+    p.add_argument("--metric")
+    p.add_argument("--system")
+    p.add_argument("-k", type=int, default=20, help="tables (default 20; every matching tuple of a table is shown)")
+    p.add_argument("--rows-too", action="store_true", help="also the table-row retrieval when tuples were found")
     p = cmd("list", "papers in the corpus, newest first")
     p.add_argument("--match", help="title substring")
     p.add_argument("--limit", type=int, default=50)
@@ -756,6 +766,11 @@ def main(argv: list[str] | None = None) -> int:
             return _search(a, corpus)
         if a.cmd == "facets":
             return _facets(a, corpus)
+        if a.cmd == "find-results":
+            from .results import find_results
+            _print(find_results(corpus, task=a.task, dataset=a.dataset, language=a.language, metric=a.metric,
+                                system=a.system, k=a.k, rows_too=a.rows_too))
+            return 0
         if a.cmd == "rerank-parity":
             return _rerank_parity(a, corpus)
         if a.cmd == "embed":

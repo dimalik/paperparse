@@ -1,7 +1,7 @@
 """S14 ``bench``: the ladder, judging, gates, latency and the regression pack (design §9.4, §9.5; PKG-20261127-181).
 
 ``run bench --index DIR [--steps S] [--rerank-profile P] [--model ID] [--endpoint URL]…``. ``--steps`` is a
-comma list of ``qvecs``, ladder steps ``1``–``10`` (ranges like ``1-9``), ``judge`` and ``report``
+comma list of ``qvecs``, ladder steps ``1``–``11`` (ranges like ``1-9``; 11 = results layer, PKG-182), ``judge`` and ``report``
 (default ``1-9,report``). Every step resumes per (variant, query).
 
 - ``qvecs`` (``--model``, a local arm): embeds the queries of every set through that arm's local endpoint
@@ -33,7 +33,7 @@ stage's blocking check is ``run_lines_unaccounted`` = 0 (every planned (variant,
 its variant is marked failed / partial / skipped); ``variants_failed`` = 0 is advisory (a failed variant is
 named in the report, the others continue).
 
-Code hash: this module and the ladder's private modules (``findbench/ladder.py``, ``gates.py``, ``regress.py``,
+Code hash: this module and the ladder's private modules (``findbench/ladder.py``, ``gates.py``, ``regress.py``, ``results_bench.py``,
 ``bakeoff.py``) whole; the shared findbench modules (``run``, ``metrics``, ``report``, ``judge``) through
 ``findbench.run.FINDBENCH_FORMAT`` (bumped by hand when they change run lines or scores).
 """
@@ -52,10 +52,10 @@ ORDER = 95
 NEEDS = ["lex"]
 
 DEFAULT_STEPS = "1-9,report"
-_FB = ("ladder.py", "gates.py", "regress.py", "bakeoff.py")  # the ladder's private modules, hashed whole
+_FB = ("ladder.py", "gates.py", "regress.py", "bakeoff.py", "results_bench.py")  # the ladder's private modules, hashed whole
 OUTPUT_FILES = ("bench/runs/run-meta.json", "bench/ladder.json", "bench/judgments.jsonl", "bench/judgments.human.jsonl",
                 "bench/added-sets.json", "bench/audit.json", "reports/bench-ladder.json")
-_OPTIONAL_UPSTREAM = ("benchsets", "embed", "ann", "cards", "enrich")  # what the ladder reads
+_OPTIONAL_UPSTREAM = ("benchsets", "embed", "ann", "cards", "enrich", "results")  # what the ladder reads
 
 
 class BenchStage(Stage):
@@ -212,6 +212,7 @@ def _owned_files(root: Path) -> list[str]:
             rels.extend(sorted(p.relative_to(root).as_posix() for p in it if p.is_file() and not p.name.startswith(".")))
 
     add_dir("bench/runs", "*.jsonl")
+    add_dir("bench/runs/results")  # step 11 (PKG-182)
     rels += [r for r in OUTPUT_FILES if (root / r).is_file()]
     add_dir("bench/sets/qvecs")
     add_dir("bench/sets/added")

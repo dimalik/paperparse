@@ -50,7 +50,9 @@ from .schema import norm_term, profile_id, validate
 
 __all__ = ["run_meta", "measure", "failed_path", "runs_path", "current_record", "current_records", "TOP_FACETS",
            "GROUND_FORMAT", "rebuild_exact", "table_digest", "table_mismatch", "negative_probes", "read_jsonl",
-           "run_facts_ok", "CONFIG_K", "FAILURE_CODES", "reground"]
+           "run_facts_ok", "CONFIG_K", "FAILURE_CODES", "reground", "current_fact_records", "run_facts",
+           "FACTS_GROUND_FORMAT", "facts_failed_path", "facts_current_records", "rebuild_facts_exact",
+           "facts_table_digest", "facts_table_mismatch", "measure_facts", "parts_path"]
 
 # Bump by hand when ``enrich/ground.py`` (or the norms of ``enrich/schema.py``) change a computed field
 # of a stored record: reused records are then grounded again, without a model call.
@@ -168,7 +170,14 @@ _TABLES = (("enrichment", "paper_id, profile_id, created, bundle_sha256, n_facts
 
 
 def _rows(con: sqlite3.Connection) -> dict:
-    return {t: sorted(tuple(r) for r in con.execute(f"SELECT {cols} FROM {t}")) for t, cols in _TABLES}
+    """The meta profile's rows. Tuples of a facts profile (``fact.source = 'facts'``, PKG-182) are not
+    part of them (the results stage's digest covers those): the meta digest is unchanged by a facts pass."""
+    has_source = "source" in {r[1] for r in con.execute("PRAGMA table_info(fact)")}
+    out = {}
+    for t, cols in _TABLES:
+        where = " WHERE source IS NOT 'facts'" if t == "fact" and has_source else ""
+        out[t] = sorted(tuple(r) for r in con.execute(f"SELECT {cols} FROM {t}{where}"))
+    return out
 
 
 def _implied(corpus: Path, recs: dict) -> dict:
@@ -177,8 +186,9 @@ def _implied(corpus: Path, recs: dict) -> dict:
     try:
         con.executescript(store._DDL)
         aliases = store.load_aliases(corpus)
+        with_facts = store.current_facts_profile(corpus) is None
         for p in sorted(recs):
-            store._index(con, recs[p][0], aliases)
+            store._index(con, recs[p][0], aliases, with_facts=with_facts)
         return _rows(con)
     finally:
         con.close()
@@ -227,6 +237,8 @@ def rebuild_exact(corpus, prof: dict, paper_ids, require: dict | None = None, re
     recs = recs if recs is not None else current_records(corpus, prof, paper_ids, require)
     pid_prof = profile_id(prof)
     db = store.db_path(corpus)
+    curf = store.current_facts_profile(corpus)
+    kept = _tuple_rows(db) if curf else None  # the facts profile's rows survive a meta rebuild as they are
     for suffix in ("", "-wal", "-shm", "-journal"):
         Path(str(db) + suffix).unlink(missing_ok=True)
     store._set_current(corpus, pid_prof)
@@ -235,25 +247,77 @@ def rebuild_exact(corpus, prof: dict, paper_ids, require: dict | None = None, re
     try:
         with con:
             for p in sorted(recs):
-                store._index(con, recs[p][0], aliases)
+                store._index(con, recs[p][0], aliases, with_facts=curf is None)
+            if kept:
+                _restore_tuple_rows(con, kept)
     finally:
         con.close()
     return {"profile_id": pid_prof, "indexed": len(recs), **table_digest(corpus)}
 
 
+def _tuple_rows(db: Path) -> dict | None:
+    """The facts profile's rows of an ``enrich.sqlite`` (``fact`` with ``source = 'facts'``, ``fact_source``)."""
+    if not Path(db).is_file():
+        return None
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    con.row_factory = sqlite3.Row
+    try:
+        if "source" not in {r[1] for r in con.execute("PRAGMA table_info(fact)")}:
+            return None
+        return {"fact": [dict(r) for r in con.execute("SELECT * FROM fact WHERE source = 'facts' ORDER BY fact_id")],
+                "fact_source": [dict(r) for r in con.execute("SELECT * FROM fact_source ORDER BY paper_id")]}
+    except sqlite3.Error:
+        return None
+    finally:
+        con.close()
+
+
+def _restore_tuple_rows(con: sqlite3.Connection, kept: dict) -> None:
+    for r in kept["fact_source"]:
+        con.execute("INSERT INTO fact_source(paper_id, profile_id, bundle_sha256, n_facts, n_grounded) VALUES(?,?,?,?,?)",
+                    (r["paper_id"], r["profile_id"], r["bundle_sha256"], r["n_facts"], r["n_grounded"]))
+    cols = store._FACT_COLS
+    for r in kept["fact"]:
+        con.execute(f"INSERT INTO fact({','.join(cols)}) VALUES({','.join('?' * len(cols))})", [r.get(c) for c in cols])
+        con.execute("INSERT INTO fact_fts(fact_id, task, dataset, language, metric, system, setting, quote) "
+                    "VALUES(?,?,?,?,?,?,?,?)", (r["fact_id"], r["task"], r["dataset"], r["language"], r["metric"],
+                                               r["system"], r["setting"], r["quote"]))
+
+
+def current_fact_records(corpus, prof_id: str, paper_ids) -> dict:
+    """``{paper_id: record}`` of the facts profile ``prof_id`` made from the current ``paper.json`` (the
+    tuples a meta rebuild keeps; the results stage rebuilds them exactly under its own rule)."""
+    corpus = Path(corpus)
+    out = {}
+    for p in paper_ids:
+        pj = papers_dir(corpus) / p / "paper.json"
+        rp = store.record_path(corpus, p, prof_id)
+        if not pj.is_file() or not rp.is_file():
+            continue
+        try:
+            rec = json.loads(rp.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(rec, dict) and rec.get("bundle_sha256") == file_sha256(pj):
+            out[p] = rec
+    return out
+
+
 # --- the pass -----------------------------------------------------------------------------------
 
-def reground(corpus, prof: dict, paper_ids, require: dict | None = None, invalid: list | None = None) -> int:
+def reground(corpus, prof: dict, paper_ids, require: dict | None = None, invalid: list | None = None,
+             fmt=None) -> int:
     """Ground again, from their stored answers and without a model call, the current records whose
     ``ground_format`` is not ``GROUND_FORMAT``; returns how many. A record that no longer validates is
     never current: it is moved aside to ``<record>.json.invalid`` (no longer read as a record, not
     indexed, not measured) and its paper id is appended to ``invalid`` (to be asked again)."""
     corpus = Path(corpus)
+    fmt = GROUND_FORMAT if fmt is None else fmt  # (read at call time)
     n = 0
     for p, (rec, _) in current_records(corpus, prof, paper_ids, require).items():
         run = rec["profile"]["params"].get(RUN) or {}
-        if run.get("ground_format") != GROUND_FORMAT:
-            rec["profile"]["params"][RUN] = {**run, "ground_format": GROUND_FORMAT}
+        if run.get("ground_format") != fmt:
+            rec["profile"]["params"][RUN] = {**run, "ground_format": fmt}
             try:
                 computed = store.compute(corpus, rec)
             except store.StoreError as e:
@@ -593,3 +657,535 @@ def negative_probes(corpus, recs: dict, *, n: int = 200, seed: int = 20261127) -
 
     return {"papers": len(pick), "other_bundle_grounded_share": share(other_ok, other_items),
             "short_quote_share": share(ev_short, ev_ok), "name_unsupported_share": share(it_unsup, it_ok)}
+
+
+# --- the facts pass (PKG-20261127-182) ---------------------------------------------------------
+#
+# ``run_facts``: one resumable result-tuple pass (prompt ``facts/v1``) — one request per selected table
+# (``prompt_facts.select_tables``), thread pool per endpoint (``run_pool``: bounded attempts, probes). Resume
+# is per (paper, table, profile, bundle sha): each table's checked answer is appended and flushed, under the
+# write lock, to ``enrich/<paper_id>/.parts-<profile_id>.jsonl`` (a torn last line is skipped and asked
+# again); when every selected table of a paper is answered the record (all its tuples, table order) is
+# grounded (``store.compute``: ``ground`` + the strict tuple rule) and written, and the parts file removed.
+# A paper whose record is current (same ``paper.json``, base profile, run facts meeting ``require``) is not
+# asked; a record whose ``ground_format`` differs from ``FACTS_GROUND_FORMAT`` is grounded again without a
+# model call. A paper without a selected table gets a record without facts (no request). Failures per
+# table (codes of ``FAILURE_CODES``) go to ``enrich/failed-<profile_id>.jsonl``, one line per paper with
+# ``tables: {object id: code}``. After the pool (also after Ctrl-C) the failed list is written, then the
+# tuples of exactly the current records of ``universe`` are indexed (``rebuild_facts_exact``) and the
+# profile becomes ``current_facts``; the meta profile's files and rows are never touched.
+
+def _facts_ground_format() -> list:
+    """``[GROUND_FORMAT, prompt_facts.TUPLE_GROUND_FORMAT]``: a change grounds stored tuple records again."""
+    from .prompt_facts import TUPLE_GROUND_FORMAT
+    return [GROUND_FORMAT, TUPLE_GROUND_FORMAT]
+
+
+FACTS_GROUND_FORMAT = _facts_ground_format()
+
+
+def facts_failed_path(corpus: Path, prof_id: str) -> Path:
+    return failed_path(corpus, prof_id)
+
+
+def parts_path(corpus: Path, paper_id: str, prof_id: str) -> Path:
+    return store.enrich_dir(corpus) / paper_id / f".parts-{prof_id}.jsonl"
+
+
+def facts_current_records(corpus, prof: dict, paper_ids, require: dict | None = None) -> dict:
+    """``current_records`` of a facts profile."""
+    return current_records(corpus, prof, paper_ids, require)
+
+
+def _profile_key(prof: dict) -> str:
+    return hashlib.sha256(json.dumps(prompt_meta.base_profile(prof), sort_keys=True).encode("utf-8")).hexdigest()
+
+
+def _parts(corpus: Path, paper_id: str, prof: dict, sha: str) -> dict:
+    """``{table id: part line}`` of the current answers (this bundle, this base profile)."""
+    key = _profile_key(prof)
+    out = {}
+    for r in read_jsonl(parts_path(corpus, paper_id, profile_id(prof))):
+        if r.get("bundle_sha256") == sha and r.get("profile_key") == key and r.get("object_id"):
+            out[r["object_id"]] = r
+    return out
+
+
+def _append_line(p: Path, obj: dict) -> None:
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with open(p, "a+b") as f:
+        f.seek(0, os.SEEK_END)
+        if f.tell() > 0:
+            f.seek(-1, os.SEEK_END)
+            if f.read(1) != b"\n":  # a torn last line: the new one starts on its own line
+                f.write(b"\n")
+        f.write((json.dumps(obj, ensure_ascii=False, sort_keys=True) + "\n").encode("utf-8"))
+        f.flush()
+        os.fsync(f.fileno())
+
+
+def _facts_tables(doc: dict, prof: dict):
+    from . import prompt_facts
+    return prompt_facts.select_tables(doc, prof["params"].get("max_tables", prompt_facts.MAX_TABLES))
+
+
+def _assemble(corpus: Path, paper_id: str, doc: dict, sha: str, prof: dict, tables: list[dict], parts: dict,
+              facts_run: dict) -> dict:
+    """The grounded record of one paper from its table answers (selection order)."""
+    from . import prompt_facts
+    from .tables import grid
+    tabs = {t["id"]: t for t in doc.get("tables") or [] if isinstance(t, dict) and t.get("id")}
+    facts: list = []
+    usage = {"tokens_in": None, "tokens_out": None}
+    cut = 0
+    info = []
+    for t in tables:
+        part = parts[t["object_id"]]
+        facts += prompt_facts.to_facts({"object_id": t["object_id"], "grid": grid(tabs[t["object_id"]])},
+                                       part["answer"])
+        usage = _add_usage(usage, part.get("usage") or {})
+        cut += (part.get("sampling") or {}).get("name") == "cut_retry"
+        info.append({"object_id": t["object_id"], "n_numeric": t["n_numeric"], **(part.get("input") or {})})
+    run = {**facts_run, "tables": info, "cut_retry_tables": cut}
+    rec = prompt_facts.make_record(paper_id, facts, prof, usage, run)
+    return store.compute(corpus, rec)
+
+
+def run_facts(corpus, *, endpoints: list[str], model_name: str, workers: int = 24, paper_ids=None,
+              max_tables: int | None = None, max_chars: int | None = None, max_tokens: int | None = None,
+              seed: int | None = None, sampling: str = "greedy", transport=None, provenance: dict | None = None,
+              require: dict | None = None, max_model_len: int | None = None, universe=None, log=None) -> dict:
+    """Run the facts pass (see the notes above); returns the run summary. ``max_tables``: ask at most this
+    many tables in this run (whole papers in ``paper_id`` order; at least one paper)."""
+    from . import prompt_facts as pf
+    corpus = Path(corpus)
+    log = log or (lambda m: None)
+    if not endpoints:
+        raise ValueError("no endpoint given")
+    clients = [ChatClient(u, model=model_name, transport=transport) for u in endpoints]  # NotLocal first
+    prof = pf.profile(model_name, max_chars=max_chars or pf.DEFAULT_MAX_CHARS,
+                      max_tokens=max_tokens or pf.DEFAULT_MAX_TOKENS, seed=pf.SEED if seed is None else seed,
+                      sampling=sampling)
+    mc, mt, sd = prof["params"]["max_chars"], prof["params"]["max_tokens"], prof["params"]["seed"]
+    pid_prof = profile_id(prof)
+    have = [b.name for b in bundle_dirs(corpus)]
+    if paper_ids is None:
+        sel = have
+    else:
+        hs = set(have)
+        sel = sorted(set(paper_ids))
+        missing = [p for p in sel if p not in hs]
+        if missing:
+            raise ValueError(f"no bundle for {len(missing)} paper(s): {missing[:5]}")
+    universe = list(universe) if universe is not None else have
+    facts_run = {k: v for k, v in (provenance or {}).items()}
+    facts_run["ground_format"] = FACTS_GROUND_FORMAT
+    shas = {p: file_sha256(papers_dir(corpus) / p / "paper.json") for p in sel}
+    pending = [p for p in sel if current_record(corpus, p, prof, shas[p], require) is None]
+    stale: list = []
+    regrounded = reground(corpus, prof, [p for p in sel if p not in set(pending)], require, invalid=stale,
+                          fmt=FACTS_GROUND_FORMAT)
+    if stale:
+        pending = [p for p in sel if p in set(pending) | set(stale)]
+    for p in sel:  # leftovers of a record written before its parts file was removed
+        if p not in set(pending):
+            parts_path(corpus, p, pid_prof).unlink(missing_ok=True)
+    plan: dict[str, dict] = {}  # paper -> {"doc", "sha", "tables", "parts", "ctx"}
+    items: list = []
+    written_now = 0
+    budget = None if max_tables is None else max(0, int(max_tables))
+    asked_tables = 0
+    put_lock = threading.Lock()
+    stop = threading.Event()
+    results: dict = {}  # (paper, table) -> result
+    paper_fail: dict = {}  # paper -> {table: code}
+
+    def write_record(p: str, rec: dict) -> bool:
+        if file_sha256(papers_dir(corpus) / p / "paper.json") != plan[p]["sha"]:
+            paper_fail.setdefault(p, {})["*"] = "bundle_changed"
+            return False
+        _write_record(corpus, rec)
+        parts_path(corpus, p, pid_prof).unlink(missing_ok=True)
+        return True
+
+    for p in pending:
+        try:
+            doc, sha = store.load_doc(corpus, p)
+            tables = _facts_tables(doc, prof)
+            parts = _parts(corpus, p, prof, sha)
+        except Exception as e:  # noqa: BLE001 - a per-paper failure
+            paper_fail[p] = {"*": "internal"}
+            results[(p, "*")] = {"ok": False, "error": "internal", "errors": [f"{type(e).__name__}: {e}"]}
+            continue
+        todo_t = [t for t in tables if t["object_id"] not in parts]
+        if todo_t and budget is not None and asked_tables + len(todo_t) > budget and asked_tables > 0:
+            continue  # beyond this run's table budget: not asked, not failed
+        if todo_t and budget is not None and asked_tables >= budget:
+            continue
+        plan[p] = {"doc": doc, "sha": sha, "tables": tables, "parts": parts, "ctx": None}
+        if not todo_t:  # nothing to ask: a record from the answers at hand (or without facts)
+            try:
+                rec = _assemble(corpus, p, doc, sha, prof, tables, parts, facts_run)
+                if write_record(p, rec):
+                    written_now += 1
+            except Exception as e:  # noqa: BLE001
+                paper_fail[p] = {"*": "internal"}
+                results[(p, "*")] = {"ok": False, "error": "internal", "errors": [f"{type(e).__name__}: {e}"]}
+            continue
+        asked_tables += len(todo_t)
+        items += [(p, t["object_id"]) for t in todo_t]
+    log(f"facts pass {pid_prof}: {len(sel)} papers, {len(pending)} without a current record, {len(items)} tables to "
+        f"ask, {regrounded} grounded again; {len(clients)} endpoint(s) × {workers} threads")
+    first: list = []
+    assembling: set = set()
+
+    def failure(key, attempts, code, errors, usage=None, t0=None, sampling_used=None, rejected=None):
+        out = {"paper_id": key[0], "object_id": key[1], "ok": False, "attempts": attempts, "error": code,
+               "errors": [str(e)[:500] for e in errors][:20], "usage": usage or {}, "sampling": sampling_used,
+               "seconds": round(time.monotonic() - t0, 3) if t0 else None}
+        if rejected is not None:
+            out["rejected"] = rejected
+        return out
+
+    def one(client: ChatClient, key) -> dict:
+        p, oid = key
+        t0 = time.monotonic()
+        pl = plan[p]
+        try:
+            if pl["ctx"] is None:
+                pl["ctx"] = pf.table_contexts(pl["doc"])
+            text, info = pf.render_table_input(pl["doc"], oid, max_chars=mc, contexts=pl["ctx"])
+            msgs = pf.messages(text)
+            from .tables import grid
+            tab = next(t for t in pl["doc"].get("tables") or [] if t.get("id") == oid)
+            g = grid(tab)
+        except Exception as e:  # noqa: BLE001
+            return failure(key, 0, "internal", [f"{type(e).__name__}: {e}"], t0=t0)
+        usage: dict = {}
+        errs: list[str] = []
+        code = "invalid"
+        obj = None
+        samp = dict(pf.SAMPLING[sampling])
+        used = {"name": sampling, "seed": sd}
+        cur_msgs, cur_max = msgs, mt
+        attempt = 0
+        for attempt in (1, 2):
+            extra = {k: v for k, v in samp.items() if k != "temperature"}
+            try:
+                got, u = client.complete_json(cur_msgs, pf.SCHEMA_JSON, cur_max, used["seed"],
+                                              temperature=samp["temperature"], sampling=extra or None)
+            except InputRejected as e:
+                c = "context_overflow" if _CONTEXT_MSG.search(str(e)) else "input_rejected"
+                return failure(key, attempt, c, [str(e)], usage, t0, used, rejected=e.server_message)
+            except BadOutput as e:
+                usage = _add_usage(usage, e.usage)
+                errs, code = [f"$: {e.reason}"], ("cut" if e.cut else "invalid")
+                if e.cut:
+                    samp = {k: v for k, v in pf.CUT_RETRY.items() if k != "seed_offset"}
+                    used = {"name": "cut_retry", "seed": sd + pf.CUT_RETRY["seed_offset"]}
+                    cur_msgs, cur_max = msgs, mt
+                    continue
+                raw = e.raw
+            else:
+                usage = _add_usage(usage, u)
+                facts = pf.to_facts({"object_id": oid, "grid": g}, got)
+                errs = validate(pf.make_record(p, facts, prof, usage)) + pf.string_errors(got)
+                code = "invalid"
+                raw = json.dumps(got, ensure_ascii=False)
+                if not errs:
+                    obj = got
+                    break
+            if attempt == 1:
+                cur_msgs = pf.retry_messages(msgs, raw, errs)
+                cap = _overflow_cap(max_model_len, usage, cur_msgs[-1]["content"] + raw, mt)
+                if cap is None:
+                    return failure(key, 1, "context_overflow", errs + ["the retry does not fit the model length"],
+                                   usage, t0, used)
+                cur_max = cap
+        if obj is None:
+            return failure(key, 2, code, errs, usage, t0, used)
+        line = {"paper_id": p, "object_id": oid, "bundle_sha256": pl["sha"], "profile_key": _profile_key(prof),
+                "answer": obj, "usage": usage, "sampling": used, "attempts": attempt,
+                "input": {k: info[k] for k in ("windowed", "rows_dropped", "context_cut")}, "provenance": facts_run}
+        out = {"paper_id": p, "object_id": oid, "ok": True, "attempts": attempt, "usage": usage, "sampling": used,
+               "n_facts": len(obj.get("facts") or [])}
+        with put_lock:
+            if stop.is_set():
+                return {**out, "ok": False, "error": "aborted"}
+            try:
+                _append_line(parts_path(corpus, p, pid_prof), line)
+            except Exception as e:  # noqa: BLE001
+                return failure(key, attempt, "internal", [f"{type(e).__name__}: {e}"], usage, t0, used)
+            pl["parts"][oid] = line
+            complete = all(t["object_id"] in pl["parts"] for t in pl["tables"]) and p not in assembling
+            if complete:
+                assembling.add(p)
+        out["seconds"] = round(time.monotonic() - t0, 3)
+        out["endpoint"] = client.base
+        if complete:
+            try:
+                rec = _assemble(corpus, p, pl["doc"], pl["sha"], prof, pl["tables"], pl["parts"], facts_run)
+            except Exception as e:  # noqa: BLE001 - the answers stay in the parts file
+                out["assemble_error"] = f"{type(e).__name__}: {e}"
+                return out
+            with put_lock:
+                if stop.is_set():
+                    return out  # the parts are kept: assembled on the next run without a request
+                try:
+                    out["record_written"] = write_record(p, rec)
+                    if out["record_written"]:
+                        out["record_stats"] = rec["stats"]
+                except Exception as e:  # noqa: BLE001
+                    out["assemble_error"] = f"{type(e).__name__}: {e}"
+        return out
+
+    def done(key, res, ep):
+        res.setdefault("endpoint", ep.url)
+        if res.get("error") == "aborted":
+            return
+        results[key] = res
+        if len(first) < CONFIG_K:
+            first.append(res)
+            if len(first) == CONFIG_K and all(r.get("error") in ("input_rejected", "context_overflow") for r in first) \
+                    and len({r.get("rejected") for r in first}) == 1 and first[0].get("rejected") is not None:
+                raise ConfigError(f"the first {CONFIG_K} tables were all refused with the same HTTP 400 "
+                                  f"({str(first[0].get('rejected'))[:200]}): a configuration problem "
+                                  f"(model length, request shape), not the tables")
+
+    def fail(key, code, message):
+        results[key] = failure(key, 3, code, [message])
+
+    eps = [Endpoint(c) for c in clients]
+    t_start = time.monotonic()
+    err = None
+    try:
+        run_pool(eps, items, workers, one, done, log, on_fail=fail, stop=stop, key=lambda k: k)
+    except BaseException as e:  # noqa: BLE001 - the books below are written first, then re-raised
+        err = e
+    finally:
+        stop.set()
+    secs = time.monotonic() - t_start
+    for (p, oid), r in results.items():
+        if not r["ok"]:
+            paper_fail.setdefault(p, {})[oid] = r["error"]
+        elif r.get("assemble_error"):
+            paper_fail.setdefault(p, {})["*"] = "internal"
+    written_now += sum(1 for r in results.values() if r.get("record_written"))
+    old = {r["paper_id"]: r for r in read_jsonl(failed_path(corpus, pid_prof)) if r.get("paper_id")}
+    sel_set = set(sel)
+    failed_now = {}
+    for p, r in old.items():
+        if p not in sel_set or p not in plan:
+            pj = papers_dir(corpus) / p / "paper.json"
+            if not pj.is_file() or current_record(corpus, p, prof, file_sha256(pj), require) is None:
+                failed_now[p] = r
+    for p in sel:
+        if p in paper_fail:
+            errs = [x for (q, _), r in results.items() if q == p and not r["ok"] for x in r.get("errors") or []]
+            codes = sorted(set(paper_fail[p].values()))
+            failed_now[p] = {"paper_id": p, "bundle_sha256": shas.get(p), "error": codes[0], "tables": paper_fail[p],
+                             "errors": errs[:20]}
+        elif current_record(corpus, p, prof, shas[p], require) is not None:
+            failed_now.pop(p, None)
+    _write_jsonl(failed_path(corpus, pid_prof), [failed_now[p] for p in sorted(failed_now)])
+    rebuilt = rebuild_facts_exact(corpus, prof, universe, require)
+    if err is not None:
+        raise err
+    tab = [r for k, r in results.items() if k[1] != "*"]
+    ok = [r for r in tab if r["ok"]]
+    summary = {
+        "profile": prof, "profile_id": pid_prof, "run_facts": facts_run, "papers_selected": len(sel),
+        "papers_planned": len(plan), "skipped_current": len(sel) - len(pending), "regrounded": regrounded,
+        "tables_requested": len(tab), "tables_ok": len(ok), "tables_ok_first_try": sum(r["attempts"] == 1 for r in ok),
+        "tables_ok_after_retry": sum(r["attempts"] == 2 for r in ok),
+        "tables_failed": sum(not r["ok"] for r in tab),
+        "failed_by_code": dict(sorted(Counter(r["error"] for r in tab if not r["ok"]).items())),
+        "cut_at_max_tokens": sum((r.get("sampling") or {}).get("name") == "cut_retry" or r.get("error") == "cut"
+                                 for r in tab),
+        "records_written": written_now,
+        "tokens_in": sum((r.get("usage") or {}).get("tokens_in") or 0 for r in tab),
+        "tokens_out": sum((r.get("usage") or {}).get("tokens_out") or 0 for r in tab),
+        "seconds": round(secs, 3),
+        "seconds_per_table": round(secs / len(tab), 3) if tab else None,
+        "tables_per_minute": round(len(tab) * 60.0 / secs, 3) if tab and secs > 0 else None,
+        "endpoints": [ep.info(secs) for ep in eps],
+        "failed_file": str(failed_path(corpus, pid_prof)), "rebuild": rebuilt}
+    log(f"facts pass {pid_prof}: {summary['tables_ok']} tables ok, {summary['tables_failed']} failed, "
+        f"{written_now} records, {summary['seconds']} s")
+    return summary
+
+
+# --- the exact tuple table ----------------------------------------------------------------------
+
+_FACT_COLS = ("fact_id, paper_id, task, dataset, language, metric, value, unit, split, system, is_own, object_id, row, "
+              "col, page, quote, n_task, n_dataset, n_metric, n_language, row_header, col_header, label_source")
+
+
+def _fact_rows(con: sqlite3.Connection) -> dict:
+    return {"fact": sorted(tuple(r) for r in con.execute(f"SELECT {_FACT_COLS} FROM fact WHERE source = 'facts'")),
+            "fact_source": sorted(tuple(r) for r in con.execute(
+                "SELECT paper_id, profile_id, bundle_sha256, n_facts, n_grounded FROM fact_source"))}
+
+
+def facts_table_digest(corpus) -> dict:
+    """Content digest of the tuples in ``enrich.sqlite`` (``fact`` rows of the facts profile and
+    ``fact_source``); ``None`` sha without the file."""
+    db = store.db_path(Path(corpus))
+    if not db.is_file():
+        return {"sha256": None, "rows": 0}
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    try:
+        rows = _fact_rows(con)
+    except sqlite3.Error:
+        return {"sha256": "unreadable", "rows": 0}
+    finally:
+        con.close()
+    h = hashlib.sha256(json.dumps(rows, ensure_ascii=False, sort_keys=True).encode("utf-8"))
+    return {"sha256": h.hexdigest(), "rows": sum(len(v) for v in rows.values())}
+
+
+def facts_table_mismatch(corpus, recs: dict) -> int:
+    """Tuple rows in ``enrich.sqlite`` that the current facts records do not imply, plus implied rows that
+    are missing (``recs``: ``current_records`` of the facts profile)."""
+    corpus = Path(corpus)
+    con = sqlite3.connect(":memory:")
+    try:
+        con.executescript(store._DDL)
+        aliases = store.load_aliases(corpus)
+        for p in sorted(recs):
+            store.index_facts(con, recs[p][0], aliases)
+        want = _fact_rows(con)
+    finally:
+        con.close()
+    db = store.db_path(corpus)
+    if not db.is_file():
+        return sum(len(v) for v in want.values()) or 1
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    try:
+        have = _fact_rows(con)
+    except sqlite3.Error:
+        return sum(len(v) for v in want.values()) or 1
+    finally:
+        con.close()
+    return sum(sum(((Counter(want[t]) - Counter(have[t])) + (Counter(have[t]) - Counter(want[t]))).values())
+               for t in want)
+
+
+def rebuild_facts_exact(corpus, prof: dict, paper_ids, require: dict | None = None, recs: dict | None = None) -> dict:
+    """Replace every tuple in ``enrich.sqlite`` (any source) and ``fact_source`` by exactly those of the
+    current facts records of ``paper_ids``; the profile becomes ``current_facts``. The meta profile's rows
+    (``enrichment``, ``facet``) are not touched. Returns ``{profile_id, indexed, sha256, rows}``."""
+    corpus = Path(corpus)
+    recs = recs if recs is not None else current_records(corpus, prof, paper_ids, require)
+    pid_prof = profile_id(prof)
+    store._set_current_facts(corpus, pid_prof)
+    aliases = store.load_aliases(corpus)
+    con = store._open(corpus)
+    try:
+        with con:
+            con.execute("DELETE FROM fact_fts")
+            con.execute("DELETE FROM fact")
+            con.execute("DELETE FROM fact_source")
+            for p in sorted(recs):
+                store.index_facts(con, recs[p][0], aliases)
+    finally:
+        con.close()
+    return {"profile_id": pid_prof, "indexed": len(recs), **facts_table_digest(corpus)}
+
+
+# --- G-RES1 numbers -----------------------------------------------------------------------------
+
+def _p90(xs: list) -> float | None:
+    if not xs:
+        return None
+    s = sorted(xs)
+    return float(s[min(len(s) - 1, int(round(0.9 * (len(s) - 1))))])
+
+
+def measure_facts(corpus, prof: dict, paper_ids, records: dict | None = None, require: dict | None = None,
+                  top: int = TOP_FACETS) -> dict:
+    """G-RES1 numbers over ``paper_ids`` (see ``index.stage_results``)."""
+    corpus = Path(corpus)
+    pid_prof = profile_id(prof)
+    failed = {r["paper_id"]: r for r in read_jsonl(failed_path(corpus, pid_prof)) if r.get("paper_id")}
+    loaded = records if records is not None else current_records(corpus, prof, paper_ids, require)
+    recs = {p: v[0] for p, v in loaded.items()}
+    n_tab_ok = 0
+    tab_bad = Counter()
+    per_table: list[int] = []
+    emitted = grounded = inferred = 0
+    filled = Counter()
+    tops = {k: Counter() for k in ("task", "dataset", "metric")}
+    t_in = t_out = 0
+    windowed = 0
+    for r in recs.values():
+        run = ((r.get("profile") or {}).get("params") or {}).get(RUN) or {}
+        tabs = run.get("tables") or []
+        n_tab_ok += len(tabs)
+        windowed += sum(1 for t in tabs if t.get("windowed"))
+        by_t = Counter((f.get("locator") or {}).get("object_id") for f in r.get("facts") or [])
+        per_table += [by_t.get(t["object_id"], 0) for t in tabs]
+        for f in r.get("facts") or []:
+            emitted += 1
+            if not f.get("grounded"):
+                continue
+            grounded += 1
+            inferred += ((f.get("checks") or {}).get("tuple") or {}).get("label_source") == "inferred"
+            for k in ("task", "dataset", "metric"):
+                if f.get(k):
+                    filled[k] += 1
+                    n = ((f.get("norms") or {}).get(k)) or norm_term(f.get(k))
+                    if n:
+                        tops[k][n] += 1
+        u = r.get("usage") or {}
+        t_in += u.get("tokens_in") or 0
+        t_out += u.get("tokens_out") or 0
+    for p in paper_ids:
+        if p in failed and p not in recs:
+            for oid, code in (failed[p].get("tables") or {}).items():
+                tab_bad[code] += 1
+
+    def share(a, b):
+        return round(a / b, 6) if b else None
+
+    asked_bad = tab_bad.get("invalid", 0) + tab_bad.get("cut", 0)
+    n = len(paper_ids)
+    n_failed = sum(1 for p in paper_ids if p in failed and p not in recs)
+    return {
+        "papers": n, "records": len(recs), "failed": n_failed,
+        "failed_by_code": dict(sorted(Counter(failed[p].get("error") for p in paper_ids
+                                              if p in failed and p not in recs).items())),
+        "tables_processed": n_tab_ok, "tables_failed": sum(tab_bad.values()),
+        "tables_failed_by_code": dict(sorted(tab_bad.items())),
+        "tables_selected": n_tab_ok + sum(tab_bad.values()), "tables_windowed": windowed,
+        "schema_valid_share": share(n_tab_ok, n_tab_ok + asked_bad),
+        "tuples_emitted": emitted, "tuples_grounded": grounded, "grounded_share": share(grounded, emitted),
+        "tuples_per_table": {"mean": round(sum(per_table) / len(per_table), 3) if per_table else None,
+                             "p90": _p90(per_table)},
+        "filled_share": {k: share(filled[k], grounded) for k in ("task", "dataset", "metric")},
+        "inferred_share": share(inferred, grounded),
+        "top": {k: [[v, c[v]] for v in sorted(c, key=lambda x: (-c[x], x))[:top]] for k, c in tops.items()},
+        "tokens_in": t_in, "tokens_out": t_out,
+        "missing": sorted(p for p in paper_ids if p not in recs and p not in failed),
+        "both": sorted(p for p in paper_ids if p in recs and p in failed),
+    }
+
+
+def facts_negative_probe(corpus, recs: dict, *, n: int = 200, seed: int = 20261127) -> dict:
+    """Advisory: the share of tuples grounded when each record is grounded against another paper's
+    bundle (``ground`` + the strict tuple rule; should be near 0). Over at most ``n`` seeded records."""
+    corpus = Path(corpus)
+    ids = sorted(p for p in recs if (recs[p][0].get("facts") or []))
+    pick = sorted(random.Random(seed).sample(ids, min(n, len(ids))))
+    tot = ok = 0
+    for i, p in enumerate(pick):
+        if len(pick) < 2:
+            break
+        other = pick[(i + 1) % len(pick)]
+        rec = json.loads(json.dumps(recs[p][0]))
+        rec["paper_id"] = other
+        odoc, osha = store.load_doc(corpus, other)
+        g = store.ground_record(rec, odoc, osha)
+        tot += g["stats"]["facts"]
+        ok += g["stats"]["facts_grounded"]
+    return {"papers": len(pick), "other_bundle_grounded_share": round(ok / tot, 6) if tot else None}

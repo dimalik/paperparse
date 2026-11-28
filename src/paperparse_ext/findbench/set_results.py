@@ -26,6 +26,14 @@ cell text, ``source.locator`` = ``{object_id, row, col}``; ``type: T3``, ``targe
 
 Order: tables stratified by primary category (seeded), ≤ ``PER_PAPER`` per paper; QS-R = the first
 ``size`` accepted (logged decisions re-validated under the current filters); G-d = the first 50.
+
+PKG-182: each record's ``source`` also holds the structured form of its query — ``task``, ``dataset``,
+``language``, ``metric`` (and ``system``), the arguments ``find-results`` is called with in bench step 11 —
+parsed deterministically from the query text by ``query_slots`` (the prompt's form "results for <task> on
+<dataset or language>, <metric>"; the row's label is taken out of the task and given as ``system``; a
+language name in the dataset slot becomes ``language``); ``slots: "parsed"``, or ``"unparsed"`` with all
+null when the query does not follow the form. No model call and no prompt change: logged decisions stay
+current.
 """
 
 from __future__ import annotations
@@ -39,7 +47,7 @@ from .sets_llm import fill, input_digest, select_in_order
 
 __all__ = ["build", "candidates", "table_cells", "norm_value", "value_variants", "is_numeric", "sig_chars",
            "value_leaks", "experimental", "cell_ok", "config_table", "redact_value", "roundtrip_lists", "SET",
-           "PROMPT", "PROMPTS", "MIN_NUMERIC", "MIN_SIG", "POOL_MAX"]
+           "PROMPT", "PROMPTS", "MIN_NUMERIC", "MIN_SIG", "POOL_MAX", "query_slots"]
 
 SET = "qs-r"
 MIN_NUMERIC = 6
@@ -412,6 +420,48 @@ def decide(asker, cand):
     return {"outcome": "accepted", "query": q}
 
 
+_SLOTS = re.compile(r"^\W*(?:the\s+)?results?\s+(?:for|of)\s+(?P<task>.+?)\s+on\s+(?P<dl>[^,]+?)"
+                    r"(?:\s*,\s*(?:(?:as|measured|reported|in terms of|using|by|with)\s+(?:by\s+|in\s+)?)?"
+                    r"(?P<metric>.+?))?\s*[.?]?\s*$", re.I)
+_LANG_NAMES = None
+
+
+def _language_of(text: str) -> str | None:
+    """A language name the slot names (whole words), e.g. ``Italian`` in "the Italian test set"."""
+    global _LANG_NAMES
+    if _LANG_NAMES is None:
+        from ..corpus.results import LANGUAGES
+        _LANG_NAMES = sorted(LANGUAGES.values(), key=len, reverse=True)
+    low = f" {' '.join(re.sub(r'[^a-z]+', ' ', (text or '').lower()).split())} "
+    return next((n for n in _LANG_NAMES if f" {n} " in low), None)
+
+
+def query_slots(query: str, row_header: str | None = None) -> dict:
+    """``{task, dataset, language, metric, system, slots}`` of a results query (see the module notes)."""
+    out = {"task": None, "dataset": None, "language": None, "metric": None, "system": None, "slots": "unparsed"}
+    m = _SLOTS.match(" ".join((query or "").split()))
+    if not m:
+        return out
+    task, dl, metric = m.group("task"), m.group("dl"), m.group("metric")
+    rh = " ".join((row_header or "").split())
+    if rh and re.search(re.escape(rh), task, re.I):
+        out["system"] = rh
+        task = re.sub(r"\s+", " ", re.sub(re.escape(rh), " ", task, flags=re.I)).strip(" ,;:-")
+        task = re.sub(r"^(?:the|a|an)\s+|\s+(?:the|a|an|of|for|with|by|using)$", "", task, flags=re.I).strip()
+    elif rh and re.search(re.escape(rh), query or "", re.I):
+        out["system"] = rh
+    lang = _language_of(dl)
+    if lang and re.search(rf"(?i)\b{lang}\s*[-–→/]|[-–→/]\s*{lang}\b", dl):
+        lang = None  # a language pair (WMT14 English-German): the slot names a dataset
+    rest = " ".join(re.sub(rf"(?i)\b{lang}\b", " ", dl).split()) if lang else dl
+    for _ in range(2):
+        rest = re.sub(r"(?i)^(?:the|a|an)\s+|\s*\b(?:(?:dev|development|test|validation|eval|evaluation)\s+)?"
+                      r"(?:data|dataset|data set|set|split|benchmark|language|portion)$", "", rest).strip()
+    out.update(task=task or None, dataset=rest or None, language=lang.capitalize() if lang else None,
+               metric=(metric or "").strip() or None, slots="parsed")
+    return out
+
+
 def build(corpus, seed, size: int = 150, *, log, profile: str, pool=None, model: str = "",
           batch: int = 16) -> tuple[list[dict], dict]:
     cands, counts = candidates(corpus, seed)
@@ -445,7 +495,7 @@ def build(corpus, seed, size: int = 150, *, log, profile: str, pool=None, model:
             source={"family": "results", "paper_id": c["paper_id"], "chunk_id": c["chunk_id"],
                     "locator": {"object_id": c["object_id"], "row": cell["row"], "col": cell["col"]},
                     "caption": c["caption"], "model": d.get("model") or model, "prompt": "results.txt",
-                    "category": c["category"]},
+                    "category": c["category"], **query_slots(d["query"], cell["row_header"])},
             paper_ids=[c["paper_id"]], chunk_ids=[c["chunk_id"]], block_ids=c["block_ids"],
             sections=[[c["paper_id"], c["section_id"]]] if c.get("section_id") else [],
             value=norm_value(cell["text"]), values=value_variants(cell["text"]),

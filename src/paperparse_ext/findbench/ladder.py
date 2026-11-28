@@ -20,6 +20,8 @@ always skipped with a note); 10 ``R-0`` and ``rerank-<model>@{50,100,200}`` for 
 all with the first-stage pool 200 (addendum C-rules PKG-179: the arms share one first stage). Derived
 in-paper variants ``bm25@paper`` / ``hybrid@paper`` search evidence queries (QS-Q, G-c) inside their gold
 paper. QS-L′ (LitSearch's own corpus) is not searchable through this index and is skipped with a note.
+11 (PKG-182) ``rows`` / ``find-results`` on the results queries, run by ``findbench.results_bench`` (own run
+files under ``bench/runs/results/``; CPU, no model); G-RES2 decides ``chosen.results`` (``tuples`` | ``rows``).
 
 Every file is opened through the blind-path guard (``sets_common``).
 """
@@ -54,7 +56,9 @@ R0_POOL = max(RERANK_POOLS)
 BASE_POOL = 100
 STEPS = {1: "lexical (planner loss)", 2: "dense exact: bake-off (G4), storage form", 3: "header form (C31)",
          4: "first stage (G-ANN2)", 5: "hybrid (G1, G2)", 6: "rich records (keep rules)",
-         7: "paper lists (+card0, G-CC)", 8: "keywords (G-KW2)", 9: "aggregation, prior", 10: "rerank (G-RR)"}
+         7: "paper lists (+card0, G-CC)", 8: "keywords (G-KW2)", 9: "aggregation, prior", 10: "rerank (G-RR)",
+         11: "results layer: rows vs find-results (G-RES2)"}
+MAX_STEP = max(STEPS)
 SET_FILES = ("qs-k", "qs-c", "qs-l", "qs-g", "qs-q", "qs-s", "qs-r", "qs-u")
 NOT_RUN_SETS = {"qs-l-prime": "QS-L′ is searched on LitSearch's own corpus, not through this index (not run)",
                 "qs-l-any": "information only (not run)"}
@@ -74,7 +78,7 @@ def arm_label(model_id: str) -> str:
 
 
 def parse_steps(text: str | None) -> list:
-    """``"1-9,judge,report"`` → ``[1, …, 9, "judge", "report"]`` (order kept, numbers 1–10)."""
+    """``"1-9,judge,report"`` → ``[1, …, 9, "judge", "report"]`` (order kept, numbers 1–``MAX_STEP``)."""
     out: list = []
     for part in (text or "").split(","):
         part = part.strip()
@@ -83,11 +87,11 @@ def parse_steps(text: str | None) -> list:
         m = re.fullmatch(r"(\d+)-(\d+)", part)
         if m:
             a, b = int(m.group(1)), int(m.group(2))
-            if not (1 <= a <= b <= 10):
+            if not (1 <= a <= b <= MAX_STEP):
                 raise ValueError(f"bad step range {part!r}")
             out += [i for i in range(a, b + 1) if i not in out]
         elif part.isdigit():
-            if not 1 <= int(part) <= 10:
+            if not 1 <= int(part) <= MAX_STEP:
                 raise ValueError(f"bad step {part!r}")
             if int(part) not in out:
                 out.append(int(part))
@@ -95,7 +99,7 @@ def parse_steps(text: str | None) -> list:
             if part not in out:
                 out.append(part)
         else:
-            raise ValueError(f"unknown step {part!r}; steps are 1-10, qvecs, judge, report")
+            raise ValueError(f"unknown step {part!r}; steps are 1-{MAX_STEP}, qvecs, judge, report")
     return out
 
 
@@ -227,8 +231,16 @@ def inventory(root: Path, store) -> dict:
     qvecs = {mid: cache.has(mid) for mid in arms}
     for mid, a in arms.items():
         a["dense_kinds"] = _dense_kinds(store, mid, a.get("dim")) if "hdr" in a["sets"] else {}
+    qsr = root / "bench" / "sets" / "qs-r.jsonl"
+    n_qsr = len(read_jsonl(qsr)) if qsr.is_file() else 0
+    try:
+        from paperparse_ext.enrich.run import facts_table_digest
+        tuples = facts_table_digest(root)["rows"]
+    except Exception:  # noqa: BLE001 - no tuple table
+        tuples = 0
     return {"arms": arms, "ann": ann, "cards": cards, "card_vectors": card_vecs, "kinds": kinds, "facets": facets,
-            "qvecs": qvecs, "sweeps": _json(root / SWEEPS_STATE) if (root / SWEEPS_STATE).is_file() else None}
+            "qvecs": qvecs, "sweeps": _json(root / SWEEPS_STATE) if (root / SWEEPS_STATE).is_file() else None,
+            "results_queries": n_qsr, "tuples": tuples}  # PKG-182 (step 11)
 
 
 def _dense_kinds(store, model_id: str, dim: int | None) -> dict:
@@ -387,6 +399,13 @@ def plan_step(step: int, inv: dict, state: dict, *, rerank_profile: str | None =
         base = _from_base(b, f"base@{step}", step)
         out = [dict(v, baseline=base["name"]) for v in out]
         return ([base] + out if out else []), notes
+    if step == 11:  # PKG-182: run by findbench.results_bench, not by run_variants
+        from .results_bench import VARIANTS as RV
+        if not inv.get("results_queries"):
+            return [], ["step 11 skipped: no results query (QS-R) in bench/sets"]
+        if not inv.get("tuples"):
+            notes.append("step 11: no result tuples in enrich.sqlite (run results): find-results answers from rows")
+        return [{"name": v, "step": 11, "kind": "results", "lists": [], "mode": "bm25"} for v in RV], notes
     if step == 10:
         if not rerank_profile:
             return [], ["step 10 skipped: no --rerank-profile given"]
@@ -677,6 +696,10 @@ def decide(step: int, ev, chosen_in: dict, inv: dict, variants: Sequence[dict]) 
         r = G.g_rr(ev, arms)
         res.append(r)
         c["rerank"] = r.get("choice")
+    elif step == 11:
+        r = G.g_res2(ev)
+        res.append(r)
+        c["results"] = r.get("choice") or "rows"
     return res, c
 
 
@@ -796,6 +819,18 @@ def run_ladder(root: Path, store, steps: Sequence[int], *, queries: Sequence[dic
                 if vf:
                     src = vector_set_of({"embedder": v["embedder"]})
                     derive_vector_set(root, src, dims=vf.get("dims"), int8=vf.get("dtype") == "int8")
+        if step == 11 and variants:  # PKG-182: its own runner and run files (bench/runs/results/)
+            from .results_bench import run_step11
+            meta11 = run_step11(root, store, queries, log=log, clock=clock)
+            ev = G.Evidence.load(root, queries, judged=judged, links=links)
+            gres, after = decide(step, ev, cin, inv, variants)
+            state["steps"][str(step)] = {"title": STEPS[step], "variants": variants, "notes": notes, "gates": gres,
+                                         "status": {k: m["status"] for k, m in meta11.items()}, "chosen_in": cin,
+                                         "chosen_after": after}
+            state["chosen"] = published_choices(state)
+            save_state(root, state)
+            out[step] = state["steps"][str(step)]
+            continue
         run_now = [v for v in variants if step != 10 or not v.get("rerank")
                    or (v["rerank"].get("endpoint_profile") == rerank_profile)]
         from .run import open_space_stores

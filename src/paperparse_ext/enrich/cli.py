@@ -2,7 +2,7 @@
 
 render, validate, put, get, status, rebuild, use, facets, papers, facts,
 bench {tables, gold-init, gold-check, sample, score}: no model call.
-run-meta, run-context (PKG-177): the meta pass and the context-sentence pass through a *local*
+run-meta, run-context (PKG-177), run-facts (PKG-182, result tuples per table): passes through a *local*
 OpenAI-compatible chat endpoint (``--endpoint``; any non-local URL is refused before a request).
 Exit codes: 0 ok, 1 invalid file (validate) / gold not ok / error, 2 usage or invalid record, 3 not found,
 5 the endpoint is not answering.
@@ -18,7 +18,6 @@ from pathlib import Path
 
 from ..corpus.bundle import bundle_dirs, corpus_dir
 from . import bench, store
-from .ground import ground
 from .render import flow_text, table_text
 from .schema import validate
 from .store import FACET_KINDS, StoreError
@@ -105,6 +104,15 @@ def _build() -> argparse.ArgumentParser:
     p.add_argument("--max-papers", type=int)
     p.add_argument("--max-chars", type=int, default=None)
     p.add_argument("--max-tokens", type=int, default=None)
+    p = sub.add_parser("run-facts", help="result tuples per results table (facts/v1) through a local chat endpoint")
+    p.add_argument("--endpoint", action="append", required=True, metavar="URL",
+                   help="a local OpenAI-compatible base URL, e.g. http://127.0.0.1:9931/v1 (repeatable)")
+    p.add_argument("--model", help="served model name (default: the first of GET /models)")
+    p.add_argument("--workers", type=int, default=24, help="threads per endpoint (default 24)")
+    p.add_argument("--paper", action="append", help="only this paper (id or unique prefix; repeatable)")
+    p.add_argument("--max-tables", type=int, help="ask at most this many tables in this run (whole papers)")
+    p.add_argument("--max-chars", type=int, default=None)
+    p.add_argument("--max-tokens", type=int, default=None)
     p = sub.add_parser("run-context", help="pilot only: one context sentence per chunk record of an index")
     p.add_argument("--index", required=True, help="the index directory (its chunks/)")
     p.add_argument("--endpoint", action="append", required=True, metavar="URL")
@@ -145,7 +153,7 @@ def _validate(a, corpus: Path) -> int:
             if not e["errors"]:
                 try:
                     doc, sha = store.load_doc(corpus, rec["paper_id"])
-                    e["stats"] = ground(rec, doc, sha)["stats"]
+                    e["stats"] = store.ground_record(rec, doc, sha)["stats"]
                 except StoreError as x:
                     e["errors"] = [f"paper_id: {x}"]
         bad = bad or bool(e["errors"])
@@ -256,6 +264,12 @@ def _llm(a, corpus: Path) -> int:
                 from ..index.stage_inventory import kept_rows
                 kw.update(max_model_len=pre["max_model_len"], universe=[r["paper_id"] for r in kept_rows(Layout(root))],
                           max_chars=s["max_chars"], max_tokens=s["max_tokens"], sampling=s["sampling"])
+            elif a.cmd == "run-facts":
+                from ..index.stage_inventory import kept_rows
+                from ..index.stage_results import results_params
+                rp = results_params(load_config(Layout(root)))
+                kw.update(max_model_len=pre["max_model_len"], universe=[r["paper_id"] for r in kept_rows(Layout(root))],
+                          max_chars=rp["max_chars"], max_tokens=rp["max_tokens"], sampling=rp["sampling"])
             else:
                 kw["max_tokens"] = s["ctx_max_tokens"]
         else:
@@ -275,6 +289,19 @@ def _llm(a, corpus: Path) -> int:
                     sel = sel[:max(0, a.max_papers)]
                 m = measure(corpus, res["profile"], sel, require=kw.get("require"))
                 res["measure"] = {k: v for k, v in m.items() if k != "facets_top"}
+            elif a.cmd == "run-facts":
+                from .run import current_records, measure_facts, run_facts
+                ids = sorted({resolve_paper(corpus, p) for p in a.paper}) if a.paper else None
+                for k, v in (("max_chars", a.max_chars), ("max_tokens", a.max_tokens)):
+                    if v is not None:
+                        kw[k] = v
+                res = run_facts(corpus, endpoints=a.endpoint, model_name=model, workers=a.workers, paper_ids=ids,
+                                max_tables=a.max_tables, transport=llm.TRANSPORT,
+                                log=lambda m: print(m, file=sys.stderr), **kw)
+                sel = ids if ids is not None else [b.name for b in bundle_dirs(corpus)]
+                recs = current_records(corpus, res["profile"], sel, kw.get("require"))
+                m = measure_facts(corpus, res["profile"], sorted(recs), recs)
+                res["measure"] = m
             else:
                 res = context.run_context(root, endpoints=a.endpoint, model_name=model, workers=a.workers,
                                           allow_full=a.allow_full, transport=llm.TRANSPORT,
@@ -334,7 +361,7 @@ def main(argv: list[str] | None = None) -> int:
                     return _fail("usage", f"expected KIND=VALUE with KIND in {', '.join(FACET_KINDS)}, got {f!r}", 2)
                 filters.append((kind, value))
             res = {"filters": [f"{k}={v}" for k, v in filters], "papers": store.papers(corpus, filters, a.limit)}
-        elif a.cmd in ("run-meta", "run-context"):
+        elif a.cmd in ("run-meta", "run-context", "run-facts"):
             return _llm(a, corpus)
         elif a.cmd == "facts":
             paper = resolve_paper(corpus, a.paper) if a.paper else None
