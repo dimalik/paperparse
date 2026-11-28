@@ -338,7 +338,12 @@ def test_framework_code_is_hashed_and_manifests_record_git(tmp_path, monkeypatch
                          ("CATALOG_FORMAT", "IDS_FORMAT", "INVENTORY_FORMAT", "REFS_FORMAT", "SHARD_FORMAT")),
                 "ann": ({"stage_ann.py"}, ("ANN_FORMAT", "VECTORS_FORMAT")),
                 "enrich": ({"stage_enrich.py"}, ()), "ctx": ({"stage_ctx.py"}, ()),
-                "cards": ({"stage_cards.py"}, ("CARDS_FORMAT", "EMBED_FORMAT", "VECTORS_FORMAT"))}
+                "cards": ({"stage_cards.py"}, ("CARDS_FORMAT", "EMBED_FORMAT", "VECTORS_FORMAT")),
+                "benchsets": ({"stage_benchsets.py", "sets_common.py", "sets_llm.py", "sets_sources.py", "set_known.py",
+                               "set_citation.py", "set_litsearch.py", "set_generated.py", "set_evidence.py",
+                               "set_spiqa.py", "set_results.py", "set_user.py", "set_probe.py", "gold_core.py",
+                               "review.py"},
+                              ("QUALITY_FORMAT", "REFS_FORMAT", "SHARD_FORMAT", "TABLE_GRID_FORMAT"))}  # PKG-180
     for s in stages.registry(reload=True):
         st = s.load()
         files = {p.name for p in st.code_files()}

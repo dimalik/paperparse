@@ -1,0 +1,108 @@
+{
+ "2405.00001": {
+  "title": "Widget study 1: sparse adapters for efficient systems",
+  "abstract": "We study sparse adapters for widgets, case 1. The results are encouraging overall.",
+  "full_text": [
+   {
+    "section_name": "Introduction",
+    "paragraphs": [
+     "Our analysis of sparse adapters in paper number 1 measures how widget latency grows when the batch size doubles; the observed slope stays near one for small batches and bends upwards after sixty four examples, which we attribute to cache contention in the widget scheduler of system 1; the beacon nectar umber islet glacier umber sierra garnet shoal vista anvil thicket kelp ledge sierra prairie jungle knoll anvil fjord knoll tundra flint oasis beacon zephyr lagoon wadi beacon flint pattern repeats."
+    ]
+   }
+  ],
+  "qas": [
+   {
+    "question": "How does widget latency grow with batch size?",
+    "question_id": "q-exact",
+    "answers": [
+     {
+      "answer": {
+       "unanswerable": false,
+       "evidence": [
+        "Our analysis of sparse adapters in paper number 1 measures how widget latency grows when the batch size doubles; the observed slope stays near one for small batches and bends upwards after sixty four examples, which we attribute to cache contention in the widget scheduler of system 1; the beacon nectar umber islet glacier umber sierra garnet shoal vista anvil thicket kelp ledge sierra prairie jungle knoll anvil fjord knoll tundra flint oasis beacon zephyr lagoon wadi beacon flint pattern repeats."
+       ],
+       "extractive_spans": [],
+       "free_form_answer": "",
+       "yes_no": null
+      }
+     }
+    ]
+   },
+   {
+    "question": "Why does the latency curve bend upwards?",
+    "question_id": "q-reflow",
+    "answers": [
+     {
+      "answer": {
+       "unanswerable": false,
+       "evidence": [
+        "Our analysis of sparse adapters in paper number 1 measures how widget latency grows when the batch size doubles.\nThe observed slope stays near one for small batches and bends upwards after sixty-four examples, which we\nattribute to cache contention in widget scheduler of system 1; the beacon nectar umber islet glacier umber sierra garnet shoal vista anvil thicket kelp ledge sierra prairie jungle knoll anvil fjord knoll tundra flint oasis beacon zephyr lagoon wadi beacon flint pattern repeats."
+       ]
+      }
+     }
+    ]
+   },
+   {
+    "question": "What do frogs eat in spring?",
+    "question_id": "q-unrelated",
+    "answers": [
+     {
+      "answer": {
+       "unanswerable": false,
+       "evidence": [
+        "Frogs mostly eat insects and small invertebrates that live near ponds in the spring season."
+       ]
+      }
+     }
+    ]
+   },
+   {
+    "question": "Is the code public?",
+    "question_id": "q-none",
+    "answers": [
+     {
+      "answer": {
+       "unanswerable": true,
+       "evidence": []
+      }
+     }
+    ]
+   },
+   {
+    "question": "Which system has the best BLEU score?",
+    "question_id": "q-float",
+    "answers": [
+     {
+      "answer": {
+       "unanswerable": false,
+       "evidence": [
+        "FLOAT SELECTED: Table 1: Translation results on the knoll mesa nectar amber delta valley widget benchmark for each system."
+       ]
+      }
+     }
+    ]
+   }
+  ],
+  "figures_and_tables": []
+ },
+ "1999.99999": {
+  "title": "Not ours",
+  "abstract": "",
+  "full_text": [],
+  "qas": [
+   {
+    "question": "q?",
+    "question_id": "q-out",
+    "answers": [
+     {
+      "answer": {
+       "evidence": [
+        "x"
+       ]
+      }
+     }
+    ]
+   }
+  ]
+ }
+}

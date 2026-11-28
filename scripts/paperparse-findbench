@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Query sets and the core gold (paperparse_ext.findbench.sets_cli; PKG-20261127-180).
+#   scripts/paperparse-findbench sets build --index $PP_INDEX [--endpoint http://127.0.0.1:9931/v1]
+#   scripts/paperparse-findbench sets status --index $PP_INDEX
+#   scripts/paperparse-findbench sets fetch --index $PP_INDEX [--only litsearch]
+#   scripts/paperparse-findbench gold sheet --index $PP_INDEX
+#   scripts/paperparse-findbench gold apply --index $PP_INDEX --sheet bench/gold/audit-queries.tsv
+R=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
+exec "$R/.venv/bin/python" -m paperparse_ext.findbench.sets_cli "$@"

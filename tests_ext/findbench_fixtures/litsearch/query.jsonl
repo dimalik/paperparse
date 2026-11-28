@@ -1,0 +1,7 @@
+{"query": "methods that cut adapter memory in large models", "corpusids": [101], "query_set": "inline_acl", "specificity": 1, "quality": 2}
+{"query": "contrastive pretraining of widget encoders", "corpusids": [102, 101], "query_set": "manual_acl", "specificity": 0, "quality": 2}
+{"query": "efficient widget systems with any related method", "corpusids": [102, 106], "query_set": "inline_nonacl", "specificity": 0, "quality": 1}
+{"query": "twin widget work", "corpusids": [103], "query_set": "manual_iclr", "specificity": 1, "quality": 1}
+{"query": "routing widgets on graphs", "corpusids": [104], "query_set": "inline_acl", "specificity": 1, "quality": 2}
+{"query": "frogs in ponds", "corpusids": [107], "query_set": "inline_acl", "specificity": 1, "quality": 1}
+{"query": "nothing of ours", "corpusids": [106], "query_set": "manual_acl", "specificity": 1, "quality": 1}

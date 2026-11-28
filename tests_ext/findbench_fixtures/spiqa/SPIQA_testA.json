@@ -1,0 +1,52 @@
+{
+ "2405.00002v1": {
+  "qa": [
+   {
+    "question": "How does accuracy change with model size?",
+    "answer": "It rises.",
+    "explanation": "",
+    "reference": "2405.00002v1-Figure1-1.png"
+   },
+   {
+    "question": "Which system scores best?",
+    "answer": "ours",
+    "explanation": "",
+    "reference": "2405.00002v1-Table1-1.png"
+   },
+   {
+    "question": "What is shown in the missing figure?",
+    "answer": "",
+    "explanation": "",
+    "reference": "2405.00002v1-Figure9-1.png"
+   },
+   {
+    "question": "Which kind mismatch?",
+    "answer": "",
+    "explanation": "",
+    "reference": "2405.00002v1-Figure2-1.png"
+   }
+  ],
+  "all_figures": {
+   "2405.00002v1-Figure1-1.png": {
+    "caption": "Figure 1: The plot that shows widget accuracy against model size for vista quarry reef marsh fjord garnet settings",
+    "content_type": "figure",
+    "figure_type": "plot"
+   },
+   "2405.00002v1-Table1-1.png": {
+    "caption": "Table 1. Translation results on the mesa cedar mesa pebble prairie oasis widget benchmark for each system.",
+    "content_type": "table",
+    "figure_type": "N/A"
+   },
+   "2405.00002v1-Figure9-1.png": {
+    "caption": "Figure 9: A caption the paper does not have, about penguins on ice.",
+    "content_type": "figure",
+    "figure_type": "photo"
+   },
+   "2405.00002v1-Figure2-1.png": {
+    "caption": "Table 1: Translation results on the mesa cedar mesa pebble prairie oasis widget benchmark for each system.",
+    "content_type": "figure",
+    "figure_type": "plot"
+   }
+  }
+ }
+}

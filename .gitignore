@@ -9,3 +9,5 @@ __pycache__/
 reviews/
 runs/
 .venv/
+# PKG-180: published query-set downloads (bench/sets/cache/ of an index directory) are never committed
+**/bench/sets/cache/

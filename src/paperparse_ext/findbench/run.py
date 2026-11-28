@@ -25,6 +25,7 @@ BY_TARGET = {
     "result": ["table", "passage"],
     "figure": ["figure"],
     "equation": ["equation"],
+    "table": ["table"],  # PKG-180: QS-S questions about a table
     "section": ["passage", "table", "equation", "figure"],
     "paper": ["paper", "passage", "table", "figure"],
 }
