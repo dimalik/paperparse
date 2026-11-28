@@ -60,7 +60,8 @@ def _parser() -> argparse.ArgumentParser:
     ag.add_argument("--judgments", required=True, type=Path, metavar="FILE",
                     help="pooled judgment lines {qid, paper_id, grade | relevant}")
     ag.add_argument("--judged", type=Path, metavar="FILE",
-                    help="every pooled pair {qid, paper_id} sent to the judges: the gate refuses an incomplete pool")
+                    help="every pooled pair {qid, paper_id} sent to the judges (required with --baseline-run): "
+                         "the gate refuses an incomplete pool")
     ag.add_argument("--baseline-run", type=Path, metavar="FILE", help="arm A run lines: adds the G-AG gate")
     ag.add_argument("--min-grade", type=int, default=2, choices=[1, 2], help="a judged grade >= this is relevant")
     return ap

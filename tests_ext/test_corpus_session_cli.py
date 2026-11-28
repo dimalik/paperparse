@@ -102,22 +102,28 @@ def test_search_fuses_phrasings_by_rrf_and_never_returns_a_judged_paper(corpus):
     assert cand["record"]["chunk_id"] and len(cand["record"]["text"]) <= 600
     rc, o2 = _cli("session", "search", "error correction", "--q", "Italian", "-k", "1", "--mode", "bm25",
                   "--session", "t-search", "--corpus", corpus)
-    assert o2["round"] == 2 and [c["paper_id"] for c in o2["candidates"]] == [A] and o2["candidates"][0]["new"] is False
+    # nothing new: no round, the unjudged row is shown again with a message
+    assert o2["round"] is None and [c["paper_id"] for c in o2["candidates"]] == [A] and o2["candidates"][0]["new"] is False
+    assert [r["paper_id"] for r in o2["pending_rows"]] == [A] and "no round" in o2["message"]
+    assert len(S.load(corpus, "t-search")["rounds"]) == 1
     rc, j = _judge(corpus, "t-search", {A: REL})
     assert rc == 0 and j["judged"] == [{"paper_id": A, "verdict": "relevant", "mean": 1.5}] and j["relevant"] == 1
     seen = {A}
-    for n in range(3, 6):
+    for n in (2, 3):
         rc, o = _cli("session", "search", "error correction", "--q", "Italian", "--q", "widgets", "-k", "2",
                      "--mode", "bm25", "--session", "t-search", "--corpus", corpus)
         got = [c["paper_id"] for c in o["candidates"]]
-        assert rc == 0 and o["round"] == n and not (set(got) & seen), (got, seen)
+        assert rc == 0 and o["round"] == n and got and not (set(got) & seen), (got, seen)
         assert o["seen"] == len(seen)
         _judge(corpus, "t-search", {p: OUT for p in got})
         seen |= set(got)
+    rc, o = _cli("session", "search", "error correction", "--q", "widgets", "--mode", "bm25", "--session", "t-search",
+                 "--corpus", corpus)  # every paper judged: nothing to show, no round
+    assert rc == 0 and o["round"] is None and o["candidates"] == [] and o["pending_rows"] == []
     s = S.load(corpus, "t-search")
-    assert len(s["rounds"]) == 5 and set(s["candidates"]) == {A, B, C, D}
+    assert len(s["rounds"]) == 3 and set(s["candidates"]) == {A, B, C, D}
     rc, st = _cli("session", "status", "--session", "t-search", "--corpus", corpus)
-    assert st["suggest_stop"] is True and "max_rounds" in st["stop_reasons"]
+    assert st["suggest_stop"] is True and st["stop_reasons"] == ["last_round_no_relevant"]
 
 
 def test_expand_uses_relevant_seeds_skips_known_and_links(corpus):
@@ -180,6 +186,8 @@ def test_lost_expand_output_is_recovered(corpus):
     assert S.session_path(corpus, "t-lost").read_bytes() == before  # read-only
     rc, o = _cli("session", "expand", "--session", "t-lost", "--corpus", corpus)  # unjudged: shown again
     assert rc == 0 and [c["paper_id"] for c in o["candidates"]] == [C] and o["candidates"][0]["new"] is False
+    assert o["round"] is None and [r["paper_id"] for r in o["pending_rows"]] == [C] and "no round" in o["message"]
+    assert len(S.load(corpus, "t-lost")["rounds"]) == 2
     st = _cli("session", "status", "--session", "t-lost", "--corpus", corpus)[1]
     assert st["suggest_stop"] is False and st["pending"] == 1
 

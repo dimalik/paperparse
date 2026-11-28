@@ -26,7 +26,8 @@
 - **Gate** (with ``--baseline-run``): recall@50(B) − recall@50(A) ≥ 0.10 and precision@20(B) −
   precision@20(A) ≥ −0.05 over the same scored queries; exit 1 when it fails. The gate is **invalid**
   (``pass`` false, ``invalid`` names why, ``error.code`` ``gate_invalid``, exit 4) when either arm misses a
-  scored query (``missing: A n, B m``), or, with ``--judged``, when the pool is incomplete: a paper of arm
+  scored query (``missing: A n, B m``), or when the pool (``--judged``, required with
+  ``--baseline-run``) is incomplete: a paper of arm
   A's top 50 or of arm B's whole list was never judged (``unjudged: A n, B m``).
 
 Every file is opened through ``sets_common.guard_path`` (blind sets are refused).
@@ -200,6 +201,8 @@ def agent_score(*, queries_path: Path, judgments_path: Path, sessions_dir: Path 
 
     if (sessions_dir is None) == (run_path is None):
         raise ValueError("give exactly one of --sessions and --run")
+    if baseline_path is not None and judged_path is None:
+        raise ValueError("--baseline-run needs --judged (the pooled pairs): the gate refuses an unchecked pool")
     queries = read_jsonl(queries_path, skip_torn=False)
     judgments = read_jsonl(judgments_path, skip_torn=False) if judgments_path is not None else []
     pool = read_jsonl(judged_path, skip_torn=False) if judged_path is not None else None

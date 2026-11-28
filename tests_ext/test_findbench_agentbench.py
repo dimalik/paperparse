@@ -89,17 +89,23 @@ def test_gate_invalid_when_an_arm_misses_queries(bench):
     # arm B (sessions) has no session for q2: the gate cannot be decided
     rc, o = _run("agent-score", "--sessions", bench["sessions"], "--queries", bench["q"], "--judgments", bench["j"],
                  "--baseline-run", bench["base"])
+    assert rc == 2 and "--judged" in o["error"]["message"]  # a gate needs the pool
+    pool = bench["tmp"] / "pool-all.jsonl"
+    pool.write_text("".join(json.dumps({"qid": q, "paper_id": p}) + "\n" for q, p in
+                            [("q1", "x1"), ("q1", "g1"), ("q1", "g2"), ("q2", "h1")]))
+    rc, o = _run("agent-score", "--sessions", bench["sessions"], "--queries", bench["q"], "--judgments", bench["j"],
+                 "--judged", pool, "--baseline-run", bench["base"])
     assert rc == 4 and o["error"]["code"] == "gate_invalid"
     assert o["gate"]["pass"] is False and o["gate"]["invalid"] == "missing: A 0, B 1"
     empty = bench["tmp"] / "empty.jsonl"
     empty.write_text("")
     rc, o = _run("agent-score", "--run", bench["base"], "--queries", bench["q"], "--judgments", bench["j"],
-                 "--baseline-run", empty)
+                 "--judged", pool, "--baseline-run", empty)
     assert rc == 4 and o["gate"]["invalid"] == "missing: A 2, B 0" and o["gate"]["pass"] is False
     partial = bench["tmp"] / "partial.jsonl"
     partial.write_text(json.dumps({"qid": "q1", "hits": [{"paper_id": "g1"}]}) + "\n")
     rc, o = _run("agent-score", "--run", bench["base"], "--queries", bench["q"], "--judgments", bench["j"],
-                 "--baseline-run", partial)
+                 "--judged", pool, "--baseline-run", partial)
     assert rc == 4 and o["gate"]["invalid"] == "missing: A 1, B 0"
 
 
@@ -118,17 +124,14 @@ def _complete_bench(bench):
 def test_gate_passes_and_judged_pool_is_enforced(bench):
     weak = _complete_bench(bench)
     # B: q1 recall 2/3, q2 recall 1 -> 5/6; A (weak): 0, 0. P@20: B (0.1 + 0.05)/2, A 0.
-    rc, o = _run("agent-score", "--sessions", bench["sessions"], "--queries", bench["q"], "--judgments", bench["j"],
-                 "--baseline-run", weak)
-    assert rc == 0 and o["gate"]["pass"] is True and o["gate"]["invalid"] is None
-    assert o["gate"]["recall_delta"] == pytest.approx(5 / 6, abs=1e-6)
-    assert o["gate"]["precision_delta"] == pytest.approx(0.075, abs=1e-6)
     pool = bench["tmp"] / "pool.jsonl"
     pool.write_text("".join(json.dumps(x) + "\n" for x in [{"qid": "q1", "paper_id": "x1"},
                                                               {"qid": "q2", "paper_id": "h9"}]))
     rc, o = _run("agent-score", "--sessions", bench["sessions"], "--queries", bench["q"], "--judgments", bench["j"],
                  "--judged", pool, "--baseline-run", weak)
-    assert rc == 0 and o["gate"]["pass"] is True and o["judged_pool"] is True
+    assert rc == 0 and o["gate"]["pass"] is True and o["gate"]["invalid"] is None and o["judged_pool"] is True
+    assert o["gate"]["recall_delta"] == pytest.approx(5 / 6, abs=1e-6)
+    assert o["gate"]["precision_delta"] == pytest.approx(0.075, abs=1e-6)
     pool.write_text(json.dumps({"qid": "q1", "paper_id": "x1"}) + "\n")  # h9 (arm A, q2) never judged
     rc, o = _run("agent-score", "--sessions", bench["sessions"], "--queries", bench["q"], "--judgments", bench["j"],
                  "--judged", pool, "--baseline-run", weak)

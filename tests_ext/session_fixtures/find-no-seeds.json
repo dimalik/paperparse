@@ -1,0 +1,175 @@
+{
+ "candidates": {
+  "0e24d391a446aeb5": {
+   "first_round": 1,
+   "judgments": {
+    "nlp": 1,
+    "pretrain": 0
+   },
+   "rrf": 0.03077652,
+   "sources": [
+    "search"
+   ],
+   "title": "AI Companions for Young Adult Caregivers: Practical Advice, Emotional Depth, and the Limits of Metric Evaluation",
+   "verdict": "partial"
+  },
+  "184c42b148a3db99": {
+   "first_round": 1,
+   "judgments": {
+    "nlp": 1,
+    "pretrain": 1
+   },
+   "rrf": 0.03053613,
+   "sources": [
+    "search"
+   ],
+   "title": "Energy and Policy Considerations for Deep Learning in NLP",
+   "verdict": "relevant"
+  },
+  "51b5de45eb0b558b": {
+   "first_round": 2,
+   "judgments": {
+    "nlp": 0,
+    "pretrain": 0
+   },
+   "linked_by": [
+    {
+     "direction": "cites",
+     "seed": "d87d482d5ae7960e"
+    }
+   ],
+   "rrf": null,
+   "sources": [
+    "expand"
+   ],
+   "title": "Deep Residual Learning for Image Recognition",
+   "verdict": "out"
+  },
+  "7539c5dbcabadd66": {
+   "first_round": 1,
+   "judgments": {
+    "nlp": 2,
+    "pretrain": 2
+   },
+   "rrf": 0.04839549,
+   "sources": [
+    "search"
+   ],
+   "title": "Deep contextualized word representations",
+   "verdict": "relevant"
+  },
+  "8ce7b83971a14508": {
+   "first_round": 1,
+   "judgments": {
+    "nlp": 0,
+    "pretrain": 0
+   },
+   "rrf": 0.04570189,
+   "sources": [
+    "search"
+   ],
+   "title": "AN IMAGE IS WORTH 16X16 WORDS: TRANSFORMERS FOR IMAGE RECOGNITION AT SCALE",
+   "verdict": "out"
+  },
+  "987545ffb087f1ec": {
+   "first_round": 1,
+   "judgments": {
+    "nlp": 2,
+    "pretrain": 2
+   },
+   "rrf": 0.04865151,
+   "sources": [
+    "search"
+   ],
+   "title": "BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding",
+   "verdict": "relevant"
+  },
+  "bdc69e0b568f41d8": {
+   "first_round": 1,
+   "judgments": {
+    "nlp": 0,
+    "pretrain": 0
+   },
+   "rrf": 0.015625,
+   "sources": [
+    "search"
+   ],
+   "title": "Batch Normalization: Accelerating Deep Network Training by Reducing Internal Covariate Shift",
+   "verdict": "out"
+  },
+  "d87d482d5ae7960e": {
+   "first_round": 1,
+   "judgments": {
+    "nlp": 2,
+    "pretrain": 1
+   },
+   "rrf": 0.03125763,
+   "sources": [
+    "search"
+   ],
+   "title": "Attention Is All You Need",
+   "verdict": "relevant"
+  },
+  "e2703128039850ba": {
+   "first_round": 1,
+   "judgments": {
+    "nlp": 2,
+    "pretrain": 2
+   },
+   "rrf": 0.03226646,
+   "sources": [
+    "search"
+   ],
+   "title": "Sentence-BERT: Sentence Embeddings using Siamese BERT-Networks",
+   "verdict": "relevant"
+  }
+ },
+ "criteria": [
+  {
+   "id": "pretrain",
+   "must": true,
+   "text": "proposes or studies a pretrained neural representation of text"
+  },
+  {
+   "id": "nlp",
+   "must": false,
+   "text": "evaluates on NLP tasks"
+  }
+ ],
+ "need": "pretrained transformer models that learn language representations",
+ "rounds": [
+  {
+   "n": 1,
+   "new_candidates": [
+    "987545ffb087f1ec",
+    "7539c5dbcabadd66",
+    "8ce7b83971a14508",
+    "e2703128039850ba",
+    "d87d482d5ae7960e",
+    "0e24d391a446aeb5",
+    "184c42b148a3db99",
+    "bdc69e0b568f41d8"
+   ],
+   "queries": [
+    "pre-training deep bidirectional language representations",
+    "contextual word embeddings",
+    "sentence embeddings transformer"
+   ]
+  },
+  {
+   "n": 2,
+   "new_candidates": [
+    "51b5de45eb0b558b"
+   ],
+   "queries": []
+  }
+ ],
+ "schema": "paperparse-find-session/1",
+ "stopped": {
+  "judged": 9,
+  "reasons": [
+   "last_round_no_relevant"
+  ],
+  "round": 2
+ }
+}

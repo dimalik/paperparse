@@ -28,7 +28,7 @@ def test_round_trip_and_exact_field_set(tmp_path):
     res = _start(tmp_path)
     assert res["session"] == "s1" and (tmp_path / "sessions" / "s1" / "find.json").is_file()
     s = S.load(tmp_path, "s1")
-    assert set(s) == {"schema", "need", "criteria", "rounds", "candidates", "stopped"}
+    assert set(s) == {"schema", "need", "criteria", "rounds", "candidates", "stopped", "seeds_tried"}
     assert s["schema"] == "paperparse-find-session/1" and s["stopped"] is None
     assert [set(c) for c in s["criteria"]] == [{"id", "text", "must"}] * 3 and s["criteria"][2]["must"] is False
     rec = S.add_candidates(tmp_path, "s1", _items("p1", "p2"), source="search", queries=["q one", "q two"])
@@ -46,8 +46,12 @@ def test_round_trip_and_exact_field_set(tmp_path):
     assert s["candidates"]["p3"]["linked_by"] == [{"seed": "p1", "direction": "cites"}]
     assert s["candidates"]["p2"]["sources"] == ["search", "expand"] and s["candidates"]["p2"]["first_round"] == 1
     assert s["rounds"][1] == {"n": 2, "queries": [], "new_candidates": ["p3"], "seeds": ["p1"]}
-    rec = S.add_candidates(tmp_path, "s1", [], source="expand", queries=[], seeds=["p1"], record_empty=False)
+    rec = S.add_candidates(tmp_path, "s1", [], source="expand", queries=[], seeds=["p2"])
     assert rec == {"round": None, "new": [], "returned": []} and len(S.load(tmp_path, "s1")["rounds"]) == 2
+    rec = S.add_candidates(tmp_path, "s1", _items("p2"), source="search", queries=["again"])
+    assert rec == {"round": None, "new": [], "returned": ["p2"]}  # re-shown, nothing new: no round
+    s = S.load(tmp_path, "s1")
+    assert len(s["rounds"]) == 2 and s["seeds_tried"] == ["p1", "p2"]
     assert json.loads((tmp_path / "sessions" / "s1" / "find.json").read_text()) == s
     assert not [p for p in (tmp_path / "sessions" / "s1").iterdir() if ".tmp-" in p.name]
 
@@ -225,7 +229,8 @@ def _broken(tmp_path, mutate):
     (lambda s: s.update(criteria=[]), "criteria"),
     (lambda s: s["criteria"][0].update(must="yes"), "criteria[0].must"),
     (lambda s: s["rounds"][0].update(n=2), "rounds[0].n"),
-    (lambda s: s["rounds"][0].pop("seeds"), "rounds[0]"),
+    (lambda s: s["rounds"][0].update(seeds="a"), "rounds[0].seeds"),
+    (lambda s: s.update(seeds_tried=[1]), "seeds_tried"),
     (lambda s: s["rounds"][0]["new_candidates"].append("zz"), "rounds[0].new_candidates"),
     (lambda s: s["candidates"]["a"].update(first_round=3), "candidates.a.first_round"),
     (lambda s: s["candidates"]["a"].update(verdict="maybe"), "candidates.a.verdict"),
@@ -303,3 +308,38 @@ def test_summary_and_report(tmp_path):
     assert rep["stopped"] == {"reasons": ["agent"], "round": 2, "judged": 4}
     S.add_candidates(tmp_path, "s1", _items("e"), source="search", queries=["again"])
     assert S.load(tmp_path, "s1")["stopped"] is None  # a new round re-opens the session
+
+
+def test_files_without_seeds_are_migrated_on_read(tmp_path):
+    from pathlib import Path
+
+    src = Path(__file__).parent / "session_fixtures" / "find-no-seeds.json"  # the fold demo, before seeds
+    raw = json.loads(src.read_text())
+    assert "seeds_tried" not in raw and all("seeds" not in r for r in raw["rounds"])
+    p = S.session_path(tmp_path, "old")
+    p.parent.mkdir(parents=True)
+    p.write_text(src.read_text())
+    s = S.load(tmp_path, "old")
+    assert s["seeds_tried"] == [] and [r["seeds"] for r in s["rounds"]] == [[], []]
+    assert S.summary(s, "old")["relevant"] == 5
+    S.add_candidates(tmp_path, "old", _items("newpaper"), source="search", queries=["q"])
+    s2 = json.loads(p.read_text())  # the first write stores the migrated shape
+    assert s2["seeds_tried"] == [] and [r["seeds"] for r in s2["rounds"]] == [[], [], []]
+
+
+def test_dry_expansions_rotate_through_more_than_20_relevant(tmp_path):
+    _start(tmp_path)
+    pids = [f"r{i:02d}" for i in range(25)]
+    S.add_candidates(tmp_path, "s1", _items(*pids), source="search", queries=["q"])
+    _judge_all(tmp_path, "s1", pids, REL)
+    first = S.choose_seeds(S.load(tmp_path, "s1"))
+    assert len(first) == 20
+    rec = S.add_candidates(tmp_path, "s1", [], source="expand", queries=[], seeds=first)  # a dry batch
+    assert rec["round"] is None
+    s = S.load(tmp_path, "s1")
+    assert len(s["rounds"]) == 1 and s["seeds_tried"] == first
+    second = S.choose_seeds(s)
+    assert second[:5] == sorted(set(pids) - set(first), key=lambda p: S._rank_key(s, p))  # the untried 5 first
+    assert len(second) == 20 and set(second[5:]) <= set(first)
+    S.note_seeds(tmp_path, "s1", second[:5])  # e.g. a graph that knows none of them
+    assert S.load(tmp_path, "s1")["seeds_tried"] == first + second[:5]

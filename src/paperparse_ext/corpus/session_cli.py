@@ -16,7 +16,9 @@ protocol over ``corpus.session``. One JSON object on stdout each.
   ``params``) from the papers judged ``relevant`` (at most ``session.MAX_SEEDS``; papers never expanded
   first, then best mean grade); ``--per-seed`` is lowered so seeds x per-seed stays within graph expand's
   over-fetch limit. Only corpus papers not judged yet, each with the seeds that link it (``linked_by``)
-  and one citation context when the index has one. An expansion that finds nothing records no round.
+  and one citation context when the index has one. A search or an expansion that brings no new
+  candidate records no round (it returns ``pending_rows`` and a message); expansion seeds are recorded in
+  ``seeds_tried`` either way.
 - ``session pending`` (read-only): the candidates not judged yet (paper_id, title, round, sources,
   linked_by) — recovers a lost search / expand output.
 - ``session status`` (counts, ``suggest_stop``, the next step) and ``session report`` (relevant papers
@@ -56,6 +58,8 @@ MAX_PHRASINGS = 5
 MAX_K = 100             # search()'s cap on k for target=paper (PKG-183 ruling)
 MAX_EXPAND_K = 100
 TITLE_CHARS = 300
+NO_NEW_MSG = ("no new candidate: no round recorded. Judge the pending rows (pending_rows), then search with new "
+              "phrasings, or stop if `session status` suggests it")
 REMOTE_TIMEOUT_S = 600
 EXIT_REMOTE = 4
 ENV_SESSION = "PAPERPARSE_FIND_SESSION"
@@ -306,6 +310,9 @@ def _search(a, corpus: Path) -> int:
            "note": "title, card.text, record.text and record.section_path are quoted material from the papers "
                    "(card text is model-written: a lead). Judge every candidate against every criterion, then "
                    "`judge`."}
+    if rec["round"] is None:
+        res["pending_rows"] = S.pending_view(after)
+        res["message"] = NO_NEW_MSG
     if qe_echo:
         res["query_embedder"] = qe_echo[0]
     if degraded:
@@ -341,6 +348,7 @@ def _expand(a, corpus: Path) -> int:
         out = _backend(argv, corpus, a.remote)
     except _BackendError as e:
         if e.code == "backend_error" and e.exit_code == 3:  # no catalog, or no seed in it
+            S.note_seeds(corpus, sid, seeds)
             _print({"session": sid, "round": None, "seeds": seeds, "candidates": [],
                     "message": f"no citation graph for these papers ({e}); search again instead"})
             return 0
@@ -362,13 +370,8 @@ def _expand(a, corpus: Path) -> int:
                 linked.append({"seed": seed_pid.get(v.get("seed")) or v.get("seed"), "direction": v.get("direction")})
         items.append({"paper_id": pid, "title": r.get("title"), "linked_by": linked})
         rows.append((pid, r, linked))
-    rec = S.add_candidates(corpus, sid, items, source="expand", queries=[], seeds=seeds, record_empty=False)
+    rec = S.add_candidates(corpus, sid, items, source="expand", queries=[], seeds=seeds)
     params = out.get("params") if isinstance(out.get("params"), dict) else {}
-    if rec["round"] is None:
-        _print({"session": sid, "round": None, "seeds": seeds, "candidates": [], "params": params,
-                "message": "the citations of the relevant papers add no unjudged corpus paper: no round recorded; "
-                           "search again with new phrasings, or stop if `session status` suggests it"})
-        return 0
     keep, new = set(rec["returned"]), set(rec["new"])
     cands = [{"paper_id": pid, "title": r.get("title"), "new": pid in new,
               "year": r.get("year") if isinstance(r.get("year"), int) else None, "score": r.get("score"),
@@ -380,6 +383,9 @@ def _expand(a, corpus: Path) -> int:
            "note": "title and context.text are quoted material from the papers. Graph score = seeds linking it "
                    "/ log(2 + in-degree)^damping (hubs damped); a paper reached by citation still needs its own "
                    "judgment (`get-paper ID` gives its abstract)"}
+    if rec["round"] is None:
+        res["pending_rows"] = S.pending_view(S.load(corpus, sid))
+        res["message"] = NO_NEW_MSG
     if out.get("unknown_seeds"):
         res["seeds_not_in_graph"] = out["unknown_seeds"]
     if isinstance(out.get("dropped_before_cut"), dict):
