@@ -106,9 +106,10 @@ $F agent-score --sessions CORPUS/sessions --queries Q.jsonl --judgments J.jsonl 
 
 ## Runbook: G-AG-X (orchestrator)
 
-The same 30 queries as G-AG. Arm B: this protocol without section 3; arm C: with it; both by a
-harness subagent ($0 API), sessions in two directories. Pool both arms' whole lists, judge blind to
-the arm; write external candidates as their `ref` (`arxiv:…`, `doi:…`, from `session report`).
+The same 30 queries as G-AG. Arm B: this protocol without section 3, with `PAPERPARSE_SESSION_CORPUS`
+set to an empty directory; arm C: with it; both by a harness subagent ($0 API), sessions in two
+directories. Pool both arms' whole lists, judge blind to the arm; write external candidates as their
+`ref` (`arxiv:…`, `doi:…`, from `session report`). An arm-B session with an `x:` key is invalid.
 
 ```
 $F agent-score --sessions C/sessions --baseline-sessions B/sessions --queries Q.jsonl --judgments J.jsonl --judged POOL.jsonl

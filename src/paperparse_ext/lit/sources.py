@@ -7,6 +7,10 @@ Container keys the parsers rely on: OpenAlex lists ``results``; S2 search and ci
 ``citingPaper``). A body without its container key raises ``ProviderError(provider,
 "unexpected_response")`` naming the top-level keys. ``Unpaywall.locations(doi)`` reads only
 ``best_oa_location.url_for_pdf`` and ``oa_locations[].url_for_pdf``; any other shape yields ``[]``.
+
+Live status (PKG-187 smoke, 2026-11-28): OpenAlex search / lookup / citing, Unpaywall and the arXiv PDF
+were verified; Semantic Scholar answered 429 to the keyless search, so ``S2.search`` and ``S2.citing``
+(and with them the S2 half of ``session newer``) stay **unverified** until a live smoke passes.
 """
 
 from __future__ import annotations
@@ -19,20 +23,14 @@ from .transport import Client, ProviderError
 __all__ = ["S2_FIELDS", "OPENALEX_SELECT", "OpenAlex", "S2", "Unpaywall", "openalex_record", "s2_record",
            "openalex_abstract", "COST_SEARCH", "COST_LIST", "CONTEXT_CHARS"]
 
-S2_FIELDS = (
-    "paperId,corpusId,title,abstract,year,authors,externalIds,url,"
-    "citationCount,referenceCount,influentialCitationCount,venue,"
-    "publicationTypes,fieldsOfStudy,tldr"
-)
-OPENALEX_SELECT = (
-    "id,doi,title,display_name,publication_year,authorships,primary_location,"
-    "cited_by_count,referenced_works,related_works,abstract_inverted_index,"
-    "open_access,type,topics,relevance_score"
-)
-_OA_FIELDS = OPENALEX_SELECT + ",best_oa_location"
-_OA_FIELDS_NOSEARCH = _OA_FIELDS.replace(",relevance_score", "")  # lookups and filter lists have no relevance
+# Only the fields the normalisers read (no tldr, no counts or ids that are never used).
+S2_FIELDS = "paperId,title,abstract,year,authors,externalIds,citationCount,venue,publicationTypes"
+OPENALEX_SELECT = ("id,doi,title,display_name,publication_year,authorships,primary_location,cited_by_count,"
+                   "abstract_inverted_index,open_access,type,best_oa_location")
+_OA_FIELDS = OPENALEX_SELECT
+_OA_FIELDS_NOSEARCH = OPENALEX_SELECT
 _S2_PAPER_FIELDS = S2_FIELDS + ",openAccessPdf"
-_S2_EDGE_FIELDS = "contexts,intents,isInfluential," + _S2_PAPER_FIELDS
+_S2_EDGE_FIELDS = "contexts," + _S2_PAPER_FIELDS
 
 OPENALEX_WORKS = "https://api.openalex.org/works"
 S2_GRAPH = "https://api.semanticscholar.org/graph/v1"

@@ -350,3 +350,36 @@ def test_g_ag_output_keys_unchanged(bench):
                  "--judged", pool, "--baseline-run", weak)
     assert set(o["gate"]) == {"name", "recall_delta", "precision_delta", "rule", "pass", "invalid"}
     assert o["gate"]["name"] == "G-AG" and "warnings" not in o
+
+
+def test_alias_classes_a_perfect_system_scores_one(tmp_path):
+    c, b = tmp_path / "C", tmp_path / "B"
+    for d in (c, b):
+        S.start(d, "need", CRIT, "q1")
+    ext = {"work_id": "w00000000000a", "year": 2024, "ids": {"arxiv": "2401.00001", "doi": "10.1000/pub"}}
+    S.add_candidates(c, "q1", [{"paper_id": "x:w00000000000a", "ext": ext, "sources": ["s2"]}], queries=["q"],
+                     kind="lookup")
+    S.judge(c, "q1", [{"paper_id": "x:w00000000000a", "judgments": GOOD}])
+    S.add_candidates(b, "q1", [{"paper_id": "aaaaaaaaaaaaaaaa"}], source="search", queries=["q"])
+    S.judge(b, "q1", [{"paper_id": "aaaaaaaaaaaaaaaa", "judgments": {"a": 0, "b": 0}}])
+    q = _lines(tmp_path / "q.jsonl", [{"qid": "q1", "gold": {"paper_ids": [], "ext_ids": ["arxiv:2401.00001"]}}])
+    j = _lines(tmp_path / "j.jsonl", [{"qid": "q1", "paper_id": "doi:10.1000/PUB", "relevant": True}])
+    p = _lines(tmp_path / "p.jsonl", [{"qid": "q1", "paper_id": "aaaaaaaaaaaaaaaa"}])
+    r = AB.agent_score(queries_path=q, judgments_path=j, sessions_dir=c / "sessions",
+                       baseline_sessions_dir=b / "sessions", judged_path=p)
+    row = r["result"]["per_query"][0]
+    assert row["truth"] == 1 and row["recall@50"] == 1.0 and row["unjudged_all"] == 0  # one paper, two tokens
+    assert r["gate"]["unit"] == "query" and r["gate"]["n_units"] == 1
+    assert AB.alias_map({"q1": S.load(c, "q1")}) == {"arxiv:2401.00001": "arxiv:2401.00001",
+                                                     "doi:10.1000/pub": "arxiv:2401.00001"}
+
+
+def test_gate_x_invalid_when_arm_b_used_external_candidates(tmp_path):
+    args = _arms(tmp_path / "ext", 20)
+    corpus = tmp_path / "ext" / "B"
+    S.add_candidates(corpus, "q05", [_x(99, {"arxiv": "2501.99999"})], queries=["q"], kind="lookup")
+    S.judge(corpus, "q05", [{"paper_id": "x:w000000000063", "judgments": {"a": 0, "b": 0}}])
+    rc, o = _run("agent-score", *args)
+    assert rc == 0 and o["gate"]["invalid"] == "arm B used external candidates in 1 sessions (q05)"
+    rc, o = _run("agent-score", *args, "--gate")
+    assert rc == 4 and o["error"]["code"] == "gate_invalid"

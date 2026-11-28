@@ -251,21 +251,26 @@ def test_download_guards_with_a_real_loopback_server(env, loopback):
     with pytest.raises(DownloadRefused) as e:
         real.stream(f"http://localhost:{port}/doc.pdf", 1000)
     assert e.value.reason == "not_public_address" and _Handler.hits == []
-    fake = FakeDownloads({"https://mirror.example.org/paper.pdf": (302, {"location": f"{base}/doc.pdf"}, b"")})
+    fake = FakeDownloads({"http://mirror.example.org/paper.pdf": (302, {"location": f"{base}/doc.pdf"}, b""),
+                          "https://secure.example.org/paper.pdf": (302, {"location": f"{base}/doc.pdf"}, b"")})
     via = client(env, "download", NONE, transport=fake, resolver=fake_resolver)
     with pytest.raises(DownloadRefused) as e:  # a public host redirecting to loopback
-        via.stream("https://mirror.example.org/paper.pdf", 1000)
+        via.stream("http://mirror.example.org/paper.pdf", 1000)
     assert e.value.reason == "not_public_address" and _Handler.hits == []
+    with pytest.raises(DownloadRefused) as e:  # https -> http is refused before resolving
+        via.stream("https://secure.example.org/paper.pdf", 1000)
+    assert e.value.reason == "downgrade" and _Handler.hits == []
     mapped = client(env, "download", NONE, transport=fake, resolver=lambda h, p: ["::ffff:127.0.0.1"])
     with pytest.raises(DownloadRefused):
-        mapped.stream("https://mirror.example.org/paper.pdf", 1000)
+        mapped.stream("http://mirror.example.org/paper.pdf", 1000)
     for url, why in (("ftp://example.org/x.pdf", "bad_scheme"), ("https://user:pw@example.org/x.pdf", "userinfo"),
                      ("https://sci-hub.example/x.pdf", "shadow_host"), ("https://www.libgen.rs/x.pdf", "shadow_host"),
                      ("https://annas-archive.org/x.pdf", "shadow_host")):
         with pytest.raises(DownloadRefused) as e:
             via.stream(url, 1000)
         assert e.value.reason == why
-    assert [c["url"] for c in fake.calls] == ["https://mirror.example.org/paper.pdf"]
+    assert [c["url"] for c in fake.calls] == ["http://mirror.example.org/paper.pdf",
+                                              "https://secure.example.org/paper.pdf"]
     # the real transport itself: no automatic redirect, no cookie, reading stops after max_bytes + 1
     st, h, body = T.download_transport(f"{base}/redirect", {"User-Agent": T.USER_AGENT}, 5, 100, "127.0.0.1")
     assert st == 302 and h["location"] == "/doc.pdf"
@@ -287,3 +292,141 @@ def test_download_redirect_limit_and_truncation(env):
     assert d.status == 200 and d.truncated and len(d.body) == 1000
     assert all("x-api-key" not in x["headers"] and "Cookie" not in x["headers"] for x in fake.calls)
     assert T.host_spacing("arxiv.org") == 3.0 and T.host_spacing("aclanthology.org") == 1.0
+
+
+# --- review fixes ---------------------------------------------------------------------------------
+
+def _servers(handler_a, handler_b):
+    sb = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler_b)
+    sa = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler_a(sb.server_address[1]))
+    for s in (sa, sb):
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+    return sa, sb
+
+
+def test_api_redirect_is_refused_and_no_credential_reaches_another_host(env):
+    seen_b = []
+
+    class B(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            seen_b.append((self.path, dict(self.headers)))
+            self.send_response(200)
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+        def log_message(self, *a):
+            pass
+
+    def make_a(port_b):
+        class A(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):  # noqa: N802
+                self.send_response(302)
+                self.send_header("Location", f"http://localhost:{port_b}/elsewhere?{self.path.split('?', 1)[-1]}")
+                self.end_headers()
+
+            def log_message(self, *a):
+                pass
+        return A
+
+    sa, sb = _servers(make_a, B)
+    try:
+        url = f"http://127.0.0.1:{sa.server_address[1]}/graph?api_key={FAKE_OA}&email={FAKE_MAIL}"
+        st, h, body = T.http_transport("GET", url, {"x-api-key": FAKE_S2, "User-Agent": "t"}, None, 5)
+    finally:
+        sa.shutdown()
+        sb.shutdown()
+        sa.server_close()
+        sb.server_close()
+    assert st == 302 and seen_b == []  # the second host saw nothing: no x-api-key, api_key or email
+    env["tr"].fail["api.semanticscholar.org"] = [(302, {"location": "https://elsewhere.example.org/"}, b"")]
+    with pytest.raises(T.ProviderError) as e:
+        S2(client(env, "s2")).search("widgets")
+    assert e.value.status == 302 and T.status_text(e.value) == "failed: 302"
+
+
+def test_429_stores_retry_at_also_on_the_last_try_and_a_cooldown_without_retry_after(env):
+    tr, clock = env["tr"], env["clock"]
+    tr.fail["api.semanticscholar.org"] = [429, 429, (429, {"retry-after": "900"}, b"")]
+    with pytest.raises(ProviderDegraded):
+        S2(client(env, "s2", NONE)).search("q1")
+    st = json.loads((env["dir"] / "provider-state.json").read_text())
+    assert st["s2"]["retry_at"] == pytest.approx(clock.time() + 900)
+    clock.advance(901)
+    tr.fail["api.semanticscholar.org"] = [429, 429, 429]
+    with pytest.raises(ProviderDegraded):
+        S2(client(env, "s2", NONE)).search("q2")
+    st = json.loads((env["dir"] / "provider-state.json").read_text())
+    assert st["s2"]["retry_at"] == pytest.approx(clock.time() + T.COOLDOWN_429)
+    n = len(tr.calls)
+    with pytest.raises(ProviderWaiting):  # the next command within the cooldown sends nothing
+        S2(client(env, "s2", NONE)).search("q3")
+    assert len(tr.calls) == n
+    clock.advance(T.COOLDOWN_429 + 1)
+    tr.fail["api.semanticscholar.org"] = [(429, {"retry-after": "2"}, b"")]
+    assert S2(client(env, "s2", NONE)).search("q4")  # a short Retry-After is waited (and stored)
+    assert json.loads((env["dir"] / "provider-state.json").read_text())["s2"]["retry_at"] <= clock.time()
+
+
+@pytest.mark.parametrize("header, counted", [("nan", 0.001), ("inf", 0.001), ("-0.5", 0.001), ("2", 0.001),
+                                             ("abc", 0.001), ("0.0005", 0.0005)])
+def test_cost_header_only_finite_and_in_range(env, header, counted):
+    env["tr"].oa_cost = header
+    OpenAlex(client(env, "openalex", NONE)).search("widgets")
+    assert env["cat"].usage("openalex", T.utc_day(env["clock"].time()))["cost_units"] == pytest.approx(counted)
+
+
+def test_spacing_sleep_is_clamped_when_the_clock_moved_back(env):
+    (env["dir"] / "provider-state.json").write_text(json.dumps({"openalex": {"last_request_at": env["clock"].time()
+                                                                              + 3 * 86400}}))
+    OpenAlex(client(env, "openalex", NONE)).search("widgets")
+    assert env["clock"].sleeps == [0.2]
+
+
+def test_api_body_is_bounded(env, monkeypatch):
+    monkeypatch.setattr(T, "MAX_API_BYTES", 100)
+    env["tr"].fail["api.openalex.org"] = [(200, {}, b'{"results": [' + b" " * 200 + b"]}")]
+    with pytest.raises(T.ProviderError) as e:
+        OpenAlex(client(env, "openalex", NONE)).search("widgets")
+    assert e.value.status == "response_too_large"
+
+
+@pytest.mark.parametrize("url, reason", [
+    ("http://example.org:abc/x.pdf", "bad_url"), ("http://[bad/x.pdf", "bad_url"),
+    ("https://example.org:99999/x", "bad_url"), ("https://exa mple.org/x", "bad_url"),
+    ("https://☃.example.org/x", "bad_url"), ("https://64:ff9b::7f00:1/x", "bad_url"), ("", "bad_url"),
+    ("HTTPS://Sci-Hub.se./x", "shadow_host"), ("https://scihub.se/x", "shadow_host"),
+    ("https://zlibrary.to/x", "shadow_host"), ("https://www.z-lib.io/x", "shadow_host"),
+    ("http://[64:ff9b::7f00:1]/x", "not_public_address"), ("http://[64:ff9b::a00:1]/x", "not_public_address"),
+    ("http://[::ffff:10.0.0.1]/x", "not_public_address"), ("http://[2002:7f00:1::]/x", "not_public_address"),
+])
+def test_bad_urls_are_refused_before_any_request(env, url, reason):
+    dl = FakeDownloads({})
+    c = client(env, "download", NONE, transport=dl, resolver=fake_resolver)
+    with pytest.raises(DownloadRefused) as e:
+        c.stream(url, 10)
+    assert e.value.reason == reason and dl.calls == []
+    assert T.url_ok(url) is (reason == "not_public_address")
+
+
+def test_hex_ip_resolves_to_loopback_and_is_refused(env):
+    dl = FakeDownloads({})
+    c = client(env, "download", NONE, transport=dl, resolver=T.resolve_host)
+    with pytest.raises(DownloadRefused) as e:
+        c.stream("http://0x7f000001/x", 10)
+    assert e.value.reason == "not_public_address" and dl.calls == []
+
+
+def test_download_deadline_over_all_hops(env, monkeypatch):
+    monkeypatch.setattr(T, "DOWNLOAD_DEADLINE", 5.0)
+    clock, seen = env["clock"], []
+
+    def slow(url, headers, timeout, max_bytes, address):
+        seen.append((url, timeout))
+        clock.advance(4.0)
+        return 302, {"location": f"https://h{len(seen)}.example.org/x.pdf"}, b""
+
+    c = client(env, "download", NONE, transport=slow, resolver=fake_resolver)
+    with pytest.raises(DownloadRefused) as e:
+        c.stream("https://h0.example.org/x.pdf", 10)
+    assert e.value.reason == "deadline" and len(seen) == 2 and seen[0][1] == 5.0 and seen[1][1] == pytest.approx(1.0)

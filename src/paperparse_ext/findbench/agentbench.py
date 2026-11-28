@@ -44,8 +44,12 @@ External candidates (PKG-20261128-187):
   arm B = the sessions of the protocol without external commands, arm C = ``--sessions``. Gate **G-AG-X**:
   recall@50(C) − recall@50(B) ≥ ``GATE_X_RECALL`` and precision@20(C) − precision@20(B) ≥
   ``GATE_X_PRECISION`` over the same scored queries; ``not decided`` below ``GATE_X_MIN_QUERIES`` scored
-  queries (each query counts as its own unit here: no split file is read); invalid on a missing session in
-  either arm or an incomplete pool (an unjudged pair is never grade 0). Advisory by default (exit 0, listed
+  queries (each query counts as its own unit here — ``unit: "query"`` in the gate row; no split file is
+  read); invalid on a missing session in either arm, an incomplete pool (an unjudged pair is never grade
+  0), or an arm-B session holding an ``x:`` candidate or an ``s2`` / ``openalex`` source.
+- Alias classes: all identifiers of one ``x:`` candidate, over every session of both arms, are one paper;
+  truth, the judged pool and the session lists are mapped to the class representative before dedupe, so
+  a paper written once as ``arxiv:…`` and once as ``doi:…`` counts once (a perfect system scores 1.0). Advisory by default (exit 0, listed
   under ``warnings``), blocking with ``--gate``.
 
 Every file is opened through ``sets_common.guard_path`` (blind sets are refused).
@@ -216,10 +220,45 @@ def score_lists(ranked: list[str], truth: set, judged: set | None = None) -> dic
     return out
 
 
-def _canon(s: dict, ranked: list[str], truth: set, judged: set) -> tuple[list[str], dict]:
-    """A session's ranked keys as scored names: a main paper id as is; an ``x:`` candidate as the first of
-    its identifiers that is a truth or judged token, else its ``ref``. Returns ``(names, {name: sources})``."""
-    from ..corpus.session import ext_ref, ext_tokens, is_ext
+def alias_map(*arms: dict | None) -> dict[str, str]:
+    """Alias classes of identifier tokens: every token of one ``x:`` candidate (in any session of any arm)
+    is one paper, so they share one representative (the first token in ``REF_ORDER``, then by value).
+    ``{token: representative}``."""
+    from ..corpus.session import REF_ORDER, ext_tokens, is_ext
+
+    parent: dict[str, str] = {}
+
+    def find(x):
+        while parent.setdefault(x, x) != x:
+            parent[x] = parent[parent[x]]
+            x = parent[x]
+        return x
+
+    for sessions in arms:
+        for s in (sessions or {}).values():
+            for k, c in s["candidates"].items():
+                if is_ext(k):
+                    toks = ext_tokens(c)
+                    for tok in toks[1:]:
+                        a, b = find(toks[0]), find(tok)
+                        if a != b:
+                            parent[b] = a
+    order = {s: i for i, s in enumerate(REF_ORDER)}
+
+    def rank(tok):
+        scheme = tok.split(":", 1)[0]
+        return order.get(scheme, len(order)), tok
+
+    classes: dict[str, list] = {}
+    for tok in list(parent):
+        classes.setdefault(find(tok), []).append(tok)
+    return {tok: min(members, key=rank) for members in classes.values() for tok in members}
+
+
+def _canon(s: dict, ranked: list[str], amap: dict) -> tuple[list[str], dict]:
+    """A session's ranked keys as scored names (before dedupe): a main paper id as is; an ``x:`` candidate
+    as the representative of its identifiers' alias class, else its key. ``(names, {name: sources})``."""
+    from ..corpus.session import ext_tokens, is_ext
 
     out, src = [], {}
     for k in ranked:
@@ -227,8 +266,7 @@ def _canon(s: dict, ranked: list[str], truth: set, judged: set) -> tuple[list[st
         name = k
         if is_ext(k):
             toks = ext_tokens(c)
-            name = next((t for t in toks if t in truth), None) or next((t for t in toks if t in judged), None) \
-                or ext_ref(k, c)
+            name = amap.get(toks[0], toks[0]) if toks else k
         out.append(name)
         src.setdefault(name, list(c["sources"]))
     return out, src
@@ -251,14 +289,14 @@ def by_source(names: list[str], sources: dict, truth: set) -> dict:
 
 
 def _arm(lists: dict[str, list[str]], truth: dict[str, set], qids: list[str], judged: dict[str, set],
-         sessions: dict | None = None) -> dict:
+         sessions: dict | None = None, amap: dict | None = None) -> dict:
     per, missing = [], []
     for q in qids:
         if q not in lists:
             missing.append(q)
         ranked, srcs = lists.get(q, []), None
         if sessions is not None and q in sessions:
-            ranked, srcs = _canon(sessions[q], ranked, truth[q], judged[q])
+            ranked, srcs = _canon(sessions[q], ranked, amap or {})
         row = {"qid": q, "truth": len(truth[q]), **score_lists(ranked, truth[q], judged[q])}
         if sessions is not None:
             bs = by_source(ranked, srcs or {}, truth[q])
@@ -304,13 +342,14 @@ def agent_score(*, queries_path: Path, judgments_path: Path, sessions_dir: Path 
     queries = read_jsonl(queries_path, skip_torn=False)
     judgments = read_jsonl(judgments_path, skip_torn=False) if judgments_path is not None else []
     pool = read_jsonl(judged_path, skip_torn=False) if judged_path is not None else None
-    truth = load_truth(queries, judgments, min_grade)
-    judged = load_judged(queries, judgments, pool)
+    sessions = load_sessions(sessions_dir) if sessions_dir is not None else None
+    bsess = load_sessions(baseline_sessions_dir) if baseline_sessions_dir is not None else None
+    amap = alias_map(sessions, bsess)  # applied to truth, judged pool and lists alike, before any dedupe
+    truth = {q: {amap.get(x, x) for x in v} for q, v in load_truth(queries, judgments, min_grade).items()}
+    judged = {q: {amap.get(x, x) for x in v} for q, v in load_judged(queries, judgments, pool).items()}
     qids = [str(q["qid"]) for q in queries if truth[str(q["qid"])]]
     no_truth = [str(q["qid"]) for q in queries if not truth[str(q["qid"])]]
-    sessions = None
     if sessions_dir is not None:
-        sessions = load_sessions(sessions_dir)
         lists = {sid: session_ranking(s) for sid, s in sessions.items()}
         arm = "sessions"
     else:
@@ -318,7 +357,7 @@ def agent_score(*, queries_path: Path, judgments_path: Path, sessions_dir: Path 
         arm = "run"
     res = {"arm": arm, "queries": len(queries), "scored": len(qids), "no_truth": no_truth, "min_grade": min_grade,
            "k": {"recall": RECALL_K, "precision": PRECISION_K}, "judged_pool": judged_path is not None,
-           "result": _arm(lists, truth, qids, judged, sessions),
+           "result": _arm(lists, truth, qids, judged, sessions, amap),
            "unused": sorted(set(lists) - {str(q["qid"]) for q in queries})}
     if baseline_path is not None:
         base_lists = load_run(baseline_path)
@@ -343,22 +382,29 @@ def agent_score(*, queries_path: Path, judgments_path: Path, sessions_dir: Path 
             gate["pass"], gate["invalid"] = False, "; ".join(why)
         res["gate"] = gate
     if baseline_sessions_dir is not None:
-        bsess = load_sessions(baseline_sessions_dir)
-        base = _arm({sid: session_ranking(x) for sid, x in bsess.items()}, truth, qids, judged, bsess)
+        base = _arm({sid: session_ranking(x) for sid, x in bsess.items()}, truth, qids, judged, bsess, amap)
         res["baseline"] = base
-        res["gate"] = _gate_x(res["result"], base, qids, gate_blocking)
+        external_b = sorted(sid for sid in qids if sid in bsess and _uses_external(bsess[sid]))
+        res["gate"] = _gate_x(res["result"], base, qids, gate_blocking, external_b)
         if res["gate"]["warning"]:
             res["warnings"] = [res["gate"]["warning"]]
     return res
 
 
-def _gate_x(c: dict, b: dict, qids: list[str], blocking: bool) -> dict:
+def _uses_external(s: dict) -> bool:
+    """A session with an ``x:`` candidate or an ``s2`` / ``openalex`` source: not a valid arm B."""
+    from ..corpus.session import is_ext
+
+    return any(is_ext(k) or set(c["sources"]) & EXTERNAL_SOURCES for k, c in s["candidates"].items())
+
+
+def _gate_x(c: dict, b: dict, qids: list[str], blocking: bool, external_b: list | None = None) -> dict:
     """G-AG-X: arm C (external commands) against arm B (the PKG-183 protocol), both session arms."""
     dr = None if c["recall@50"] is None or b["recall@50"] is None else round(c["recall@50"] - b["recall@50"], 6)
     dp = None if c["precision@20"] is None or b["precision@20"] is None \
         else round(c["precision@20"] - b["precision@20"], 6)
-    gate = {"name": "G-AG-X", "recall_delta": dr, "precision_delta": dp, "n": len(qids),
-            "min_queries": GATE_X_MIN_QUERIES,
+    gate = {"name": "G-AG-X", "recall_delta": dr, "precision_delta": dp, "n": len(qids), "unit": "query",
+            "n_units": len(qids), "min_queries": GATE_X_MIN_QUERIES,
             "rule": f"recall@50 delta >= {GATE_X_RECALL} and precision@20 delta >= {GATE_X_PRECISION} "
                     f"(arm C - arm B), at least {GATE_X_MIN_QUERIES} scored queries",
             "advisory": not blocking, "decided": True, "invalid": None,
@@ -371,6 +417,8 @@ def _gate_x(c: dict, b: dict, qids: list[str], blocking: bool) -> dict:
     uc = sum(x["unjudged_all"] for x in c["per_query"])
     if ub or uc:
         why.append(f"unjudged: B {ub}, C {uc}")
+    if external_b:
+        why.append(f"arm B used external candidates in {len(external_b)} sessions ({', '.join(external_b[:5])})")
     if why:
         gate["pass"], gate["invalid"], gate["decided"] = False, "; ".join(why), False
     elif len(qids) < GATE_X_MIN_QUERIES:

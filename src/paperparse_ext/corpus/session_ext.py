@@ -13,7 +13,10 @@ main index is opened read-only and never written; no model call, no paid call.
   the relevant candidates (at most ``NEWER_SEEDS``, untried first): OpenAlex ``cites:`` (newest first) and
   S2 ``/citations``; ordered by linking seeds, then year (newest first, unknown last), cited-by count,
   key; round ``kind: "newer"``; the seeds go to ``newer_tried`` whether or not a round is written.
-- ``session fetch KEY… [--force] [--retry] [--no-parse]``: at most ``MAX_FETCH_KEYS`` keys; per key one
+- ``session fetch KEY… [--force] [--retry] [--no-parse]``: at most ``MAX_FETCH_KEYS`` keys, at most
+  ``MAX_FETCHED`` downloaded or parsed per session (``--no-parse`` included; a key is counted in the
+  session's ``fetched`` under the fetch lock before its work starts, and released only when nothing was
+  fetched); per key one
   result: ``indexed`` | ``have`` | ``refused`` | ``no_open_pdf`` | ``downloaded`` | ``parsed`` |
   ``failed`` (``error_code``). Exit 1 when any result failed.
 
@@ -22,6 +25,12 @@ Every command prints ``params`` (effective values) and one status object per sou
 precision). Exit codes: 0 ok, 2 usage, 3 unknown session or candidate, 5 ``sources_unavailable`` (no
 requested source answered). Output fields from the papers or the providers (``title``, ``abstract``,
 ``context``, ``authors``, ``venue``) are quoted material.
+
+A source that answers ``degraded`` or ``waiting_until`` is not asked again in the same command (the other
+phrasings or seeds skip it; ``skipped`` counts them and a top-level ``degraded`` note names it). The
+OpenAlex allowance is counted in the session corpus's catalog, so it holds per ``SIDE`` directory.
+The Semantic Scholar half of ``session newer`` (``/citations``) is **unverified** live: the PKG-187 smoke
+got a 429 from the keyless search and never reached it.
 
 Test hooks (module attributes): ``TRANSPORT``, ``DOWNLOAD_TRANSPORT``, ``RESOLVER``, ``CLOCK``, ``RUNNER``,
 ``CREDENTIALS``.
@@ -150,24 +159,33 @@ class _Env:
 
 
 def _status_obj(name: str) -> dict:
-    base = {"ran": False, "status": None, "auth": None, "requests": None, "cached": None}
+    base = {"ran": False, "status": None, "auth": None, "requests": None, "cached": None, "skipped": None}
     if name == "openalex":
         base.update(used_usd=None, cap_usd=None)
     return base
 
 
-def _source_status(env: _Env, name: str, answered: int, errors: list) -> dict:
+_STOPS_SOURCE = ("degraded", "waiting")
+
+
+def _stops(e) -> bool:
+    """Does this error stop the source for the rest of the command (degraded / waiting_until)?"""
+    from ..lit.transport import ProviderDegraded, ProviderWaiting
+    return isinstance(e, (ProviderDegraded, ProviderWaiting))
+
+
+def _source_status(env: _Env, name: str, answered: int, errors: list, skipped: int = 0) -> dict:
     from ..lit.transport import status_text
 
     c = env.client(name)
     if not errors:
         st = "ok"
-    elif answered == 0:
-        st = status_text(errors[0])
     else:
-        st = f"degraded: {status_text(errors[0])}"
+        st = status_text(errors[0])
+        if answered and not st.startswith(("degraded:", "waiting_until:")):
+            st = f"degraded: {st}"  # some calls answered, one failed
     out = {"ran": True, "status": st, "auth": c.auth if name == "s2" else ("key" if c.has_key else "keyless"),
-           "requests": c.requests, "cached": c.cached}
+           "requests": c.requests, "cached": c.cached, "skipped": skipped}
     if name == "openalex":
         out.update(used_usd=round(c.usage_today()["cost_units"], 6), cap_usd=c.cap_usd())
     return out
@@ -199,15 +217,12 @@ def _ext_for(env: _Env, key: str) -> dict:
 
 
 def _fetchable(env: _Env, ids: dict, oa) -> bool:
-    from ..lit.transport import _shadow
-    import urllib.parse
+    from ..lit.transport import url_ok
 
     if ids.get("arxiv") or ids.get("acl"):
         return True
     for e in oa or []:
-        url = e.get("url") if isinstance(e, dict) else None
-        host = urllib.parse.urlsplit(url).hostname if isinstance(url, str) else None
-        if host and not _shadow(host):
+        if isinstance(e, dict) and url_ok(e.get("url")):
             return True
     return bool(ids.get("doi") and env.creds.get("UNPAYWALL_EMAIL"))
 
@@ -255,6 +270,13 @@ def _common_checks(a, s) -> None:
         raise S.BadInput("k", f"an integer in 1..{MAX_K}")
 
 
+def _skip_notes(env: _Env, status: dict) -> None:
+    for n, st in status.items():
+        if st.get("skipped"):
+            env.degraded.append(f"{n} skipped for the rest of this command after {st['status']} "
+                                f"({st['skipped']} calls not sent)")
+
+
 def _unavailable(sid: str, status: dict, extra: dict) -> int:
     from .session_cli import _fail
     return _fail("sources_unavailable", "no requested source answered (see sources)", EXIT_SOURCES, session=sid,
@@ -288,8 +310,12 @@ def lookup(a, corpus: Path) -> int:
         lists, meta, info = [], [], {}
         answered = {n: 0 for n in srcs}
         errors: dict = {n: [] for n in srcs}
+        skipped = {n: 0 for n in srcs}
         for q in phrasings:
             for name in srcs:
+                if errors[name] and _stops(errors[name][-1]):
+                    skipped[name] += 1
+                    continue
                 try:
                     recs = providers[name].search(q, k=PER_SOURCE, year_from=a.year_from, year_to=a.year_to)
                 except ProviderError as e:
@@ -312,8 +338,9 @@ def lookup(a, corpus: Path) -> int:
                         d["sources"].append(name)
                 lists.append(ranked)
                 meta.append((name, q))
-        status = {n: (_source_status(env, n, answered[n], errors[n]) if n in srcs else _status_obj(n))
+        status = {n: (_source_status(env, n, answered[n], errors[n], skipped[n]) if n in srcs else _status_obj(n))
                   for n in SOURCE_NAMES}
+        _skip_notes(env, status)
         params = {"k": a.k, "sources": srcs, "per_source": PER_SOURCE, "year_from": a.year_from,
                   "year_to": a.year_to, "fresh": bool(a.fresh), "phrasings_from": origin,
                   "main_catalog": env.main is not None}
@@ -365,6 +392,8 @@ def lookup(a, corpus: Path) -> int:
 # --- newer ----------------------------------------------------------------------------------------
 
 def _seed_ids(env: _Env, s: dict, key: str) -> dict:
+    """A seed's identifiers; ``{}`` (→ ``seeds_without_ids``) for an ``x:`` seed whose work is not in this
+    session corpus (another ``$PAPERPARSE_SESSION_CORPUS``) or a main paper without a main catalog."""
     if S.is_ext(key):
         w = env.cat.get_work(s["candidates"][key]["ext"]["work_id"])
         return ext_of(env.cat, w["work_id"])["ids"] if w else {}
@@ -408,7 +437,9 @@ def newer(a, corpus: Path) -> int:
         answered = {n: 0 for n in srcs}
         errors: dict = {n: [] for n in srcs}
         seed_set = set(seeds)
-        live_seeds = {env.cat.get_work(s["candidates"][p]["ext"]["work_id"])["work_id"] for p in seeds if S.is_ext(p)}
+        live_seeds = {w["work_id"] for p in seeds if S.is_ext(p)
+                      for w in [env.cat.get_work(s["candidates"][p]["ext"]["work_id"])] if w}
+        skipped = {n: 0 for n in srcs}
 
         def take(name, seed, recs):
             for rec in recs:
@@ -437,7 +468,9 @@ def newer(a, corpus: Path) -> int:
             if not (ids.get("arxiv") or ids.get("doi") or ids.get("openalex") or ids.get("s2")):
                 without.append(seed)
                 continue
-            if "openalex" in srcs:
+            if "openalex" in srcs and errors["openalex"] and _stops(errors["openalex"][-1]):
+                skipped["openalex"] += 1
+            elif "openalex" in srcs:
                 try:
                     w = ids.get("openalex")
                     if not w:
@@ -452,7 +485,9 @@ def newer(a, corpus: Path) -> int:
                     answered["openalex"] += 1
                 except ProviderError as e:
                     errors["openalex"].append(e)
-            if "s2" in srcs:
+            if "s2" in srcs and errors["s2"] and _stops(errors["s2"][-1]):
+                skipped["s2"] += 1
+            elif "s2" in srcs:
                 sc = next(x for x in ("s2", "arxiv", "doi", "openalex") if ids.get(x))
                 try:
                     if sc != "openalex":
@@ -460,8 +495,9 @@ def newer(a, corpus: Path) -> int:
                     answered["s2"] += 1
                 except ProviderError as e:
                     errors["s2"].append(e)
-        status = {n: (_source_status(env, n, answered[n], errors[n]) if n in srcs and n in env._clients
-                      and (answered[n] or errors[n]) else _status_obj(n)) for n in SOURCE_NAMES}
+        status = {n: (_source_status(env, n, answered[n], errors[n], skipped[n])
+                      if n in srcs and (answered[n] or errors[n]) else _status_obj(n)) for n in SOURCE_NAMES}
+        _skip_notes(env, status)
         with_ids = [p for p in seeds if p not in without]
         if with_ids and not any(answered.values()):
             S.note_newer(corpus, sid, seeds)
@@ -548,8 +584,8 @@ def fetch(a, corpus: Path) -> int:
         clients = {n: env.client(n) for n in ("arxiv", "acl", "download")}
         unpaywall = Unpaywall(env.client("unpaywall"))
         with env.side.fetch_lock():
-            fetched = list(s["fetched"])
             for key in keys:
+                s = S.load(corpus, sid)  # read under the lock: another fetch may have counted meanwhile
                 c = s["candidates"][key]
                 if not S.is_ext(key):
                     results.append({"key": key, "status": "indexed",
@@ -560,8 +596,10 @@ def fetch(a, corpus: Path) -> int:
                     results.append({"key": key, "status": "failed", "error_code": "unknown_work"})
                     continue
                 wid = w["work_id"]
+                aliases = env.side.work_ids(wid, [c["ext"]["work_id"]])
                 if a.retry:
-                    env.side.book(wid, "reset")
+                    for x in sorted(aliases):
+                        env.side.book(x, "reset")
                 have = env.side.paper_of_work(wid)
                 if have:
                     results.append({"key": key, "status": "have", "paper_id": have,
@@ -570,15 +608,17 @@ def fetch(a, corpus: Path) -> int:
                 if c["verdict"] == "out":
                     results.append({"key": key, "status": "refused", "reason": "judged out"})
                     continue
-                if len(fetched) >= MAX_FETCHED and not a.no_parse:
+                reserved = key not in s["fetched"]
+                if reserved and len(s["fetched"]) >= MAX_FETCHED:
                     results.append({"key": key, "status": "refused",
-                                    "reason": f"this session parsed {MAX_FETCHED} papers already (the limit)"})
+                                    "reason": f"this session fetched {MAX_FETCHED} papers already (the limit)"})
                     continue
-                res = fetch_work(env.side, wid, runner=runner, chandra=chandra, clients=clients, unpaywall=unpaywall,
-                                 force=a.force, no_parse=a.no_parse, clock=CLOCK)
-                if res["status"] == "parsed":
+                if reserved:  # counted before the work starts: a crash leaves it counted
                     S.add_fetched(corpus, sid, key)
-                    fetched.append(key)
+                res = fetch_work(env.side, wid, runner=runner, chandra=chandra, clients=clients, unpaywall=unpaywall,
+                                 force=a.force, no_parse=a.no_parse, clock=CLOCK, aliases=tuple(aliases))
+                if reserved and res["status"] not in ("parsed", "downloaded"):
+                    S.remove_fetched(corpus, sid, key)  # nothing was fetched: the slot is free again
                 results.append({"key": key, **res})
         out = {"session": sid, "results": results, "chandra": chandra.echo(), "params": params,
                "note": "read a parsed or held paper with `--corpus <read.corpus> get-section <read.paper_id> …` "

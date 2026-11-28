@@ -66,7 +66,8 @@ def test_openalex_search_lookup_citing(env):
     p = tr.calls[0]["params"]
     assert p["search"] == "widgets" and p["per_page"] == "50"
     assert p["filter"] == "from_publication_date:2019-01-01,to_publication_date:2023-12-31"
-    assert p["select"].endswith(",best_oa_location") and "relevance_score" in p["select"]
+    assert p["select"].endswith(",best_oa_location") and "relevance_score" not in p["select"]
+    assert "referenced_works" not in p["select"] and "topics" not in p["select"]
     assert src.lookup("doi", "10.1000/gadget")["ids"]["openalex"] == "W200"
     assert src.lookup("arxiv", "2301.01234")["ids"]["openalex"] == "W100"
     assert tr.calls[-1]["path"] == "/works/doi:10.48550/arxiv.2301.01234"
@@ -92,7 +93,8 @@ def test_s2_keyless_search_lookup_citations(env):
     assert src.lookup("acl", "p19-1001")["ids"]["s2"] == B and src.lookup("doi", "10.1000/none") is None
     cit = src.citing("arxiv", "2402.00001", limit=10)
     assert tr.calls[-1]["path"] == "/graph/v1/paper/ARXIV:2402.00001/citations"
-    assert tr.calls[-1]["params"]["fields"].startswith("contexts,intents,isInfluential,paperId")
+    assert tr.calls[-1]["params"]["fields"].startswith("contexts,paperId,")
+    assert "tldr" not in tr.calls[-1]["params"]["fields"] and "intents" not in tr.calls[-1]["params"]["fields"]
     assert cit[0]["ids"]["s2"] == C and cit[0]["edge"]["contexts"] == [
         "Alpha widgets [3] showed that Italian widgets are small."]
     assert src.citing("s2", A)[0]["ids"]["s2"] == C

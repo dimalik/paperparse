@@ -20,7 +20,7 @@ matched_by, refused)``:
    at most 1 apart, equal first-author surname (all three known), no disagreeing identifier — over the
    corpus works; exactly one → ``indexed`` (``matched_by: "title"``), more → ``title_refused``. A record
    with an arXiv id never matches the main index by title.
-3. **SIDE catalog**: the arXiv check on the SIDE hits (hits without conflicting arXiv ids may be merged by
+3. **SIDE catalog** (one write transaction from the check to the upsert): the arXiv check on the SIDE hits (hits without conflicting arXiv ids may be merged by
    ``upsert``; that is what ``merged_into`` and the session's key reuse are for). Unsafe with a DOI →
    the DOI is dropped, the pair appended (``reason: "doi"``), checked again; still unsafe → ``refused``
    (no work; the record is not a candidate). ``title_match=True`` only when the record has no strong hit
@@ -29,7 +29,8 @@ matched_by, refused)``:
 
 ``merge-candidates.jsonl``: ``{a, b, reason: "doi" | "title", doi? , title_key?}`` with ``a < b`` (arXiv
 ids), one line per pair and reason. ``Stats`` counts ``indexed, side_new, side_matched, matched_by_title,
-doi_dropped, refused, title_refused`` (the recall cost is echoed by every command).
+doi_dropped, refused, title_refused`` (the recall cost is echoed by every command); a record counts at
+most one refusal. Lines are appended with ``append_line`` (``flock``; a torn last line is closed first).
 """
 
 from __future__ import annotations
@@ -43,7 +44,7 @@ from pathlib import Path
 from .ids import STRONG_SCHEMES, derived_ids, norm_arxiv, norm_ids, surname, title_key
 from .resolve import MIN_TITLE_KEY, WorkIdExhausted, author_names, upsert, year_of
 
-__all__ = ["Resolution", "Stats", "Guard", "resolve_external", "SCHEMES_MAIN"]
+__all__ = ["Resolution", "Stats", "Guard", "resolve_external", "SCHEMES_MAIN", "append_line"]
 
 SCHEMES_MAIN = tuple(s for s in STRONG_SCHEMES if s != "sha256")
 _ARXIV_DOI = "10.48550/arxiv."
@@ -72,6 +73,25 @@ class Stats:
 
     def as_dict(self) -> dict:
         return dict(self.__dict__)
+
+
+def append_line(path: Path | str, line: bytes) -> None:
+    """Append one JSON line under an exclusive ``flock`` on the file; when the file does not end with a
+    newline (a torn line from a crash), a newline is written first so the new line stays readable."""
+    import fcntl
+
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_RDWR | os.O_APPEND | os.O_CREAT, 0o644)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        size = os.fstat(fd).st_size
+        if size and os.pread(fd, 1, size - 1) != b"\n":
+            line = b"\n" + line
+        os.write(fd, line)
+        os.fsync(fd)
+    finally:
+        os.close(fd)  # releases the lock
 
 
 def _live(cat, wid):
@@ -150,12 +170,7 @@ class Guard:
             self._pairs.add((a, b, reason))
             line = (json.dumps({"a": a, "b": b, "reason": reason, **extra}, ensure_ascii=False, sort_keys=True)
                     + "\n").encode("utf-8")
-            self.merge_path.parent.mkdir(parents=True, exist_ok=True)
-            fd = os.open(self.merge_path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
-            try:
-                os.write(fd, line)
-            finally:
-                os.close(fd)
+            append_line(self.merge_path, line)
 
     @staticmethod
     def _title_ok(w: dict, tkey: str, year, sname) -> bool:
@@ -174,6 +189,7 @@ class Guard:
         return ids
 
     def resolve(self, record: dict) -> Resolution:
+        self._refused = False
         ids = self._ids(record)
         tkey = title_key(record.get("title"))
         year = year_of(record.get("year"))
@@ -187,7 +203,7 @@ class Guard:
                 self.stats.doi_dropped += 1
                 ok, hits = self._main_safe(ids)
             if not ok:
-                self.stats.refused += 1
+                self._refuse()
             elif len(hits) == 1:
                 wid = next(iter(hits))
                 if wid in self.main_papers:
@@ -206,7 +222,17 @@ class Guard:
                     return Resolution(pid, "indexed", pid, wid, "title", ids=ids)
                 if len(cands) > 1:
                     self.stats.title_refused += 1
-        # 3. the SIDE catalog
+        # 3. the SIDE catalog: the check, the title rule and the upsert in one write transaction, so a
+        # concurrent command cannot add a conflicting identifier between the check and the upsert
+        with self.side.transaction():
+            return self._resolve_side(record, ids, tkey, year, sname)
+
+    def _refuse(self) -> None:
+        if not self._refused:  # one refusal per record, main and SIDE together
+            self._refused = True
+            self.stats.refused += 1
+
+    def _resolve_side(self, record: dict, ids: dict, tkey: str, year, sname) -> Resolution:
         ok, hits = self._side_safe(ids)
         if not ok and ids.get("doi"):
             self._note(_arx_set(self.side, ids, hits), "doi", doi=ids["doi"])
@@ -214,7 +240,7 @@ class Guard:
             self.stats.doi_dropped += 1
             ok, hits = self._side_safe(ids)
         if not ok:
-            self.stats.refused += 1
+            self._refuse()
             return Resolution(None, None, None, None, None, refused=True, ids=ids)
         title_match = False
         if not hits and len(tkey) >= MIN_TITLE_KEY:
@@ -230,7 +256,7 @@ class Guard:
                 self.stats.title_refused += 1
         if not ids:
             if not tkey:
-                self.stats.refused += 1  # nothing to name a work by
+                self._refuse()  # nothing to name a work by
                 return Resolution(None, None, None, None, None, refused=True, ids=ids)
             if not title_match:  # an id-less record reuses an id-less work of its title and year
                 for w in self.side.title_candidates(tkey):
@@ -242,7 +268,7 @@ class Guard:
         try:
             up = upsert(self.side, {**record, "ids": ids}, title_match=title_match)
         except WorkIdExhausted:
-            self.stats.refused += 1
+            self._refuse()
             return Resolution(None, None, None, None, None, refused=True, ids=ids)
         if up.status == "new":
             self.stats.side_new += 1

@@ -17,7 +17,8 @@ File ``<corpus>/sessions/<sid>/find.json`` (schema ``paperparse-find-session/1``
   expansion was attempted from, round or not, so a dry batch rotates to other seeds next time.
 - ``rounds[].kind`` (PKG-187): ``search`` | ``expand`` | ``lookup`` (Semantic Scholar / OpenAlex search)
   | ``newer`` (forward citations from the providers). ``newer_tried``: every seed ``session newer``
-  started from; ``fetched``: the candidates whose PDF ``session fetch`` parsed into the session corpus.
+  started from; ``fetched``: the candidates ``session fetch`` downloaded or parsed into the session
+  corpus (the per-session limit counts them).
 - Files written before ``seeds`` / ``seeds_tried`` / ``kind`` / ``newer_tried`` / ``fetched`` existed are
   migrated on read (lists default to ``[]``; ``kind`` is ``search`` when the round has queries, else
   ``expand``).
@@ -63,7 +64,8 @@ __all__ = ["SCHEMA", "MAX_ROUNDS", "MAX_JUDGED", "MAX_CRITERIA", "MAX_SEEDS", "S
            "BadInput", "session_path", "start", "load", "add_candidates", "judge", "verdict", "mean_grade",
            "relevant", "pending", "judged", "stop_state", "summary", "report", "mark_stopped", "check_sid",
            "parse_judgments", "validate", "BadSession", "pending_view", "choose_seeds", "note_seeds",
-           "SOURCES", "KINDS", "is_ext", "ext_ref", "ext_tokens", "note_newer", "add_fetched", "LOCAL_KINDS"]
+           "SOURCES", "KINDS", "is_ext", "ext_ref", "ext_tokens", "note_newer", "add_fetched", "remove_fetched",
+           "LOCAL_KINDS"]
 
 SCHEMA = "paperparse-find-session/1"
 MAX_ROUNDS = 5
@@ -583,8 +585,16 @@ def note_newer(corpus: Path, sid: str, seeds: list[str]) -> None:
     _update(corpus, sid, fn)
 
 
+def remove_fetched(corpus: Path, sid: str, key: str) -> None:
+    """Release a ``fetched`` slot reserved by ``session fetch`` when nothing was fetched."""
+    def fn(s):
+        if key in s["fetched"]:
+            s["fetched"].remove(key)
+    _update(corpus, sid, fn)
+
+
 def add_fetched(corpus: Path, sid: str, key: str) -> None:
-    """Record that ``key``'s PDF was parsed into the session corpus."""
+    """Count ``key`` against the session's fetch limit (downloaded or parsed into the session corpus)."""
     def fn(s):
         if key not in s["candidates"]:
             raise BadInput("key", f"{key!r} is not a candidate of this session")

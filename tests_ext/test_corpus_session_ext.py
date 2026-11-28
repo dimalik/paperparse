@@ -148,7 +148,8 @@ def test_lookup_rrf_hand_computed_and_judged_never_returned(fx):
     x100, x300 = _x(o, "widgets from arxiv"), _x(o, "old widgets")
     want = [(x300, 1 / 63 + 1 / 61 + 1 / 61), (x100, 1 / 61 + 1 / 62), (B, 1 / 62)]
     assert [(c["paper_id"], c["rrf"]) for c in o["candidates"]] == [(p, round(v, 8)) for p, v in want]
-    assert o["sources"]["s2"] == {"ran": False, "status": None, "auth": None, "requests": None, "cached": None}
+    assert o["sources"]["s2"] == {"ran": False, "status": None, "auth": None, "requests": None, "cached": None,
+                                  "skipped": None}
     _judge(corpus, "rrf", {x300: OUT})
     tr.oa_search["q4"] = ["W300", "W400"]
     rc, o, _ = _cli("session", "lookup", "q4", "--source", "openalex", "--session", "rrf", "--corpus", corpus)
@@ -345,3 +346,92 @@ def test_bad_inputs(fx):
     assert rc == 2 and o["error"]["code"] == "usage"
     rc, o, _ = _cli("session", "lookup", "x", "--session", "nope", "--corpus", corpus)
     assert rc == 3
+
+
+# --- review fixes ---------------------------------------------------------------------------------
+
+def _s2_calls(tr):
+    return [c for c in tr.calls if c["host"] == "api.semanticscholar.org"]
+
+
+def test_repeated_429_skips_s2_for_the_command_and_cools_down_across_commands(fx):
+    corpus, tr, clock = fx["corpus"], fx["tr"], fx["clock"]
+    _start(corpus, "h429")
+    tr.fail["api.semanticscholar.org"] = [429] * 100
+    rc, o, _ = _cli("session", "lookup", "q1", "--q", "q2", "--q", "q3", "--q", "q4", "--session", "h429",
+                    "--corpus", corpus)
+    s2 = o["sources"]["s2"]
+    assert rc == 0 and len(_s2_calls(tr)) == 3 and s2["requests"] == 3 and s2["skipped"] == 3
+    assert s2["status"] == "degraded: 429" and o["sources"]["openalex"]["status"] == "ok"
+    assert any(d.startswith("s2 skipped for the rest of this command") for d in o["degraded"])
+    rc, o, _ = _cli("session", "lookup", "q5", "--q", "q6", "--session", "h429", "--corpus", corpus)
+    assert len(_s2_calls(tr)) == 3  # the next command sends nothing to S2 within the cooldown
+    assert o["sources"]["s2"]["status"].startswith("waiting_until: ") and o["sources"]["s2"]["skipped"] == 1
+    clock.advance(121)
+    tr.fail["api.semanticscholar.org"] = []
+    rc, o, _ = _cli("session", "lookup", "q7", "--session", "h429", "--corpus", corpus)
+    assert o["sources"]["s2"]["status"] == "ok"
+
+
+def test_partial_source_status_has_one_prefix(fx):
+    import lit_fakes
+
+    corpus, tr = fx["corpus"], fx["tr"]
+    _start(corpus, "part")
+    ok_body = json.dumps({"total": 1, "data": [lit_fakes.S2P["papers"]["a" * 40]]}).encode()
+    tr.fail["api.semanticscholar.org"] = [(200, {}, ok_body), 500, 500, 500]
+    rc, o, _ = _cli("session", "lookup", "q1", "--q", "q2", "--source", "s2", "--session", "part", "--corpus", corpus)
+    assert rc == 0 and o["sources"]["s2"]["status"] == "degraded: 500"
+
+
+def test_newer_seed_missing_from_this_session_corpus(fx, monkeypatch, tmp_path):
+    corpus = fx["corpus"]
+    _start(corpus, "ms")
+    rc, o, _ = _cli("session", "lookup", "widgets", "--session", "ms", "--corpus", corpus)
+    x100 = _x(o, "widgets from arxiv")
+    _judge(corpus, "ms", {x100: REL})
+    monkeypatch.setenv("PAPERPARSE_SESSION_CORPUS", str(tmp_path / "other-side"))
+    rc, o, _ = _cli("session", "newer", "--session", "ms", "--corpus", corpus)
+    assert rc == 0 and o["seeds_without_ids"] == [x100] and o["candidates"] == []
+    rc, o, _ = _cli("session", "fetch", x100, "--session", "ms", "--corpus", corpus)
+    assert rc == 1 and o["results"][0]["error_code"] == "unknown_work"
+
+
+def test_bad_oa_url_is_not_fetchable():
+    from types import SimpleNamespace
+
+    env = SimpleNamespace(creds=Credentials())
+    assert X._fetchable(env, {}, [{"url": "http://example.org:abc/x.pdf"}]) is False
+    assert X._fetchable(env, {}, [{"url": "https://zlibrary.to/x.pdf"}, {"url": "not a url"}]) is False
+    assert X._fetchable(env, {}, [{"url": "https://repo.example.org/x.pdf"}]) is True
+
+
+def test_no_parse_counts_toward_the_limit_and_a_crash_keeps_the_slot(fx, monkeypatch):
+    corpus = fx["corpus"]
+    _start(corpus, "np")
+    rc, o, _ = _cli("session", "lookup", "widgets", "--session", "np", "--corpus", corpus)
+    x100, x300 = _x(o, "widgets from arxiv"), _x(o, "old widgets")
+    rc, o, _ = _cli("session", "fetch", x100, "--no-parse", "--session", "np", "--corpus", corpus)
+    assert o["results"][0]["status"] == "downloaded" and S.load(corpus, "np")["fetched"] == [x100]
+    fx["dl"].routes["https://example.org/old.pdf"] = (404, {}, b"")
+    rc, o, _ = _cli("session", "fetch", x300, "--session", "np", "--corpus", corpus)
+    assert o["results"][0]["status"] == "no_open_pdf" and S.load(corpus, "np")["fetched"] == [x100]  # released
+    items = [{"paper_id": f"x:w{i:012x}", "ext": {"work_id": f"w{i:012x}", "year": None, "ids": {}}}
+             for i in range(1, 10)]
+    S.add_candidates(corpus, "np", items, source="s2", queries=["filler"], kind="lookup")
+    for it in items:
+        S.add_fetched(corpus, "np", it["paper_id"])
+    rc, o, _ = _cli("session", "fetch", x300, "--no-parse", "--session", "np", "--corpus", corpus)
+    assert o["results"][0]["status"] == "refused"  # 10 counted, --no-parse included
+    rc, o, _ = _cli("session", "fetch", x100, "--session", "np", "--corpus", corpus)  # already counted: may parse
+    assert o["results"][0]["status"] == "parsed" and len(S.load(corpus, "np")["fetched"]) == 10
+
+    def crash(*a, **k):
+        raise KeyboardInterrupt
+
+    _start(corpus, "np2")
+    _cli("session", "lookup", "widgets", "--session", "np2", "--corpus", corpus)
+    monkeypatch.setattr(X, "fetch_work", crash)
+    with pytest.raises(KeyboardInterrupt):
+        _cli("session", "fetch", x300, "--session", "np2", "--corpus", corpus)
+    assert S.load(corpus, "np2")["fetched"] == [x300]  # counted before the work started

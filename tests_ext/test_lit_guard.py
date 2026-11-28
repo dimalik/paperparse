@@ -162,3 +162,85 @@ def test_no_main_catalog_gives_side_keys_only(side, tmp_path):
     g = _guard(side, tmp_path, None)
     r = g.resolve({"source": "s2", "ids": {"arxiv": "2402.00001"}, "title": T_ALPHA})
     assert r.where == "side" and r.key.startswith("x:w")
+
+
+# --- review fixes ---------------------------------------------------------------------------------
+
+def test_a_record_refused_on_both_paths_counts_once(tmp_path, side):
+    path = tmp_path / "m" / "catalog.sqlite"
+    cat = open_catalog(path)
+    w = upsert(cat, {"source": "arxiv", "ids": {"arxiv": "2402.00001"}, "title": "Main one"}).work_id
+    cat.add_version(w, kind="local", paper_id=P1, fidelity="chandra", pdf_sha256=P1 * 4)
+    upsert(cat, {"source": "s2", "ids": {"s2": "5" * 40}, "title": "A stub"})
+    cat.close()
+    main = open_readonly(path)
+    try:
+        upsert(side, {"source": "s2", "ids": {"arxiv": "2501.00777", "s2": "5" * 40}, "title": "Side work"})
+        g = _guard(side, tmp_path, main)
+        r = g.resolve({"source": "s2", "ids": {"arxiv": "2402.00001", "s2": "5" * 40}, "title": "Conflicted"})
+        assert r.refused and g.stats.refused == 1
+    finally:
+        main.close()
+
+
+def test_side_check_and_upsert_are_one_transaction(tmp_path):
+    """Two commands resolve conflicting records at once: thread 1 holds the SIDE write transaction from
+    its check to its upsert, so thread 2's check sees thread 1's DOI and drops it — two works, never one."""
+    import threading
+    import time as _t
+
+    from paperparse_ext.lit import guard as G
+
+    path = tmp_path / "side" / "catalog.sqlite"
+    open_catalog(path).close()
+    in_check, results = threading.Event(), {}
+    real = G.Guard._side_safe
+
+    def slow_safe(self, ids):
+        res = real(self, ids)
+        if getattr(self, "_slow", False):
+            in_check.set()
+            _t.sleep(0.4)  # thread 2 tries to check meanwhile
+        return res
+
+    def run(name, rec, slow):
+        cat = open_catalog(path)
+        try:
+            g = Guard(cat, tmp_path / "side" / "merge-candidates.jsonl")
+            g._slow = slow
+            results[name] = g.resolve(rec).work_id
+        finally:
+            cat.close()
+
+    G.Guard._side_safe = slow_safe
+    try:
+        t1 = threading.Thread(target=run, args=("a", {"source": "s2", "ids": {"arxiv": "2501.01001",
+                                                                             "doi": "10.1000/race"}, "title": "A"}, True))
+        t1.start()
+        assert in_check.wait(5)
+        t2 = threading.Thread(target=run, args=("b", {"source": "s2", "ids": {"arxiv": "2501.01002",
+                                                                             "doi": "10.1000/race"}, "title": "B"}, False))
+        t2.start()
+        t1.join(10)
+        t2.join(10)
+    finally:
+        G.Guard._side_safe = real
+    cat = open_catalog(path)
+    try:
+        assert results["a"] != results["b"] and _works(cat) == 2
+        assert cat.idents(results["b"]) == {"arxiv": ["2501.01002"]}  # the DOI was dropped, not merged
+    finally:
+        cat.close()
+    assert _pairs(tmp_path)[0]["reason"] == "doi"
+
+
+def test_append_line_closes_a_torn_line(tmp_path):
+    from paperparse_ext.lit.guard import append_line
+
+    p = tmp_path / "x.jsonl"
+    append_line(p, b'{"a": 1}\n')
+    with open(p, "ab") as f:
+        f.write(b'{"a": 2, "b')  # a crash mid-write
+    append_line(p, b'{"a": 3}\n')
+    lines = p.read_bytes().split(b"\n")
+    assert lines[0] == b'{"a": 1}' and lines[2] == b'{"a": 3}' and json.loads(lines[2]) == {"a": 3}

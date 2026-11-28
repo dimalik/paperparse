@@ -16,14 +16,20 @@ usage); ``state`` a ``ProviderState`` over ``provider-state.json``.
   ``TRIES`` tries; ``Retry-After`` is honoured, else 2, 4 s. The sleeps of one command share one
   ``WaitBudget`` (60 s): a ``Retry-After`` beyond what is left is not waited — ``retry_at`` is stored
   and the call raises ``ProviderWaiting``; no later command sends to that provider (or download host)
-  before ``retry_at``. A backoff beyond the budget raises ``ProviderDegraded``.
+  before ``retry_at``. A backoff beyond the budget raises ``ProviderDegraded``. Every 429 that carries
+  ``Retry-After`` stores ``retry_at`` (also on the last try); a 429 without it on the last try stores a
+  ``COOLDOWN_429`` (120 s) cooldown.
 - **Cache** (``provider_cache``): key = sha256 of method, URL, sorted parameters and body with every
   credential and the e-mail removed. Only status 200 is cached (TTL by kind: ``search`` 7 d, ``lookup``
   30 d, ``citing`` 7 d); HTTP 400 is negative-cached for 1 day (a repeat returns the same 400 without a
   request); 404, 403 and every other status are never cached. ``fresh`` skips reading.
 - **OpenAlex allowance** per UTC day: $0.10 without a key, $1.00 with ``OPENALEX_API_KEY`` (``cap_usd``);
   a call whose estimate would pass ``ALLOWANCE_STOP`` (80 %) of it is not sent (``AllowanceExhausted``).
-  A 200 adds its estimate, or the ``x-ratelimit-cost-usd`` header when present.
+  A 200 adds its estimate, or the ``x-ratelimit-cost-usd`` header when it is a finite number in 0..1.
+  The usage is counted in the catalog the client is given — the session corpus's — so the allowance is
+  per session-corpus directory (``$PAPERPARSE_SESSION_CORPUS``), not per machine.
+- **API responses**: redirects are refused (a 3xx comes back as that status: ``failed: 30x``), so no
+  credential header or parameter ever reaches a second host; bodies are read up to ``MAX_API_BYTES``.
 - **Credentials**: the S2 key only as header ``x-api-key`` to ``api.semanticscholar.org``; the OpenAlex key
   only as parameter ``api_key`` to ``api.openalex.org``; the e-mail only as parameter ``email`` to
   ``api.unpaywall.org``. None is stored in the cache, the state, or any exception text (scrubbed);
@@ -31,8 +37,10 @@ usage); ``state`` a ``ProviderState`` over ``provider-state.json``.
 - **Downloads** (``stream(url, max_bytes)``): ``http`` / ``https`` only, no user-info in the URL, no
   cookie, no credential; redirects followed by the client itself (at most ``MAX_REDIRECTS``); a host on
   ``SHADOW_HOSTS`` (label prefixes) or one whose resolved address is not global (loopback, private,
-  link-local, …; v4-mapped addresses unmapped first) is refused before any connection, and the
-  connection goes to the vetted address. Reading stops after ``max_bytes`` + 1 bytes.
+  link-local, NAT64 ``64:ff9b::/96``, 6to4, …; v4-mapped addresses unmapped first) is refused before any
+  connection, and the connection goes to the vetted address. An unparsable URL is ``bad_url``; an
+  https → http redirect is ``downgrade``. Reading stops after ``max_bytes`` + 1 bytes; one ``stream``
+  call (all hops and retries) ends at ``DOWNLOAD_DEADLINE``.
 
 A JSON transport is ``(method, url, headers, body | None, timeout) -> (status, headers, body_bytes)``
 with lower-case header names; it raises ``OSError`` on a network failure. A download transport is
@@ -47,6 +55,7 @@ import http.client
 import ipaddress
 import json
 import os
+import re
 import socket
 import ssl
 import threading
@@ -60,7 +69,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
-__all__ = ["Client", "Response", "Download", "ProviderError", "ProviderDegraded", "ProviderUnavailable",
+__all__ = ["vet_url", "url_ok", "MAX_API_BYTES", "COOLDOWN_429", "DOWNLOAD_DEADLINE", "Client", "Response", "Download", "ProviderError", "ProviderDegraded", "ProviderUnavailable",
            "ProviderWaiting", "AllowanceExhausted", "DownloadRefused", "ProviderState", "WaitBudget",
            "http_transport", "download_transport", "resolve_host", "SPACING", "TTL", "USER_AGENT", "allowance_cap",
            "utc_day", "S2_HOST", "OPENALEX_HOST", "UNPAYWALL_HOST", "SHADOW_HOSTS", "status_text", "PROVIDERS",
@@ -88,8 +97,13 @@ ALLOWANCE_USD = {True: 1.00, False: 0.10}  # OpenAlex daily allowance with / wit
 ALLOWANCE_STOP = 0.8
 TIMEOUT = 30.0
 DOWNLOAD_TIMEOUT = 120.0
+DOWNLOAD_DEADLINE = 300.0
 MAX_REDIRECTS = 5
-SHADOW_HOSTS = ("sci-hub", "libgen", "z-lib", "annas-archive")
+MAX_API_BYTES = 20 * 1024 * 1024
+COOLDOWN_429 = 120.0
+SHADOW_HOSTS = ("sci-hub", "scihub", "libgen", "z-lib", "zlibrary", "annas-archive")
+_NOT_PUBLIC_V6 = (ipaddress.ip_network("64:ff9b::/96"), ipaddress.ip_network("64:ff9b:1::/48"),
+                  ipaddress.ip_network("2002::/16"))
 _CRED = {"s2": "S2_API_KEY", "openalex": "OPENALEX_API_KEY", "unpaywall": "UNPAYWALL_EMAIL"}
 _HOST = {"s2": S2_HOST, "openalex": OPENALEX_HOST, "unpaywall": UNPAYWALL_HOST}
 _SECRET_PARAMS = frozenset({"api_key", "email", "mailto"})
@@ -192,11 +206,14 @@ def allowance_cap(has_key: bool) -> float:
 
 
 def _cost_header(headers: dict) -> float | None:
+    """The provider's cost of the call, when it is a finite number in 0..1 (else the estimate is used)."""
+    import math
     try:
         v = headers.get("x-ratelimit-cost-usd")
-        return float(v) if v not in (None, "") else None
+        f = float(v) if v not in (None, "") else None
     except (TypeError, ValueError):
         return None
+    return f if f is not None and math.isfinite(f) and 0.0 <= f <= 1.0 else None
 
 
 def _retry_after(headers: dict) -> float | None:
@@ -265,17 +282,28 @@ class ProviderState:
 
 # --- real transports ------------------------------------------------------------------------------
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Refuse every redirect: the 3xx comes back to the caller as an ``HTTPError`` with its status."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect())
+
+
 def http_transport(method: str, url: str, headers: dict, body: bytes | None, timeout: float = TIMEOUT
                    ) -> tuple[int, dict, bytes]:
-    """The JSON API transport (standard library; ``HTTPException`` is raised as ``OSError``)."""
+    """The JSON API transport (standard library; its own opener refuses redirects, so a credential never
+    follows one; at most ``MAX_API_BYTES`` + 1 bytes are read; ``HTTPException`` is raised as ``OSError``)."""
     req = urllib.request.Request(url, data=body, method=method, headers=headers)
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as r:
-            return r.status, {k.lower(): v for k, v in r.headers.items()}, r.read()
+        with _OPENER.open(req, timeout=timeout) as r:
+            return r.status, {k.lower(): v for k, v in r.headers.items()}, r.read(MAX_API_BYTES + 1)
     except urllib.error.HTTPError as e:
         try:
-            data = e.read() or b""
-        except (OSError, http.client.HTTPException):
+            data = e.read(MAX_API_BYTES + 1) or b""
+        except (OSError, http.client.HTTPException, AttributeError):
             data = b""
         return e.code, {k.lower(): v for k, v in (e.headers or {}).items()}, data
     except http.client.HTTPException as e:
@@ -312,11 +340,20 @@ def download_transport(url: str, headers: dict, timeout: float, max_bytes: int, 
         conn = _PinnedHTTPS(u.hostname, port, address, timeout=timeout, context=ssl.create_default_context())
     else:
         conn = _PinnedHTTP(u.hostname, port, address, timeout=timeout)
+    end = time.monotonic() + timeout
     try:
         conn.request("GET", path, headers=headers)
         r = conn.getresponse()
-        data = r.read(max_bytes + 1)
-        return r.status, {k.lower(): v for k, v in r.getheaders()}, data
+        chunks, n = [], 0
+        while n <= max_bytes:
+            if time.monotonic() > end:
+                raise OSError("download deadline passed")
+            c = r.read(min(1 << 16, max_bytes + 1 - n))
+            if not c:
+                break
+            chunks.append(c)
+            n += len(c)
+        return r.status, {k.lower(): v for k, v in r.getheaders()}, b"".join(chunks)
     except http.client.HTTPException as e:
         raise OSError(f"{type(e).__name__}: {e}") from None
     finally:
@@ -337,13 +374,57 @@ def _is_public(addr: str) -> bool:
         ip = ipaddress.ip_address(addr.split("%", 1)[0])
     except ValueError:
         return False
-    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
-        ip = ip.ipv4_mapped
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.ipv4_mapped is not None:
+            ip = ip.ipv4_mapped
+        elif any(ip in n for n in _NOT_PUBLIC_V6):
+            return False
     return bool(ip.is_global) and not ip.is_multicast
 
 
 def _shadow(host: str) -> bool:
-    return any(label.startswith(p) for label in host.lower().split(".") for p in SHADOW_HOSTS)
+    return any(label.startswith(p) for label in host.lower().rstrip(".").split(".") for p in SHADOW_HOSTS)
+
+
+_HOST_RE = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\.?")
+
+
+def vet_url(url) -> tuple[str, str, int]:
+    """``(scheme, host, port)`` of a download URL, or ``ValueError(reason)``: ``bad_url`` (unparsable,
+    no or malformed host, bad port), ``bad_scheme``, ``userinfo``, ``shadow_host``."""
+    if not isinstance(url, str) or not url.strip() or any(c.isspace() for c in url.strip()):
+        raise ValueError("bad_url")
+    try:
+        u = urllib.parse.urlsplit(url.strip())
+        host = (u.hostname or "").lower()
+        port = u.port
+    except ValueError:
+        raise ValueError("bad_url") from None
+    if u.scheme not in ("http", "https"):
+        raise ValueError("bad_scheme")
+    if u.username is not None or u.password is not None or "@" in (u.netloc or ""):
+        raise ValueError("userinfo")
+    if not host:
+        raise ValueError("bad_url")
+    if "[" in u.netloc:
+        try:
+            ipaddress.IPv6Address(host.split("%", 1)[0])
+        except ValueError:
+            raise ValueError("bad_url") from None
+    elif not host.isascii() or not _HOST_RE.fullmatch(host):
+        raise ValueError("bad_url")
+    if _shadow(host):
+        raise ValueError("shadow_host")
+    return u.scheme, host, port or (443 if u.scheme == "https" else 80)
+
+
+def url_ok(url) -> bool:
+    """Would ``stream`` try this URL at all (before resolving it)?"""
+    try:
+        vet_url(url)
+        return True
+    except ValueError:
+        return False
 
 
 # --- the client -----------------------------------------------------------------------------------
@@ -414,11 +495,20 @@ class Client:
             last = e.get("last_request_at")
             now = self.clock.time()
             if isinstance(last, (int, float)):
-                wait = last + spacing - now
+                wait = min(last + spacing - now, spacing)  # a clock that moved back never sleeps longer
                 if wait > 0:
                     self.clock.sleep(wait)
                     now = self.clock.time()
             e["last_request_at"] = round(now, 6)
+
+    def _last_try(self, slot: str, status, rh: dict, err: str):
+        """The error after the last try; a 429 stores ``retry_at`` (its ``Retry-After``, else
+        ``COOLDOWN_429``) so the next command does not ask again at once."""
+        if status == 429:
+            ra = _retry_after(rh)
+            wait = min(ra, MAX_RETRY_AT) if ra is not None else COOLDOWN_429
+            self._set(slot, retry_at=round(self.clock.time() + wait, 6))
+        return ProviderDegraded(self.provider, status, err)
 
     def _set(self, slot: str, **fields) -> None:
         with self.state.locked() as d:
@@ -429,9 +519,10 @@ class Client:
         ra = _retry_after(rh)
         if ra is not None:
             ra = min(ra, MAX_RETRY_AT)
-            if ra > min(self.budget.left, MAX_RETRY_AFTER):
-                until = self.clock.time() + ra
+            until = self.clock.time() + ra
+            if status == 429 or ra > min(self.budget.left, MAX_RETRY_AFTER):
                 self._set(slot, retry_at=round(until, 6))
+            if ra > min(self.budget.left, MAX_RETRY_AFTER):
                 raise ProviderWaiting(self.provider, until)
             self.clock.sleep(ra)
             self.budget.take(ra)
@@ -513,11 +604,13 @@ class Client:
             if status == "network" or status == 429 or (isinstance(status, int) and status >= 500):
                 attempt += 1
                 if attempt >= self.tries:
-                    raise ProviderDegraded(self.provider, status, err)
+                    raise self._last_try(slot, status, rh, err)
                 self._retry_wait(slot, attempt - 1, rh, status)
                 self._check_retry_at(slot)
                 continue
             break
+        if raw and len(raw) > MAX_API_BYTES:
+            raise ProviderError(self.provider, "response_too_large", f"more than {MAX_API_BYTES} bytes")
         try:
             parsed = json.loads(raw.decode("utf-8")) if raw else None
         except (UnicodeDecodeError, ValueError):
@@ -539,18 +632,16 @@ class Client:
         if self.provider not in DOWNLOAD_PROVIDERS:
             raise ValueError(f"{self.provider} is an API client (use get)")
         transport = self._transport or download_transport
+        deadline = self.clock.monotonic() + DOWNLOAD_DEADLINE
+        prev_scheme = None
         for _hop in range(MAX_REDIRECTS + 1):
-            u = urllib.parse.urlsplit(url)
-            host = (u.hostname or "").lower()
-            if u.scheme not in ("http", "https"):
-                raise DownloadRefused(self.provider, "bad_scheme", host or None)
-            if u.username is not None or u.password is not None or "@" in (u.netloc or ""):
-                raise DownloadRefused(self.provider, "userinfo", host or None)
-            if not host:
-                raise DownloadRefused(self.provider, "bad_url")
-            if _shadow(host):
-                raise DownloadRefused(self.provider, "shadow_host", host)
-            port = u.port or (443 if u.scheme == "https" else 80)
+            try:
+                scheme, host, port = vet_url(url)
+            except ValueError as e:
+                raise DownloadRefused(self.provider, str(e), None) from None
+            if prev_scheme == "https" and scheme == "http":
+                raise DownloadRefused(self.provider, "downgrade", host)
+            prev_scheme = scheme
             try:
                 addrs = self._resolver(host, port)
             except (OSError, UnicodeError):
@@ -562,10 +653,13 @@ class Client:
             attempt = 0
             while True:
                 self._space(slot, host_spacing(host))
+                left = deadline - self.clock.monotonic()
+                if left <= 0:
+                    raise DownloadRefused(self.provider, "deadline", host)
                 err = ""
                 try:
                     status, rh, raw = transport(url, {"User-Agent": USER_AGENT, "Accept": "application/pdf, */*"},
-                                                DOWNLOAD_TIMEOUT, int(max_bytes), addrs[0])
+                                                min(DOWNLOAD_TIMEOUT, left), int(max_bytes), addrs[0])
                     rh = {str(k).lower(): v for k, v in (rh or {}).items()}
                 except (OSError, http.client.HTTPException) as e:
                     status, rh, raw = "network", {}, b""
@@ -575,7 +669,7 @@ class Client:
                 if status == "network" or status == 429 or (isinstance(status, int) and status >= 500):
                     attempt += 1
                     if attempt >= self.tries:
-                        raise ProviderDegraded(self.provider, status, err)
+                        raise self._last_try(slot, status, rh, err)
                     self._retry_wait(slot, attempt - 1, rh, status)
                     continue
                 break

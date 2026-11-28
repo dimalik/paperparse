@@ -210,3 +210,72 @@ def test_no_open_pdf_is_booked_as_a_download_attempt(env):
     assert side.books()[-1]["error_code"] == "too_many_pages"
     assert _fetch(env, wid, FakeRunner("External widgets one"), force=True)["status"] == "parsed"
     assert json.loads(side.books_path.read_text().splitlines()[-1])["state"] == "added"
+
+
+# --- review fixes ---------------------------------------------------------------------------------
+
+def test_a_torn_books_line_never_glues_the_next(env):
+    side = env["side"]
+    side.book("w000000000001", "failed", error_code="parse_failed", attempt=1)
+    with open(side.books_path, "ab") as f:
+        f.write(b'{"work_id": "w000000000001", "sta')  # a crash mid-write
+    side.book("w000000000001", "failed", error_code="parse_failed", attempt=2)
+    assert [(b["state"], b["attempt"]) for b in side.books()] == [("failed", 1), ("failed", 2)]
+    assert side.work_state(["w000000000001"])["failures"]["parse"] == 2
+    side.book("w000000000001", "reset")
+    assert side.work_state(["w000000000001"])["failures"]["parse"] == 0
+
+
+def test_r13_runs_for_a_second_work_with_the_same_pdf(env):
+    side = env["side"]
+    w1 = _work(env, {"arxiv": "2501.00001"}, title="Synthetic Paper on Widgets")
+    w2 = _work(env, {"doi": "10.1000/zzz"}, title="A completely different paper about llamas",
+               oa=[{"url": OA_URL, "license": None}])
+    run = FakeRunner("Synthetic Paper on Widgets")
+    assert _fetch(env, w1, run)["status"] == "parsed"
+    r2 = _fetch(env, w2, run)
+    assert r2["status"] == "failed" and r2["error_code"] == "title_mismatch"
+    assert side.paper_of_work(w2) is None and not [v for v in env["cat"].versions(w2) if v["paper_id"]]
+    assert side.paper_of_work(w1) == SHA[:16]
+
+
+@pytest.mark.parametrize("rc", [2, 127, None])
+def test_chandra_up_runs_only_when_status_says_down(env, rc):
+    wid = _work(env, {"arxiv": "2501.00001"})
+
+    class Odd(FakeRunner):
+        def __call__(self, argv, timeout):
+            if Path(argv[0]).name == "paperparse-chandra" and argv[1] == "status":
+                self.calls.append(list(argv))
+                return rc, ""
+            return super().__call__(argv, timeout)
+
+    run = Odd("External widgets one")
+    res = _fetch(env, wid, run)
+    assert res["error_code"] == "chandra_unavailable" and "chandra-up.sh" not in run.names()
+    assert ("timed out" if rc is None else f"exit {rc}") in res["chandra"]["note"]
+
+
+def test_held_pdf_respects_the_page_limit_unless_forced(env):
+    env["dl"].routes[ARXIV_URL] = (200, {}, pdf_bytes(70))
+    wid = _work(env, {"arxiv": "2501.00001"})
+    run = FakeRunner("External widgets one")
+    assert _fetch(env, wid, run, force=True, no_parse=True)["status"] == "downloaded"
+    res = _fetch(env, wid, run)
+    assert res["status"] == "failed" and res["error_code"] == "too_many_pages" and res["n_pages"] == 70
+    assert run.calls == [] and len(env["dl"].calls) == 1
+    assert _fetch(env, wid, run, force=True)["status"] == "parsed"
+
+
+def test_merged_works_keep_their_books(env):
+    side, cat = env["side"], env["cat"]
+    w1 = _work(env, {"arxiv": "2501.00001"})
+    run = FakeRunner("External widgets one", fail=2)
+    _fetch(env, w1, run)
+    _fetch(env, w1, run)
+    w2 = upsert(cat, {"source": "openalex", "ids": {"openalex": "W123"}, "title": "Other record"}).work_id
+    cat.merge_works(w2, w1)  # w1 is merged into w2 after its books were written
+    calls = len(run.calls)
+    res = _fetch(env, w2, run)
+    assert res["error_code"] == "attempts_exhausted" and len(run.calls) == calls
+    assert side.work_ids(w2) >= {w1, w2}

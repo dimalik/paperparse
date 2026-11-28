@@ -13,7 +13,8 @@ cannot produce). An ordinary corpus directory (``corpus.sqlite``, ``papers/``) p
 - ``provider-state.json`` (``lit.transport.ProviderState``), ``merge-candidates.jsonl`` (``lit.guard``),
   ``.fetch.lock`` (``flock``: one fetch at a time).
 
-``fetch_work`` runs one work from its last good state: a held PDF is not downloaded again, a complete
+Every books line is appended under ``flock`` with ``lit.guard.append_line`` (a torn last line is closed
+with a newline first). ``fetch_work`` runs one work from its last good state: a held PDF is not downloaded again, a complete
 parse directory is not parsed again, a paper already in ``SIDE`` is not added again. Download, parse and
 add each get ``ATTEMPTS`` failed attempts per work (counted from the books since the last ``reset``),
 then the work fails with ``attempts_exhausted`` until ``--retry`` writes a ``reset`` line. An interrupt
@@ -164,14 +165,9 @@ class Side:
              error_code: str | None = None, **extra) -> dict:
         line = {"work_id": work_id, "sha256": sha256, "state": state, "attempt": attempt, "error_code": error_code,
                 "at": _now(), **extra}
-        data = (json.dumps(line, ensure_ascii=False, sort_keys=True) + "\n").encode("utf-8")
-        self.root.mkdir(parents=True, exist_ok=True)
-        fd = os.open(self.books_path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
-        try:
-            os.write(fd, data)
-            os.fsync(fd)
-        finally:
-            os.close(fd)
+        from ..lit.guard import append_line
+
+        append_line(self.books_path, (json.dumps(line, ensure_ascii=False, sort_keys=True) + "\n").encode("utf-8"))
         return line
 
     def books(self) -> list[dict]:
@@ -191,9 +187,20 @@ class Side:
                 out.append(r)
         return out
 
+    def work_ids(self, work_id: str, aliases=()) -> set:
+        """The live work, the given ids, and every work merged into it (books stay with a merged work)."""
+        cat = self.catalog()
+        w = cat.get_work(work_id)
+        ids = {work_id, *aliases}
+        if w:
+            ids.add(w["work_id"])
+            ids |= {r[0] for r in cat.conn.execute("SELECT work_id FROM work WHERE merged_into = ?",
+                                                   (w["work_id"],))}
+        return ids
+
     def work_state(self, work_ids) -> dict:
-        """``{download, held: {sha256, via, url, license, n_pages} | None, failures: {stage: n}}`` over the
-        books lines of these work ids (a work's merged-away ids included), failures since the last reset."""
+        """``{held: {sha256, via, url, license, n_pages} | None, failures: {stage: n}}`` over the books
+        lines of these work ids (pass ``work_ids()``), failures since the last reset."""
         ids = set(work_ids)
         held, fails = None, {"download": 0, "parse": 0, "add": 0}
         for r in self.books():
@@ -255,10 +262,14 @@ class Chandra:
         self.error: str | None = None
 
     def ensure(self) -> bool:
+        """``status`` exit 0: up; exit 1: down (the one case ``chandra-up.sh`` runs); any other result
+        (a timeout, a missing script, a crash) is ``chandra_unavailable`` naming it."""
         if self.was_up is None:
             rc, _ = self.runner([str(scripts_dir() / "paperparse-chandra"), "status"], STATUS_TIMEOUT)
             self.was_up = rc == 0
-            if not self.was_up:
+            if rc not in (0, 1):
+                self.error = "status timed out" if rc is None else f"paperparse-chandra status exit {rc}"
+            elif not self.was_up:
                 rc, tail = self.runner([str(scripts_dir() / "chandra-up.sh")], UP_TIMEOUT)
                 if rc == 0:
                     self.started = True
@@ -323,8 +334,10 @@ def _failed(side: Side, wid: str, code: str, attempt: int | None, sha: str | Non
 
 
 def fetch_work(side: Side, work_id: str, *, runner, chandra: Chandra, clients: dict, unpaywall=None,
-               force: bool = False, no_parse: bool = False, clock=time) -> dict:
-    """Download (R12), parse (R11) and add one SIDE work; the caller holds ``side.fetch_lock()``."""
+               force: bool = False, no_parse: bool = False, clock=time, aliases=()) -> dict:
+    """Download (R12), parse (R11), check (R13) and add one SIDE work; the caller holds
+    ``side.fetch_lock()``. ``aliases``: other ids of the work (e.g. the session's key), so books written
+    under a work id that was merged since are still read."""
     from ..index.textmatch import parsed_title_abstract, title_sim
     from ..lit import acquire
 
@@ -335,7 +348,7 @@ def fetch_work(side: Side, work_id: str, *, runner, chandra: Chandra, clients: d
     have = side.paper_of_work(wid, present)
     if have:
         return {"status": "have", "paper_id": have, "read": {"corpus": str(side.root), "paper_id": have}}
-    ws = side.work_state([wid, work_id])
+    ws = side.work_state(side.work_ids(work_id, aliases))
     fails = ws["failures"]
     held = ws["held"] if ws["held"] and side.pdf_path(ws["held"]["sha256"]).is_file() else None
     max_pages = acquire.MAX_PAGES_FORCE if force else acquire.MAX_PAGES
@@ -357,6 +370,10 @@ def fetch_work(side: Side, work_id: str, *, runner, chandra: Chandra, clients: d
                                                                                           ("via", "url", "license",
                                                                                            "n_pages")})
     sha = held["sha256"]
+    if isinstance(held.get("n_pages"), int) and held["n_pages"] > max_pages:
+        return {"status": "failed", "error_code": "too_many_pages", "n_pages": held["n_pages"], "sha256": sha,
+                "detail": f"the held PDF has {held['n_pages']} pages (limit {max_pages}; --force: "
+                          f"{acquire.MAX_PAGES_FORCE})"}
     host = urllib.parse.urlsplit(held["url"]).hostname if held.get("url") else None
     source = {"host": host, "license": held.get("license"), "via": held.get("via")}
     if no_parse:
@@ -383,24 +400,22 @@ def fetch_work(side: Side, work_id: str, *, runner, chandra: Chandra, clients: d
             return _failed(side, wid, code, fails["parse"] + 1, sha, sha256=sha,
                            detail=None if rc is None else f"exit {rc}")
         side.book(wid, "parsed", sha256=sha, attempt=fails["parse"] + 1)
-    # 3. R13, then the add
-    title_check = None
+    # 3. R13 for every work (also when another work already added this PDF), then the add
+    ptitle, _ = parsed_title_abstract(parsed[1])
+    wtitle = work.get("title")
+    if wtitle and ptitle:
+        sim = title_sim(ptitle, wtitle)
+        exact = held.get("via") in ("arxiv", "acl")
+        title_check = {"similarity": sim, "parsed_title": ptitle[:300], "work_title": wtitle[:300],
+                       "advisory": exact, "ok": sim >= TITLE_SIM_MIN}
+        if sim < TITLE_SIM_MIN and not exact:
+            if fails["add"] >= ATTEMPTS:
+                return {"status": "failed", "error_code": "attempts_exhausted", "stage": "add", "sha256": sha}
+            return _failed(side, wid, "title_mismatch", fails["add"] + 1, sha, sha256=sha, title_check=title_check)
+    else:
+        title_check = {"similarity": None, "parsed_title": (ptitle or None) and ptitle[:300], "work_title": wtitle,
+                       "advisory": True, "ok": None}
     if pid not in present:
-        ptitle, _ = parsed_title_abstract(parsed[1])
-        wtitle = work.get("title")
-        if wtitle and ptitle:
-            sim = title_sim(ptitle, wtitle)
-            exact = held.get("via") in ("arxiv", "acl")
-            title_check = {"similarity": sim, "parsed_title": ptitle[:300], "work_title": wtitle[:300],
-                           "advisory": exact, "ok": sim >= TITLE_SIM_MIN}
-            if sim < TITLE_SIM_MIN and not exact:
-                if fails["add"] >= ATTEMPTS:
-                    return {"status": "failed", "error_code": "attempts_exhausted", "stage": "add", "sha256": sha}
-                return _failed(side, wid, "title_mismatch", fails["add"] + 1, sha, sha256=sha,
-                               title_check=title_check)
-        else:
-            title_check = {"similarity": None, "parsed_title": (ptitle or None) and ptitle[:300],
-                           "work_title": wtitle, "advisory": True, "ok": None}
         if fails["add"] >= ATTEMPTS:
             return {"status": "failed", "error_code": "attempts_exhausted", "stage": "add", "sha256": sha}
         rc, out = _add_in_process(side, pdir)
@@ -415,9 +430,6 @@ def fetch_work(side: Side, work_id: str, *, runner, chandra: Chandra, clients: d
                         n_pages=held.get("n_pages"), fetched_at=_now())
         cat.add_ident("sha256", sha, wid, "fetch")
     side.book(wid, "added", sha256=sha)
-    res = {"status": "parsed", "paper_id": pid, "n_pages": held.get("n_pages"),
-           "seconds": round(clock.monotonic() - t0, 3), "read": {"corpus": str(side.root), "paper_id": pid},
-           "source": {"host": host, "license": held.get("license")}}
-    if title_check is not None:
-        res["title_check"] = title_check
-    return res
+    return {"status": "parsed", "paper_id": pid, "n_pages": held.get("n_pages"),
+            "seconds": round(clock.monotonic() - t0, 3), "read": {"corpus": str(side.root), "paper_id": pid},
+            "source": {"host": host, "license": held.get("license")}, "title_check": title_check}
