@@ -1026,7 +1026,7 @@ Give the owner the two files (they are in `$PP_OUT`; by hand, any medium), the c
 
 These are design estimates scaled to this machine; `plan` (3.1, 5.5) prints the figures for the actual build, from
 the census once `chunk` has run. Measured on 28 works on the laptop (the rehearsal of `scripts/index-rehearsal.sh`):
-not run yet — the table of that run is added here when it exists.
+2026-11-28, `--fast` mode (10 papers, Qwen3.5-4B stand-in LLM co-resident with the 0.6B embedder and reranker on one 24 GB laptop GPU), commit 418a029: **97 steps, 0 unexpected, 19 min wall** (LLM steps 13 min, GPU embed/ann/cards 2.7 min, server start 1.5 min, CPU stages 15 s). Expected non-zero exits only: `results` / S2 `results` (G-RES1 at 2 tables per paper with a 4B model). Slowest steps: S2 results 285 s, results 139 s, results smoke 73 s, ann ×2 ≈ 60 s each. Export → `pull --from-dir` → verify → regress → parity → latency → search all passed. These are plumbing timings; server times are the estimates above.
 
 ## Appendix L — on the owner's laptop (not for the operator)
 
