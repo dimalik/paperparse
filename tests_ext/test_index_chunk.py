@@ -183,7 +183,7 @@ def test_gate_pilot_and_report_tar(tmp_path):
     idx = tmp_path / "idx"
     init(idx, root, "--sample", 3)
     rc, out, _ = run("gate", "pilot", "--index", idx)
-    assert rc == 1 and out["decision"] == "NO-GO" and len(out["failing"]) == 11
+    assert rc == 1 and out["decision"] == "NO-GO" and len(out["failing"]) == 12
     for s in ("inventory", "bundle"):
         assert run("run", s, "--index", idx)[0] == 0
     rc, out, _ = run("gate", "pilot", "--index", idx)
