@@ -3,8 +3,13 @@
 ``WORK`` arguments are what ``lit`` accepts (``lit.cli.resolve_ref``: work id, ``arxiv:…``, ``doi:…``,
 a corpus paper id prefix, …); an unknown work → ``RefError`` (exit 3). Every output echoes the
 effective parameters under ``params`` and describes each work with ``work_id, title, year, arxiv,
-have, in_corpus`` (``in_corpus``: the work holds a corpus bundle, ``graph.corpus_works`` — the same
-definition the graph uses). Read-only: the catalog is opened with ``mode=ro`` (no schema script, no
+have, in_corpus, paper_id`` (``in_corpus``: the work holds a corpus bundle, ``graph.corpus_works`` — the same
+definition the graph uses; ``paper_id``: its corpus paper, the first of ``graph.corpus_papers``, else
+null). ``expand`` options of the find protocol (PKG-183; filters applied before the ``k`` cut):
+``--in-corpus`` (only works with a corpus paper), ``--exclude-paper ID`` (repeatable: skip those
+papers), ``--skip-unknown`` (seeds that resolve to no work are listed under ``unknown_seeds`` instead of
+exit 3, unless none is left) and ``--contexts`` (each row gains ``context``: one citation sentence
+between it and a linking seed from the corpus index, or null). Read-only: the catalog is opened with ``mode=ro`` (no schema script, no
 ``meta`` write) and never created (no catalog → exit 3); only ``graph.npz`` is written beside it.
 """
 
@@ -18,20 +23,23 @@ BUSY_TIMEOUT_S = 30  # a build writing the catalog holds its lock for one transa
 COMMANDS = ("related", "path", "co-cited", "coupled", "ppr", "expand", "stats")
 
 
-def describe(cat, wid: str, corpus: set[str] | None = None) -> dict:
+def describe(cat, wid: str, corpus: set[str] | None = None, papers: dict | None = None) -> dict:
     from .graph import corpus_works
 
     w = cat.get_work(wid) or {}
     ids = cat.idents(wid)
     corpus = corpus if corpus is not None else corpus_works(cat)
-    return {"work_id": wid, "title": w.get("title"), "year": w.get("year"),
-            "arxiv": (ids.get("arxiv") or [None])[0], "have": cat.have(wid), "in_corpus": wid in corpus}
+    out = {"work_id": wid, "title": w.get("title"), "year": w.get("year"),
+           "arxiv": (ids.get("arxiv") or [None])[0], "have": cat.have(wid), "in_corpus": wid in corpus}
+    if papers is not None:
+        out["paper_id"] = (papers.get(wid) or [None])[0]
+    return out
 
 
-def _rows(cat, rows: list[dict], corpus: set[str]) -> list[dict]:
+def _rows(cat, rows: list[dict], corpus: set[str], papers: dict | None = None) -> list[dict]:
     out = []
     for r in rows:
-        d = describe(cat, r["work_id"], corpus)
+        d = describe(cat, r["work_id"], corpus, papers)
         out.append({**d, **{k: v for k, v in r.items() if k not in d}})
     return out
 
@@ -51,6 +59,44 @@ def open_readonly(path: Path):
     cat.conn.row_factory = sqlite3.Row
     cat._depth = 0
     return cat
+
+
+CONTEXT_CHARS = 400
+
+
+def _attach_contexts(corpus_dir: Path, rows: list[dict], seed_papers: dict) -> None:
+    """``row["context"]``: one citation context between the row's paper and a linking seed's paper
+    (``cites``: the seed's sentence about the row; ``cited-by``: the row's sentence about the seed),
+    read from the corpus index (``cite_context`` records, PKG-176); null when there is none or no index."""
+    from ..corpus.bundle import db_path
+    from ..corpus.db import open_db
+
+    db = db_path(corpus_dir)
+    store = open_db(db) if db.is_file() else None
+    try:
+        for r in rows:
+            r["context"] = None
+            if store is None or not r.get("paper_id") or not hasattr(store, "cite_context_between"):
+                continue
+            for v in r.get("via") or []:
+                seed = seed_papers.get(v.get("seed"))
+                if not seed:
+                    continue
+                d = v.get("direction")
+                pairs = {"cites": [(seed, r["paper_id"])], "cited-by": [(r["paper_id"], seed)]}.get(
+                    d, [(seed, r["paper_id"]), (r["paper_id"], seed)])
+                for citing, cited in pairs:
+                    c = store.cite_context_between(citing, cited)
+                    if c:
+                        text = c["body"] or ""
+                        r["context"] = {"chunk_id": c["chunk_id"], "citing_paper_id": citing, "cited_paper_id": cited,
+                                        "text": text[:CONTEXT_CHARS], "truncated": len(text) > CONTEXT_CHARS}
+                        break
+                if r["context"]:
+                    break
+    finally:
+        if store is not None:
+            store.close()
 
 
 def run_graph(a, corpus: Path) -> dict:
@@ -73,6 +119,7 @@ def _run_graph(a, corpus: Path) -> dict:
     from ..lit.config import catalog_path
     from . import graph as G
 
+    corpus_dir = Path(corpus)
     path = catalog_path(corpus)
     if not path.is_file():
         raise RefError("not_found", f"no catalog in {corpus}", 3)
@@ -82,16 +129,31 @@ def _run_graph(a, corpus: Path) -> dict:
                    **({"path_limit": a.path_limit} if hasattr(a, "path_limit") else {}))
     cat = open_readonly(path)
     try:
-        works = [resolve_ref(cat, x) for x in (getattr(a, "works", None) or [])]
+        unknown = []
+        if cmd == "expand" and getattr(a, "skip_unknown", False):
+            works = []
+            for x in a.works:
+                try:
+                    works.append(resolve_ref(cat, x))
+                except RefError as e:
+                    if e.code != "not_found":
+                        raise
+                    unknown.append(x)
+            if not works:
+                raise RefError("not_found", f"no seed resolves to a work: {unknown}", 3)
+            works = list(dict.fromkeys(works))
+        else:
+            works = [resolve_ref(cat, x) for x in (getattr(a, "works", None) or [])]
         G.check_params(seeds=len(works) or None)
         g = G.load(cat)
-        corpus = G.corpus_works(cat)
+        papers = G.corpus_papers(cat)
+        corpus = set(papers)
 
         def describe_(w):
-            return describe(cat, w, corpus)
+            return describe(cat, w, corpus, papers)
 
         def rows(r):
-            return _rows(cat, r, corpus)
+            return _rows(cat, r, corpus, papers)
         if cmd == "stats":
             return {"stats": g.stats(a.hub_percentile), "params": {"hub_percentile": a.hub_percentile}}
         if cmd == "related":
@@ -116,11 +178,39 @@ def _run_graph(a, corpus: Path) -> dict:
                     "results": rows(g.ppr(works, a.k, a.alpha)),
                     "params": {"k": a.k, "alpha": a.alpha, "iterations": G.PPR_ITERATIONS}}
         if cmd == "expand":
+            in_corpus = bool(getattr(a, "in_corpus", False))
+            exclude = set(getattr(a, "exclude_paper", None) or [])
+            if len(exclude) > G.LIMITS["k"][1]:
+                raise ValueError(f"--exclude-paper: at most {G.LIMITS['k'][1]} papers")
+            filtered = in_corpus or bool(exclude)
             rows_ = g.expand(works, hops=a.hops, per_seed=a.per_seed, damping=a.damping,
-                            hub_percentile=a.hub_percentile, k=a.k)
-            return {"seeds": [describe_(w) for w in works], "results": rows(rows_),
-                    "params": {"hops": a.hops, "per_seed": a.per_seed, "damping": a.damping,
-                               "hub_percentile": a.hub_percentile, "k": a.k}}
+                             hub_percentile=a.hub_percentile, k=G.LIMITS["k"][1] if filtered else a.k)
+            dropped = {"not_in_corpus": 0, "excluded": 0}
+            if filtered:  # before the cut (expand orders by score, then work id: filter + cut = cut of the filtered)
+                keep = []
+                for r in rows_:
+                    pids = papers.get(r["work_id"]) or []
+                    if in_corpus and not pids:
+                        dropped["not_in_corpus"] += 1
+                    elif exclude and any(p in exclude for p in pids):
+                        dropped["excluded"] += 1
+                    else:
+                        keep.append(r)
+                rows_ = keep[:a.k]
+            seeds = [describe_(w) for w in works]
+            res = rows(rows_)
+            if getattr(a, "contexts", False):
+                _attach_contexts(corpus_dir, res, {s["work_id"]: s.get("paper_id") for s in seeds})
+            out = {"seeds": seeds, "results": res,
+                   "params": {"hops": a.hops, "per_seed": a.per_seed, "damping": a.damping,
+                              "hub_percentile": a.hub_percentile, "k": a.k}}
+            if filtered or unknown or getattr(a, "contexts", False):
+                out["params"].update({"in_corpus": in_corpus, "exclude_papers": len(exclude),
+                                      "contexts": bool(getattr(a, "contexts", False))})
+                out["dropped_before_cut"] = dropped
+            if unknown:
+                out["unknown_seeds"] = unknown
+            return out
         raise ValueError(f"unknown graph command {cmd}")
     finally:
         cat.close()

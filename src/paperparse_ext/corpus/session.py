@@ -1,0 +1,414 @@
+"""Find sessions of the agent protocol (PKG-20261127-183; design [D85] §8.4, C30): the bookkeeping of a
+"find papers" run whose judging is done by the calling agent (Claude Code, Codex, Hermes). No model is
+called here and nothing here ranks: the commands only record what the agent searched, what it was shown
+and how it judged each candidate, so the agent's context stays small and the run can be measured.
+
+File ``<corpus>/sessions/<sid>/find.json`` (schema ``paperparse-find-session/1``)::
+
+    {schema, need, criteria: [{id, text, must}],
+     rounds: [{n, queries, new_candidates}],
+     candidates: {paper_id: {first_round, sources, rrf, judgments, verdict, title?, linked_by?}},
+     stopped}
+
+- ``rounds[].queries``: the phrasings of a search round; ``[]`` for an expansion round.
+  ``new_candidates``: the paper ids first recorded in that round.
+- ``candidates[].sources``: ``search`` and / or ``expand``; ``rrf``: the fused score of the round
+  that showed the paper (the best one; ``None`` for a paper reached only by citation);
+  ``judgments``: ``{criterion_id: 0 | 1 | 2}``; ``verdict``: ``relevant`` | ``partial`` | ``out`` |
+  ``None`` (not judged yet). ``title`` (as the command showed it) and ``linked_by`` (the seeds that link
+  a paper found by expansion) are present when known.
+- ``stopped``: ``None`` while the run goes on; ``{reasons, round, judged}`` once ``session report``
+  closed it (a later round re-opens it).
+
+Verdict rule (computed, never asked): ``relevant`` when every ``must`` criterion is graded ≥ 1 and the
+mean over all criteria is ≥ 1.0; ``partial`` when some criterion is ≥ 1; else ``out``.
+
+Stop rule (``stop_state``; the agent decides): ``suggest_stop`` when the last round is complete (all its
+new candidates judged) and none of them was judged ``relevant``, or ``MAX_ROUNDS`` rounds were done, or
+``MAX_JUDGED`` candidates were judged.
+
+Writes are atomic (temporary file, ``fsync``, ``os.replace``) and every read-modify-write holds an
+exclusive ``fcntl.flock`` on ``sessions/<sid>/.lock``, so two commands on one session never lose an
+update; a reader never sees a torn file.
+"""
+
+from __future__ import annotations
+
+import fcntl
+import json
+import os
+import re
+import threading
+import uuid
+from contextlib import contextmanager
+from pathlib import Path
+
+__all__ = ["SCHEMA", "MAX_ROUNDS", "MAX_JUDGED", "MAX_CRITERIA", "MAX_SEEDS", "SessionError", "SessionNotFound",
+           "BadInput", "session_path", "start", "load", "add_candidates", "judge", "verdict", "mean_grade",
+           "relevant", "pending", "judged", "stop_state", "summary", "report", "mark_stopped", "check_sid",
+           "parse_judgments"]
+
+SCHEMA = "paperparse-find-session/1"
+MAX_ROUNDS = 5
+MAX_JUDGED = 150
+MAX_CRITERIA = 6
+MAX_SEEDS = 20
+MAX_TEXT = 2000  # a need or a criterion's text
+SOURCES = ("search", "expand")
+VERDICTS = ("relevant", "partial", "out")
+_SID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$")
+_CID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$")
+
+
+class SessionError(Exception):
+    code = "usage"
+    exit_code = 2
+
+    def __init__(self, message: str, **extra):
+        super().__init__(message)
+        self.extra = extra
+
+
+class SessionNotFound(SessionError):
+    code = "not_found"
+    exit_code = 3
+
+
+class BadInput(SessionError):
+    """Malformed input; ``extra["field"]`` names the offending field (exit 2)."""
+
+    code = "bad_input"
+    exit_code = 2
+
+    def __init__(self, field: str, message: str):
+        super().__init__(f"{field}: {message}", field=field)
+
+
+def check_sid(sid) -> str:
+    if not isinstance(sid, str) or not _SID_RE.match(sid):
+        raise BadInput("session", f"a session id is 1-80 characters of letters, digits, '_', '.', '-' "
+                                  f"(not starting with '.' or '-'): {sid!r}")
+    return sid
+
+
+def session_path(corpus: Path, sid: str) -> Path:
+    return Path(corpus) / "sessions" / check_sid(sid) / "find.json"
+
+
+# --- file I/O -------------------------------------------------------------------------------------
+
+def _write_atomic(path: Path, obj: dict) -> None:
+    tmp = path.with_name(f".{path.name}.tmp-{os.getpid()}-{threading.get_ident()}")
+    data = (json.dumps(obj, ensure_ascii=False, indent=1, sort_keys=True) + "\n").encode("utf-8")
+    with open(tmp, "wb") as f:
+        f.write(data)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+
+
+def _read(path: Path, sid: str) -> dict:
+    try:
+        s = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        raise SessionNotFound(f"no find session {sid!r} (expected {path}); start one with `session start`",
+                              session=sid) from None
+    except ValueError as e:
+        raise SessionError(f"{path} is not valid JSON ({e})", session=sid) from None
+    if not isinstance(s, dict) or s.get("schema") != SCHEMA:
+        raise SessionError(f"{path} is not a {SCHEMA} file", session=sid)
+    return s
+
+
+@contextmanager
+def _locked(path: Path):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path.parent / ".lock", "a+") as lf:
+        fcntl.flock(lf.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lf.fileno(), fcntl.LOCK_UN)
+
+
+def load(corpus: Path, sid: str) -> dict:
+    return _read(session_path(corpus, sid), sid)
+
+
+def _update(corpus: Path, sid: str, fn):
+    """``fn(session) -> result`` under the session's lock; the session is written back atomically."""
+    path = session_path(corpus, sid)
+    if not path.is_file():
+        _read(path, sid)  # raises SessionNotFound (without creating the directory)
+    with _locked(path):
+        s = _read(path, sid)
+        res = fn(s)
+        _write_atomic(path, s)
+    return res
+
+
+# --- start ----------------------------------------------------------------------------------------
+
+def _check_criteria(criteria) -> list[dict]:
+    if not isinstance(criteria, list) or not 1 <= len(criteria) <= MAX_CRITERIA:
+        raise BadInput("criteria", f"a list of 1 to {MAX_CRITERIA} criteria")
+    out, ids = [], set()
+    for i, c in enumerate(criteria):
+        f = f"criteria[{i}]"
+        if isinstance(c, str):
+            c = {"text": c}
+        if not isinstance(c, dict):
+            raise BadInput(f, "an object {id?, text, must?}")
+        unknown = set(c) - {"id", "text", "must"}
+        if unknown:
+            raise BadInput(f"{f}.{sorted(unknown)[0]}", "unknown field (fields: id, text, must)")
+        text = c.get("text")
+        if not isinstance(text, str) or not text.strip() or len(text) > MAX_TEXT:
+            raise BadInput(f"{f}.text", f"a non-empty string of at most {MAX_TEXT} characters")
+        cid = c.get("id", f"c{i + 1}")
+        if not isinstance(cid, str) or not _CID_RE.match(cid):
+            raise BadInput(f"{f}.id", "1-32 letters, digits, '_', '.', '-'")
+        if cid in ids:
+            raise BadInput(f"{f}.id", f"duplicate criterion id {cid!r}")
+        must = c.get("must", False)
+        if not isinstance(must, bool):
+            raise BadInput(f"{f}.must", "true or false")
+        ids.add(cid)
+        out.append({"id": cid, "text": text.strip(), "must": must})
+    if not any(c["must"] for c in out):
+        raise BadInput("criteria", "at least one criterion must have \"must\": true")
+    return out
+
+
+def start(corpus: Path, need: str, criteria, sid: str | None = None) -> dict:
+    """Create a session; ``SessionError`` (exit 2) when ``sid`` exists or the input is malformed."""
+    if not isinstance(need, str) or not need.strip() or len(need) > MAX_TEXT:
+        raise BadInput("need", f"a non-empty string of at most {MAX_TEXT} characters")
+    crit = _check_criteria(criteria)
+    sid = check_sid(sid) if sid is not None else "f-" + uuid.uuid4().hex[:12]
+    path = session_path(corpus, sid)
+    s = {"schema": SCHEMA, "need": need.strip(), "criteria": crit, "rounds": [], "candidates": {}, "stopped": None}
+    with _locked(path):
+        if path.exists():
+            raise SessionError(f"find session {sid!r} exists ({path}); choose another --session", session=sid)
+        _write_atomic(path, s)
+    return {"session": sid, "path": str(path), **s}
+
+
+# --- candidates -----------------------------------------------------------------------------------
+
+def add_candidates(corpus: Path, sid: str, items: list[dict], *, source: str, queries: list[str]) -> dict:
+    """Record one round. ``items``: ``[{paper_id, rrf?, title?, linked_by?}]`` in the round's order.
+    Papers judged in the meantime are dropped from the round's output (``returned``); papers already in
+    the session gain ``source`` and keep their first round. Returns ``{round, new, returned}``."""
+    if source not in SOURCES:
+        raise ValueError(f"source must be one of {SOURCES}")
+
+    def fn(s):
+        n = len(s["rounds"]) + 1
+        cands = s["candidates"]
+        new, returned = [], []
+        for it in items:
+            pid = it["paper_id"]
+            c = cands.get(pid)
+            if c is None:
+                c = cands[pid] = {"first_round": n, "sources": [source], "rrf": it.get("rrf"), "judgments": {},
+                                  "verdict": None}
+                if it.get("title"):
+                    c["title"] = it["title"]
+                new.append(pid)
+            else:
+                if c["verdict"] is not None:
+                    continue  # judged meanwhile: never shown again
+                if source not in c["sources"]:
+                    c["sources"].append(source)
+                if it.get("rrf") is not None and (c.get("rrf") is None or it["rrf"] > c["rrf"]):
+                    c["rrf"] = it["rrf"]
+                if it.get("title") and not c.get("title"):
+                    c["title"] = it["title"]
+            if it.get("linked_by"):
+                have = c.setdefault("linked_by", [])
+                for x in it["linked_by"]:
+                    if x not in have:
+                        have.append(x)
+            returned.append(pid)
+        s["rounds"].append({"n": n, "queries": list(queries), "new_candidates": new})
+        s["stopped"] = None
+        return {"round": n, "new": new, "returned": returned}
+
+    return _update(corpus, sid, fn)
+
+
+# --- judging --------------------------------------------------------------------------------------
+
+def mean_grade(criteria: list[dict], judgments: dict) -> float | None:
+    if not judgments or any(c["id"] not in judgments for c in criteria):
+        return None
+    return sum(judgments[c["id"]] for c in criteria) / len(criteria)
+
+
+def verdict(criteria: list[dict], judgments: dict) -> str | None:
+    """The verdict rule; ``None`` until every criterion is graded."""
+    m = mean_grade(criteria, judgments)
+    if m is None:
+        return None
+    if all(judgments[c["id"]] >= 1 for c in criteria if c["must"]) and m >= 1.0:
+        return "relevant"
+    if any(judgments[c["id"]] >= 1 for c in criteria):
+        return "partial"
+    return "out"
+
+
+def parse_judgments(rows, criteria: list[dict], candidates: dict) -> list[tuple[str, dict]]:
+    """Validate ``[{paper_id, judgments: {criterion_id: 0|1|2}}]``; ``BadInput`` names the field."""
+    if isinstance(rows, dict) and set(rows) == {"judgments"} and isinstance(rows["judgments"], list):
+        rows = rows["judgments"]
+    if not isinstance(rows, list) or not rows:
+        raise BadInput("input", "a non-empty JSON list of {paper_id, judgments}")
+    ids = [c["id"] for c in criteria]
+    out, seen = [], set()
+    for i, r in enumerate(rows):
+        f = f"[{i}]"
+        if not isinstance(r, dict):
+            raise BadInput(f, "an object {paper_id, judgments}")
+        unknown = set(r) - {"paper_id", "judgments", "note"}
+        if unknown:
+            raise BadInput(f"{f}.{sorted(unknown)[0]}", "unknown field (fields: paper_id, judgments, note)")
+        pid = r.get("paper_id")
+        if not isinstance(pid, str) or not pid:
+            raise BadInput(f"{f}.paper_id", "a paper id string")
+        if pid not in candidates:
+            raise BadInput(f"{f}.paper_id", f"{pid!r} is not a candidate of this session (judge papers the "
+                                            f"session showed)")
+        if pid in seen:
+            raise BadInput(f"{f}.paper_id", f"{pid!r} appears twice")
+        seen.add(pid)
+        j = r.get("judgments")
+        if not isinstance(j, dict):
+            raise BadInput(f"{f}.judgments", f"an object with a grade for each criterion {ids}")
+        for cid, g in j.items():
+            if cid not in ids:
+                raise BadInput(f"{f}.judgments.{cid}", f"unknown criterion; criteria: {ids}")
+            if not isinstance(g, int) or isinstance(g, bool) or g not in (0, 1, 2):
+                raise BadInput(f"{f}.judgments.{cid}", "grade must be 0, 1 or 2")
+        missing = [cid for cid in ids if cid not in j]
+        if missing:
+            raise BadInput(f"{f}.judgments.{missing[0]}", "missing grade (grade every criterion: 0, 1 or 2)")
+        out.append((pid, {cid: j[cid] for cid in ids}))
+    return out
+
+
+def judge(corpus: Path, sid: str, rows) -> dict:
+    """Record the agent's grades (a re-judgment replaces the earlier one). Returns per-paper verdicts."""
+    def fn(s):
+        parsed = parse_judgments(rows, s["criteria"], s["candidates"])
+        res = []
+        for pid, j in parsed:
+            c = s["candidates"][pid]
+            c["judgments"] = j
+            c["verdict"] = verdict(s["criteria"], j)
+            res.append({"paper_id": pid, "verdict": c["verdict"], "mean": round(mean_grade(s["criteria"], j), 4)})
+        return res
+
+    return _update(corpus, sid, fn)
+
+
+# --- views ----------------------------------------------------------------------------------------
+
+def _rank_key(s: dict, pid: str):
+    c = s["candidates"][pid]
+    m = mean_grade(s["criteria"], c["judgments"]) or 0.0
+    must = sum(c["judgments"].get(x["id"], 0) for x in s["criteria"] if x["must"])
+    return (-m, -must, c["first_round"], -(c.get("rrf") or 0.0), pid)
+
+
+def relevant(s: dict, limit: int | None = None) -> list[str]:
+    """Papers judged ``relevant``, best first (mean grade, then must grades, first round, fused score, id)."""
+    ids = sorted((p for p, c in s["candidates"].items() if c["verdict"] == "relevant"), key=lambda p: _rank_key(s, p))
+    return ids if limit is None else ids[:limit]
+
+
+def judged(s: dict) -> list[str]:
+    return sorted(p for p, c in s["candidates"].items() if c["verdict"] is not None)
+
+
+def pending(s: dict) -> list[str]:
+    """Candidates not judged yet, in the order they were first recorded (round, then fused score)."""
+    return sorted((p for p, c in s["candidates"].items() if c["verdict"] is None),
+                  key=lambda p: (s["candidates"][p]["first_round"], -(s["candidates"][p].get("rrf") or 0.0), p))
+
+
+def stop_state(s: dict) -> dict:
+    reasons = []
+    last = s["rounds"][-1] if s["rounds"] else None
+    cands = s["candidates"]
+    last_complete = last is not None and all(cands[p]["verdict"] is not None for p in last["new_candidates"])
+    if last_complete and not any(cands[p]["verdict"] == "relevant" for p in last["new_candidates"]):
+        reasons.append("last_round_no_relevant")
+    if len(s["rounds"]) >= MAX_ROUNDS:
+        reasons.append("max_rounds")
+    if len(judged(s)) >= MAX_JUDGED:
+        reasons.append("max_judged")
+    return {"suggest_stop": bool(reasons), "stop_reasons": reasons,
+            "last_round_complete": last_complete if last is not None else None}
+
+
+def summary(s: dict, sid: str) -> dict:
+    v = {x: 0 for x in VERDICTS}
+    for c in s["candidates"].values():
+        if c["verdict"] is not None:
+            v[c["verdict"]] += 1
+    st = stop_state(s)
+    pend = pending(s)
+    if pend:
+        nxt = f"judge the {len(pend)} pending candidates (judge --json -)"
+    elif st["suggest_stop"]:
+        nxt = "stop: write the answer from `session report`"
+    elif not s["rounds"]:
+        nxt = "session search with 2-3 phrasings"
+    else:
+        nxt = ("session expand (citations of the relevant papers), then a new session search with phrasings "
+               "taken from the relevant papers")
+    return {"session": sid, "need": s["need"], "criteria": s["criteria"], "rounds": len(s["rounds"]),
+            "candidates": len(s["candidates"]), "judged": sum(v.values()), "pending": len(pend), **v, **st,
+            "limits": {"max_rounds": MAX_ROUNDS, "max_judged": MAX_JUDGED}, "stopped": s["stopped"], "next": nxt}
+
+
+def mark_stopped(corpus: Path, sid: str) -> dict:
+    def fn(s):
+        st = stop_state(s)
+        s["stopped"] = {"reasons": st["stop_reasons"] or ["agent"], "round": len(s["rounds"]),
+                        "judged": len(judged(s))}
+        return s
+
+    return _update(corpus, sid, fn)
+
+
+def report(s: dict, sid: str) -> dict:
+    rounds = {r["n"]: r for r in s["rounds"]}
+
+    def found(c):
+        r = rounds.get(c["first_round"]) or {}
+        how = {"round": c["first_round"], "sources": c["sources"]}
+        if r.get("queries"):
+            how["queries"] = r["queries"]
+        if c.get("linked_by"):
+            how["linked_by"] = c["linked_by"]
+        return how
+
+    def row(pid):
+        c = s["candidates"][pid]
+        m = mean_grade(s["criteria"], c["judgments"])
+        return {"paper_id": pid, "title": c.get("title"), "verdict": c["verdict"], "grades": c["judgments"],
+                "mean": None if m is None else round(m, 4), "found_by": found(c)}
+
+    part = sorted((p for p, c in s["candidates"].items() if c["verdict"] == "partial"), key=lambda p: _rank_key(s, p))
+    st = stop_state(s)
+    return {"session": sid, "need": s["need"], "criteria": s["criteria"],
+            "relevant": [row(p) for p in relevant(s)], "partial": [row(p) for p in part],
+            "rounds": [{"n": r["n"], "kind": "search" if r["queries"] else "expand", "queries": r["queries"],
+                        "new_candidates": len(r["new_candidates"]),
+                        "relevant": sum(1 for p in r["new_candidates"]
+                                        if s["candidates"][p]["verdict"] == "relevant")} for r in s["rounds"]],
+            "judged": len(judged(s)), "pending": len(pending(s)), **st, "stopped": s["stopped"],
+            "note": "titles are as the search showed them; grades are the agent's own judgments"}

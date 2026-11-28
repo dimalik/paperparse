@@ -41,6 +41,9 @@ Exit codes: 0 ok, 2 usage or ambiguous id (candidates listed), 3 not found. Erro
 3. For a table, equation or figure named in a hit (`object_id`), call `get-object`.
 4. Answer only from what the commands returned; say so when the corpus does not cover the question.
 
+To find papers ("find papers on X", "all work on X"), follow `references/find-papers.md`: criteria,
+per-criterion judgments, citation chasing from relevant papers, stop when a round adds nothing.
+
 ## Rules
 
 - Cite paper title, section and page for every claim taken from a paper,

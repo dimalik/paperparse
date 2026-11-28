@@ -6,6 +6,9 @@ as a delta part of the shards, through the query-side embedder (a local endpoint
 Reads: list, search, get-paper, get-section, get-object, get-chunk, facets (PKG-178).
 ``search --lists A,B --target T --card-profile P --agg A`` fuses named lists (PKG-178, ``search.LISTS``).
 Citation graph (PKG-175): graph related | path | co-cited | coupled | ppr | expand | stats (``refs.tools``).
+Find sessions (PKG-183, ``session_cli``): session start | search | expand | status | report, judge — the
+bookkeeping of the agent's find-papers protocol (criteria, per-criterion judgments, citation chasing from
+relevant papers); ``--remote`` runs the search / graph call through ``scripts/paperparse-corpus-remote``.
 Rerank (PKG-179): ``search --rerank [MODEL]`` resolves through ``rerank.query_reranker`` — a local server
 first (``--rerank-endpoint URL``, ``$PAPERPARSE_RERANK_ENDPOINT``, ``serve-model.sh`` status), else the model's
 hosted fallback (named in ``degraded``; ``--no-rerank-fallback`` refuses it), else none; an explicit hosted model
@@ -129,6 +132,8 @@ def _build() -> argparse.ArgumentParser:
                                                                        "(default card1 when built, else card0)")
     p.add_argument("--agg", choices=["best", "max", "sum3", "mean3", "sumlog"],
                    help="records -> unit inside one list (alias of params.agg; default best)")
+    p.add_argument("--exclude-paper", action="append", metavar="ID",
+                   help="leave this paper out of every list before the cut (repeatable; PKG-183)")
     p = cmd("rerank-parity", "a local reranker's scores against its hosted fallback on the same documents "
                              "(at most --n hosted calls; pass: mean top-10 overlap >= 0.8)")
     p.add_argument("--queries", required=True, metavar="FILE", help="JSON lines with qid and query (file order)")
@@ -164,6 +169,8 @@ def _build() -> argparse.ArgumentParser:
     p = cmd("get-chunk", "one indexed record in full, with neighbouring passage ids")
     p.add_argument("chunk_id")
     _graph_parsers(cmd("graph", "citation graph tools (candidates for an agent to judge; never a ranking)"))
+    from .session_cli import add_parsers as _session_parsers
+    _session_parsers(sub, cmd)
     return ap
 
 
@@ -202,6 +209,13 @@ def _graph_parsers(gp) -> None:
     p.add_argument("--hops", type=int, default=1)
     p.add_argument("--damping", type=float, default=1.0)
     p.add_argument("--hub-percentile", type=float, default=99.9)
+    p.add_argument("--in-corpus", action="store_true", help="only works with a corpus paper (before the -k cut)")
+    p.add_argument("--exclude-paper", action="append", metavar="ID",
+                   help="skip candidates that are this corpus paper (repeatable; before the -k cut)")
+    p.add_argument("--skip-unknown", action="store_true",
+                   help="list seeds that resolve to no work under unknown_seeds instead of failing")
+    p.add_argument("--contexts", action="store_true",
+                   help="each result gains one citation context between it and a linking seed (or null)")
     p = g("stats", "nodes, edges, in-corpus share, degree percentiles", works="none")
     p.add_argument("--hub-percentile", type=float, default=99.9)
 
@@ -520,7 +534,8 @@ def _search(a, corpus: Path) -> int:
                          mode=a.mode, embedder=emb, embedder_error=why, reranker=reranker, group=a.group,
                          pool=max(1, a.pool), filters=filters, planner=a.planner, params=params,
                          lists=[x.strip() for x in a.lists.split(",") if x.strip()] if a.lists else None,
-                         target=a.target, card_profile=a.card_profile, agg=a.agg, rerank_pool=a.rerank_pool)
+                         target=a.target, card_profile=a.card_profile, agg=a.agg, rerank_pool=a.rerank_pool,
+                         exclude={"paper_ids": list(a.exclude_paper)} if a.exclude_paper else None)
         except ValueError as e:
             return _fail("usage", str(e), 2)
         if a.rerank is not None and reranker is None:
@@ -661,6 +676,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if a.cmd == "graph":
             return _graph(a, corpus)
+        if a.cmd in ("session", "judge"):
+            from .session_cli import run as _session_run
+            return _session_run(a, corpus)
         if a.cmd == "add":
             return _add(a, corpus)
         if a.cmd == "rebuild":

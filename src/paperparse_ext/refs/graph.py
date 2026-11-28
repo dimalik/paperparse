@@ -39,7 +39,7 @@ import zlib
 from collections import deque
 from pathlib import Path
 
-__all__ = ["Graph", "load", "corpus_works", "CACHE_NAME", "LIMITS", "check_params", "hub_threshold"]
+__all__ = ["Graph", "load", "corpus_works", "corpus_papers", "CACHE_NAME", "LIMITS", "check_params", "hub_threshold"]
 
 CACHE_NAME = "graph.npz"
 CACHE_FORMAT = 3  # 2: content-digest key; 3: integer sum
@@ -354,12 +354,18 @@ class Graph:
 def corpus_works(cat) -> set[str]:
     """The works that hold a corpus bundle (a version with a ``paper_id``, merges followed): the one
     ``in_corpus`` definition of the graph tools."""
-    out = set()
+    return set(corpus_papers(cat))
+
+
+def corpus_papers(cat) -> dict[str, list[str]]:
+    """``{work_id: [paper_id, …]}`` (sorted) of the works that hold a corpus bundle, merges followed;
+    its keys are ``corpus_works`` (PKG-183: graph rows name the corpus paper of a work)."""
+    out: dict[str, set] = {}
     for v in cat.versions_by_paper_prefix(""):
         w = cat.get_work(v["work_id"])
         if w:
-            out.add(w["work_id"])
-    return out
+            out.setdefault(w["work_id"], set()).add(v["paper_id"])
+    return {k: sorted(v) for k, v in out.items()}
 
 
 def _crc32(s) -> int:

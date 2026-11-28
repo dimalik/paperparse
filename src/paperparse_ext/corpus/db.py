@@ -814,6 +814,18 @@ class SqliteStore:
         r = self.conn.execute("SELECT * FROM chunk WHERE chunk_id = ?", (chunk_id,)).fetchone()
         return _row_to_chunk(r) if r else None
 
+    def cite_context_between(self, citing_paper_id: str, cited_paper_id: str) -> dict | None:
+        """The first citation context (``cite_context`` record, document order) that ``citing_paper_id``
+        wrote about ``cited_paper_id``, or None (PKG-183; ``cite_src`` lookup by its primary key)."""
+        try:
+            r = self.conn.execute(
+                "SELECT k.* FROM cite_src s CROSS JOIN chunk k ON k.chunk_id = s.chunk_id "
+                "WHERE s.citing_paper_id = ? AND k.paper_id = ? AND k.kind = 'cite_context' "
+                "ORDER BY k.ordinal, k.chunk_id LIMIT 1", (citing_paper_id, cited_paper_id)).fetchone()
+        except sqlite3.OperationalError:  # an older file without cite_src
+            return None
+        return _row_to_chunk(r) if r else None
+
 
     def list_papers(self, *, match: str | None, limit: int) -> list[dict]:
         sql = "SELECT paper_id, title, n_pages, added_at FROM paper"

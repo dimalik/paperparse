@@ -10,6 +10,9 @@
 - ``gold sheet --index DIR``: rewrites ``bench/gold/audit-queries.tsv`` and ``results-labels.tsv``.
 - ``gold apply --index DIR --sheet FILE``: applies a filled sheet's verdicts and re-freezes
   ``bench/gold/core.jsonl`` (exit 2 naming the row on an invalid verdict).
+- ``agent-score (--sessions DIR | --run FILE) --queries FILE --judgments FILE [--baseline-run FILE]``:
+  recall@50 / precision@20 of find sessions (or a run file) against gold ∪ pooled judgments; with a
+  baseline run, gate G-AG (exit 1 when it fails). PKG-20261127-183, ``findbench.agentbench``.
 
 One JSON object on stdout; messages on stderr. Exit codes: 0 ok, 1 gate failed, 2 usage / bad sheet,
 3 not found, 5 service down.
@@ -48,11 +51,22 @@ def _parser() -> argparse.ArgumentParser:
     ga = g.add_parser("apply", help="apply a filled sheet and re-freeze core.jsonl")
     ga.add_argument("--index", required=True, type=Path)
     ga.add_argument("--sheet", required=True, type=Path)
+    ag = sub.add_parser("agent-score", help="score find sessions (G-AG) against gold and pooled judgments")
+    src = ag.add_mutually_exclusive_group(required=True)
+    src.add_argument("--sessions", type=Path, metavar="DIR", help="DIR/<qid>/find.json or DIR/<qid>.json")
+    src.add_argument("--run", type=Path, metavar="FILE", help="run lines {qid, hits: [{paper_id, rank}]}")
+    ag.add_argument("--queries", required=True, type=Path, metavar="FILE", help="query lines {qid, gold.paper_ids}")
+    ag.add_argument("--judgments", required=True, type=Path, metavar="FILE",
+                    help="pooled judgment lines {qid, paper_id, grade | relevant}")
+    ag.add_argument("--baseline-run", type=Path, metavar="FILE", help="arm A run lines: adds the G-AG gate")
+    ag.add_argument("--min-grade", type=int, default=2, choices=[1, 2], help="a judged grade >= this is relevant")
     return ap
 
 
 def main(argv: list[str] | None = None) -> int:
     a = _parser().parse_args(argv)
+    if a.group == "agent-score":
+        return _agent_score(a)
     from ..index.stage_benchsets import CACHE_DIR, GOLD_DIR, SETS_DIR
     root = Path(a.index)
     if a.group == "sets" and a.cmd == "build":
@@ -122,6 +136,25 @@ def main(argv: list[str] | None = None) -> int:
         return 3
     _print(res)
     return 0
+
+
+def _agent_score(a) -> int:
+    from .agentbench import agent_score
+    from .sets_common import BlindPath
+    try:
+        res = agent_score(queries_path=a.queries, judgments_path=a.judgments, sessions_dir=a.sessions,
+                          run_path=a.run, baseline_path=a.baseline_run, min_grade=a.min_grade)
+    except FileNotFoundError as e:
+        _print({"error": {"code": "not_found", "message": str(e)}})
+        return 3
+    except BlindPath as e:
+        _print({"error": {"code": "blind_path", "message": str(e)}})
+        return 2
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        _print({"error": {"code": "usage", "message": f"{type(e).__name__}: {e}"}})
+        return 2
+    _print(res)
+    return 1 if res.get("gate") and not res["gate"]["pass"] else 0
 
 
 if __name__ == "__main__":  # pragma: no cover
