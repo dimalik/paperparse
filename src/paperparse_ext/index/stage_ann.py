@@ -1,7 +1,14 @@
 """S9 ``ann``: first-stage indexes over a vector set, the recall check against exact search, the
 default first stage (design §4.4, gate G-ANN; PKG-174).
 
-``run ann --model ID [--types hnsw,binary,ivfpq] [--text-form FORM] [--variant NAME] [--redo]``
+``run ann --model ID [--types hnsw,binary,ivfpq] [--text-form FORM] [--variant NAME] [--dims N] [--int8] [--redo]``
+or ``run ann --adopted [--types …]`` (PKG-20261128-188: model, text form, width and int8 of ``index.json:
+sweeps_adopted`` through ``index.adopted``; a given option that disagrees is exit 2).
+
+A derived vector set (``--dims`` / ``--int8``, or an adopted width / int8) is ``vectors/<dir>@<dims>[.i8]/``, written by
+the ``derive`` stage: the instance ``ann.<dir>@<dims>[.i8]`` needs a passing, current ``derive.<that set>`` (exit 2,
+``needs`` / ``stale``, otherwise), hashes its shards instead of the embed shards, and records the resolved ``dims`` /
+``int8`` in its manifest (never the flag ``adopted``), so it is rebuilt from the manifest alone.
 
 One run per vector set (``INSTANCES``, like ``embed``): the instance ``ann.<dir>`` reads
 ``vectors/<dir>/`` (the ``embed.<dir>`` instance must have passed) and writes ``ann/<dir>/``. Without
@@ -153,11 +160,13 @@ class AnnStage(Stage):
     needs = NEEDS
     config_keys = ("ann_grid", "ann")
     formats = ("VECTORS_FORMAT", "ANN_FORMAT")
-    options = ("model", "types", "text_form", "variant")
+    options = ("model", "types", "text_form", "variant", "dims", "int8", "adopted")
 
     model_id: str | None = None
     text_form = "hdr"
     variant: str | None = None
+    dims: int | None = None
+    int8 = False
     types: list = []
     vecdir = ""
 
@@ -173,39 +182,72 @@ class AnnStage(Stage):
                              EXIT_USAGE)
         return EmbedStage._spec(model).model_id
 
+    def _resolve(self, options: dict, cfg: dict) -> dict:
+        """``{model, text_form, variant, dims, int8}``: ``--adopted`` from ``index.json`` (``stage_derive.resolve``),
+        else the options (the model of ``_model``; a width equal to the native one is no cut)."""
+        from .stage_derive import resolve
+        if options.get("adopted"):
+            return resolve(options, cfg)
+        model = self._model(options, cfg)
+        return resolve({**options, "model": model}, cfg)
+
     def validate_options(self, options: dict, cfg: dict) -> None:
-        self._model(options, cfg)
+        self._resolve(options, cfg)
         _types_option(options.get("types"))
         resolve_grid(cfg)
         _ann_cfg(cfg)
 
     def instance(self, options: dict, cfg: dict) -> "AnnStage":
+        r = self._resolve(options, cfg)
         st = copy.copy(self)
-        st.model_id = self._model(options, cfg)
-        st.text_form = options.get("text_form") or "hdr"
-        st.variant = options.get("variant") or None
+        st.model_id = r["model"]
+        st.text_form = r["text_form"] or "hdr"
+        st.variant = r["variant"] or None
+        st.dims, st.int8 = r["dims"], bool(r["int8"])
         st.types = _types_option(options.get("types"))
-        st.vecdir = _vdir_name(st.model_id, st.text_form, st.variant)
+        st.vecdir = _vdir_name(st.model_id, st.text_form, st.variant) + (f"@{st.dims}" if st.dims else "") + \
+            (".i8" if st.int8 else "")
         st.name = f"{NAME}.{st.vecdir}"
         st.variant_of = NAME
         st.instance_options = {"model": st.model_id, "text_form": st.text_form, "variant": st.variant,
                                "types": ",".join(st.types) or None}
+        if st.derived:  # the resolved form (never the flag ``adopted``): load_stage rebuilds the same instance
+            st.instance_options.update(dims=st.dims, int8=st.int8 or None)
         return st
 
+    @property
+    def derived(self) -> bool:
+        return bool(self.dims or self.int8)
+
+    def config_needs(self, cfg: dict) -> list[str]:
+        return ["derive"] if self.derived else []
+
     def required_instances(self, cfg: dict) -> list[str]:
-        """One ``ann.<dir>`` per ``index.json: embedders`` entry (as for ``embed``)."""
+        """One ``ann.<dir>`` per ``index.json: embedders`` entry (as for ``embed``): the adopted embedder's on the
+        adopted vector set (``index.adopted``; its ``hdr`` set without an adoption), every other entry's ``hdr`` set."""
         from ..corpus import models
+        from . import adopted as A
+        try:
+            ad, aset = A.build_settings(cfg), A.vector_set(cfg)
+        except ValueError:
+            ad, aset = {"embedder": None}, None
         out = []
         for m in cfg.get("embedders") or []:
             try:
-                out.append(f"{NAME}.{_vdir_name(models.spec(m).model_id, 'hdr', None)}")
+                mid = models.spec(m).model_id
             except ValueError:
                 out.append(f"{NAME}.{m}")
+                continue
+            out.append(f"{NAME}.{aset}" if mid == ad["embedder"] and aset else
+                       f"{NAME}.{_vdir_name(mid, 'hdr', None)}")
+        if aset and f"{NAME}.{aset}" not in out:
+            out.insert(0, f"{NAME}.{aset}")
         return out
 
     @property
     def embed_instance(self) -> str:
-        return f"embed.{self.vecdir}"
+        """The stage whose shards this instance reads: ``embed.<dir>``, or ``derive.<dir>`` for a derived set."""
+        return f"{'derive' if self.derived else 'embed'}.{self.vecdir}"
 
     def inputs(self, ctx: Context) -> dict:
         ins = {"config": {k: ctx.cfg.get(k) for k in self.config_keys}, "needs": {}}
@@ -215,7 +257,23 @@ class AnnStage(Stage):
         if self.model_id:
             ins["instance"] = {"model": self.model_id, "text_form": self.text_form, "variant": self.variant,
                                "types": list(self.types)}
+            if self.derived:  # absent for an embedded set (R2)
+                ins["instance"]["vector_form"] = {"dims": self.dims, "int8": self.int8}
         return ins
+
+    def preflight(self, layout, cfg: dict, options: dict) -> None:
+        """A derived set: its own ``derive`` instance must have passed and be current (the framework checks the
+        ``derive`` instances ``index.json`` requires; this one may be another)."""
+        if not self.derived:
+            return
+        from .stages import stage_current
+        if not manifest_passes(load_manifest(layout, self.embed_instance)):
+            raise StageError("needs", f"{self.embed_instance} has not passed; run derive first (run derive --index "
+                                      f"{layout.root} --adopted, or with --model / --dims / --int8)", EXIT_USAGE,
+                             missing=[self.embed_instance])
+        ok, why = stage_current(layout, cfg, self.embed_instance)
+        if not ok:
+            raise StageError("stale", why, EXIT_USAGE, stale=self.embed_instance)
 
     def outputs(self, ctx):
         if not self.model_id:
@@ -254,7 +312,8 @@ class AnnStage(Stage):
         _READ.clear()  # one read per build per run, never across runs
         emb = load_manifest(L, self.embed_instance)
         if not manifest_passes(emb):
-            raise StageError("needs", f"{self.embed_instance} has not passed; run embed --model {self.model_id} first",
+            what = "derive" if self.derived else "embed"
+            raise StageError("needs", f"{self.embed_instance} has not passed; run {what} --model {self.model_id} first",
                              EXIT_USAGE, missing=[self.embed_instance])
         vdir = L.vectors / self.vecdir
         vs = VecStore(vdir)

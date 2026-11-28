@@ -255,6 +255,18 @@ def _index_check(argv: list[str]) -> str | None:
         p = argv[argv.index("--profile") + 1]
         if (_profiles().get(p) or {}).get("role") != "rerank":
             return f"--profile {p}: not a rerank profile"
+    if argv[0] == "mark-profile" and "--profile" in argv:  # PKG-188: a written-out profile must be markable
+        p = argv[argv.index("--profile") + 1]
+        if not p.startswith("$") and p in _profiles() and (_profiles().get(p) or {}).get("role") not in ("embed",
+                                                                                                          "rerank"):
+            return f"--profile {p}: only embed and rerank profiles can be marked unsupported"
+        if not p.startswith("$") and p not in _profiles():
+            return f"--profile {p}: no such serve profile"
+        if "--unsupported" in argv and "--reason" not in argv:
+            return "mark-profile --unsupported needs --reason"
+    if argv[0] == "run" and len(argv) > 1 and argv[1] in ("derive", "ann") and "--adopted" in argv and (
+            "--model" in argv or "--dims" in argv):
+        return f"run {argv[1]} --adopted resolves the model and width from index.json: give neither --model nor --dims"
     return None
 
 

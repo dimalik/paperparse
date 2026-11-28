@@ -31,6 +31,16 @@ precision, S-F1) are scored under the final state; the record is keyed by the ha
 is done only when every re-check ran. A flip (an adopted winner with values) replaces the sweep's record and the
 later sweeps are re-evaluated once in the same run; an adoption is never replaced by a record without values.
 
+**Build defaults and unsupported profiles (PKG-20261128-188).** The build's default output (``index.adopted``: the
+adopted tokenizer and chunking of ``index.json: sweeps_adopted``) is read once per evaluation: an arm whose tokenizer
+/ chunking equals it needs no ``db`` / ``chunk_variant`` (R6). A serve profile marked unsupported
+(``index.unsupported``: ``serve/profiles.json`` status or ``index.json: unsupported_profiles``) drops every non-default
+arm that actually waits for it (a prerequisite whose server, or whose build's server, is that profile) as ``not
+applicable (profile P unsupported: REASON)``, recorded under ``dropped`` — the sweep becomes final on the other arms;
+a default arm waiting for it makes the sweep ``blocked`` (R12); an arm whose artefacts exist runs as before. A sweep's
+key gains the sorted marked profiles its variants reference (only when there are any; R14). S-N on a derived adopted
+set queues ``derive`` then ``ann`` with the set's width / int8 (R7).
+
 **Drive**: rounds of (evaluate as ``run_stage("sweeps")`` → perform the build requests whose server is up, each
 through ``run_stage`` of its own stage) until nothing more can be built. Exit 0: every sweep in scope is final;
 5: something waits for a server (``next`` names it); 1: an arm, a build or a sweep failed; 2: usage / preflight;
@@ -86,8 +96,10 @@ class Services:
     allow_hosted: bool = False
     max_usd: float = 0.0
     log: Callable | None = None
+    unsupported_profiles: dict | None = None   # tests: {profile: {reason, source}} instead of index.unsupported
     _status_cache: dict = field(default_factory=dict)
     _judge_cache: list | None = None
+    _unsupported_cache: dict | None = None
 
     def say(self, msg: str) -> None:
         if self.log:
@@ -109,6 +121,19 @@ class Services:
 
     def up(self, profile: str | None) -> bool:
         return bool(profile) and self.models and any(r.get("up") for r in self._status(profile))
+
+    def unsupported(self) -> dict:
+        """``{profile: {reason, source}}`` marked unsupported (``index.unsupported``; cached for this round)."""
+        if self.unsupported_profiles is not None:
+            return dict(self.unsupported_profiles)
+        if self._unsupported_cache is None:
+            try:
+                from paperparse_ext.index.unsupported import unsupported_profiles
+                self._unsupported_cache = unsupported_profiles(self.root)
+            except Exception as e:  # noqa: BLE001 - unreadable marks: none (named in the log)
+                self.say(f"warning: unsupported profiles unreadable ({type(e).__name__}: {e})")
+                self._unsupported_cache = {}
+        return dict(self._unsupported_cache)
 
     def embed_urls(self, model_id: str) -> list[str]:
         if not self.models:
@@ -172,13 +197,29 @@ class Services:
 
 # --- the base configuration ------------------------------------------------------------------------
 
-def apply_values(v: dict, values: dict, params: dict | None, inv: dict | None) -> dict:
-    """``v`` with adopted knob ``values`` (and extra search ``params``, e.g. the tuned first stage) applied."""
+def build_defaults(root: Path) -> dict | None:
+    """``{tokenizer, chunking}`` of the build's default output (``index.adopted``, R6); None when ``index.json`` is
+    unreadable or its adopted values are refused (today's defaults then apply)."""
+    try:
+        from paperparse_ext.index.adopted import build_settings
+        from paperparse_ext.index.layout import read_config
+        b = build_settings(read_config(Path(root)))
+    except (OSError, ValueError):
+        return None
+    return {"tokenizer": b["tokenizer"], "chunking": dict(b["chunking"])}
+
+
+_UNSET = object()
+
+
+def apply_values(v: dict, values: dict, params: dict | None, inv: dict | None, build: dict | None = None) -> dict:
+    """``v`` with adopted knob ``values`` (and extra search ``params``, e.g. the tuned first stage) applied
+    (``build``: the build's default output, ``build_defaults``)."""
     out = v
     if values:
         pseudo = {"id": S.BASE_ID, "params": {p: [x] for p, x in values.items()}, "default": dict(values), "base": {}}
         nv, _ = S.make_variant(pseudo, {"name": v.get("name", "base"), "values": dict(values)}, v,
-                               _native(inv or {}))
+                               _native(inv or {}), build=build)
         if nv is not None:
             out = nv
     if params:
@@ -187,9 +228,12 @@ def apply_values(v: dict, values: dict, params: dict | None, inv: dict | None) -
     return out
 
 
-def base_variant(root: Path, store, acc: dict | None = None) -> tuple[dict, dict]:
+def base_variant(root: Path, store, acc: dict | None = None, build=_UNSET) -> tuple[dict, dict]:
     """``(variant, inventory)``: the ladder's published choices (``bench/ladder.json``) with the accumulated
-    adoptions ``acc`` (``{values, params}``: the sweeps before this one) applied."""
+    adoptions ``acc`` (``{values, params}``: the sweeps before this one) applied, on the build's default output
+    (``build``; default: ``build_defaults(root)``)."""
+    if build is _UNSET:
+        build = build_defaults(root)
     from . import ladder
     inv = ladder.inventory(root, store)
     inv["sweeps"] = None  # adoptions come from ``acc`` only (C-rules PKG-186: preceding sweeps)
@@ -197,7 +241,7 @@ def base_variant(root: Path, store, acc: dict | None = None) -> tuple[dict, dict
     b = ladder._base({"chosen": lstate.get("chosen") or {}}, inv)
     v = ladder._from_base(b, "base", None)
     acc = acc or {}
-    return apply_values(v, acc.get("values") or {}, acc.get("params") or {}, inv), inv
+    return apply_values(v, acc.get("values") or {}, acc.get("params") or {}, inv, build), inv
 
 
 def _native(inv: dict) -> dict:
@@ -377,7 +421,9 @@ def _lex_current(root: Path, name: str) -> bool:
 
 
 def _tokenizer_of(name: str) -> str:
-    from paperparse_ext.corpus.ftsplan import TOKENIZERS
+    from paperparse_ext.corpus.ftsplan import DEFAULT_TOKENIZER, TOKENIZERS
+    if name == S.STOCK_TOKENIZER_VARIANT:  # the stock tokenizer on a build whose default is another (PKG-188)
+        return DEFAULT_TOKENIZER
     for t in TOKENIZERS:
         if S.lex_variant_name(t) == name:
             return t
@@ -448,6 +494,7 @@ class _Ctx:
         self.runs_dir = self.root / S.RUNS_DIR
         self.qdigest = _queries_digest(queries)
         self._judged = None  # all judgments, loaded once per evaluation (refreshed after judging)
+        self.build = build_defaults(self.root)  # the build's default output, read once per evaluation (R6)
 
 
 def _space(v: dict) -> str | None:
@@ -626,7 +673,7 @@ def _variants_of(ctx: _Ctx, sweep: dict, base: dict, inv: dict, arms) -> tuple[l
     notes = {"not_applicable": {}}
     kept, variants, same = [], [], {}
     for a in arms:
-        v, why = S.make_variant(sweep, a, base, _native(inv))
+        v, why = S.make_variant(sweep, a, base, _native(inv), build=ctx.build)
         if v is None and "cannot be composed" in (why or ""):
             notes["blocked"] = why
         if v is not None:
@@ -683,10 +730,41 @@ def _pool_digest(ctx: _Ctx, names: Sequence[str]) -> str:
     return _key(grades=sorted((q, c, (judged.get(q) or {}).get(c)) for q, c in pairs))
 
 
+def _referenced_profiles(ctx: _Ctx, variants) -> set:
+    """The serve profiles the variants reference statically: the embedder's, the reranker's ``endpoint_profile``,
+    the llm profile of ``text_form`` ``hdr_llm``."""
+    from paperparse_ext.corpus import models
+    out = set()
+    for v in variants:
+        if v.get("embedder"):
+            try:
+                sp = models.spec(v["embedder"])
+                if sp.local and sp.serve_profile:
+                    out.add(sp.serve_profile)
+            except ValueError:
+                pass
+        if (v.get("rerank") or {}).get("endpoint_profile"):
+            out.add(v["rerank"]["endpoint_profile"])
+        if v.get("text_form") == "hdr_llm":
+            out.add(ctx.services.llm_profile() or "llm")
+    return out
+
+
 def _search_key(ctx: _Ctx, sweep: dict, base: dict, ref: dict, variants, jm: str) -> str:
-    return _key(kind="search", sweep=S.sweep_sha256(sweep), base=base, ref=ref, split=ctx.split["sha256"],
-                queries=ctx.qdigest, judge=jm, judgments=_pool_digest(ctx, [v["name"] for v in variants]),
-                arms=_fingerprints(ctx, variants))
+    parts = dict(kind="search", sweep=S.sweep_sha256(sweep), base=base, ref=ref, split=ctx.split["sha256"],
+                 queries=ctx.qdigest, judge=jm, judgments=_pool_digest(ctx, [v["name"] for v in variants]),
+                 arms=_fingerprints(ctx, variants))
+    marked = sorted(_referenced_profiles(ctx, variants) & set(ctx.services.unsupported()))
+    if marked:  # R14: profile names only (a reworded reason re-runs nothing); absent without marks
+        parts["unsupported"] = marked
+    return _key(**parts)
+
+
+def _waits_for_unsupported(needs: list, uns: dict) -> str | None:
+    """The first (by name) marked profile a prerequisite waits for: its ``server`` or a build's ``server`` (R11)."""
+    hit = sorted({p for n in needs for p in [n.server, *[(b or {}).get("server") for b in n.build or []]]
+                  if p and p in uns})
+    return hit[0] if hit else None
 
 
 def _eval_search(ctx: _Ctx, sweep: dict, base: dict, inv: dict, acc: dict, *, fix=None, old: dict | None = None,
@@ -723,8 +801,20 @@ def _eval_search(ctx: _Ctx, sweep: dict, base: dict, inv: dict, acc: dict, *, fi
                                                f"start"]}
     pend: list[Need] = []
     run_v, run_a = [], []
+    uns = ctx.services.unsupported()
     for a, v in zip(kept, [x for x in variants if not x["name"].endswith(S.TWIN_SUFFIX)]):
         needs = prerequisites(ctx.root, v, ctx.services, ctx.texts, sweep_where=sweep["where"])
+        prof = _waits_for_unsupported(needs, uns) if needs and uns else None
+        if prof:  # R11–R13: the arm waits for a profile marked unsupported
+            reason = uns[prof].get("reason") or ""
+            if a.get("default"):  # R12: a default arm is never dropped
+                why = f"default arm needs profile {prof} (unsupported: {reason})"
+                return {**rec, "status": "blocked", "why": why,
+                        "key": _key(kind="blocked", sweep=S.sweep_sha256(sweep), base=base,
+                                    why=f"default arm needs profile {prof}")}
+            rec["not_applicable"][a["name"]] = f"not applicable (profile {prof} unsupported: {reason})"
+            rec.setdefault("dropped", {})[a["name"]] = {"profile": prof, "reason": reason}
+            continue  # neither its needs nor its builds are queued; its twin is left out with it
         if needs and not a["selectable"]:
             rec["not_run"][a["name"]] = "; ".join(n.what for n in needs)
             continue
@@ -759,6 +849,10 @@ def _eval_search(ctx: _Ctx, sweep: dict, base: dict, inv: dict, acc: dict, *, fi
     sel = S.select(sweep, ev, run_a + twins)
     adoption = S.confirm(sweep, sel, ev)
     rec = _finish(rec, sel, adoption, run_a, jm, sweep)
+    if rec.get("dropped") and not any(a["selectable"] and not a.get("default") for a in run_a) and \
+            rec.get("status") in (None, "default kept"):
+        rec.update(status="default kept", why=f"no candidate left: {len(rec['not_applicable'])} arm(s) not applicable, "
+                                              f"{len(rec['dropped'])} of them dropped (profile unsupported)")
     rec = _not_final_judge(rec, sel, jm, note, required=ctx.services.judge == "require")
     for a in run_a:
         a.pop("variant", None)
@@ -842,13 +936,23 @@ def _eval_first_stage(ctx: _Ctx, sweep: dict, base: dict, inv: dict, acc: dict, 
     if not base.get("embedder"):
         return {"status": "pending", "why": "needs an adopted dense arm (S-E / ladder step 2) for its vector set"}
     vset = vector_set_of(base)
-    if "@" in vset or vset.endswith(".i8"):
-        return {"status": "blocked", "why": f"the adopted vector set vectors/{vset} is derived (width / int8); the "
-                                            f"ann stage builds first stages only for embedded sets",
-                "key": _key(kind="ann-blocked", vset=vset)}
+    vf = base.get("vector_form") or {}
+    dims, int8 = vf.get("dims") or None, vf.get("dtype") == "int8"
+    derived = bool(dims or int8)
+    form, cv = base.get("text_form") or "hdr", base.get("chunk_variant")
+    if derived:  # R7: the derive stage writes it (a set derive_vectors made already is adopted, not rewritten)
+        src = _set_name(base)
+        smeta = VecStore(ctx.root / "vectors" / src).meta() if (ctx.root / "vectors" / src).is_dir() else {}
+        if not smeta.get("shards"):
+            return {"status": "pending", "why": f"needs the vector set vectors/{src} (its derived form vectors/{vset})"}
+        if not _stage_current(ctx.root, f"derive.{vset}"):
+            ctx.builds.append({"kind": "derive", "model": base["embedder"], "text_form": form, "variant": cv,
+                               "dims": dims, "int8": int8, "where": sweep["where"], "sweep": sweep["id"]})
     meta = VecStore(ctx.root / "vectors" / vset).meta() if (ctx.root / "vectors" / vset).is_dir() else {}
-    if not meta.get("shards"):
+    if not meta.get("shards") and not derived:
         return {"status": "pending", "why": f"needs the vector set vectors/{vset}"}
+    if not meta.get("shards"):
+        meta = smeta  # the derived set has the source's rows
     n_rows = int(meta.get("n") or 0)
     grid, clamped = _ann_grid(sweep, n_rows)
     types = list(sweep["params"].get("ann.type") or ["hnsw"])
@@ -865,14 +969,19 @@ def _eval_first_stage(ctx: _Ctx, sweep: dict, base: dict, inv: dict, acc: dict, 
     missing = [c for r, c in found if r is None]
     if missing or not current:
         ctx.builds.append({"kind": "ann", "model": base["embedder"], "grid": grid, "types": types,
-                           "text_form": base.get("text_form") or "hdr", "variant": base.get("chunk_variant"),
+                           "text_form": form, "variant": cv, "dims": dims, "int8": int8,
                            "where": sweep["where"], "sweep": sweep["id"]})
+        opt = (f" --text-form {form}" if form != "hdr" else "") + (f" --variant {cv}" if cv else "") + \
+            (f" --dims {dims}" if dims else "") + (" --int8" if int8 else "")
+        cmds = [f"paperparse-index run ann --model {base['embedder']} --types {','.join(types)}{opt}"
+                f" --index {shlex_index(ctx.root)} (index.json ann_grid = the sweep's grid)"]
+        if derived and not _stage_current(ctx.root, f"derive.{vset}"):
+            cmds.insert(0, f"paperparse-index run derive --model {base['embedder']}{opt} --index "
+                           f"{shlex_index(ctx.root)}")
         return {"status": "pending", "clamped": clamped,
                 "why": f"needs the ann recall table of vectors/{vset} over every combination of the sweep's grid "
                        f"({len(missing)} of {len(combos)} missing" + ("" if current else f"; {inst} not current") + ")",
-                "commands": [f"paperparse-index run ann --model {base['embedder']} --types {','.join(types)}"
-                             + (f" --variant {base['chunk_variant']}" if base.get("chunk_variant") else "")
-                             + f" --index {shlex_index(ctx.root)} (index.json ann_grid = the sweep's grid)"]}
+                "commands": cmds}
     floors = sweep.get("floors") or {"recall_at_100": 0.95, "recall_at_10": 0.97}
     order = {t: i for i, t in enumerate(types)}
     table = []
@@ -955,6 +1064,13 @@ def _eval_graph(ctx: _Ctx, sweep: dict, base: dict, inv: dict, acc: dict, old=No
         return {"status": "pending", "why": f"needs the citation graph ({type(e).__name__}: {e})"}
     try:
         needs = prerequisites(ctx.root, bv, ctx.services, ctx.texts, sweep_where=sweep["where"])
+        uns = ctx.services.unsupported()
+        prof = _waits_for_unsupported(needs, uns) if needs and uns else None
+        if prof:  # R12: the base arm is the default arm here
+            return {"status": "blocked", "why": f"default arm needs profile {prof} (unsupported: "
+                                                f"{uns[prof].get('reason') or ''})",
+                    "key": _key(kind="blocked", sweep=S.sweep_sha256(sweep), base=base,
+                                why=f"default arm needs profile {prof}")}
         if needs:
             return _pending({}, needs, ctx, sweep["id"])
         meta = _execute(ctx, [bv])
@@ -1044,7 +1160,7 @@ def _run_one(ctx: _Ctx, sweep: dict, base: dict, inv: dict, acc: dict, old: dict
             return rec
         first = rec
         if rec.get("status") == "adopted":  # pass 2 around pass 1's winner
-            base2 = apply_values(base, rec["adopted_values"], None, inv)
+            base2 = apply_values(base, rec["adopted_values"], None, inv, ctx.build)
             rec2 = _eval_search(ctx, sweep, base2, inv, acc, pass_ref=rec["adopted_values"])
             if rec2.get("status") not in S.FINAL:
                 return rec2  # pass 2 cannot finish now: the sweep stays pending / failed
@@ -1086,7 +1202,7 @@ def _iterate(ctx: _Ctx, sweep: dict, base: dict, inv: dict, acc: dict, old: dict
     steps = [{k: first.get(k) for k in ("adopted_arm", "why")}]
     last = first
     while len(records) < MAX_ITERATE and len(held) < len(sweep["params"]):
-        base2 = apply_values(base, values, None, inv)
+        base2 = apply_values(base, values, None, inv, ctx.build)
         rec, cur = step(len(records), base2, pass_ref=values, fix=dict(held))
         currents.append(cur)
         records.append(rec)
@@ -1144,7 +1260,7 @@ def _walk(ctx: _Ctx, scope: set, services: Services) -> None:
             st["sweeps"][sid] = {**old, "status": "pending", "why": f"needs {', '.join(deps)} first"}
             acc = _acc_add(acc, st["sweeps"][sid])
             continue
-        base, inv = base_variant(ctx.root, ctx.store, acc)
+        base, inv = base_variant(ctx.root, ctx.store, acc, ctx.build)
         services.say(f"{sid}: {sweep['title']}")
         rec = _run_one(ctx, sweep, base, inv, acc, old)
         if rec.pop("_current", False):
@@ -1174,7 +1290,7 @@ def _recheck(ctx: _Ctx, services: Services) -> bool:
         sid = sweep["id"]
         prev = st["sweeps"].get(sid) or {}
         fix = {p: final["values"].get(p, sweep["default"][p]) for p in (sweep.get("recheck_fix") or [])}
-        base, inv = base_variant(ctx.root, ctx.store, final)
+        base, inv = base_variant(ctx.root, ctx.store, final, ctx.build)
         rec = _eval_search(ctx, sweep, base, inv, final, fix=fix, prefix=RECHECK_PREFIX)
         if rec.get("status") not in S.FINAL:
             out[sid] = {"status": "not run", "why": rec.get("why")}
@@ -1219,6 +1335,7 @@ def evaluate(root: Path, store, cfg: dict, services: Services, *, only: Sequence
     state["sweeps_sha256"] = cfg.get("sha256")
     state["split_sha256"] = split_doc["sha256"]
     state["start"] = acc0
+    state["unsupported_profiles"] = services.unsupported()  # the marks in effect for this evaluation (R15)
     ctx = _Ctx(root, store, queries, info, links, services, state, cfg, split_doc, acc0)
     scope = {s["id"] for s in cfg["sweeps"] if not only or s["id"] in only}
     _walk(ctx, scope, services)
@@ -1256,9 +1373,12 @@ def perform_build(root: Path, b: dict, services: Services) -> str:
     elif k == "embed":
         r = SI.chunk_vectors(root, b["model"], b.get("variant"), endpoints=services.embed_urls(b["model"]) or None,
                              text_form=b.get("text_form") or "hdr")
+    elif k == "derive":
+        r = SI.derive_stage(root, b["model"], text_form=b.get("text_form") or "hdr", variant=b.get("variant"),
+                            dims=b.get("dims"), int8=bool(b.get("int8")))
     elif k == "ann":
         r = SI.ann_grid(root, b["model"], b["grid"], types=b.get("types"), text_form=b.get("text_form") or "hdr",
-                        variant=b.get("variant"))
+                        variant=b.get("variant"), dims=b.get("dims"), int8=bool(b.get("int8")))
         r = {"vector_set": r["vector_set"], "rows": len(r["rows"])}
     else:
         raise ValueError(f"unknown build {k!r}")
@@ -1365,12 +1485,13 @@ def _gpu_next(root: Path, cmd: str | None) -> str | None:
 
 def next_server(state: dict, scope: Sequence[str]) -> str | None:
     """The next action: start the first pending sweep's server, or — when that server already runs — the
-    exact command it waits for."""
+    exact command it waits for. A profile marked unsupported (``state.unsupported_profiles``) is never named."""
+    marked = set(state.get("unsupported_profiles") or {})
     for sid in scope:
         st = state["sweeps"].get(sid) or {}
         if st.get("status") != "pending":
             continue
-        down = [s for s in st.get("servers") or [] if s not in (st.get("servers_up") or [])]
+        down = [s for s in st.get("servers") or [] if s not in (st.get("servers_up") or []) and s not in marked]
         if down:
             prof = down[0] if down[0] != "llm" else "llm-qwen3.8-27b"
             return f"{sid}: scripts/serve-model.sh {prof} start"
@@ -1489,6 +1610,15 @@ def preflight(root: Path, cfg: dict, *, where: str = "S", allow_hosted: bool = F
         for m in nref:
             errors.append(f"no rerank smoke reference for {m}: paperparse-index rerank-smoke --profile <p> "
                           f"--make-reference --weights <dir>")
+    try:
+        from paperparse_ext.index.unsupported import unsupported_profiles
+        marked = unsupported_profiles(root)
+    except Exception:  # noqa: BLE001 - unreadable marks: none
+        marked = {}
+    checks["unsupported_profiles"] = marked
+    for p_, m in marked.items():
+        warnings.append(f"profile {p_} is marked unsupported ({m.get('source')}): {m.get('reason')} — the arms that "
+                        f"wait for it are dropped (not applicable); it is never started")
     need_bytes = _disk_estimate(root, scope)
     free = free_bytes(root)
     checks["disk"] = {"free_bytes": free, "needed_bytes": need_bytes}
@@ -1545,6 +1675,8 @@ def _disk_estimate(root: Path, scope) -> int:
             continue
     n_any = max((n for n, _ in meta.values()), default=0)
     arm = _adopted_arm(root) or models.LOCAL_ARMS[0]
+    build = build_defaults(root) or {}
+    bck = build.get("chunking") or {"max_tokens": 400, "overlap": 0.0}
     seen: set = set()
     total = 0
 
@@ -1577,7 +1709,7 @@ def _disk_estimate(root: Path, scope) -> int:
                     if name != slug(mid):
                         add(f"vectors/{name}", n * dims * 2, (vdir / name).is_dir())
         for t in p.get("tokenizer") or []:
-            nm = S.lex_variant_name(t)
+            nm = S.lex_variant_name(t, build.get("tokenizer"))
             if nm:
                 add(f"corpus.{nm}.sqlite", db, (root / f"corpus.{nm}.sqlite").is_file())
         if "chunk.max_tokens" in p:
@@ -1586,7 +1718,7 @@ def _disk_estimate(root: Path, scope) -> int:
             for mt in p["chunk.max_tokens"]:
                 for ov in p.get("chunk.overlap") or [0.0]:
                     nm = S.chunk_variant_name(mt, ov)
-                    if nm == "c400-o0":
+                    if nm == S.chunk_variant_name(bck["max_tokens"], bck["overlap"]):  # the build's own chunks/
                         continue
                     scale = 400.0 / float(mt) * (1.0 + float(ov))
                     add(f"chunks.{nm}", db * scale, (root / f"chunks.{nm}").is_dir())
@@ -1653,7 +1785,10 @@ def plan(root: Path, cfg: dict, *, where: str = "S", allow_hosted: bool = False,
             "est_gpu_hours_total": round(gpu_total, 2), "est_cpu_hours_total": round(cpu_total / 3600.0, 3),
             "estimates_note": "GPU-hours are the design's [est.] figures; CPU seconds = arms × queries × the "
                               "ladder's measured p50 latency (none measured: null)",
-            "sweeps": rows, "preflight": pf, "next": _gpu_next(root, next_server(state, [r["id"] for r in rows]))}
+            "sweeps": rows, "preflight": pf, "unsupported_profiles": pf["checks"].get("unsupported_profiles") or {},
+            "next": _gpu_next(root, next_server({**state, "unsupported_profiles": {
+                **(state.get("unsupported_profiles") or {}), **(pf["checks"].get("unsupported_profiles") or {})}},
+                [r["id"] for r in rows]))}
 
 
 def bundle(root: Path, out: Path) -> dict:

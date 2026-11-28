@@ -410,10 +410,18 @@ def chunk_variant_name(max_tokens, overlap) -> str:
     return f"c{int(max_tokens)}-o{int(round(float(overlap) * 100))}"
 
 
-def lex_variant_name(tokenizer: str) -> str | None:
+STOCK_TOKENIZER_VARIANT = "unicode61"  # the stock tokenizer as a variant, on a build whose default is another
+
+
+def lex_variant_name(tokenizer: str, build_default: str | None = None) -> str | None:
+    """The ``lex --variant`` name of ``tokenizer``; None when it is the build's default tokenizer (``build_default``,
+    else the stock ``unicode61 remove_diacritics 2``). PKG-188: on a build whose default is another tokenizer the stock
+    one is the variant ``unicode61``."""
     from paperparse_ext.corpus.ftsplan import DEFAULT_TOKENIZER
-    if tokenizer == DEFAULT_TOKENIZER:
+    if tokenizer == (build_default or DEFAULT_TOKENIZER):
         return None
+    if tokenizer == DEFAULT_TOKENIZER:
+        return STOCK_TOKENIZER_VARIANT
     if tokenizer.startswith("porter"):
         return "porter"
     if "tokenchars" in tokenizer:
@@ -421,10 +429,14 @@ def lex_variant_name(tokenizer: str) -> str | None:
     return "tok-" + hashlib.sha256(tokenizer.encode()).hexdigest()[:8]
 
 
-def make_variant(sweep: dict, arm: dict, base: dict, native: dict | None = None) -> tuple[dict | None, str | None]:
+def make_variant(sweep: dict, arm: dict, base: dict, native: dict | None = None,
+                 build: dict | None = None) -> tuple[dict | None, str | None]:
     """``(findbench-variants/3 variant, None)`` for an arm on top of ``base`` (the adopted configuration), or
     ``(None, why)`` when the combination does not apply (e.g. a width above the arm's native width).
-    ``native``: ``{model_id: native width}``."""
+    ``native``: ``{model_id: native width}``. ``build`` (PKG-188, R6): the build's default output
+    ``{tokenizer, chunking: {max_tokens, overlap}}`` (``index.adopted.build_settings``): a tokenizer / chunking equal
+    to it maps to no ``db`` / ``chunk_variant``, any other value (today's defaults included) to a variant; None:
+    today's defaults are the build's."""
     from paperparse_ext.corpus import models
     v = copy.deepcopy(base)
     v.update(copy.deepcopy(sweep.get("base") or {}))
@@ -476,7 +488,7 @@ def make_variant(sweep: dict, arm: dict, base: dict, native: dict | None = None)
         elif p == "rerank_input":
             rr = None if rr is None else {**rr, "input": val}
         elif p == "tokenizer":
-            name = lex_variant_name(val)
+            name = lex_variant_name(val, (build or {}).get("tokenizer"))
             if name:
                 v["db"] = name
             else:
@@ -488,9 +500,10 @@ def make_variant(sweep: dict, arm: dict, base: dict, native: dict | None = None)
         elif p.startswith("graph."):
             pass  # citation expansion is scored from the base arm's run lines (rule graph)
     if "chunk.max_tokens" in vals or "chunk.overlap" in vals:
+        bck = (build or {}).get("chunking") or {"max_tokens": 400, "overlap": 0.0}
         mt = vals.get("chunk.max_tokens", 400)
         ov = vals.get("chunk.overlap", 0.0)
-        if int(mt) == 400 and float(ov) == 0.0:
+        if int(mt) == int(bck["max_tokens"]) and float(ov) == float(bck["overlap"]):
             v.pop("chunk_variant", None)
         else:
             v["chunk_variant"] = chunk_variant_name(mt, ov)

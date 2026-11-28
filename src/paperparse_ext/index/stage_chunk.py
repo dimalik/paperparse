@@ -38,6 +38,12 @@ per-paper error.
 overlap}}``, ``corpus.chunker.ChunkConfig``) writes the chunk set ``chunks.<NAME>/`` and
 ``reports/sample-papers.<NAME>.tsv`` under the manifest ``chunk.<NAME>`` (the input of ``embed
 --variant NAME``), with the same rich configuration.
+
+The default chunk set ``chunks/`` is made with the adopted chunking (``index.json: sweeps_adopted.values``
+``chunk.max_tokens`` / ``chunk.overlap`` through ``index.adopted``, PKG-20261128-188), built by the same
+``ChunkConfig.from_dict`` call as a variant, so its shards equal those of the matching ``chunks.<NAME>/``. A
+chunking other than ``ChunkConfig()`` enters the input hash under ``chunking`` (absent in the default case); the
+report's params echo the effective chunking and ``chunking_source``.
 """
 
 from __future__ import annotations
@@ -396,7 +402,22 @@ class ChunkStage(Stage):
         except ValueError as e:
             raise StageError("usage", f"index.json {e}", EXIT_USAGE)
 
+    def effective_chunking(self, cfg: dict) -> tuple["chunker.ChunkConfig", str]:
+        """``(ChunkConfig, source)``: a variant's own, else the adopted one (``index.adopted``; exit 2 on a bad
+        value), made by the same ``from_dict`` call as ``with_variant``."""
+        if self.variant is not None:
+            return self.chunking, "chunk_variants"
+        from .adopted import build_settings
+        try:
+            s = build_settings(cfg)
+        except ValueError as e:
+            raise StageError("usage", f"index.json {e}", EXIT_USAGE)
+        if s["source"]["chunking"] == "default":
+            return chunker.ChunkConfig(), "default"
+        return chunker.ChunkConfig.from_dict(dict(s["chunking"])), "sweeps_adopted"
+
     def validate_options(self, options: dict, cfg: dict) -> None:
+        self.effective_chunking(cfg)
         if self._rich(cfg).table_row:  # preflight: table rows read HTML grids through BeautifulSoup
             try:
                 import bs4  # noqa: F401
@@ -446,6 +467,13 @@ class ChunkStage(Stage):
             ins["cited_titles_sha256"] = titles_digest(ctx.root)
         if self.variant is not None:
             ins["variant"] = {"name": self.variant, "chunking": self.chunking.as_dict()}
+        else:  # the adopted chunking: a key only when it is not ChunkConfig() (R2)
+            try:
+                ck, _ = self.effective_chunking(ctx.cfg)
+                if ck != chunker.ChunkConfig():
+                    ins["chunking"] = ck.as_dict()
+            except StageError as e:
+                ins["chunking"] = f"invalid: {e}"
         return ins
 
     def shard_sha256(self, ctx, name):
@@ -471,11 +499,13 @@ class ChunkStage(Stage):
                     and (not cite or (ctx.shard(CITE_PREFIX + n) and (cdir / f"{CITE_PREFIX}{n}.jsonl.gz").is_file())))
 
         todo = [(n, items) for n, items in shards if not done(n)]
+        chunking, ck_src = self.effective_chunking(ctx.cfg)
         ctx.log(f"{len(rows)} papers in {len(shards)} shards; {len(todo)} to do"
-                + (f" (variant {self.variant}: {self.chunking.as_dict()})" if self.variant else "")
+                + (f" (variant {self.variant}: {chunking.as_dict()})" if self.variant else "")
+                + (f" (chunking {chunking.as_dict()}, {ck_src})" if not self.variant and ck_src != "default" else "")
                 + (f"; rich {rich.as_dict()}" if rich.any else ""))
         opts = {"out_dir": str(cdir), "rich": rich.as_dict() if rich.any else None,
-                "chunking": self.chunking.as_dict(), "titles_sha256": None}
+                "chunking": chunking.as_dict(), "titles_sha256": None}
         if cite:
             mp = L.root / META_FILE
             opts["titles_sha256"] = file_sha256(mp) if mp.is_file() else None
@@ -527,7 +557,8 @@ class ChunkStage(Stage):
         params = {"shard_papers": ctx.cfg.get("shard_papers"), "seed": seed, "workers": ctx.workers,
                   "equation_dense": {"value": ctx.cfg.get("equation_dense"), "status": "unused"},
                   "chunker_sha256": file_sha256(CHUNKER_PATH)}
-        params.update(rich=rich.as_dict(), variant=self.variant, chunking=self.chunking.as_dict(), chunk_dir=rel)
+        params.update(rich=rich.as_dict(), variant=self.variant, chunking=chunking.as_dict(), chunking_source=ck_src,
+                      chunk_dir=rel)
         return StageResult(numbers=nums, examples=errors, summary=summary, errors_file=f"{rel}/errors.jsonl",
                            params=params)
 

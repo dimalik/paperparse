@@ -4,7 +4,9 @@ Commands: ``init``, ``preflight``, ``run <stage>``, ``status``, ``gate pilot``, 
 ``verify --stage NAME``, ``verify-release``, ``pull``, ``defaults set``, ``parity``, ``latency``, ``skill-text``
 (PKG-184, ``index.release_cli``), ``compact --model ID`` (fold a vector set's delta into it and its first stages), ``refvec make --model ID --endpoint URL`` (laptop: reference vectors for
 the embed smoke, written to ``serve/refvec/<slug>.json``), ``rerank-smoke --profile P`` (the fixed-pair smoke of a
-running rerank server, exit 5 when it fails; ``--make-reference --weights DIR``: the model card's scores). Each prints one JSON object on stdout; human-readable lines go to stderr
+running rerank server, exit 5 when it fails; ``--make-reference --weights DIR``: the model card's scores),
+``mark-profile --profile P (--unsupported --reason TEXT | --supported)`` (PKG-188: ``index.json:
+unsupported_profiles``; the sweeps drop the arms that wait for a marked profile; ``index.unsupported``). Each prints one JSON object on stdout; human-readable lines go to stderr
 (and, for stages, to ``logs/<stage>.log``). An unexpected error prints one JSON error object; its
 traceback goes to ``logs/cli.log`` only.
 
@@ -128,6 +130,10 @@ def _build() -> argparse.ArgumentParser:
     p.add_argument("--max-usd", type=float, metavar="X", help="embed: the cap for a hosted comparison arm (required)")
     p.add_argument("--variant", metavar="NAME", help="build a variant named in index.json (lex_variants, chunk_variants); embed: the chunk set chunks.<NAME>/")
     p.add_argument("--types", metavar="T,T", help="ann: first stages to build and measure (hnsw,binary,ivfpq)")
+    p.add_argument("--adopted", action="store_true",
+                   help="derive / ann: the adopted model, text form, width and int8 of index.json sweeps_adopted")
+    p.add_argument("--dims", type=_positive, metavar="N", help="derive / ann: the Matryoshka width of a derived set")
+    p.add_argument("--int8", action="store_true", help="derive / ann: the int8 form of a derived set")
     p.add_argument("--smoke", action="store_true",
                    help="enrich: the first 5 papers only, no manifest (exit 0 when all give valid records)")
     p.add_argument("--allow-full", action="store_true", help="ctx: run the pilot-only context pass on a full index")
@@ -176,6 +182,15 @@ def _build() -> argparse.ArgumentParser:
                         "(needs --weights; no server)")
     p.add_argument("--weights", metavar="DIR", help="--make-reference: the weights at the profile's revision")
     p.add_argument("--device", default="cpu", help="--make-reference: cpu (default) or cuda")
+    p = cmd("mark-profile", "mark a serve profile unsupported (or supported again) in index.json: the sweeps "
+                            "drop the arms that wait for it (exit 2: refused, see error.code)")
+    p.add_argument("--profile", required=True, metavar="P", help="an embed or rerank serve profile")
+    g = p.add_mutually_exclusive_group(required=True)
+    g.add_argument("--unsupported", action="store_true", help="mark it unsupported (needs --reason)")
+    g.add_argument("--supported", action="store_true", help="remove the mark of index.json")
+    p.add_argument("--reason", metavar="TEXT", help="one line, 1-500 characters: why it cannot be served")
+    p.add_argument("--sweeps", metavar="FILE", help="the sweep file whose default arms are checked (default "
+                                                   "configs/sweeps-85k.json)")
     p = cmd("verify-release", "re-hash every file release.json lists (a pulled copy: its present tiers); exit 1 "
                               "naming the files that differ")
     p.add_argument("--quick", action="store_true", help="sizes only (no hashing)")
@@ -438,7 +453,8 @@ def _run(a) -> int:
                                       "model": a.model, "text_form": a.text_form, "endpoint": a.endpoint,
                                       "max_usd": a.max_usd, "types": a.types, "allow_full": a.allow_full,
                                       "steps": a.steps, "rerank_profile": a.rerank_profile,
-                                      "allow_incomplete_sweeps": a.allow_incomplete_sweeps},
+                                      "allow_incomplete_sweeps": a.allow_incomplete_sweeps,
+                                      "adopted": a.adopted, "dims": a.dims, "int8": a.int8},
                              variant=a.variant)
     _print(report)
     for w in report.get("warnings") or []:
@@ -582,6 +598,9 @@ def _gate(a) -> int:
                 m = load_manifest(L, n)
                 if manifest_passes(m) and m.get("warnings"):
                     warnings.append({"stage": n, "warnings": list(m["warnings"])})
+            role = _gate_role(s.name, cfg)
+            if role == "optional" and not names:  # e.g. derive when the adopted vector form is the stored one
+                continue
             try:
                 ok, why = stage_current(L, cfg, s.name)
                 extra = instance_warnings(L, cfg, s.name)
@@ -589,6 +608,9 @@ def _gate(a) -> int:
                 ok, why, extra = False, f"{s.name} cannot be loaded: {type(e).__name__}: {e}", []
             if extra:
                 warnings.append({"stage": s.name, "warnings": extra})
+            if not ok and role == "optional":
+                warnings.append({"stage": s.name, "warnings": [f"optional stage not current: {why}"]})
+                continue
             if not ok:
                 failing.append({"stage": s.name, "status": "done" if stage_passes(L, s.name, cfg) else "incomplete",
                                 "gate": None, "reason": why, "failed_checks": [], "instances": names})
@@ -774,6 +796,27 @@ def _rerank_smoke(a) -> int:
     return EXIT_OK if res["ok"] else 5
 
 
+def _mark_profile(a) -> int:
+    from . import unsupported as U
+    if not (Path(a.index) / "index.json").is_file():
+        return _fail("not_found", f"no index.json in {a.index}", 3)
+    try:
+        if a.unsupported:
+            if a.reason is None:
+                return _fail("usage", "--unsupported needs --reason TEXT", EXIT_USAGE)
+            out = U.mark(Path(a.index), a.profile, a.reason, sweeps_file=Path(a.sweeps) if a.sweeps else None)
+        else:
+            if a.reason is not None:
+                return _fail("usage", "--supported takes no --reason", EXIT_USAGE)
+            out = U.unmark(Path(a.index), a.profile)
+    except U.MarkError as e:
+        return _fail(e.code, str(e), EXIT_USAGE)
+    _say(f"{out['profile']}: " + (f"unsupported ({out['source']}): {out['reason']}" if out["unsupported"] else
+                                  "supported (no mark in index.json)") + ("" if out["changed"] else " (unchanged)"))
+    _print(out)
+    return EXIT_OK
+
+
 def _compact(a) -> int:
     from .stage_ann import compact
 
@@ -824,6 +867,8 @@ def main(argv: list[str] | None = None) -> int:
             return _rerank_smoke(a)
         if a.cmd == "compact":
             return _compact(a)
+        if a.cmd == "mark-profile":
+            return _mark_profile(a)
         if a.cmd in ("verify-release", "pull", "defaults", "parity", "latency", "skill-text"):
             from . import release_cli
             return release_cli.dispatch(a, _print, _say, _fail)

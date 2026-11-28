@@ -179,11 +179,13 @@ def test_s_n_uses_the_whole_grid_on_the_adopted_vector_set(idx, tmp_path, monkey
     assert st["adopted_params"] == {"ann_key": "M32-efc200", "ef_search": 64}
 
 
-def test_s_n_on_a_derived_vector_set_is_blocked_with_its_reason(idx, tmp_path, monkeypatch):
+def test_s_n_on_a_derived_vector_set_waits_for_its_recall_table(idx, tmp_path, monkeypatch):
+    """PKG-188 (R7) replaced the PKG-186 "blocked" outcome: the derived set's first stage is built (derive, then
+    ann with its width); the full check is in test_findbench_sweep_unsupported.py (A7)."""
     _dense_index(idx, monkeypatch, {"dims": 256})
     SR.drive(idx, sweeps_file=_file(tmp_path, [SN]), where="L", judge="off", check_preflight=False, rounds=1)
     st = S.load_state(idx)["sweeps"]["S-N"]
-    assert st["status"] == "blocked" and f"vectors/{M}@256" in st["why"] and "derived" in st["why"]
+    assert st["status"] == "pending" and f"vectors/{M}@256" in st["why"] and "4 of 4 missing" in st["why"]
 
 
 def test_ann_tuning_is_dropped_when_a_later_sweep_changes_first_stage_or_vector_set():

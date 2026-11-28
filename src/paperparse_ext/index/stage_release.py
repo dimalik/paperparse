@@ -17,7 +17,13 @@
    ``parity --serving`` and ``latency`` are run and recorded as ``gates.G-PAR`` / ``gates.G-REL``; with it down
    they are recorded ``not run`` and ``next`` names the two commands. A sample's gates are measured on the laptop.
 
-Blocking checks: ``files_unverified`` = 0 (every listed file present, hashed and unchanged), ``release_sha256_ok`` =
+``defaults`` also records ``build`` (what the default output really is: the tokenizer and chunking of the ``lex`` /
+``chunk`` reports, the default vector set when it has shards, the first stage built for it) and ``not_applied`` (every
+adopted value the build does not apply; PKG-20261128-188, R8). ``release.json: sweeps`` (only with content) lists the
+sweeps' dropped arms, blocked sweeps and unsupported profiles (``release.sweeps_record``); the report prints them.
+
+Blocking checks: ``defaults_not_applied`` = 0 when ``index.json`` carries ``sweeps_adopted`` (a full build, the sample
+S2; advisory otherwise — the pilot S1's default output is by construction the pre-sweep one), ``files_unverified`` = 0 (every listed file present, hashed and unchanged), ``release_sha256_ok`` =
 1, ``catalog_stray_versions`` = 0 (no catalog version of a dropped paper: ``in_corpus`` would count it; addendum
 C-rules PKG-175 — ``identity`` removes them, rerun ``identity`` then ``refs``; ``preflight`` already refuses, exit 2,
 before anything is written). Advisory: ``files_tier_x`` = 0 (files
@@ -26,6 +32,7 @@ no tier rule names), ``G-PAR`` / ``G-REL`` failures. Gate role ``optional``: ``g
 
 from __future__ import annotations
 
+import json
 import shlex
 from pathlib import Path
 
@@ -124,7 +131,8 @@ class ReleaseStage(Stage):
         counts = {"papers": len(papers), "files": len(files), "bytes": sum(int(e["bytes"]) for e in files),
                   "text_tars": len(text), "enrich_tars": len(enrich), "figure_shards": len(trees),
                   "result_tuples": R.tuple_count(root)}
-        rel = R.build_release(root, ctx.cfg, files=files, defaults=defaults, counts=counts)
+        sweeps = R.sweeps_record(root, ctx.cfg)
+        rel = R.build_release(root, ctx.cfg, files=files, defaults=defaults, counts=counts, sweeps=sweeps)
         R.write_release(root, rel)
         check = R.verify(root, stamps=stamps, workers=max(4, ctx.workers))
         ctx.record_shard("release.json", rel["release_sha256"], len(files))
@@ -133,12 +141,29 @@ class ReleaseStage(Stage):
             for k, v in gates.items():
                 R.record_gate(root, k, v)
         tier_x = [e["path"] for e in files if e["tier"] == "X"]
+        not_applied = defaults.get("not_applied") or []
         ctx.result_numbers = {"unverified": len(check["bad"]), "sha_ok": int(bool(check["release_sha256_ok"])),
-                              "stray": len(stray), "tier_x": len(tier_x), "gates": gates}
+                              "stray": len(stray), "tier_x": len(tier_x), "gates": gates,
+                              "not_applied": len(not_applied)}
         ctx.next_cmds = next_cmds
         lines = [f"release {rel['release']} ({rel['kind']}): {len(files)} files, {counts['bytes'] / 1e9:.3f} GB; "
                  f"tiers " + ", ".join(f"{k} {v['bytes'] / 1e9:.3f} GB" for k, v in rel["tiers"].items()),
                  f"sweeps: {sw_status} ({sw_why})"]
+        b = defaults.get("build") or {}
+        lines.append(f"default output: tokenizer {b.get('tokenizer')!r}, chunking {b.get('chunking')}, vector set "
+                     f"{b.get('vector_set') or 'none'}, first stage build {b.get('first_stage_build') or 'none'}")
+        for x in not_applied:
+            lines.append(f"not applied: {x['field']} adopted {json.dumps(x['adopted'])}, effective "
+                         f"{json.dumps(x['effective'])} — {x['why']}")
+        if sweeps:
+            for sid, arms in (sweeps.get("dropped_arms") or {}).items():
+                for arm, d in arms.items():
+                    lines.append(f"sweep {sid}: arm {arm} dropped (profile {d.get('profile')} unsupported: "
+                                 f"{d.get('reason')})")
+            for sid, why in (sweeps.get("blocked") or {}).items():
+                lines.append(f"sweep {sid}: blocked — {why}")
+            for p, d in (sweeps.get("unsupported_profiles") or {}).items():
+                lines.append(f"unsupported profile {p} ({d.get('source')}): {d.get('reason')}")
         for g in ("G-PAR", "G-REL"):
             lines.append(f"{g}: {_gate_line(g, gates.get(g))}")
         if stray:
@@ -150,7 +175,9 @@ class ReleaseStage(Stage):
                                               rel["tiers"].items()},
                                     "defaults": defaults, "gates": gates, "verify": {k: check[k] for k in (
                                         "checked", "release_sha256_ok")} | {"bad": check["bad"][:50]},
-                                    "catalog_stray_versions": stray[:50], "files_tier_x": tier_x[:50]},
+                                    "catalog_stray_versions": stray[:50], "files_tier_x": tier_x[:50],
+                                    "defaults_not_applied": len(not_applied), "not_applied": not_applied,
+                                    "sweeps": sweeps},
                            summary="\n\n".join(lines),
                            params={"workers": ctx.workers, "allow_incomplete_sweeps":
                                    bool((ctx.options or {}).get("allow_incomplete_sweeps"))})
@@ -180,7 +207,10 @@ class ReleaseStage(Stage):
         out = [Check("files_unverified", n.get("unverified"), 0, "=="),
                Check("release_sha256_ok", n.get("sha_ok"), 1, "=="),
                Check("catalog_stray_versions", n.get("stray"), 0, "=="),
-               Check("files_tier_x", n.get("tier_x"), 0, "==", advisory=True)]
+               Check("files_tier_x", n.get("tier_x"), 0, "==", advisory=True),
+               # R8: blocking on a build that carries sweeps_adopted (full build, sample S2), advisory on the pilot
+               Check("defaults_not_applied", n.get("not_applied"), 0, "==",
+                     advisory=not bool(ctx.cfg.get("sweeps_adopted")))]
         for g in ("G-PAR", "G-REL"):
             v = gates.get(g)
             if isinstance(v, dict):

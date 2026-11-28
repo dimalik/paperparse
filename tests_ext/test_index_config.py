@@ -1,6 +1,6 @@
 """PKG-20261127-185: ``init --config FILE`` (both committed configs, the template filled by ``sweep emit-config`` and
-the review; unknown keys, braces, wrong types and shapes refused; one local embedder on a full build; adopted settings a
-full build cannot apply refused) and ``plan`` (the runbook's order, disabled stages omitted, base form first, GPU
+the review; unknown keys, braces, wrong types and shapes refused; one local embedder on a full build; adopted settings
+accepted since PKG-188, values the resolver refuses refused) and ``plan`` (the runbook's order, disabled stages omitted, base form first, GPU
 prefixes and per-role GPU counts from ``gpu_layout``, exit 2 on warnings, ``--vars``)."""
 
 from __future__ import annotations
@@ -172,10 +172,27 @@ def test_a_full_build_has_exactly_one_local_embedder(tmp_path, parsed):
     ({"embedder": "qwen3-embedding-4b", "dims": 1024}, "1024 dimensions"),
     ({"precision": "int8"}, "precision"),
 ])
-def test_a_full_build_refuses_adopted_settings_it_cannot_apply(tmp_path, parsed, adopted, needle):
+def test_a_full_build_accepts_the_adopted_settings_it_now_applies(tmp_path, parsed, adopted, needle):
+    """PKG-188 relaxed the PKG-185 guard: the build applies tokenizer, chunking, width and precision."""
+    full = filled_template(tmp_path, adopted)
+    rc, out, err = main("init", "--index", tmp_path / "full", "--config", full, "--parsed", parsed)
+    assert rc == 0, (out, err)
+    cfg = json.loads((tmp_path / "full" / "index.json").read_text())
+    assert cfg["sweeps_adopted"]["values"] == adopted
+    rc, plan, err = main("plan", "--index", tmp_path / "full")
+    assert rc == 0 and plan["warnings"] == [] and "WARN" not in err, (plan["warnings"], err)
+
+
+@pytest.mark.parametrize("adopted,needle", [
+    ({"tokenizer": "porter"}, "tokenizer"),
+    ({"chunk.max_tokens": 10}, "chunk.max_tokens"),
+    ({"embedder": "qwen3-embedding-4b", "dims": 4096}, "dims"),
+    ({"precision": "float32"}, "precision"),
+])
+def test_a_full_build_refuses_adopted_values_the_resolver_refuses(tmp_path, parsed, adopted, needle):
     full = filled_template(tmp_path, adopted)
     rc, out, _ = main("init", "--index", tmp_path / "full", "--config", full, "--parsed", parsed)
-    assert rc == 2 and needle in out["error"]["message"] and "cannot apply" in out["error"]["message"]
+    assert rc == 2 and needle in out["error"]["message"]
     assert not (tmp_path / "full" / "index.json").exists()
 
 
@@ -242,6 +259,7 @@ def test_plan_of_the_full_build_omits_disabled_stages(tmp_path, parsed):
     st = _stages(plan)
     skipped = {r["stage"]: r["why"] for r in plan["stages"] if not r["run"]}
     assert "ctx" in skipped and "results" in skipped and "bench 11" not in st
+    assert skipped["derive"] == "the adopted vector form is the native float16 set"  # PKG-188
     assert not any(s.startswith("bench 10") for s in st)  # no reranker adopted
     assert st[:7] == ["inventory", "bundle", "meta", "identity", "refs", "chunk", "lex"] and st[-1] == "release"
     assert _row(plan, "sweeps")["commands"] == ["scripts/paperparse-index run sweeps --index $PP_INDEX --where S "
@@ -260,8 +278,7 @@ def test_a_non_hdr_adoption_embeds_the_base_form_first_and_indexes_the_adopted_o
     assert st.index("embed qwen3-embedding-0.6b") < st.index("embed qwen3-embedding-0.6b ~hdr_ctx")
     assert _row(plan, "embed qwen3-embedding-0.6b ~hdr_ctx")["commands"][2].endswith("--text-form hdr_ctx")
     assert _row(plan, "ann qwen3-embedding-0.6b ~hdr_ctx")["commands"] == [
-        "scripts/paperparse-index run ann --index $PP_INDEX --model qwen3-embedding-0.6b --text-form hdr_ctx "
-        "--types hnsw"]
+        "scripts/paperparse-index run ann --index $PP_INDEX --adopted --types hnsw"]  # PKG-188: the adopted set
     assert plan["vars"]["PP_TEXT_FORM"] == "hdr_ctx"
     # the runbook's commands with these values parse with the real parser
     from paperparse_ext.index import runbook_check as RC
@@ -274,10 +291,13 @@ def test_plan_exits_2_on_warnings(tmp_path, parsed, capsys):
     main("init", "--index", tmp_path / "s", "--config", PILOT, "--parsed", parsed)
     p = tmp_path / "s" / "index.json"
     cfg = json.loads(p.read_text())
-    cfg["sweeps_adopted"] = {"values": {"tokenizer": "porter unicode61 remove_diacritics 2"}, "params": {}}
+    # PKG-188: an adopted tokenizer is applied now (no warning); the adopted embedder's profile marked unsupported is
+    cfg["sweeps_adopted"] = {"values": {"tokenizer": "porter unicode61 remove_diacritics 2",
+                                        "embedder": "qwen3-embedding-4b"}, "params": {}}
+    cfg["unsupported_profiles"] = {"embed-qwen3-4b": {"reason": "does not come up"}}
     p.write_text(json.dumps(cfg))
     rc, plan, err = main("plan", "--index", tmp_path / "s")
-    assert rc == 2 and plan["warnings"] and "WARN" in err
+    assert rc == 2 and plan["warnings"] and "WARN" in err and "embed-qwen3-4b" in plan["warnings"][0]
     from paperparse_ext.index import config
     capsys.readouterr()
     assert config.main(["plan", "--index", str(tmp_path / "s"), "--vars"]) == 2

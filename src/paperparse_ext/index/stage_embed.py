@@ -502,13 +502,25 @@ class EmbedStage(Stage):
         return ctx_sentences(L.chunks, shard) if self.text_form == FORM_LLM else None
 
     def required_instances(self, cfg: dict) -> list[str]:
+        """One instance per ``embedders`` entry: the adopted embedder's in the adopted text form
+        (``index.adopted``; ``hdr`` without an adoption), every other entry's ``hdr`` form."""
         from ..corpus import models
+        from .adopted import build_settings
+        try:
+            ad = build_settings(cfg)
+        except ValueError:
+            ad = {"embedder": None, "text_form": "hdr"}
         out = []
         for m in cfg.get("embedders") or []:
             try:
-                out.append(f"{NAME}.{vector_dir_name(models.spec(m).model_id)}")
+                mid = models.spec(m).model_id
             except ValueError:
                 out.append(f"{NAME}.{m}")
+                continue
+            out.append(f"{NAME}.{vector_dir_name(mid, ad['text_form'] if mid == ad['embedder'] else 'hdr')}")
+        if ad["embedder"] and ad["embedder"] not in {models.spec(m).model_id for m in cfg.get("embedders") or []
+                                                     if _known(m)}:
+            out.insert(0, f"{NAME}.{vector_dir_name(ad['embedder'], ad['text_form'])}")
         return out
 
     @property
@@ -894,6 +906,15 @@ class EmbedStage(Stage):
             checks.append(Check("provenance_current", int(prov == nums.get("provenance_now")), 1, "==",
                                 advisory=True))
         return checks
+
+
+def _known(m) -> bool:
+    from ..corpus import models
+    try:
+        models.spec(m)
+        return True
+    except ValueError:
+        return False
 
 
 def _pair_sha(vec_sha: str, ids_sha: str) -> str:

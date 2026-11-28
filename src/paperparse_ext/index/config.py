@@ -14,8 +14,11 @@ type- and shape-checked; every stage's own validator checks its key (``enrich``,
 ``ann``, ``ann_grid``, ``rich``). Embedders must be local registry models; a non-sample build has exactly one.
 ``sample``, ``seed``, ``shard_papers``, ``workers`` and ``expected_papers`` may come from the file or the command line;
 given in both with different values is an error. ``reranker: "none"`` (the S-R default) is stored as ``null``.
-A non-sample build is refused (exit 2) when ``sweeps_adopted`` holds a value the build cannot apply yet: a non-default
-tokenizer or chunk setting, or a vector width / precision other than the stored one (``unappliable``). With
+Every adopted value of ``sweeps_adopted`` is applied by the build (PKG-20261128-188: ``lex`` and ``chunk`` build the
+adopted tokenizer and chunking as their default output, ``embed`` the adopted text form, ``derive`` the adopted width /
+int8, ``ann --adopted`` the first stage on that set; ``index.adopted`` is the one reader); a value the resolver refuses
+is an error naming the key (exit 2). ``unsupported_profiles`` (``{profile: {"reason": TEXT}}``, embed and rerank
+profiles only; written by ``mark-profile`` or ``sweep emit-config``) is checked too. With
 ``--sample-of DIR`` the full build's settings are taken over afterwards (``release.link_sample``) and the build id is
 ``sample-<N>-of-<full build id>``. ``index.json`` records ``config_source = {name, sha256}``. A second ``init`` with
 the same file and options is a no-op; with other values it is refused (``config_differs``), as for ``init``.
@@ -27,8 +30,12 @@ server's GPU count; ``run sweeps``' ``next:`` line carries the same prefix.
 **plan --index DIR [--gpus N] [--vars]**: the stages this build runs, in the runbook's order, each with the exact
 commands, the model server it needs, why a stage is left out, its status, and time and disk estimates (before
 ``chunk``: the design's planning numbers scaled to the paper count, ``[est.]``; afterwards from the census in
-``reports/chunk.json``). Warnings (``unappliable``) make it exit 2. ``--vars`` prints ``export`` lines for the shell
-(the runbook's visit 2). Exit 0; 2 with warnings; 3 when the directory has no ``index.json``.
+``reports/chunk.json``). The ``lex`` / ``chunk`` rows note an adopted tokenizer / chunking; the ``derive`` row runs
+``run derive --adopted`` (or is ``skip derive``: "the adopted vector form is the native float16 set"); the adopted
+embedder's ``embed`` / ``ann`` rows name the adopted text form and ``--adopted``. A row whose serve profile is marked
+unsupported (``index.unsupported``) is not run, with the reason. Warnings (an adopted value the resolver refuses, the
+adopted embedder's or reranker's profile marked unsupported) make it exit 2. ``--vars`` prints ``export`` lines for
+the shell (the runbook's visit 2). Exit 0; 2 with warnings; 3 when the directory has no ``index.json``.
 """
 
 from __future__ import annotations
@@ -58,7 +65,7 @@ KNOWN_KEYS: dict[str, str] = {
     "embedders": "stage", "text_forms": "stage", "dense_kinds": "stage", "ann": "stage", "ann_grid": "stage",
     "lex_variants": "stage", "chunk_variants": "stage", "enrich": "stage", "benchsets": "stage",
     "results": "stage", "reranker": "stage",
-    "sweeps_sha256": "sweeps", "sweeps_adopted": "sweeps", "resweep": "sweeps",
+    "sweeps_sha256": "sweeps", "sweeps_adopted": "sweeps", "resweep": "sweeps", "unsupported_profiles": "sweeps",
     "rerank_profiles": "plan", "gpu_layout": "plan",
     "vector_form": "info", "text_form": "info", "first_stage": "info", "card_profile": "info", "rerank": "info",
 }
@@ -202,11 +209,28 @@ def _check_rerank(v) -> dict:
 
 def _check_sweeps_adopted(v) -> dict:
     v = _obj(v, "sweeps_adopted")
-    if set(v) - {"values", "params"}:
-        raise ConfigError("sweeps_adopted keys: values, params")
+    if set(v) - {"values", "params", "dropped_arms"}:
+        raise ConfigError("sweeps_adopted keys: values, params, dropped_arms")
     _obj(v.get("values") or {}, "sweeps_adopted.values")
     _obj(v.get("params") or {}, "sweeps_adopted.params")
+    for sid, arms in _obj(v.get("dropped_arms") or {}, "sweeps_adopted.dropped_arms").items():
+        for arm, d in _obj(arms, f"sweeps_adopted.dropped_arms.{sid}").items():
+            if not isinstance(d, dict) or set(d) != {"profile", "reason"}:
+                raise ConfigError(f"sweeps_adopted.dropped_arms.{sid}.{arm} must be {{\"profile\", \"reason\"}}")
+    from .adopted import build_settings
+    try:
+        build_settings({"sweeps_adopted": v})
+    except ValueError as e:
+        raise ConfigError(str(e))
     return v
+
+
+def _check_unsupported_profiles(v) -> dict:
+    from .unsupported import check_config_entry
+    try:
+        return check_config_entry(v)
+    except ValueError as e:
+        raise ConfigError(str(e))
 
 
 def _check_resweep(v) -> dict:
@@ -310,7 +334,7 @@ def validate_config(cfg: dict, *, name: str = "config") -> dict:
             _obj(cfg[k], k)
     checks = {"vector_form": _check_vector_form, "rerank": _check_rerank, "sweeps_adopted": _check_sweeps_adopted,
               "resweep": _check_resweep, "lex_variants": _check_lex_variants, "chunk_variants": _check_chunk_variants,
-              "gpu_layout": _check_gpu_layout}
+              "gpu_layout": _check_gpu_layout, "unsupported_profiles": _check_unsupported_profiles}
     for k, fn in checks.items():
         if k in cfg:
             fn(cfg[k])
@@ -337,35 +361,25 @@ def validate_config(cfg: dict, *, name: str = "config") -> dict:
         _stage_check(resolve_grid, cfg, "ann_grid")
     if "sweeps_sha256" in cfg and not (isinstance(cfg["sweeps_sha256"], str) or cfg["sweeps_sha256"] is None):
         raise ConfigError("sweeps_sha256 must be a string")
+    if "sweeps_adopted" in cfg:  # the adopted values against the file's own embedders (native width)
+        from .adopted import build_settings
+        try:
+            build_settings(cfg)
+        except ValueError as e:
+            raise ConfigError(str(e))
     return cfg
 
 
 def unappliable(cfg: dict) -> list[str]:
-    """What ``sweeps_adopted`` asks for that this build cannot produce yet (a full build makes only the default
-    tokenizer, the default chunking and the stored vectors at their native width in float16)."""
-    from ..corpus import models
-    vals = ((cfg.get("sweeps_adopted") or {}).get("values") or {}) if isinstance(cfg.get("sweeps_adopted"), dict) else {}
-    out = []
-    if vals.get("tokenizer") not in (None, DEFAULT_TOKENIZER):
-        out.append(f"the sweeps adopted tokenizer {vals['tokenizer']!r}; this build writes only the default lexical "
-                   f"store")
-    for k, d in DEFAULT_CHUNK.items():
-        if k in vals and vals[k] != d:
-            out.append(f"the sweeps adopted {k} = {vals[k]!r}; this build chunks with the default {d!r}")
-    emb = vals.get("embedder") or ((cfg.get("embedders") or [None])[0])
-    native = None
+    """What ``sweeps_adopted`` asks for that this build cannot produce. Since PKG-20261128-188 the build applies the
+    tokenizer, the chunking, the text form and the vector form (``index.adopted``); what remains is a value the
+    resolver refuses."""
+    from .adopted import build_settings
     try:
-        native = models.spec(emb).native_dim if emb else None
-    except ValueError:
-        native = None
-    dims = vals.get("dims")
-    if dims not in (None, "native", native):
-        out.append(f"the sweeps adopted {dims!r} dimensions for {emb} (stored at {native}); no stage of this build "
-                   f"writes that derived vector set")
-    if vals.get("precision") not in (None, "float16"):
-        out.append(f"the sweeps adopted precision {vals['precision']!r}; no stage of this build writes that derived "
-                   f"vector set")
-    return out
+        build_settings(cfg)
+    except ValueError as e:
+        return [str(e)]
+    return []
 
 
 # --- init --config ----------------------------------------------------------------------------------------
@@ -512,8 +526,9 @@ CHUNKS_GB = 12.0             # chunks/ (gzip JSON lines) of the full corpus
 TEXT_GB_PER_PAPER = 0.0004   # text tars of a release (≈ 0.4 MB per paper)
 META_SECONDS_PER_REQUEST = 3.5  # 1 request / 3 s, 100 ids each, + retries
 # the runbook's order (visit 1 section 3, visit 2 section 5); any other registered stage follows
-PLAN_ORDER = ("inventory", "bundle", "meta", "identity", "refs", "chunk", "lex", "ctx", "embed", "ann", "enrich",
-              "results", "benchsets", "cards", "bench", "sweeps", "release")
+PLAN_ORDER = ("inventory", "bundle", "meta", "identity", "refs", "chunk", "lex", "ctx", "embed", "derive", "ann",
+              "enrich", "results", "benchsets", "cards", "bench", "sweeps", "release")
+DERIVE_HOURS = 0.25          # the derived vector set: one CPU pass over the stored vectors (85 000 papers) [est.]
 
 
 def _embed_profile(model_id: str) -> str | None:
@@ -598,11 +613,21 @@ def plan(root: str | Path, *, gpus: int | None = None) -> dict:
     I = "$PP_INDEX"
     idx = f"--index {I}"
     pi = "scripts/paperparse-index"
+    from . import adopted as A
+    from .unsupported import unsupported_profiles
+    try:
+        ad = A.build_settings(cfg)
+        aset = A.vector_set(cfg)
+    except ValueError:
+        ad, aset = A.build_settings({"embedders": cfg.get("embedders") or []}), None
+    marked = unsupported_profiles(cfg=cfg)
     embedders = [m for m in (cfg.get("embedders") or []) if isinstance(m, str)]
     local = [m for m in embedders if _embed_profile(m)]
     forms = list(cfg.get("text_forms") or ["hdr"])
     # the base form first, then the adopted form when it differs (a full build; the pilot's forms are swept)
-    embed_forms = ["hdr"] if pilot else ["hdr"] + [f for f in forms if f != "hdr"]
+    adopted_form = ad["text_form"] if ad["source"]["text_form"] == "sweeps_adopted" else None
+    embed_forms = ["hdr"] if pilot else ["hdr"] + ([adopted_form] if adopted_form and adopted_form != "hdr" else
+                                                   [f for f in forms if f != "hdr"])
     text_form = embed_forms[-1]
     ann_types = (cfg.get("ann") or {}).get("types")
     types_opt = f" --types {','.join(ann_types) if isinstance(ann_types, list) else ann_types}" if ann_types else ""
@@ -622,14 +647,17 @@ def plan(root: str | Path, *, gpus: int | None = None) -> dict:
 
     llm_started = []
 
-    def add(stage, commands, *, run=True, why=None, server=None, cpu_h=0.0, gpu_h=0.0, disk_gb=0.0, note=None):
+    def add(stage, commands, *, run=True, why=None, server=None, cpu_h=0.0, gpu_h=0.0, disk_gb=0.0, note=None,
+            key=None):
+        if run and server in marked:  # R9: a marked profile is never started
+            run, why = False, f"profile {server} is marked unsupported: {marked[server]['reason']}"
         if run and server == llm and not llm_started:  # the first stage on the LLM starts its servers
             commands = [start(llm), *commands]
             llm_started.append(stage)
         hours = cpu_h + (gpu_h / gpu_count(server) if gpu_h else 0.0)
         head, _, arg = stage.partition(" ")
-        key = head
-        if head in ("embed", "ann") and arg:  # one manifest per instance (state/<stage>.<vector dir>.json)
+        key = key or head
+        if head in ("embed", "ann") and arg and key == head:  # one manifest per instance (state/<stage>.<dir>.json)
             from .stage_embed import vector_dir_name
             m, _, form = arg.partition(" ~")
             key = f"{head}.{vector_dir_name(m, form or 'hdr')}"
@@ -645,8 +673,15 @@ def plan(root: str | Path, *, gpus: int | None = None) -> dict:
         if name in ("inventory", "bundle", "identity", "refs", "chunk", "lex"):
             disk = {"lex": sqlite_gb, "chunk": chunks_gb}.get(name, 0.002 * n / 1000 if name in ("inventory", "bundle")
                                                               else 0.0)
+            note = None
+            if name == "lex" and ad["source"]["tokenizer"] == "sweeps_adopted":
+                note = f"adopted tokenizer {ad['tokenizer']!r} (index.json sweeps_adopted)"
+            if name == "chunk" and ad["source"]["chunking"] == "sweeps_adopted":
+                note = (f"adopted chunking max_tokens {ad['chunking']['max_tokens']}, overlap "
+                        f"{ad['chunking']['overlap']:g} (index.json sweeps_adopted)")
             add(name, [f"{pi} run {name} {idx}"],
-                cpu_h=max(CPU_HOURS[name] * (scale_rec if name == "lex" else scale_p), 1 / 60), disk_gb=disk)
+                cpu_h=max(CPU_HOURS[name] * (scale_rec if name == "lex" else scale_p), 1 / 60), disk_gb=disk,
+                note=note)
             if name == "chunk":
                 for v in sorted(cfg.get("chunk_variants") or {}):
                     add(f"chunk --variant {v}", [f"{pi} run chunk {idx} --variant {v}"],
@@ -681,9 +716,23 @@ def plan(root: str | Path, *, gpus: int | None = None) -> dict:
                         [start(prof), f"scripts/serve-model.sh {prof} status", cmd,
                          f"scripts/serve-model.sh {prof} stop"],
                         server=prof, gpu_h=gpu_h, disk_gb=dense_rows * sp.out_dim * 2 / 1e9)
+        elif name == "derive":
+            if pilot or not aset or not (ad["dims"] or ad["int8"]):
+                add(name, [], run=False, why="the adopted vector form is the native float16 set")
+            else:
+                dim = ad["dims"] or models.spec(ad["embedder"]).out_dim
+                add(f"derive {aset}", [f"{pi} run derive {idx} --adopted"], cpu_h=max(DERIVE_HOURS * scale_rec, 0.02),
+                    disk_gb=dense_rows * dim * 2 / 1e9, key=f"derive.{aset}",
+                    note=f"vectors/{aset} from vectors/{A.source_set(cfg)} (CPU)")
         elif name == "ann":
             for m in local:
                 dim = models.spec(m).out_dim
+                mine = not pilot and aset and models.spec(m).model_id == ad["embedder"]
+                if mine:
+                    add(f"ann {m}" + ("" if aset == A.set_name(ad["embedder"]) else f" {aset[len(A.set_name(m)):]}"),
+                        [f"{pi} run ann {idx} --adopted{types_opt}"], cpu_h=max(ANN_HOURS * scale_rec, 0.05),
+                        disk_gb=0.6 * dense_rows * (ad["dims"] or dim) * 2 / 1e9, key=f"ann.{aset}")
+                    continue
                 form = "" if pilot else f" --text-form {text_form}"
                 add(f"ann {m}" + ("" if pilot or text_form == "hdr" else f" ~{text_form}"),
                     [f"{pi} run ann {idx} --model {m}{form}{types_opt}"], cpu_h=max(ANN_HOURS * scale_rec, 0.05),
@@ -746,6 +795,16 @@ def plan(root: str | Path, *, gpus: int | None = None) -> dict:
         else:
             add(name, [f"{pi} run {name} {idx}"], note="a stage this plan has no estimate for")
     warnings = unappliable(cfg)
+    emb_prof = _embed_profile(ad["embedder"]) if ad["embedder"] else None
+    if emb_prof in marked:
+        warnings.append(f"the adopted embedder {ad['embedder']} is served by profile {emb_prof}, which is marked "
+                        f"unsupported ({marked[emb_prof]['source']}): {marked[emb_prof]['reason']}")
+    vals = ((cfg.get("sweeps_adopted") or {}).get("values") or {}) if isinstance(cfg.get("sweeps_adopted"), dict) else {}
+    rr_model = vals.get("rerank_model") if vals.get("rerank_model") not in (None, "none") else cfg.get("reranker")
+    rr_prof = _rerank_profile(rr_model)
+    if rr_prof in marked:
+        warnings.append(f"the adopted reranker {rr_model} is served by profile {rr_prof}, which is marked unsupported "
+                        f"({marked[rr_prof]['source']}): {marked[rr_prof]['reason']}")
     run_rows = [r for r in rows if r["run"]]
     vec_gb = sum(dense_rows * models.spec(m).out_dim * 2 / 1e9 for m in local)
     shell_vars = {"PP_EMBEDDER": local[0] if local else "none",
@@ -755,6 +814,9 @@ def plan(root: str | Path, *, gpus: int | None = None) -> dict:
                   "PP_RERANK_PROFILE": (rerank_profiles[0] if rerank_profiles else "none")}
     return {"index": str(root), "build_id": cfg.get("build_id"), "papers": n, "sample": cfg.get("sample"),
             "gpus": G, "basis": basis, "vars": shell_vars, "stages": rows, "warnings": warnings,
+            "adopted": {k: ad[k] for k in ("tokenizer", "chunking", "embedder", "text_form", "dims", "int8")}
+            | {"vector_set": aset, "source": ad["source"]},
+            "unsupported_profiles": marked,
             # the sample release a laptop pulls (T1–T4): the SQLite store, every arm's vectors, the text tars
             "release_estimate_gb": _r(sqlite_gb + vec_gb + TEXT_GB_PER_PAPER * n) if is_sample else None,
             "total": {"est_hours": _r(sum(r["est_hours"] for r in run_rows)),

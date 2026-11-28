@@ -337,6 +337,7 @@ def test_framework_code_is_hashed_and_manifests_record_git(tmp_path, monkeypatch
                 "refs": ({"stage_refs.py", "entry.py", "resolve.py", "mentions.py"},
                          ("CATALOG_FORMAT", "IDS_FORMAT", "INVENTORY_FORMAT", "REFS_FORMAT", "SHARD_FORMAT")),
                 "ann": ({"stage_ann.py"}, ("ANN_FORMAT", "VECTORS_FORMAT")),
+                "derive": ({"stage_derive.py"}, ("DERIVE_FORMAT", "VECTORS_FORMAT")),  # PKG-188: ladder.derive_vector_set
                 "enrich": ({"stage_enrich.py"}, ()), "ctx": ({"stage_ctx.py"}, ()),
                 "cards": ({"stage_cards.py"}, ("CARDS_FORMAT", "EMBED_FORMAT", "VECTORS_FORMAT")),
                 "benchsets": ({"stage_benchsets.py", "sets_llm.py", "set_known.py", "set_citation.py",

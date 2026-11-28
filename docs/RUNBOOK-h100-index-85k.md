@@ -420,7 +420,31 @@ or `checked` — none `pending` or `failed`.
 Exit 1: an arm or build failed: read the end of `reports/sweeps.md` and `tail -50 $PP_INDEX/logs/sweeps.log`, rerun
 once; a second exit 1: stop and send both. Exit 2: preflight (3.15). A rerank arm skipped in 3.4 / 3.4b: once every
 other sweep is final, `run sweeps` keeps exiting 5 with `next:` naming that profile (S-R waits for it): do not start it;
-go on to 3.18 and use 3.19b instead of 3.19's first line.
+mark it unsupported with the next block, then run the first line above again.
+
+A rerank or embed server that does not come up after two `start` attempts (3.4 / 3.4b), while `run sweeps` keeps
+naming it under `next:`: mark it unsupported, with its reason in one line, then run the sweeps again. Its arms are
+dropped ("not applicable (profile … unsupported: …)") and the sweeps finish on the others. The first line waits for
+you to type the profile name `next:` printed (e.g. `rerank-nemotron-8b`) and Enter.
+
+```bash
+read -r PP_DEAD_PROFILE
+scripts/paperparse-index mark-profile --index $PP_INDEX --profile $PP_DEAD_PROFILE --unsupported --reason "did not come up after two starts on this server (see logs/serve-$PP_DEAD_PROFILE*.log)"
+scripts/paperparse-index run sweeps --index $PP_INDEX --where S --judge require
+scripts/paperparse-findbench sweep status --index $PP_INDEX
+```
+**Takes:** seconds for the mark; then as the block above.
+**Writes:** `index.json: unsupported_profiles` (the profile and its reason); `bench/sweeps/state.json` lists the dropped
+arms under `dropped`; `reports/sweeps.md` gets an "Unsupported profiles" section; the release lists them.
+**Check:** `mark-profile` prints `{"profile": …, "unsupported": true, …}` and exits 0; `run sweeps` no longer names the
+profile under `next:` and exits 0; `sweep status` shows every sweep final.
+**If it fails:** `mark-profile` exit 2 with `error.code` `default_arm`: the profile serves a sweep's default arm or the
+adopted model — it cannot be dropped: stop and send the message with the server's log tail (8.4). `role_refused`: an
+LLM or the composite query profile (the judge and the LLM passes have no alternative): restart it as in 3.4, else stop
+and send. `unknown_profile`: the name was mistyped; run the block again. Exit 4: another run holds the lock; wait.
+Send the reason with the reports (section 4). After a server comes up later after all:
+`scripts/paperparse-index mark-profile --index $PP_INDEX --profile $PP_DEAD_PROFILE --supported`, then `run sweeps`
+again (the dropped arms are evaluated).
 
 ### 3.18 Stop every model server
 
@@ -456,12 +480,13 @@ ls -l $PP_OUT
 (< 5 MB), the sweeps bundle, `bench-pilot.tar.gz` (0.2–0.5 GB), the reference files of 2.6.
 **Check:** `run release` ends `gate: pass`; `verify-release` prints `ok` and exits 0; `gate pilot` prints `GO` (or
 `WARN` lines followed by `GO`).
-**If it fails:** `run release` exit 2 `sweeps_not_final`: 3.17 is not finished (with a skipped rerank arm: 3.19b).
+**If it fails:** `run release` exit 2 `sweeps_not_final`: 3.17 is not finished (with a skipped rerank arm: mark it
+unsupported, 3.17's second block; only when `mark-profile` refuses it with `default_arm`: 3.19b).
 `verify-release` exit 1: run
 `scripts/paperparse-index run release --index $PP_INDEX --redo`, then `verify-release` again; still 1: send both
 outputs. `gate pilot` prints `NO-GO`: send its output with the archives (do not rerun anything).
 
-### 3.19b Only when a rerank arm was skipped (3.4, 3.4b or 3.14): the release without that arm's sweep
+### 3.19b Only when a skipped rerank arm cannot be marked unsupported (3.17: `mark-profile` exit 2 `default_arm`): the release without that arm's sweep
 
 ```bash
 scripts/paperparse-index run release --index $PP_INDEX --allow-incomplete-sweeps
@@ -544,12 +569,14 @@ env | grep '^PP_' | sort
 **Takes:** seconds.
 **Writes:** the new `$PP_INDEX/index.json` (no sample; the adopted settings; the reduced re-sweep grids).
 **Check:** `init` prints `ok: wrote …`; `preflight` all `ok`, exit 0; `plan` lists the stages, prints no `WARN` and
-exits 0; the last command shows `PP_EMBEDDER`, `PP_EMBED_PROFILE`, `PP_TEXT_FORM`, `PP_LLM_PROFILE`,
+exits 0, and names the adopted settings: its `lex` / `chunk` rows note the adopted tokenizer / chunking when they differ
+from the defaults, and it lists `derive <set>` (the adopted vector set, e.g. `qwen3-embedding-4b@1024.i8`) or
+`skip derive` ("the adopted vector form is the native float16 set"); the last command shows `PP_EMBEDDER`, `PP_EMBED_PROFILE`, `PP_TEXT_FORM`, `PP_LLM_PROFILE`,
 `PP_RERANK_PROFILE` (the models of the committed configuration; `PP_RERANK_PROFILE=none` means no reranker was
 adopted). Add two lines to the variables file: the new `export PP_INDEX=…` line and the `eval …` line above.
-**If it fails:** `init` exit 2 naming an unfilled placeholder, a key, more than one embedder, or a setting "the full
-build cannot apply yet": the tag carries a configuration that is not ready; stop and send the message. `plan` exits 2
-with `WARN` lines: stop and send the plan output.
+**If it fails:** `init` exit 2 naming an unfilled placeholder, a key, more than one embedder, or an adopted value it
+refuses: the tag carries a configuration that is not ready; stop and send the message. `plan` exits 2 with `WARN`
+lines (e.g. the adopted embedder's or reranker's profile is marked unsupported): stop and send the plan output.
 
 ### 5.4 CPU stages
 
@@ -607,7 +634,8 @@ there is no arm to drop).
 scripts/paperparse-index run ctx --index $PP_INDEX --allow-full
 scripts/paperparse-index run embed --index $PP_INDEX --model $PP_EMBEDDER --text-form hdr
 scripts/paperparse-index run embed --index $PP_INDEX --model $PP_EMBEDDER --text-form $PP_TEXT_FORM
-scripts/paperparse-index run ann --index $PP_INDEX --model $PP_EMBEDDER --text-form $PP_TEXT_FORM
+scripts/paperparse-index run derive --index $PP_INDEX --adopted
+scripts/paperparse-index run ann --index $PP_INDEX --adopted
 scripts/paperparse-index run enrich --index $PP_INDEX
 scripts/paperparse-index run results --index $PP_INDEX --smoke
 scripts/paperparse-index run results --index $PP_INDEX
@@ -617,13 +645,17 @@ scripts/paperparse-findbench sets status --index $PP_INDEX
 scripts/paperparse-index run cards --index $PP_INDEX --model $PP_EMBEDDER
 ```
 **Takes:** ctx (only when the plan lists it) up to ≈ 12 h; each embed 0.3–2.5 h (≈ 2 / 9 / 17 GPU-hours for the
-0.6B / 4B / 8B model on 8 GPUs; the second line is a no-op when `PP_TEXT_FORM=hdr`); ann 0.5–1.5 h; enrich ≈ 2.5 h
+0.6B / 4B / 8B model on 8 GPUs; the second line is a no-op when `PP_TEXT_FORM=hdr`); derive (CPU) 5–30 min; ann
+0.5–1.5 h on the adopted vector set; enrich ≈ 2.5 h
 (≈ 50 GPU-hours on 20 GPUs); results ≈ 3 h when the plan lists it; fetch 2–10 min; benchsets 30–60 min; cards
 3–10 min.
-**Writes:** as in visit 1, for every paper; vectors 10–31 GB per 1 024 dimensions and text form.
-**Check:** each line exits 0 (`run` lines end `gate: pass`) — except two expected refusals: `run ctx` exits 2 with
-"does not list hdr_llm (nothing to do)" when the plan listed `skip ctx`, and `run results` (not `--smoke`) exits 2 with
-"needs the committed decision … tuples" when the plan listed `skip results`. `sets fetch` shows `"failed": {}`; `sets
+**Writes:** as in visit 1, for every paper; vectors 10–31 GB per 1 024 dimensions and text form; `derive`: the adopted
+vector set `vectors/<set>@<width>[.i8]/` (its own manifest `derive.<set>`); `ann`: `ann/<adopted set>/`.
+**Check:** each line exits 0 (`run` lines end `gate: pass`) — except three expected refusals: `run ctx` exits 2 with
+"does not list hdr_llm (nothing to do)" when the plan listed `skip ctx`, `run derive` exits 2 with `error.code`
+`nothing_to_do` ("nothing to derive: the adopted vector form is the native float16 set") when the plan listed `skip
+derive`, and `run results` (not `--smoke`) exits 2 with "needs the committed decision … tuples" when the plan listed
+`skip results`. `sets fetch` shows `"failed": {}`; `sets
 status` lists the published sets with `n` above 0.
 **If it fails:** as the matching steps 3.5–3.11; a server to restart is started with its 5.6 line.
 
@@ -671,8 +703,10 @@ scripts/paperparse-index run bench --index $PP_INDEX --steps judge,report $(llm_
 ```
 **Takes:** the re-sweeps 3–6 h (CPU, around the adopted values only); the final pass 1–3 h.
 **Writes:** `bench/sweeps/` of the full build, updated `reports/bench.md`.
-**Check:** `run sweeps` exits 0 and `sweep status` shows S-N, S-B4 and S-P final (as 3.17); the bench lines exit 0.
-**If it fails:** as 3.17 / 3.13.
+**Check:** `run sweeps` exits 0 and `sweep status` shows S-N, S-B4 and S-P final (as 3.17; on a derived adopted
+vector set S-N builds `derive` then `ann` for it by itself); the bench lines exit 0.
+**If it fails:** as 3.17 / 3.13; a server that does not come up after two starts while `run sweeps` names it under
+`next:`: mark it unsupported exactly as in 3.17's second block (`$PP_DEAD_PROFILE`), then run the first line again.
 
 ### 5.11b The final pass of the reranker (only when `PP_RERANK_PROFILE` is not `none`)
 
@@ -725,13 +759,15 @@ scripts/paperparse-index plan --index $PP_INDEX
 **Takes:** seconds.
 **Writes:** `$PP_SAMPLE/index.json` (the full build's settings, 5 000 papers, build id `sample-5000-of-full`,
 `sample_of` = the full release).
-**Check:** `init` prints `ok: wrote …`; `plan` exits 0 and lists the same stages as 5.3's plan, without `sweeps`.
+**Check:** `init` prints `ok: wrote …`; `plan` exits 0 and lists the same stages as 5.3's plan (the same `derive` /
+`skip derive` row and adopted settings), without `sweeps`.
 From here on `PP_INDEX` is the sample. If the shell is restarted, `source` the variables file and type the two
 `export` lines above again.
 **If it fails:** `--sample-of`: "is itself a sample build": `PP_FULL` points at the wrong directory; fix it.
 
-Now run **5.4, 5.6, 5.7, 5.8, 5.9 and 5.10 again, exactly as written** (`$PP_INDEX` is the sample; leave out 5.7's two
-`run results` lines when the plan above lists `skip results`; 1–2 h in total), then:
+Now run **5.4, 5.6, 5.7, 5.8, 5.9 and 5.10 again, exactly as written** (`$PP_INDEX` is the sample; 5.7's `run derive
+--adopted` and `run ann --adopted` build the same adopted vector set on the sample; leave out 5.7's two `run results`
+lines when the plan above lists `skip results`; 1–2 h in total), then:
 
 ```bash
 scripts/serve-model.sh $PP_EMBED_PROFILE stop
@@ -746,8 +782,9 @@ export PP_INDEX=$PP_FULL
 **Takes:** release 2–5 min.
 **Writes:** `$PP_SAMPLE/release.json`, `release-files-sample.txt`; the S2 report archive in `$PP_OUT`; `PP_INDEX` is the
 full build again.
-**Check:** `run release` ends `gate: pass`; `verify-release` `ok`. (A sample's G-PAR / G-REL are measured on the
-laptop.)
+**Check:** `run release` ends `gate: pass` (its `defaults_not_applied` check is 0: the sample's default output is the
+adopted one); `verify-release` `ok`; `release-files-sample.txt` lists `vectors/<adopted set>/` and `ann/<adopted set>/`.
+(A sample's G-PAR / G-REL are measured on the laptop.)
 **If it fails:** as 5.12.
 
 ## 6. Send back after visit 2
@@ -805,10 +842,10 @@ run its `start` line above again.
 | 0 | the stage passed (a `WARN` line is advisory) | continue |
 | 1 | `error.code` `stage_failed` or `error`: a crash | rerun the same command once; again 1: send the archive (8.4) |
 | 1 | otherwise a check failed (`gate: fail`) | do what the step's "If it fails" says; else stop and send the archive |
-| 2 | usage, preflight, a missing or out-of-date earlier stage, changed inputs | read the message: "inputs changed" → rerun with `--redo`; a missing stage → run it first; anything else → send it |
+| 2 | usage, preflight, a missing or out-of-date earlier stage, changed inputs | read the message: "inputs changed" → rerun with `--redo`; a missing stage → run it first; `nothing_to_do` from `run derive` → expected when the plan lists `skip derive`; `mark-profile` refusals → 3.17; anything else → send it |
 | 3 | not found (wrong `--index`) | fix the path |
 | 4 | another run holds the lock | wait for it; `cat $PP_INDEX/.lock` shows which |
-| 5 | a service does not answer (arXiv API, a model server) | start that server again with its own `PP_GPUS=… … start` line of 3.4 / 5.6, rerun; `run sweeps`: run the `next:` line it prints (it carries the prefix) |
+| 5 | a service does not answer (arXiv API, a model server) | start that server again with its own `PP_GPUS=… … start` line of 3.4 / 5.6, rerun; `run sweeps`: run the `next:` line it prints (it carries the prefix); a rerank or embed server that does not come up after two starts: mark it unsupported (3.17, second block) and send the reason with the reports |
 
 ### 8.2 Resuming
 

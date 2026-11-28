@@ -53,7 +53,8 @@ __all__ = ["RELEASE_SCHEMA", "RELEASE_FILE", "PULLED_FILE", "TAR_PAPERS", "TIERS
            "tier_of", "tier_key", "build_text_tars", "build_enrich_tars", "list_files", "figure_trees",
            "release_defaults", "sweeps_status", "build_release", "release_sha256", "verify", "load_release",
            "set_default", "link_sample", "default_pull_set", "stray_versions", "file_list_text", "tree_sha256",
-           "tar_bytes", "safe_rel", "safe_paper_id", "unsafe_entry", "hashed", "FIELDS", "MUTABLE_PREFIXES", "SAMPLE_STATS_NOTE", "FULL_STAYS", "record_gate", "write_release"]
+           "tar_bytes", "safe_rel", "safe_paper_id", "unsafe_entry", "hashed", "FIELDS", "MUTABLE_PREFIXES", "SAMPLE_STATS_NOTE", "FULL_STAYS", "record_gate", "write_release",
+           "sweeps_record", "default_vector_set"]
 
 RELEASE_SCHEMA = "paperparse-release/1"
 RELEASE_FILE = "release.json"
@@ -478,6 +479,7 @@ def release_defaults(root: Path, cfg: dict) -> dict:
             out["embedder"], source["embedder"] = sets[0], "only vector set"
     if out["embedder"] and not out["text_form"]:
         out["text_form"] = "hdr"
+    _normalise_vector_form(out)
     results_note = None
     res_man = _json(root / "state" / "results.json") or {}
     if out["results"] == "tuples" and not (res_man.get("status") == "done" and res_man.get("gate") == "pass"):
@@ -502,7 +504,100 @@ def release_defaults(root: Path, cfg: dict) -> dict:
                rerank_hosted_fallback=None, rerank_hosted_fallback_candidate=rr_candidate, source=source)
     if results_note:
         out["results_note"] = results_note
+    out["build"], out["not_applied"] = _build_facts(root, out, sw_adopted.get("values") or {} if sweeps_src else {})
     return out
+
+
+def default_vector_set(d: dict) -> str | None:
+    """The vector set ``release.json: defaults`` names (``<slug>[~form][@dims][.i8]``, the rule of
+    ``index.adopted.vector_set``)."""
+    from .adopted import set_name
+    if not d.get("embedder"):
+        return None
+    vf = d.get("vector_form") or {}
+    return set_name(d["embedder"], d.get("text_form") or "hdr", vf.get("dims") or None, vf.get("dtype") == "int8")
+
+
+def _normalise_vector_form(out: dict) -> None:
+    """A width equal to the model's native one (or ``native``) is no cut; float16 at native width is no form."""
+    vf = out.get("vector_form")
+    if not isinstance(vf, dict):
+        return
+    dims = vf.get("dims")
+    native = None
+    if out.get("embedder"):
+        try:
+            from ..corpus import models
+            native = models.spec(out["embedder"]).native_dim
+        except ValueError:
+            native = None
+    if dims == "native" or (native and dims == native):
+        vf = {**vf, "dims": None}
+    out["vector_form"] = None if vf.get("dims") is None and vf.get("dtype", "float16") == "float16" else vf
+
+
+def _build_facts(root: Path, out: dict, vals: dict) -> tuple[dict, list]:
+    """``(build, not_applied)`` (PKG-188, R8): what the build's default output really is — the tokenizer and chunking
+    the ``lex`` / ``chunk`` reports echo, the default vector set when it exists with shards, the first stage built
+    under ``ann/<set>/<type>/`` — and every adopted value it does not apply."""
+    lex = (_json(root / "reports" / "lex.json") or {}).get("params") or {}
+    chk = (_json(root / "reports" / "chunk.json") or {}).get("params") or {}
+    tok = lex.get("tokenizer") if (root / "corpus.sqlite").is_file() else None
+    ck = chk.get("chunking")
+    chunking = {"max_tokens": ck.get("max_tokens"), "overlap": ck.get("overlap")} if isinstance(ck, dict) else None
+    vset = default_vector_set(out)
+    vmeta = _json(root / "vectors" / vset / "meta.json") if vset else None
+    have_set = bool(isinstance(vmeta, dict) and vmeta.get("shards"))
+    fs = out.get("first_stage")
+    fs_type = fs.partition("/")[0] if isinstance(fs, str) else None
+    fs_build = None
+    if vset and fs_type in ("hnsw", "binary", "ivfpq"):
+        metas = sorted((root / "ann" / vset / fs_type).glob("*/meta.json"))
+        fs_build = f"{fs_type}/{metas[0].parent.name}" if metas else None
+    build = {"tokenizer": tok, "chunking": chunking, "vector_set": vset if have_set else None,
+             "first_stage_build": fs_build}
+    miss: list = []
+    if vals.get("tokenizer") is not None and vals["tokenizer"] != tok:
+        miss.append({"field": "tokenizer", "adopted": vals["tokenizer"], "effective": tok,
+                     "why": "corpus.sqlite is not built with the adopted tokenizer (run lex --redo after the adoption)"
+                     if tok else "no corpus.sqlite with a lex report"})
+    if "chunk.max_tokens" in vals or "chunk.overlap" in vals:
+        want = {"max_tokens": vals.get("chunk.max_tokens", 400), "overlap": float(vals.get("chunk.overlap", 0.0))}
+        if chunking is None or (int(chunking["max_tokens"] or 0), float(chunking["overlap"] or 0.0)) != (
+                int(want["max_tokens"]), want["overlap"]):
+            miss.append({"field": "chunking", "adopted": want, "effective": chunking,
+                         "why": "chunks/ is not made with the adopted chunking (run chunk --redo, then lex, embed …)"})
+    if vset and not have_set:
+        miss.append({"field": "vector_set", "adopted": vset, "effective": None,
+                     "why": f"vectors/{vset}/ is missing or has no shards (run derive / embed)"})
+    if vset and fs_type in ("hnsw", "binary", "ivfpq") and fs_build is None:
+        miss.append({"field": "first_stage", "adopted": fs, "effective": None,
+                     "why": f"no build under ann/{vset}/{fs_type}/ (run ann --adopted --types {fs_type})"})
+    return build, miss
+
+
+def sweeps_record(root: Path, cfg: dict) -> dict | None:
+    """``release.json: sweeps`` (PKG-188, R15): ``{status, dropped_arms: {sweep: {arm: {profile, reason}}}, blocked:
+    {sweep: why}, unsupported_profiles: {P: {reason, source}}}`` merged from the build's own ``bench/sweeps/state.json``
+    and ``index.json`` (``sweeps_adopted.dropped_arms`` and ``unsupported_profiles``, emitted by ``sweep emit-config``;
+    a ``--sample-of`` build carries the full build's); None when the three maps are empty."""
+    from ..findbench.sweep import STATE_FILE
+    from .unsupported import index_marks
+    st = _json(Path(root) / STATE_FILE)
+    st = st if isinstance(st, dict) else {}
+    own = st.get("sweeps") or {}
+    sa = cfg.get("sweeps_adopted") if isinstance(cfg.get("sweeps_adopted"), dict) else {}
+    dropped = {k: dict(v) for k, v in sorted((sa.get("dropped_arms") or {}).items()) if v}
+    for sid, rec in sorted(own.items()):
+        if (rec or {}).get("dropped"):
+            dropped[sid] = dict(rec["dropped"])
+    blocked = {sid: rec.get("why") for sid, rec in sorted(own.items()) if (rec or {}).get("status") == "blocked"}
+    marks = {**index_marks(cfg), **(st.get("unsupported_profiles") or {})}
+    marks = {k: marks[k] for k in sorted(marks)}
+    if not (dropped or blocked or marks):
+        return None
+    return {"status": sweeps_status(root, cfg)[0], "dropped_arms": dropped, "blocked": blocked,
+            "unsupported_profiles": marks}
 
 
 # --- identity follow-up (addendum C-rules PKG-175) -----------------------------------------------------
@@ -594,7 +689,7 @@ def _models(root: Path, cfg: dict) -> dict:
 
 
 def build_release(root: Path, cfg: dict, *, files: list[dict], defaults: dict, counts: dict,
-                  gates: dict | None = None) -> dict:
+                  gates: dict | None = None, sweeps: dict | None = None) -> dict:
     """The ``release.json`` object (``created`` set now; ``release_sha256`` computed)."""
     from .layout import git_commit
     kind = "sample" if cfg.get("sample") else "full"
@@ -606,6 +701,8 @@ def build_release(root: Path, cfg: dict, *, files: list[dict], defaults: dict, c
            "stages": _stages(root), "defaults": defaults, "gates": gates or {}, "files": files,
            "tiers": _tiers(files, kind),
            "default_pull": list(DEFAULT_SAMPLE_TIERS) if kind == "sample" else None}
+    if sweeps is not None:  # PKG-188: dropped arms, blocked sweeps, unsupported profiles (only with content)
+        rel["sweeps"] = sweeps
     if isinstance(cfg.get("sample_of"), dict):
         rel["sample_of_detail"] = cfg["sample_of"]
     if kind == "sample":

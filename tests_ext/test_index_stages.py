@@ -33,6 +33,9 @@ def test_registry_order_and_needs():
     assert by["inventory"].order < by["bundle"].order < by["chunk"].order
     # room for meta, identity, refs (between bundle and chunk) and lex (after chunk)
     assert by["chunk"].order - by["bundle"].order >= 4
+    # PKG-188: derive (CPU, per derived vector set) between embed and ann
+    assert by["derive"].needs == ["embed"] and by["derive"].instances
+    assert by["embed"].order < by["derive"].order < by["ann"].order
 
 
 def test_unknown_stage_is_usage(tmp_path):

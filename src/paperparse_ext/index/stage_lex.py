@@ -32,6 +32,11 @@ chunk census's own count of contexts whose cited paper is a chunk error). The co
 ``run lex --variant NAME`` builds ``corpus.<NAME>.sqlite`` with the tokenizer given in
 ``index.json: lex_variants = {NAME: {"tokenizer": …}}`` (own manifest ``state/lex.<NAME>.json``).
 
+The default store ``corpus.sqlite`` is built with the adopted tokenizer (``index.json: sweeps_adopted.values.tokenizer``
+through ``index.adopted``, PKG-20261128-188; default ``unicode61 remove_diacritics 2``). A non-default tokenizer enters
+the input hash under ``tokenizer`` (absent in the default case, so existing manifests stay current); the report's
+params echo the effective tokenizer and ``tokenizer_source``.
+
 The code hash is this module plus ``CORPUS_FORMAT`` (``layout``), which covers ``corpus/db.py``,
 the token rule of ``corpus/ftsplan.py`` and ``chunker.index_text``.
 """
@@ -277,6 +282,28 @@ class LexStage(Stage):
     variant: str | None = None
     tokenizer: str | None = None  # None: the default tokenizer
 
+    def validate_options(self, options: dict, cfg: dict) -> None:
+        if self.variant is None:
+            self._adopted_tokenizer(cfg)
+
+    @staticmethod
+    def _adopted_tokenizer(cfg: dict) -> tuple[str, str]:
+        """``(tokenizer, source)`` of the default store (``index.adopted``); a bad value is exit 2."""
+        from .adopted import build_settings
+        try:
+            s = build_settings(cfg)
+        except ValueError as e:
+            raise StageError("usage", f"index.json {e}", EXIT_USAGE)
+        return s["tokenizer"], s["source"]["tokenizer"]
+
+    def effective_tokenizer(self, cfg: dict) -> tuple[str | None, str]:
+        """``(tokenizer or None for the default, source)``: a variant's own, else the adopted one."""
+        from ..corpus.ftsplan import DEFAULT_TOKENIZER
+        if self.variant is not None:
+            return self.tokenizer, "lex_variants"
+        tok, src = self._adopted_tokenizer(cfg)
+        return (None if tok == DEFAULT_TOKENIZER else tok), src
+
     def with_variant(self, variant: str, cfg: dict) -> "LexStage":
         from ..corpus.ftsplan import TOKENIZERS
         vs = cfg.get("lex_variants") or {}
@@ -307,6 +334,13 @@ class LexStage(Stage):
         ins["meta_sha256"] = file_sha256(meta) if meta.is_file() else None
         if self.variant is not None:
             ins["variant"] = {"name": self.variant, "tokenizer": self.tokenizer}
+        else:  # the adopted tokenizer: a key only when it is not the default (R2)
+            try:
+                tok, _ = self.effective_tokenizer(ctx.cfg)
+            except StageError as e:
+                tok = f"invalid: {e}"
+            if tok is not None:
+                ins["tokenizer"] = tok
         return ins
 
     def shard_sha256(self, ctx, name):
@@ -326,8 +360,10 @@ class LexStage(Stage):
                 p.unlink()
         ctx.set_shards_total(1)
         shards = sorted(p for p in L.chunks.glob("shard-*.jsonl.gz") if re.fullmatch(r"shard-\d+\.jsonl\.gz", p.name))
-        ctx.log(f"{len(shards)} chunk shards -> {tmp.name} (tokenizer {self.tokenizer or DEFAULT_TOKENIZER})")
-        store = SqliteStore(tmp, tokenizer=self.tokenizer)
+        tok, tok_src = self.effective_tokenizer(ctx.cfg)
+        ctx.log(f"{len(shards)} chunk shards -> {tmp.name} (tokenizer {tok or DEFAULT_TOKENIZER}"
+                + (f", {tok_src}" if tok_src != "default" else "") + ")")
+        store = SqliteStore(tmp, tokenizer=tok)
         try:
             ld = load_shards(store, shards, ctx.cfg.get("seed"), ctx.log)
             papers = ld["papers"]
@@ -410,7 +446,9 @@ class LexStage(Stage):
     def _params(self, ctx) -> dict:
         from ..corpus.ftsplan import DEFAULT_TOKENIZER
         from ..corpus.search import PARAM_DEFAULTS
-        return {"db": self.db_name, "variant": self.variant, "tokenizer": self.tokenizer or DEFAULT_TOKENIZER,
+        tok, tok_src = self.effective_tokenizer(ctx.cfg)
+        return {"db": self.db_name, "variant": self.variant, "tokenizer": tok or DEFAULT_TOKENIZER,
+                "tokenizer_source": tok_src,
                 "seed": ctx.cfg.get("seed"), "known_item_n": KNOWN_ITEM_N, "planner_queries": PLANNER_N,
                 "query_words": QUERY_WORDS, "loss_k": LOSS_K, "unplanned_n": UNPLANNED_N, "timeout_s": TIMEOUT_S,
                 "search_params": PARAM_DEFAULTS}

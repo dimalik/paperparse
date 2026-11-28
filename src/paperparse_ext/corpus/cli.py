@@ -570,6 +570,33 @@ def _local_first_embedder(a, corpus: Path, store, budget, *, model: str | None =
     return qe.embedder, None, a.mode, note, echo
 
 
+def _set_width(vset: str | None) -> int | None:
+    """The width of a derived vector set name ``…@<dims>[.i8]`` (None for a stored set)."""
+    import re
+    m = re.search(r"@(\d+)(?:\.i8)?$", vset or "")
+    return int(m.group(1)) if m else None
+
+
+class _WidthCut:
+    """A query embedder whose vectors are cut to the first ``dims`` columns and renormalised: the query side of a
+    derived vector set (``vectors/<set>@<dims>``, the Matryoshka cut of ``ladder.derive_vector_set``); the model id
+    stays the base model's, so the vector set is still recognised as the model's (PKG-188)."""
+
+    def __init__(self, inner, dims: int):
+        self.inner, self.dims = inner, int(dims)
+
+    def __getattr__(self, name):
+        return getattr(self.inner, name)
+
+    def embed_query(self, text: str, **kw):
+        import numpy as np
+        v = np.asarray(self.inner.embed_query(text, **kw), dtype=np.float32)
+        if v.shape[0] > self.dims:
+            v = v[:self.dims]
+            v = v / max(float(np.linalg.norm(v)), 1e-12)
+        return v
+
+
 def _release_defaults(a, corpus: Path, rel: dict | None, params):
     """PKG-184: the release's query-time defaults for every option the caller did not give. Returns
     ``(model, params, lists, card_profile, rerank, rerank_pool, applied)``; ``applied`` names what was taken."""
@@ -593,12 +620,16 @@ def _release_defaults(a, corpus: Path, rel: dict | None, params):
     if model and own_model and a.mode != "bm25" and (d.get("text_form") not in (None, "hdr") or
                                                        d.get("vector_form")):
         vf = d.get("vector_form") or {}
+        # the rule of index.adopted.vector_set / findbench.run.vector_set_of (a test keeps the three equal)
         vset = model.replace("/", "--").replace(":", "_") + (f"~{d['text_form']}" if d.get("text_form") not in
                                                              (None, "hdr") else "")
         vset += (f"@{vf['dims']}" if vf.get("dims") else "") + (".i8" if vf.get("dtype") == "int8" else "")
-        if not (out[1] or {}).get("vector_set") and (corpus / "vectors" / vset / "meta.json").is_file():
-            out[1] = {**(out[1] or {}), "vector_set": vset}
-            applied["vector_set"] = vset
+        if not (out[1] or {}).get("vector_set"):
+            if (corpus / "vectors" / vset / "meta.json").is_file():
+                out[1] = {**(out[1] or {}), "vector_set": vset}
+                applied["vector_set"] = vset
+            else:  # PKG-188: never silent — the search names it in ``degraded``
+                applied["vector_set_missing"] = vset
     by_target = d.get("lists") if isinstance(d.get("lists"), dict) else None
     if lists is None and by_target and not (a.group == "paper" and a.target is None):
         got = by_target.get(a.target or "record")
@@ -657,6 +688,9 @@ def _search(a, corpus: Path) -> int:
             emb, why, _ = _embedder(a, budget, store)
         if a.mode == "bm25":
             emb, why = None, None
+        cut = _set_width(applied.get("vector_set"))
+        if emb is not None and cut:  # a derived default set (@dims): the query vector is cut the same way
+            emb = _WidthCut(emb, cut)
         rerank_why = "no OpenRouter key"
         requested_rerank = None
         if a.no_rerank:
@@ -709,6 +743,10 @@ def _search(a, corpus: Path) -> int:
             return _fail("usage", str(e), 2)
         if partial_note:
             res.setdefault("degraded", []).insert(0, partial_note)
+        if applied.get("vector_set_missing"):
+            res.setdefault("degraded", []).append(
+                f"the release's default vector set vectors/{applied['vector_set_missing']} is absent from this copy: "
+                f"dense search used the model's own set (pull it, e.g. pull --model {applied['vector_set_missing']})")
         if rel is not None:
             res["release_defaults"] = {"release": rel.get("release"), "applied": applied}
         if qe_echo is not None:

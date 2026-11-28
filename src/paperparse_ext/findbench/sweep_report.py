@@ -6,7 +6,10 @@ expected false adoptions, then the **summary table of held-out numbers only**, t
 grid, the selection-split table (every row of it carries ``TUNING_LABEL``; the label appears nowhere else),
 the selected arm and why (gain, tie-break step), the held-out line and the outcome. ``tunables_md`` is the
 first table of ``reports/bench.md`` (default, adopted value, held-out gain with interval, outcome).
-``emit_config`` fills a full-run config template from the adopted state.
+``emit_config`` fills a full-run config template from the adopted state. PKG-188: an "Unsupported profiles" section
+(profile, reason, source, the sweeps and arms dropped) and one line per dropped arm; ``emit_config`` carries the
+index-sourced marks as ``unsupported_profiles`` and the dropped arms as ``sweeps_adopted.dropped_arms`` (both omitted
+when empty).
 """
 
 from __future__ import annotations
@@ -64,11 +67,23 @@ def build(cfg: dict, state: dict) -> dict:
                      "interaction": (((state.get("recheck") or {}).get("sweeps") or {}).get(s["id"]) or {}).get(
                          "interaction")})
     decided = sum(counts[k] for k in ("adopted", "not confirmed", "default kept"))
+    marks = state.get("unsupported_profiles") or {}
+    dropped = dropped_arms(state)
+    unsupported = {p: {"reason": m.get("reason"), "source": m.get("source"),
+                       "dropped": {sid: sorted(a for a, d in arms.items() if d.get("profile") == p)
+                                   for sid, arms in dropped.items() if any(d.get("profile") == p for d in arms.values())}}
+                   for p, m in sorted(marks.items())}
     return {"schema": "paperparse-sweeps-report/1", "sweeps_sha256": cfg.get("sha256"),
+            **({"unsupported_profiles": unsupported} if unsupported else {}),
             "split_sha256": state.get("split_sha256"), "counts": counts, "decided": decided,
             "expected_false_adoptions": round(decided * 0.05, 2), "summary": rows, "sweeps": {
                 s["id"]: {"definition": s, **(sweeps.get(s["id"]) or {})} for s in cfg["sweeps"]},
             "recheck": state.get("recheck"), "adopted": state.get("adopted")}
+
+
+def dropped_arms(state: dict) -> dict:
+    """``{sweep: {arm: {profile, reason}}}`` of the arms dropped for an unsupported profile (PKG-188)."""
+    return {sid: dict(r["dropped"]) for sid, r in sorted((state.get("sweeps") or {}).items()) if (r or {}).get("dropped")}
 
 
 def render_md(rep: dict, split: dict | None = None) -> str:
@@ -95,6 +110,13 @@ def render_md(rep: dict, split: dict | None = None) -> str:
         L.append(f"| {r['id']} {r['title']} | {r['status']} | {json.dumps(r['adopted']) if r['adopted'] else '–'} | "
                  f"{h.get('metric') or '–'} | {_n(h.get('diff'))} | {_iv(h.get('interval'))} | {_n(h.get('n_units'))} | "
                  f"{r.get('confirmation') or '–'} | {'yes' if r.get('judged') else 'no'} |")
+    up = rep.get("unsupported_profiles") or {}
+    if up:
+        L += ["", "## Unsupported profiles", "",
+              "| profile | reason | source | sweeps and arms dropped |", "|---|---|---|---|"]
+        for p, m in up.items():
+            dr = "; ".join(f"{sid}: {', '.join(arms)}" for sid, arms in (m.get("dropped") or {}).items()) or "none"
+            L.append(f"| {p} | {str(m.get('reason') or '').replace('|', '/')} | {m.get('source')} | {dr} |")
     rc = (rep.get("recheck") or {}).get("sweeps") or {}
     if rc:
         L += ["", "Re-check under the final state" + ("" if (rep.get("recheck") or {}).get("done") else
@@ -118,6 +140,8 @@ def render_md(rep: dict, split: dict | None = None) -> str:
         if s.get("not_applicable"):
             L.append(f"- not applicable: {len(s['not_applicable'])} arm(s) (e.g. "
                      f"{next(iter(s['not_applicable'].items()))[1]})")
+        for arm in sorted(s.get("dropped") or {}):
+            L.append(f"- {arm}: {(s.get('not_applicable') or {}).get(arm) or 'not applicable'}")
         bad = {k: v for k, v in (s.get("arm_status") or {}).items() if (v or {}).get("status") != "ok"}
         if bad:
             L.append("- arms not scored (failed / partial, never selected): " + "; ".join(
@@ -310,6 +334,13 @@ def emit_config(cfg: dict, state: dict, template: dict, *, base: dict | None = N
                              "params": {k: copy.deepcopy(v) for k, v in
                                         ((state.get("adopted") or {}).get("params") or {}).items()
                                         if k not in S.ANN_TUNED}}
+    dropped = dropped_arms(state)
+    if dropped:  # R15: the release of the full build (and its --sample-of) lists them
+        out["sweeps_adopted"]["dropped_arms"] = dropped
+    marks = {p: {"reason": m.get("reason")} for p, m in sorted((state.get("unsupported_profiles") or {}).items())
+             if m.get("source") == "index.json"}  # the repository's marks travel with the checkout
+    if marks:
+        out["unsupported_profiles"] = marks
     res = {}
     for s in cfg["sweeps"]:
         if not s.get("resweep_on_full"):

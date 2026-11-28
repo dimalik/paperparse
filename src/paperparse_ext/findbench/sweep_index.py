@@ -1,7 +1,9 @@
 """Derived artefacts of the sweeps (PKG-20261127-186): each is built once, keyed by its parameters and the
 content it is made from, and reused (a second call builds nothing).
 
-- **Vector forms** (S-E, CPU): ``derive_vectors`` → ``vectors/<set>@<dims>[.i8]/`` (``ladder.derive_vector_set``:
+- **Vector forms** (S-E, CPU): ``derive_vectors`` → ``vectors/<set>@<dims>[.i8]/``; ``derive_stage`` runs the same
+  derivation as the ``derive`` stage (``run derive``, own manifest ``derive.<set>``; PKG-188), which ``ann`` on a
+  derived set needs (S-N); (``ladder.derive_vector_set``:
   Matryoshka cut + renormalisation, per-dimension int8 stored dequantised); ``ensure_binary`` → the sign-bit
   codes ``ann/<set>/binary/sign/`` of a set (``vindex.build_first_stage``; rescored exactly in float at query
   time), rebuilt only when the set's parts changed (coverage fingerprint).
@@ -27,7 +29,7 @@ import json
 from pathlib import Path
 from typing import Callable
 
-__all__ = ["derive_vectors", "ensure_binary", "lex_variant", "chunk_variant", "ensure_chunk_db", "chunk_vectors",
+__all__ = ["derive_vectors", "derive_stage", "ensure_binary", "lex_variant", "chunk_variant", "ensure_chunk_db", "chunk_vectors",
            "ann_grid", "ann_table", "GraphAdapter", "set_config_entry", "chunk_db_path", "BuildRefused"]
 
 
@@ -69,6 +71,36 @@ def _run_stage(root, name, *, options=None, variant=None, redo=False):
 def derive_vectors(root: Path, src_set: str, *, dims: int | None = None, int8: bool = False) -> str:
     from .ladder import derive_vector_set
     return derive_vector_set(root, src_set, dims=dims, int8=int8)
+
+
+def derive_stage(root: Path, model_id: str, *, text_form: str = "hdr", dims: int | None = None, int8: bool = False,
+                 variant: str | None = None, run_stage: Callable | None = None) -> dict:
+    """``vectors/<set>@<dims>[.i8]/`` through ``run derive --model M [--text-form F] [--variant V] [--dims N] [--int8]``
+    (CPU; a set ``derive_vectors`` made already is adopted without rewriting it). Nothing when its manifest passed and
+    is current."""
+    from paperparse_ext.index.adopted import set_name
+    from paperparse_ext.index.layout import Layout, read_config
+    from paperparse_ext.index.stages import StageError, stage_current
+    root = Path(root)
+    vset = set_name(model_id, text_form, dims, int8, variant)
+    if (root / "state" / f"derive.{vset}.json").is_file():
+        try:
+            ok, _ = stage_current(Layout(root), read_config(root), f"derive.{vset}")
+        except StageError:
+            ok = False
+        if ok:
+            return {"built": False, "vector_set": vset}
+    what = f"run derive --model {model_id}" + (f" --text-form {text_form}" if text_form != "hdr" else "") + \
+        (f" --variant {variant}" if variant else "") + (f" --dims {dims}" if dims else "") + (" --int8" if int8 else "")
+    try:
+        code, _ = (run_stage or _run_stage)(root, "derive", options={
+            "model": model_id, "text_form": None if text_form == "hdr" else text_form, "variant": variant,
+            "dims": dims, "int8": bool(int8)})
+    except StageError as e:
+        raise BuildRefused(f"{what}: {e}") from None
+    if code != 0:
+        raise BuildRefused(f"{what} ended with exit {code}")
+    return {"built": True, "vector_set": vset}
 
 
 def ensure_binary(root: Path, vset: str, *, seed: int = 20261127, log=None) -> dict:
@@ -208,22 +240,24 @@ def chunk_vectors(root: Path, model_id: str, name: str | None, *, endpoints=None
 # --- first-stage grids ------------------------------------------------------------------------------
 
 def ann_grid(root: Path, model_id: str, grid: dict, *, types=None, text_form: str = "hdr", variant: str | None = None,
-             run_stage: Callable | None = None) -> dict:
-    """Write ``index.json: ann_grid = grid`` and run the ``ann`` stage of ``model_id`` (``--types``); returns
-    ``{rows, vector_set}`` (``ann/<set>/recall.json``)."""
-    from paperparse_ext.index.stage_embed import vector_dir_name
+             dims: int | None = None, int8: bool = False, run_stage: Callable | None = None) -> dict:
+    """Write ``index.json: ann_grid = grid`` and run the ``ann`` stage of ``model_id`` (``--types``; a derived set:
+    ``--dims`` / ``--int8``); returns ``{rows, vector_set}`` (``ann/<set>/recall.json``)."""
+    from paperparse_ext.index.adopted import set_name
     from paperparse_ext.index.stages import StageError
     root = Path(root)
     set_config_entry(root, "ann_grid", None, grid)
     opts = {"model": model_id, "types": ",".join(types) if types else None,
             "text_form": None if text_form == "hdr" else text_form, "variant": variant}
+    if dims or int8:  # a derived set (S-N on the adopted vector form; PKG-188)
+        opts.update(dims=dims or None, int8=bool(int8))
     try:
         code, _ = (run_stage or _run_stage)(root, "ann", options=opts)
     except StageError as e:
         raise BuildRefused(f"run ann --model {model_id}: {e}") from None
     if code not in (0,):
         raise BuildRefused(f"run ann --model {model_id} ended with exit {code}")
-    vset = vector_dir_name(model_id, text_form, variant)
+    vset = set_name(model_id, text_form, dims or None, bool(int8), variant)
     return {"vector_set": vset, "rows": ann_table(root, vset)}
 
 
