@@ -13,7 +13,7 @@ from decimal import Decimal, InvalidOperation
 
 from .render import flow_text
 from .schema import META_LISTS, SUMMARY_PARTS, lang_norm, norm_term, profile_id
-from .tables import grid, header_path, number, numbers
+from .tables import grid, header_components, header_rows, number, numbers
 
 __all__ = ["fold", "strip_emphasis", "Source", "ground"]
 
@@ -57,6 +57,7 @@ class Source:
         self.blocks = {b["id"]: b for b in doc.get("blocks") or []}
         self.tables = {t["id"]: t for t in doc.get("tables") or []}
         self._grids: dict = {}
+        self._heads: dict = {}
         self._folded: dict = {}
         self.flow_norm = norm_term(flow_text(doc))
 
@@ -67,6 +68,15 @@ class Source:
         if table_id not in self._grids:
             self._grids[table_id] = grid(t)
         return self._grids[table_id]
+
+    def components(self, table_id: str) -> dict:
+        """The table's column header components (``tables.header_components`` over its structural header
+        rows, ``tables.header_rows``), computed once per table."""
+        if table_id not in self._heads:
+            t = self.tables.get(table_id)
+            g = self.grid(table_id) or []
+            self._heads[table_id] = header_components(g, header_rows(t) if t is not None else 1)
+        return self._heads[table_id]
 
     def _sources(self, ev_id: str) -> list[str]:
         if ev_id in self._folded:
@@ -110,7 +120,7 @@ def _evidence(src: Source, ev) -> bool:
     return any_found
 
 
-def _headers_found(g: list[list[str]], row: int, col: int, rh, ch) -> tuple[bool, str | None]:
+def _headers_found(g: list[list[str]], row: int, col: int, rh, ch, comps_all: dict | None = None) -> tuple[bool, str | None]:
     """``(ok, col_match)``. Row header: its norm is a substring of a cell of the row. Column header:
     its norm equals the norm of the full path above the cell ("Dev / P") or of one component;
     ``col_match`` is ``"path"`` or ``"component"`` (None when no column header is stated)."""
@@ -121,7 +131,9 @@ def _headers_found(g: list[list[str]], row: int, col: int, rh, ch) -> tuple[bool
     if not ch:
         return True, None
     n = norm_term(ch)
-    comps = header_path(g, row, col)
+    if comps_all is None:
+        comps_all = header_components(g)
+    comps = [x for i, x in comps_all.get(col, ()) if i < row]
     if n and n == norm_term(" / ".join(comps)):
         return True, "path"
     if n and any(n == norm_term(c) for c in comps):
@@ -149,7 +161,8 @@ def _fact(src: Source, f: dict, i: int) -> None:
         inside = isinstance(r, int) and isinstance(c, int) and 0 <= r < len(g) and 0 <= c < len(g[r])
         cell = number(g[r][c]) if inside else None
         checks["cell_match"] = bool(inside and cell is not None and vdec is not None and _dec(cell) == vdec)
-        ok, how = _headers_found(g, r, c, loc.get("row_header"), loc.get("col_header")) if inside else (False, None)
+        ok, how = _headers_found(g, r, c, loc.get("row_header"), loc.get("col_header"),
+                                 src.components(loc["object_id"])) if inside else (False, None)
         checks["headers_found"] = ok
         checks["col_header_match"] = how
     else:

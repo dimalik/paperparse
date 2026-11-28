@@ -30,17 +30,27 @@ to every record of a ``facts/…`` profile *after* ``ground`` (whose rules are u
    them joined (``ground`` accepts a substring); a stated column header equals the header path
    above the cell or one of its components (``ground``'s rule); a header the table has (a row label left of
    the cell, a header path above it) must be stated;
-4. **names supported**: ``metric`` and, when given, ``dataset``, ``system`` and ``split`` occur as whole words
-   (normalised, token-bounded) in what the model was shown — title, section path, caption, mention context,
-   the table's cells, or the cell's own header path joined as printed (``Dev / F0.5``). ``task`` and ``language`` may be inferred: each is ``stated`` when it occurs as whole
-   words in the paper's text (or the shown input), else ``inferred``; ``checks.label_source`` is ``stated``
-   only when every given one is stated.
+4. **names belong to the cell** (B1): ``metric`` and, when given, ``dataset``, ``system`` and ``split`` occur
+   as whole words (normalised by ``name_norm``: LaTeX text wrappers such as ``\\text{}``/``\\mathrm{}`` and
+   ``<sub>``/``<sup>`` folded, on both sides) in the cell's own labels — its row labels (every non-empty cell
+   left of it) and its header path (components and joined) — or in the table's context (title, section path,
+   caption, mention sentences); never merely somewhere else in the table. **Conflict rule**: a name equal to
+   another data row's label or another column's header component, and not the cell's own, is rejected
+   (``checks.tuple.conflicts``). ``task`` and ``language`` may be inferred: each is ``stated`` when it occurs as
+   whole words in the shown input or the paper's text, else ``inferred``; ``checks.label_source`` is
+   ``stated`` only when every given one is stated. ``checks.tuple`` also stores ``row_labels`` and
+   ``col_path`` (from the grid; M9).
+
+Header rows come from the table's structure (``tables.header_rows``: ``<thead>`` / leading all-``<th>`` rows /
+rows above a pipe separator; else row 0), computed once per grid (``tables.header_components``).
 
 A wrong number shown as a result is the worst failure of the results layer: only tuples that pass are
 indexed and searchable; the others stay in the record, marked.
 
-``PROMPT_SHA256`` covers the texts, schema, request shape, the selection / window / input constants and
-``FACTS_INPUT_FORMAT`` (bump by hand when the rendering or ``to_facts`` changes what is seen or stored).
+``PROMPT_SHA256`` covers the texts, schema, request shape, the window / input constants, ``FACTS_INPUT_FORMAT``
+(bump by hand when the rendering or ``to_facts`` changes what is seen or stored), ``CONTEXT_FORMAT`` (the
+chunker's table record: section path, mention context) and ``layout.TABLE_GRID_FORMAT``. The number of tables
+per paper is the profile parameter ``tables_per_paper``.
 """
 
 from __future__ import annotations
@@ -53,7 +63,7 @@ import re
 from .ground import fold, strip_emphasis
 from .prompt_meta import CUT_RETRY, RETRY_NOTE, RUN_KEY, SAMPLING, base_profile, retry_messages, string_errors
 from .schema import SCHEMA, norm_term
-from .tables import grid, header_path, number, numeric_cells
+from .tables import grid, header_components, header_rows, number, numeric_cells
 
 __all__ = ["PROMPT_VERSION", "FACTS_INPUT_FORMAT", "TUPLE_GROUND_FORMAT", "SYSTEM", "USER_TEMPLATE", "SCHEMA_JSON",
            "PROMPT_SHA256", "REQUEST_SHAPE", "MIN_NUMERIC", "MAX_TABLES", "WINDOW_ROWS", "WINDOW_COLS", "MAX_FACTS",
@@ -63,9 +73,10 @@ __all__ = ["PROMPT_VERSION", "FACTS_INPUT_FORMAT", "TUPLE_GROUND_FORMAT", "SYSTE
 
 PROMPT_VERSION = "facts/v1"
 FACTS_INPUT_FORMAT = 1
-TUPLE_GROUND_FORMAT = 2  # 2: a row header may be any printed cell left of the value; names may be the header path
+TUPLE_GROUND_FORMAT = 3  # 3: names belong to the cell (own row labels / header path / context), conflict rule, LaTeX folding
+CONTEXT_FORMAT = 1  # bump when the chunker's table record (section path, mention context) used here changes
 MIN_NUMERIC = 4
-MAX_TABLES = 12
+MAX_TABLES = 12  # tables per paper (profile ``tables_per_paper``)
 WINDOW_ROWS = 60
 WINDOW_COLS = 20
 MAX_FACTS = 150
@@ -129,9 +140,15 @@ def _sha(obj) -> str:
                           .encode("utf-8")).hexdigest()
 
 
+def _table_grid_format() -> int:
+    from ..index.layout import TABLE_GRID_FORMAT
+    return TABLE_GRID_FORMAT
+
+
 PROMPT_SHA256 = _sha({"version": PROMPT_VERSION, "format": FACTS_INPUT_FORMAT, "system": SYSTEM,
                       "user": USER_TEMPLATE, "retry": RETRY_NOTE, "schema": SCHEMA_JSON, "request": REQUEST_SHAPE,
-                      "sampling": SAMPLING, "select": [MIN_NUMERIC, MAX_TABLES], "window": [WINDOW_ROWS, WINDOW_COLS]})
+                      "sampling": SAMPLING, "select": [MIN_NUMERIC], "window": [WINDOW_ROWS, WINDOW_COLS],
+                      "context_format": CONTEXT_FORMAT, "table_grid_format": _table_grid_format()})
 
 
 def is_facts_profile(prof) -> bool:
@@ -261,13 +278,14 @@ def messages(table_text: str) -> list[dict]:
 
 
 def profile(model: str, *, max_chars: int = DEFAULT_MAX_CHARS, max_tokens: int = DEFAULT_MAX_TOKENS,
-            seed: int = SEED, sampling: str = "greedy", max_tables: int = MAX_TABLES) -> dict:
+            seed: int = SEED, sampling: str = "greedy", tables_per_paper: int = MAX_TABLES) -> dict:
     """The record's ``profile`` without run facts (its ``profile_id`` is ``facts-v1__<model>``)."""
     if sampling not in SAMPLING:
         raise ValueError(f"unknown sampling {sampling!r}; known: {sorted(SAMPLING)}")
     return {"prompt": PROMPT_VERSION, "prompt_sha256": PROMPT_SHA256, "model": str(model),
             "params": {"temperature": SAMPLING[sampling]["temperature"], "sampling": sampling, "seed": int(seed),
-                       "max_chars": int(max_chars), "max_tokens": int(max_tokens), "max_tables": int(max_tables)}}
+                       "max_chars": int(max_chars), "max_tokens": int(max_tokens),
+                       "tables_per_paper": int(tables_per_paper)}}
 
 
 # --- answers → facts ----------------------------------------------------------------------------
@@ -327,8 +345,24 @@ def _pad(s: str) -> str:
     return f" {s} "
 
 
+_LATEX_WRAP = re.compile(r"\\(?:text|textrm|textsf|texttt|textbf|textit|textup|textnormal|mathrm|mathbf|mathit|"
+                         r"mathsf|mathtt|mathcal|mathbb|operatorname|boldsymbol|bm|emph|mbox)\s*\{([^{}]*)\}")
+_SUBSUP = re.compile(r"</?(?:sub|sup)\s*>", re.I)
+
+
+def name_norm(s) -> str:
+    """``norm_term`` after folding LaTeX text wrappers (``\\text{Amp}`` → ``Amp``) and ``<sub>``/``<sup>``
+    tags; used on both sides of the name-support check only."""
+    t = str(s or "")
+    prev = None
+    while prev != t:
+        prev = t
+        t = _LATEX_WRAP.sub(r"\1", t)
+    return norm_term(_SUBSUP.sub("", t))
+
+
 def _has_words(hay_padded: str, name) -> bool:
-    n = norm_term(name)
+    n = name_norm(name)
     return bool(n) and _pad(n) in hay_padded
 
 
@@ -359,6 +393,45 @@ def label_source(f: dict) -> str | None:
     return t.get("label_source")
 
 
+class _TableIndex:
+    """Per table: grid, structural header rows, and the label sets the conflict rule needs."""
+
+    def __init__(self, table: dict | None):
+        self.g = grid(table) if table is not None else []
+        self.n_head = header_rows(table) if table is not None else 1
+        self.comps = header_components(self.g, self.n_head)  # once per grid
+        self._rowlabels: dict = {}
+        self._other: dict = {}
+
+    def path(self, r: int, c: int) -> list[str]:
+        return [x for i, x in self.comps.get(c, ()) if i < r]
+
+    def row_labels(self, r: int, c: int) -> list[str]:
+        """Every non-empty cell left of the value, as printed (M9)."""
+        return [x for x in self.g[r][:c] if x.strip()]
+
+    def _labels_of_row(self, r: int) -> set:
+        if r not in self._rowlabels:
+            row = self.g[r]
+            first = next((j for j, x in enumerate(row) if number(x) is not None), len(row))
+            self._rowlabels[r] = {name_norm(x) for x in row[:first] if x.strip()} - {""}
+        return self._rowlabels[r]
+
+    def other_labels(self, r: int, c: int) -> set:
+        """Labels of other data rows and header components of other columns (conflict rule, B1)."""
+        if (r, c) in self._other:
+            return self._other[(r, c)]
+        out: set = set()
+        for i in range(self.n_head, len(self.g)):
+            if i != r:
+                out |= self._labels_of_row(i)
+        for j, items in self.comps.items():
+            if j != c:
+                out |= {name_norm(x) for i, x in items if i < self.n_head}
+        self._other[(r, c)] = out - {""}
+        return self._other[(r, c)]
+
+
 def strict_ground(rec: dict, doc: dict) -> dict:
     """``rec`` (already grounded by ``ground.ground``) with the strict tuple rule applied (module notes);
     returns ``rec`` (changed in place): ``checks.tuple`` per fact, ``grounded`` and ``stats.facts_grounded``."""
@@ -367,48 +440,67 @@ def strict_ground(rec: dict, doc: dict) -> dict:
     by = _blocks(doc)
     ctxs = table_contexts(doc)
     title = title_of(doc)
-    flow = _pad(norm_term(flow_text(doc)))
+    flow = _pad(name_norm(flow_text(doc)))
+    ctx_hay: dict = {}
     shown: dict = {}
-    grids: dict = {}
+    idx: dict = {}
     for f in rec.get("facts") or []:
         loc = f.get("locator") or {}
         checks = f.setdefault("checks", {})
         oid = loc.get("object_id")
         if oid is None:  # a block fact: no tuple rule (the facts pass writes table facts only)
-            checks["tuple"] = {"format": TUPLE_GROUND_FORMAT, "ok": False, "why": "not a table cell"}
+            checks["tuple"] = {"format": TUPLE_GROUND_FORMAT, "ok": False, "why": ["not a table cell"],
+                               "label_source": None}
             f["grounded"] = False
             continue
         t = tables.get(oid)
-        if oid not in grids:
-            grids[oid] = grid(t) if t is not None else []
+        if oid not in idx:
+            idx[oid] = _TableIndex(t)
             cx = ctxs.get(oid) or {}
-            parts = [title, " ".join(cx.get("section_path") or []), _caption(doc, t, by) if t else "",
-                     cx.get("context") or ""] + [c for row in grids[oid] for c in row]
-            shown[oid] = _pad(norm_term(" ".join(parts)))
-        g = grids[oid]
+            ctx_parts = [title, " ".join(cx.get("section_path") or []), _caption(doc, t, by) if t else "",
+                         cx.get("context") or ""]
+            ctx_hay[oid] = _pad(" | ".join(name_norm(x) for x in ctx_parts))
+            shown[oid] = _pad(name_norm(" ".join(ctx_parts + [c for row in idx[oid].g for c in row])))
+        ti = idx[oid]
+        g = ti.g
         r, c = loc.get("row"), loc.get("col")
         inside = isinstance(r, int) and isinstance(c, int) and 0 <= r < len(g) and 0 <= c < len(g[r])
         cell = g[r][c] if inside else ""
         verbatim = inside and _verbatim(f.get("value"), cell)
-        left = [x for x in (g[r][:c] if inside else []) if x.strip()]
+        left = ti.row_labels(r, c) if inside else []
         row_labels = [n for n in (norm_term(x) for x in left if number(x) is None) if n]
-        printed = [n for n in (norm_term(x) for x in left) if n]  # every cell left of the value, as printed
+        printed = [n for n in (norm_term(x) for x in left) if n]
         rh = norm_term(loc.get("row_header"))
         if rh:
             row_ok = rh in printed or rh == " ".join(row_labels) or rh == " ".join(printed)
         else:
             row_ok = inside and not row_labels
-        comps = header_path(g, r, c) if inside else []
-        # the cell's own header path and row labels, joined as printed ("Dev / F0.5" names a metric too)
-        own = _pad(" | ".join([norm_term(" ".join(comps)), *[norm_term(x) for x in comps], " ".join(row_labels)]))
+        comps = ti.path(r, c) if inside else []
         if loc.get("col_header"):
             col_ok = (checks.get("col_header_match") is not None)
         else:
             col_ok = inside and not comps
-        sup = {}
+        own_names = [name_norm(" ".join(comps)), *[name_norm(x) for x in comps], *[name_norm(x) for x in left],
+                     name_norm(" ".join(left))]
+        own = _pad(" | ".join(own_names))
+        own_set = {x for x in own_names if x}
+        others = ti.other_labels(r, c) if inside else set()
+        sup: dict = {}
+        conflicts = []
         for k in ("metric", "dataset", "system", "split"):
-            sup[k] = None if not f.get(k) else (
-                "input" if _has_words(shown[oid], f[k]) or _has_words(own, f[k]) else None)
+            if not f.get(k):
+                sup[k] = None
+                continue
+            n = name_norm(f[k])
+            if n in others and n not in own_set:  # another row's label / another column's header (B1)
+                sup[k] = None
+                conflicts.append(k)
+            elif _has_words(own, f[k]):
+                sup[k] = "cell"
+            elif _has_words(ctx_hay[oid], f[k]):
+                sup[k] = "context"
+            else:
+                sup[k] = None
         for k in ("task", "language"):
             if not f.get(k):
                 sup[k] = None
@@ -425,10 +517,11 @@ def strict_ground(rec: dict, doc: dict) -> dict:
         ok = base and verbatim and row_ok and col_ok and names_ok
         why = [w for w, bad in (("ground", not base), ("value not verbatim in the cell", not verbatim),
                                 ("row header", not row_ok), ("column header", not col_ok),
-                                ("name not in the input", not names_ok)) if bad]
+                                ("name of another row or column", bool(conflicts)),
+                                ("name not in the cell's labels or context", not names_ok and not conflicts)) if bad]
         checks["tuple"] = {"format": TUPLE_GROUND_FORMAT, "ok": ok, "value_verbatim": verbatim,
-                           "row_header_ok": row_ok, "col_header_ok": col_ok, "support": sup, "label_source": src,
-                           "why": why}
+                           "row_header_ok": row_ok, "col_header_ok": col_ok, "support": sup, "conflicts": conflicts,
+                           "label_source": src, "why": why, "row_labels": left, "col_path": comps}
         f["grounded"] = ok
     st = rec.setdefault("stats", {})
     st["facts"] = len(rec.get("facts") or [])

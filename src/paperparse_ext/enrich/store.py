@@ -33,7 +33,8 @@ __all__ = ["INDEX_SCHEMA", "DB_NAME", "StoreError", "enrich_dir", "db_path", "lo
            "rebuild", "use", "status", "facets", "papers", "facts", "FACET_KINDS", "facet_postings", "facet_rows", "facet_values",
            "facet_paper_scores", "facet_paper_rows",
            "facet_in_text_known", "facet_cache_key", "current_facts_profile", "is_facts_profile", "ground_record",
-           "index_facts", "FACT_SOURCE_FACTS", "facts_matching"]
+           "index_facts", "FACT_SOURCE_FACTS", "facts_matching", "set_db_facts_profile", "db_facts_profile",
+           "facts_record_current"]
 
 INDEX_SCHEMA = "paperparse-enrich-index/1"
 DB_NAME = "enrich.sqlite"
@@ -57,7 +58,7 @@ CREATE TABLE IF NOT EXISTS fact(
   value TEXT, value_num REAL, unit TEXT, split TEXT, system TEXT, setting TEXT, is_own INTEGER,
   object_id TEXT, block_id TEXT, row INTEGER, col INTEGER, page INTEGER, quote TEXT,
   n_task TEXT, n_dataset TEXT, n_metric TEXT, n_language TEXT, row_header TEXT, col_header TEXT,
-  label_source TEXT, source TEXT);
+  label_source TEXT, source TEXT, n_system TEXT, row_labels TEXT, col_path TEXT);
 CREATE TABLE IF NOT EXISTS fact_source(
   paper_id TEXT PRIMARY KEY, profile_id TEXT NOT NULL, bundle_sha256 TEXT, n_facts INTEGER, n_grounded INTEGER);
 CREATE INDEX IF NOT EXISTS fact_task ON fact(n_task);
@@ -70,8 +71,10 @@ CREATE VIRTUAL TABLE IF NOT EXISTS fact_fts USING fts5(
 
 _FACT_COLS = ("fact_id", "paper_id", "task", "dataset", "language", "metric", "value", "value_num", "unit",
               "split", "system", "setting", "is_own", "object_id", "block_id", "row", "col", "page", "quote",
-              "n_task", "n_dataset", "n_metric", "n_language", "row_header", "col_header", "label_source", "source")
-_FACT_ADDED = ("row_header", "col_header", "label_source", "source")  # PKG-182 columns (ALTER on older files)
+              "n_task", "n_dataset", "n_metric", "n_language", "row_header", "col_header", "label_source", "source",
+              "n_system", "row_labels", "col_path")
+# PKG-182 columns (ALTER on older files); row_labels / col_path: JSON lists computed from the grid (M9)
+_FACT_ADDED = ("row_header", "col_header", "label_source", "source", "n_system", "row_labels", "col_path")
 FACT_SOURCE_FACTS = "facts"
 
 
@@ -204,7 +207,6 @@ def put(corpus: Path, record: dict) -> dict:
         cur = current_facts_profile(corpus)
         if cur is None:
             _set_current_facts(corpus, rec["profile_id"])
-            cur = rec["profile_id"]
             rebuild(corpus)  # the fact table switches to the facts profile
             return rec
         if cur == rec["profile_id"]:
@@ -212,6 +214,7 @@ def put(corpus: Path, record: dict) -> dict:
             try:
                 with con:
                     index_facts(con, rec, load_aliases(corpus))
+                    set_db_facts_profile(con, cur)
             finally:
                 con.close()
         return rec
@@ -268,6 +271,8 @@ def _open(corpus: Path) -> sqlite3.Connection:
     for col in _FACT_ADDED:  # a file from before PKG-182
         if col not in have:
             con.execute(f"ALTER TABLE fact ADD COLUMN {col} TEXT")
+    con.execute("CREATE INDEX IF NOT EXISTS fact_system ON fact(n_system)")
+    con.execute("CREATE INDEX IF NOT EXISTS fact_source_obj ON fact(source, paper_id, object_id)")
     con.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('schema', ?)", (INDEX_SCHEMA,))
     con.commit()
     return con
@@ -330,6 +335,43 @@ def index_facts(con: sqlite3.Connection, rec: dict, aliases: dict) -> None:
     _insert_facts(con, rec, aliases, FACT_SOURCE_FACTS)
 
 
+def _json_list(v) -> str | None:
+    return None if v is None else json.dumps(list(v), ensure_ascii=False)
+
+
+def set_db_facts_profile(con: sqlite3.Connection, pid: str | None) -> None:
+    """The facts profile the tuple rows belong to, in the same transaction as the rows (``meta``)."""
+    if pid is None:
+        con.execute("DELETE FROM meta WHERE key = 'current_facts'")
+    else:
+        con.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('current_facts', ?)", (pid,))
+
+
+def db_facts_profile(corpus: Path) -> str | None:
+    """The facts profile committed with the tuple rows of ``enrich.sqlite`` (None: none, or no file)."""
+    con = _open_ro(corpus)
+    if con is None:
+        return None
+    try:
+        r = con.execute("SELECT value FROM meta WHERE key = 'current_facts'").fetchone()
+        return r[0] if r else None
+    except sqlite3.Error:
+        return None
+    finally:
+        con.close()
+
+
+def facts_record_current(corpus: Path, rec: dict) -> bool:
+    """A facts record may be indexed: made from the current ``paper.json`` and grounded under the current
+    ``FACTS_GROUND_FORMAT`` (a stale record is left out until the facts pass grounds or re-asks it)."""
+    from .run import FACTS_GROUND_FORMAT
+    pj = papers_dir(Path(corpus)) / str(rec.get("paper_id")) / "paper.json"
+    if not pj.is_file() or rec.get("bundle_sha256") != file_sha256(pj):
+        return False
+    run = ((rec.get("profile") or {}).get("params") or {}).get("run") or {}
+    return "ground_format" not in run or run["ground_format"] == FACTS_GROUND_FORMAT  # (a hand-put record: none)
+
+
 def _insert_facts(con: sqlite3.Connection, rec: dict, aliases: dict, source: str | None) -> None:
     pid = rec["paper_id"]
     for f in rec.get("facts") or []:
@@ -350,7 +392,10 @@ def _insert_facts(con: sqlite3.Connection, rec: dict, aliases: dict, source: str
                "n_metric": alias(aliases, "metric", n.get("metric", "")),
                "n_language": alias(aliases, "language", n.get("language", "")),
                "row_header": loc.get("row_header"), "col_header": loc.get("col_header"),
-               "label_source": ((f.get("checks") or {}).get("tuple") or {}).get("label_source"), "source": source}
+               "label_source": ((f.get("checks") or {}).get("tuple") or {}).get("label_source"), "source": source,
+               "n_system": alias(aliases, "system", norm_term(f.get("system"))),
+               "row_labels": _json_list(((f.get("checks") or {}).get("tuple") or {}).get("row_labels")),
+               "col_path": _json_list(((f.get("checks") or {}).get("tuple") or {}).get("col_path"))}
         con.execute(f"INSERT INTO fact({','.join(_FACT_COLS)}) VALUES({','.join('?' * len(_FACT_COLS))})",
                     [row[c] for c in _FACT_COLS])
         con.execute("INSERT INTO fact_fts(fact_id, task, dataset, language, metric, system, setting, quote) "
@@ -378,14 +423,21 @@ def rebuild(corpus: Path) -> dict:
                 continue
             for pid, _, path in records(corpus, prof):
                 try:
+                    rec = _read_json(path)
+                    if key == "facts_indexed" and not facts_record_current(corpus, rec):
+                        out["facts_skipped_stale"] = out.get("facts_skipped_stale", 0) + 1
+                        continue
                     with con:
                         if key == "indexed":
-                            _index(con, _read_json(path), aliases, with_facts=curf is None)
+                            _index(con, rec, aliases, with_facts=curf is None)
                         else:
-                            index_facts(con, _read_json(path), aliases)
+                            index_facts(con, rec, aliases)
                     out[key] += 1
                 except (OSError, ValueError, KeyError, TypeError) as e:
                     out["errors"].append({"path": str(path), "error": f"{type(e).__name__}: {e}"})
+        if curf:
+            with con:
+                set_db_facts_profile(con, curf)
     finally:
         con.close()
     return out
@@ -713,28 +765,49 @@ def facet_values(corpus: Path, kind: str, match: str | None = None, limit: int =
 
 
 def facts_matching(corpus: Path, *, n_task: str | None = None, n_dataset: str | None = None,
-                   n_metric: str | None = None, limit: int = 32_000) -> list[dict] | None:
+                   n_metric: str | None = None, n_system: str | None = None, source: str | None = FACT_SOURCE_FACTS,
+                   columns: str = "*", tables=None, limit: int = 32_000) -> list[dict] | None:
     """Grounded tuples whose stored norms equal the given ones (already normalised, aliases applied; a
-    missing one is not a condition), read-only, by paper id and fact id; at most ``limit`` (≤ 32 000).
-    None without ``enrich.sqlite``."""
+    missing one is not a condition), filtered in SQL, read-only, by paper id and fact id; ``source``: only
+    rows of that source (``facts``: the facts profile's tuples); ``tables``: only these ``(paper_id,
+    object_id)``; at most ``limit`` (≤ 32 000). None without ``enrich.sqlite``."""
     con = _open_ro(corpus)
     if con is None:
         return None
     try:
         cols = {r[1] for r in con.execute("PRAGMA table_info(fact)")}
         conds, args = ["1 = 1"], []
-        for col, v in (("n_task", n_task), ("n_dataset", n_dataset), ("n_metric", n_metric)):
+        for col, v in (("n_task", n_task), ("n_dataset", n_dataset), ("n_metric", n_metric), ("n_system", n_system)):
             if v:
+                if col not in cols:
+                    return []
                 conds.append(f"{col} = ?")
                 args.append(v)
-        args.append(max(1, min(int(limit), 32_000)))
-        rows = [dict(r) for r in con.execute(
-            f"SELECT * FROM fact WHERE {' AND '.join(conds)} ORDER BY paper_id, fact_id LIMIT ?", args)]
-        for d in rows:
-            d["is_own"] = None if d.get("is_own") is None else bool(d["is_own"])
-            for c in _FACT_ADDED:
-                if c not in cols:
-                    d[c] = None
-        return rows
+        if source is not None:
+            if "source" not in cols:
+                return []
+            conds.append("source = ?")
+            args.append(source)
+        out: list = []
+        lim = max(1, min(int(limit), 32_000))
+        if tables is not None:
+            tl = sorted(set(tables))
+            for i in range(0, len(tl), 400):
+                part = tl[i:i + 400]
+                cond = " OR ".join("(paper_id = ? AND object_id = ?)" for _ in part)
+                out += [dict(r) for r in con.execute(
+                    f"SELECT {columns} FROM fact WHERE {' AND '.join(conds)} AND ({cond}) ORDER BY paper_id, fact_id",
+                    args + [x for t in part for x in t])]
+        else:
+            out = [dict(r) for r in con.execute(
+                f"SELECT {columns} FROM fact WHERE {' AND '.join(conds)} ORDER BY paper_id, fact_id LIMIT ?",
+                args + [lim])]
+        for d in out:
+            if "is_own" in d:
+                d["is_own"] = None if d.get("is_own") is None else bool(d["is_own"])
+            for c in ("row_labels", "col_path"):
+                if c in d:
+                    d[c] = json.loads(d[c]) if d[c] else None
+        return out
     finally:
         con.close()

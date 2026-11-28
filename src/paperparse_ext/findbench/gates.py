@@ -102,6 +102,8 @@ class Evidence:
     coverage: dict | None = None
     warnings: list = field(default_factory=list)
     results: dict | None = None  # PKG-182: step 11 scores {variant: {qid: scores}} (None: step 11 never ran)
+    results_precision: dict | None = None  # PKG-182: the human tuple audit (results_bench.sheet_precision)
+    results_root: Path | None = None  # PKG-182: where the step-11 report-only numbers are computed
 
     @classmethod
     def load(cls, root: Path, queries: Sequence[dict] | None = None, *, judged=None, links: Iterable | None = None,
@@ -135,12 +137,13 @@ class Evidence:
         audit = root / "bench" / "audit.json"
         reviewed = bool(json.loads(audit.read_text()).get("reviewed")) if audit.is_file() else False
         held = {k for k, v in (info.get("sets") or {}).items() if v.get("held_out_only")} | {"qs-u"}
-        from .results_bench import load_results, score_lines
+        from .results_bench import load_results, score_lines, sheet_precision
         step11 = load_results(root)
         return cls(scored=score_runs_v3(runs, queries, judged, store), qmap={q["qid"]: q for q in queries},
                    units=units, counts={k: v["counts"] for k, v in info["sets"].items()}, ops=ops_v3(runs, meta),
                    reviewed=reviewed, split=split, held_only=held, coverage=coverage_of(runs, queries, judged),
-                   warnings=warnings, results=None if step11 is None else score_lines(step11, queries, root))
+                   warnings=warnings, results=None if step11 is None else score_lines(step11, queries, root),
+                   results_precision=None if step11 is None else sheet_precision(root), results_root=root)
 
     # --- selections ---------------------------------------------------------------------------------
     def has(self, v: str) -> bool:
@@ -713,27 +716,48 @@ RES2_MIN_GAIN = 0.10
 
 
 def g_res2(ev: Evidence) -> dict:
-    """G-RES2 (step 11): ``find-results`` becomes the results default (``choice: tuples``) when, on the QS-R
-    selection queries (never G-d / G150; tuning queries when split), ``tuple_precision`` has a mean ≥ 0.90
-    with a lower bootstrap bound ≥ 0.85 and ``cell_hit@5`` gains ≥ 10 points over ``rows`` (paired over split
-    units). Unit minimum applies to both; with a split the gain is confirmed on the held-out side (G-d
-    included), and the held-out precision is reported. Otherwise ``choice: rows`` (``release.json:
-    defaults.results``)."""
+    """G-RES2 (step 11): ``find-results`` becomes the results default (``choice: tuples``) only when
+
+    - ``cell_hit@5`` gains ≥ 10 points over ``rows`` on the QS-R selection queries (never G-d / G150; tuning
+      queries when split), paired over split units, ≥ ``MIN_UNITS`` units; and
+    - the human tuple audit (``results_bench.sheet_precision``; verdicts bound to fact id + label hash) gives a
+      precision with mean ≥ 0.90 and lower bootstrap bound ≥ 0.85, bootstrapped by paper over ≥ ``MIN_UNITS``
+      papers; and
+    - with a split, the held-out side confirms: ≥ ``MIN_CONFIRM_UNITS`` units, same sign and ≥ half the gain,
+      and a held-out label agreement (report-only ``cell_report`` on the held-out queries) that is known and
+      ≥ 0.90. Too few units or an unknown held-out precision: "not confirmed" (rows).
+
+    Fewer units than needed, or an unfilled sheet: "not decided" (rows). Otherwise ``choice: rows``
+    (``release.json: defaults.results``). The automatic gold-cell report is attached, never deciding."""
     from .metrics import compare_units, mean_ci
     vs = ["find-results", "rows"]
     thr = {"tuple_precision": RES2_MIN_PRECISION, "tuple_precision_lo": RES2_MIN_PRECISION_LO,
-           "cell_hit@5_gain": RES2_MIN_GAIN}
+           "cell_hit@5_gain": RES2_MIN_GAIN, "papers": MIN_UNITS}
     sc = ev.results
     if not sc or not sc.get("find-results") or not sc.get("rows"):
         return _res("G-RES2", ev, NOT_DECIDED, threshold=thr, variants=vs, why="step 11 did not run", choice="rows")
-    sel = ev.qids(RESULT_SETS, pred=lambda q: q.get("target") == "result")
+    pred = lambda q: q.get("target") == "result"  # noqa: E731
+    sel = ev.qids(RESULT_SETS, pred=pred)
     hit = compare_units(sc["find-results"], sc["rows"], "cell_hit@5", ev.units, qids=sel)
-    prec = mean_ci(sc["find-results"], "tuple_precision", ev.units, qids=sel)
-    det = {"cell_hit@5": {"find-results": mean_ci(sc["find-results"], "cell_hit@5", ev.units, qids=sel)["mean"],
-                          "rows": mean_ci(sc["rows"], "cell_hit@5", ev.units, qids=sel)["mean"],
-                          "gain": hit["diff"], "interval": _iv(hit), **_cn(hit)},
-           "tuple_precision": {"mean": prec["mean"], "interval": [prec["lo"], prec["hi"]], "n": prec["n"],
-                               "n_units": prec["n_units"], "largest_share": prec["largest_share"]}}
+    det: dict = {"cell_hit@5": {"find-results": mean_ci(sc["find-results"], "cell_hit@5", ev.units, qids=sel)["mean"],
+                                "rows": mean_ci(sc["rows"], "cell_hit@5", ev.units, qids=sel)["mean"],
+                                "gain": hit["diff"], "interval": _iv(hit), **_cn(hit)}}
+    sp = ev.results_precision or {}
+    if sp.get("scores"):
+        pm = mean_ci(sp["scores"], "tuple_ok", sp["units"])
+        det["tuple_precision"] = {"mean": pm["mean"], "interval": [pm["lo"], pm["hi"]], "judged": sp["judged"],
+                                  "papers": pm["n_units"], "largest_share": pm["largest_share"],
+                                  "stale": sp.get("stale"), "invalid": sp.get("invalid"), "unit": "paper"}
+    else:
+        pm = None
+        det["tuple_precision"] = {"mean": None, "judged": 0, "papers": 0, "stale": sp.get("stale"),
+                                  "invalid": sp.get("invalid"), "unit": "paper"}
+    if ev.results_root is not None:
+        try:
+            from .results_bench import cell_report
+            det["gold_cell_report"] = cell_report(ev.results_root, [ev.qmap[q] for q in ev.qmap])
+        except Exception as e:  # noqa: BLE001 - report-only
+            det["gold_cell_report"] = {"error": f"{type(e).__name__}: {e}"}
     if not hit["n"]:
         return _res("G-RES2", ev, NOT_DECIDED, threshold=thr, variants=vs, why="no counting results query",
                     choice="rows", details=det)
@@ -741,40 +765,51 @@ def g_res2(ev: Evidence) -> dict:
         return _res("G-RES2", ev, NOT_DECIDED, value=hit["diff"], threshold=thr, variants=vs, interval=_iv(hit),
                     why=f"only {hit['n_units']} split unit(s) among {hit['n']} queries ({MIN_UNITS} needed)",
                     choice="rows", details=det, **_cn(hit))
-    why = []
-    p_ok = prec["n"] and prec["n_units"] >= MIN_UNITS and prec["mean"] >= RES2_MIN_PRECISION - 1e-12 \
-        and prec["lo"] >= RES2_MIN_PRECISION_LO - 1e-12
-    if not prec["n"]:
-        why.append("precision: no shown tuple hit a gold cell")
-    elif prec["n_units"] < MIN_UNITS:
-        why.append(f"precision: only {prec['n_units']} split unit(s) with a judged tuple ({MIN_UNITS} needed)")
-    elif not p_ok:
-        why.append(f"precision {prec['mean']:.3f} (lower bound {prec['lo']:.3f}) < {RES2_MIN_PRECISION} / "
-                   f"{RES2_MIN_PRECISION_LO}")
-    g_ok = hit["diff"] >= RES2_MIN_GAIN - 1e-12
-    if not g_ok:
-        why.append(f"cell_hit@5 gain {hit['diff']:+.3f} < +{RES2_MIN_GAIN}")
-    verdict = "pass" if (p_ok and g_ok) else "fail"
-    extra: dict = {}
-    if verdict == "pass" and ev.split is not None:
-        conf = ev.qids(RESULT_SETS, pred=lambda q: q.get("target") == "result", role="confirm")
+    text = (f"find-results cell_hit@5 {det['cell_hit@5']['find-results']:.3f} vs rows "
+            f"{det['cell_hit@5']['rows']:.3f} (gain {hit['diff']:+.3f})")
+    if hit["diff"] < RES2_MIN_GAIN - 1e-12:
+        return _res("G-RES2", ev, "fail", value=hit["diff"], threshold=thr, interval=_iv(hit), variants=vs,
+                    why=text + f"; cell_hit@5 gain {hit['diff']:+.3f} < +{RES2_MIN_GAIN}", choice="rows",
+                    details=det, **_cn(hit))
+    if pm is None or pm["n_units"] < MIN_UNITS:
+        n_p = 0 if pm is None else pm["n_units"]
+        return _res("G-RES2", ev, NOT_DECIDED, value=hit["diff"], threshold=thr, interval=_iv(hit), variants=vs,
+                    why=text + f"; tuple audit: verdicts from {n_p} paper(s) ({MIN_UNITS} needed; fill "
+                    f"bench/gold/results-tuples.tsv)", choice="rows", details=det, **_cn(hit))
+    p_ok = pm["mean"] >= RES2_MIN_PRECISION - 1e-12 and pm["lo"] >= RES2_MIN_PRECISION_LO - 1e-12
+    text += f"; audited precision {pm['mean']:.3f} (lower bound {pm['lo']:.3f}, {pm['n_units']} papers)"
+    if not p_ok:
+        return _res("G-RES2", ev, "fail", value=hit["diff"], threshold=thr, interval=_iv(hit), variants=vs,
+                    why=text + f" < {RES2_MIN_PRECISION} / {RES2_MIN_PRECISION_LO}", choice="rows", details=det,
+                    **_cn(hit))
+    verdict, extra = "pass", {}
+    if ev.split is not None:
+        conf = ev.qids(RESULT_SETS, pred=pred, role="confirm")
         ch = compare_units(sc["find-results"], sc["rows"], "cell_hit@5", ev.units, qids=conf)
-        cp = mean_ci(sc["find-results"], "tuple_precision", ev.units, qids=conf)
-        held = {"gain": ch["diff"], "interval": _iv(ch), **_cn(ch), "precision": cp["mean"],
-                "precision_interval": [cp["lo"], cp["hi"]]}
+        hp = None
+        if ev.results_root is not None and conf:
+            try:
+                from .results_bench import cell_report
+                rep = cell_report(ev.results_root, [ev.qmap[q] for q in conf], qids=conf)
+                vals = [(rep[s]["label_agreement"], rep[s]["judged"]) for s in ("qs-r", "G-d")
+                        if rep[s]["label_agreement"] is not None]
+                hp = sum(a * n for a, n in vals) / sum(n for _, n in vals) if vals else None
+            except Exception:  # noqa: BLE001
+                hp = None
+        held = {"gain": ch["diff"], "interval": _iv(ch), **_cn(ch), "precision": hp}
         if not ch["n"] or ch["n_units"] < MIN_CONFIRM_UNITS:
-            extra = {"held_out": held, "confirmation": "not confirmed (too few held-out units)"}
-        elif ch["diff"] > 0 and ch["diff"] >= 0.5 * hit["diff"] and (cp["mean"] is None or cp["mean"] >= RES2_MIN_PRECISION):
+            verdict, extra = NOT_CONFIRMED, {"held_out": held, "confirmation": "not confirmed (too few held-out units)"}
+        elif hp is None:
+            verdict, extra = NOT_CONFIRMED, {"held_out": held,
+                                             "confirmation": "not confirmed (no held-out precision)"}
+        elif ch["diff"] > 0 and ch["diff"] >= 0.5 * hit["diff"] and hp >= RES2_MIN_PRECISION:
             extra = {"held_out": held, "confirmation": "confirmed"}
         else:
-            extra = {"held_out": held, "confirmation": "rejected"}
-            verdict = NOT_CONFIRMED
-            why.append("rejected on the held-out queries (rows kept)")
-    text = (f"find-results cell_hit@5 {det['cell_hit@5']['find-results']:.3f} vs rows {det['cell_hit@5']['rows']:.3f} "
-            f"(gain {hit['diff']:+.3f}); tuple precision {prec['mean'] if prec['mean'] is not None else 'n.a.'}")
-    return _res("G-RES2", ev, verdict, value=hit["diff"], threshold=thr, interval=_iv(hit), variants=vs,
-                why=text + ("; " + "; ".join(why) if why else ""), choice="tuples" if verdict == "pass" else "rows",
-                details=det, **_cn(hit), **extra)
+            verdict, extra = NOT_CONFIRMED, {"held_out": held, "confirmation": "rejected"}
+        if verdict != "pass":
+            text += f"; {extra['confirmation']} on the held-out queries (rows kept)"
+    return _res("G-RES2", ev, verdict, value=hit["diff"], threshold=thr, interval=_iv(hit), variants=vs, why=text,
+                choice="tuples" if verdict == "pass" else "rows", details=det, **_cn(hit), **extra)
 
 
 # --- latency -------------------------------------------------------------------------------------

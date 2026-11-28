@@ -220,7 +220,8 @@ def _owned_files(root: Path) -> list[str]:
         if (root / "bench" / "regress" / n).is_file():
             rels.append(f"bench/regress/{n}")
     add_dir("bench/regress/qvecs")
-    for n in ("audit-pools.tsv", "agreement.tsv", "audit-pools.new.tsv", "agreement.new.tsv"):
+    for n in ("audit-pools.tsv", "agreement.tsv", "audit-pools.new.tsv", "agreement.new.tsv",
+              "results-tuples.tsv", "results-tuples.new.tsv"):  # PKG-182: the tuple audit (step 11)
         if (root / "bench" / "gold" / n).is_file():
             rels.append(f"bench/gold/{n}")
     for n in ("bakeoff.json", "bakeoff.md"):

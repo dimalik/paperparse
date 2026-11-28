@@ -53,7 +53,7 @@ def test_results_stage_pilot_passes_reports_and_resumes(tmp_path):
     n = out["numbers"]
     assert n["records"] == 3 and n["tables_processed"] == 6 and n["tables_selected"] == 6
     assert n["grounded_share"] == 1.0 and n["schema_valid_share"] == 1.0 and n["facts_table_mismatch"] == 0
-    assert n["tuples_per_table"]["mean"] == 24.0 and n["top"]["metric"][0][0] in ("value", "f0 5")
+    assert n["tuples_per_table"]["mean"] == 24.0 and n["top"]["metric"][0] == ["value", 120]
     assert n["tables_per_minute"] and n["sample_rows"] == 60
     c = {x["name"]: x for x in out["checks"]}
     assert not c["grounded_share"]["advisory"] and c["negative_probe_grounded_share"]["advisory"]
@@ -61,6 +61,11 @@ def test_results_stage_pilot_passes_reports_and_resumes(tmp_path):
     assert "schema-valid ≥ 99 %: ok" in md and "grounded share ≥ 90 %: ok" in md and "tables per minute" in md
     tsv = (idx / "reports" / "results-sample.tsv").read_text().splitlines()
     assert tsv[0].startswith("# result tuples") and len(tsv) == 62
+    head = tsv[1].split("\t")
+    tabs = [tuple(r.split("\t")[i] for i in (head.index("paper_id"), head.index("table_id"))) for r in tsv[2:]]
+    # round-robin over the 6 tables: the 8-tuple tables give all 8, the 40-tuple tables share the rest evenly
+    assert sorted(tabs.count(t) for t in set(tabs)) == [8, 8, 8, 12, 12, 12]
+    assert "is_own (unverified)" in head  # sampled by table: every table, evenly
     man = json.loads((idx / "state" / "results.json").read_text())
     assert "results-sqlite" in man["shards"] and "results-0000" in man["shards"]
     rc, out, _ = run("verify", "--index", idx, "--stage", "results")
@@ -123,3 +128,21 @@ def test_status_lists_results_as_optional_and_gate_ignores_it(tmp_path):
     assert "results" not in [f["stage"] for f in out["failing"]]
     rc, out, _ = run("status", "--index", idx)
     assert "results" in [s["stage"] for s in out["stages"]]
+
+
+def test_tables_per_paper_setting_and_zero_request_rerun(tmp_path):
+    """B5: results.tables_per_paper goes into the profile; the rerun asks nothing."""
+    idx = _index(tmp_path, 3, "--sample", "3")
+    cfg = json.loads((idx / "index.json").read_text())
+    cfg["results"] = {"tables_per_paper": 1}
+    (idx / "index.json").write_text(json.dumps(cfg))
+    fake = FakeChat(answer=lambda user, attempt: facts_answer(user))
+    rc, out, err = _results(idx, fake)
+    assert rc == 0, (out, err)
+    assert len(fake.chat_calls) == 3 and out["numbers"]["tables_selected"] == 3 and out["numbers"]["missing"] == []
+    assert out["params"]["tables_per_paper"] == 1
+    rec = json.loads(next((idx / "enrich").glob(f"*/{PROF}.json")).read_text())
+    assert rec["profile"]["params"]["tables_per_paper"] == 1
+    fake2 = FakeChat(answer=lambda user, attempt: facts_answer(user))
+    rc, out, _ = _results(idx, fake2, "--redo")
+    assert rc == 0 and fake2.chat_calls == [] and out["numbers"]["records"] == 3

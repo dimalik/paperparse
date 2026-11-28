@@ -111,6 +111,7 @@ def _build() -> argparse.ArgumentParser:
     p.add_argument("--workers", type=int, default=24, help="threads per endpoint (default 24)")
     p.add_argument("--paper", action="append", help="only this paper (id or unique prefix; repeatable)")
     p.add_argument("--max-tables", type=int, help="ask at most this many tables in this run (whole papers)")
+    p.add_argument("--tables-per-paper", type=int, help="tables per paper (profile parameter; default 12)")
     p.add_argument("--max-chars", type=int, default=None)
     p.add_argument("--max-tokens", type=int, default=None)
     p = sub.add_parser("run-context", help="pilot only: one context sentence per chunk record of an index")
@@ -270,6 +271,8 @@ def _llm(a, corpus: Path) -> int:
                 rp = results_params(load_config(Layout(root)))
                 kw.update(max_model_len=pre["max_model_len"], universe=[r["paper_id"] for r in kept_rows(Layout(root))],
                           max_chars=rp["max_chars"], max_tokens=rp["max_tokens"], sampling=rp["sampling"])
+                if a.tables_per_paper is None:
+                    a.tables_per_paper = rp["tables_per_paper"]
             else:
                 kw["max_tokens"] = s["ctx_max_tokens"]
         else:
@@ -296,7 +299,7 @@ def _llm(a, corpus: Path) -> int:
                     if v is not None:
                         kw[k] = v
                 res = run_facts(corpus, endpoints=a.endpoint, model_name=model, workers=a.workers, paper_ids=ids,
-                                max_tables=a.max_tables, transport=llm.TRANSPORT,
+                                max_tables=a.max_tables, tables_per_paper=a.tables_per_paper, transport=llm.TRANSPORT,
                                 log=lambda m: print(m, file=sys.stderr), **kw)
                 sel = ids if ids is not None else [b.name for b in bundle_dirs(corpus)]
                 recs = current_records(corpus, res["profile"], sel, kw.get("require"))

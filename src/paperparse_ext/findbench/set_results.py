@@ -30,20 +30,22 @@ Order: tables stratified by primary category (seeded), ≤ ``PER_PAPER`` per pap
 PKG-182: each record's ``source`` also holds the structured form of its query — ``task``, ``dataset``,
 ``language``, ``metric`` (and ``system``), the arguments ``find-results`` is called with in bench step 11 —
 parsed deterministically from the query text by ``query_slots`` (the prompt's form "results for <task> on
-<dataset or language>, <metric>"; the row's label is taken out of the task and given as ``system``; a
+<dataset or language>, <metric>"; a "… of the <name> system" phrase is taken out of the task as ``system``; a
 language name in the dataset slot becomes ``language``); ``slots: "parsed"``, or ``"unparsed"`` with all
 null when the query does not follow the form. No model call and no prompt change: logged decisions stay
 current (orchestrator ruling, PKG-182).
 
 Parser coverage (``query_slots``): the query must start with "results for|of <task> on <dataset or
 language>" (an optional leading "the"); the metric is the text after the first comma (a leading "as",
-"measured by/in", "in terms of", "using", "by", "with" is dropped). The row's label (``row_header``) is cut
-out of the task together with "of/by/for/with/using the … system/model/method/approach/variant"; the
+"measured by/in", "in terms of", "using", "by", "with" is dropped). A phrase "of/by/for/with/using the
+<name> system/model/method/approach/variant" is cut out of the task and gives ``system`` (from the query's
+own words; the gold cell's labels are never read); the
 dataset slot loses leading articles and a trailing "(dev/test/validation) set/split/data/benchmark". A single
 language name (85 ISO 639-1 names of ``corpus.results.LANGUAGES``) becomes ``language``; a language pair
 ("English-German") stays the dataset. Not covered (``unparsed``, or a slot left null): any other word
 order ("BLEU of X on Y"), a metric before the dataset, two "on" phrases (the first splits), languages
-outside the list, system names that differ from the row label. ``results_bench.slot_coverage`` reports
+outside the list, a system named without such a phrase ("results for GECToR grammatical error correction":
+the name stays in the task). ``results_bench.slot_coverage`` reports
 the filled share per slot.
 """
 
@@ -447,22 +449,23 @@ def _language_of(text: str) -> str | None:
     return next((n for n in _LANG_NAMES if f" {n} " in low), None)
 
 
-def query_slots(query: str, row_header: str | None = None) -> dict:
-    """``{task, dataset, language, metric, system, slots}`` of a results query (see the module notes)."""
+_SYSTEM_PHRASE = re.compile(r"(?i)\b(?:of|by|for|with|using|from)\s+(?:the\s+|a\s+|an\s+)?(?P<sys>.+?)\s+"
+                            r"(?:system|model|method|approach|variant)s?\b")
+
+
+def query_slots(query: str) -> dict:
+    """``{task, dataset, language, metric, system, slots}`` of a results query (see the module notes); from the
+    query text only (the gold cell's labels are never read)."""
     out = {"task": None, "dataset": None, "language": None, "metric": None, "system": None, "slots": "unparsed"}
     m = _SLOTS.match(" ".join((query or "").split()))
     if not m:
         return out
     task, dl, metric = m.group("task"), m.group("dl"), m.group("metric")
-    rh = " ".join((row_header or "").split())
-    if rh and re.search(re.escape(rh), task, re.I):
-        out["system"] = rh
-        phrase = (r"(?i)(?:\b(?:of|by|for|with|using|from)\s+)?(?:\b(?:the|a|an)\s+)?" + re.escape(rh)
-                  + r"(?:\s+(?:system|model|method|approach|variant)s?\b)?")
-        task = re.sub(r"\s+", " ", re.sub(phrase, " ", task)).strip(" ,;:-")
+    sm = _SYSTEM_PHRASE.search(task)
+    if sm:  # "… of the ours plus augmentation system": the system named by the query's own words
+        out["system"] = sm.group("sys").strip()
+        task = re.sub(r"\s+", " ", task[:sm.start()] + " " + task[sm.end():]).strip(" ,;:-")
         task = re.sub(r"^(?:the|a|an)\s+|\s+(?:the|a|an|of|for|with|by|using)$", "", task, flags=re.I).strip()
-    elif rh and re.search(re.escape(rh), query or "", re.I):
-        out["system"] = rh
     lang = _language_of(dl)
     if lang and re.search(rf"(?i)\b{lang}\s*[-–→/]|[-–→/]\s*{lang}\b", dl):
         lang = None  # a language pair (WMT14 English-German): the slot names a dataset
@@ -508,7 +511,7 @@ def build(corpus, seed, size: int = 150, *, log, profile: str, pool=None, model:
             source={"family": "results", "paper_id": c["paper_id"], "chunk_id": c["chunk_id"],
                     "locator": {"object_id": c["object_id"], "row": cell["row"], "col": cell["col"]},
                     "caption": c["caption"], "model": d.get("model") or model, "prompt": "results.txt",
-                    "category": c["category"], **query_slots(d["query"], cell["row_header"])},
+                    "category": c["category"], **query_slots(d["query"])},
             paper_ids=[c["paper_id"]], chunk_ids=[c["chunk_id"]], block_ids=c["block_ids"],
             sections=[[c["paper_id"], c["section_id"]]] if c.get("section_id") else [],
             value=norm_value(cell["text"]), values=value_variants(cell["text"]),

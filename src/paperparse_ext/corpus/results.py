@@ -1,7 +1,9 @@
 """``find_results``: "results for task X on dataset or language Y" from the grounded result tuples
 (PKG-20261127-182; design §6c), with table-row retrieval as the fallback.
 
-Tuples path (``path: "tuples"``): the arguments are normalised with ``enrich.store.query_norm`` (aliases of
+Tuples path (``path: "tuples"``; only when a facts profile is current and is the one committed with the
+tuple rows of ``enrich.sqlite`` — otherwise the rows path with ``tuples.unavailable``; only rows of
+``source = 'facts'``, i.e. strictly grounded): the arguments are normalised with ``enrich.store.query_norm`` (aliases of
 ``enrich/aliases.json`` applied); every argument given is a condition and none is required (at least one of
 task, metric, dataset, system must be given): ``n_task``, ``n_dataset``, ``n_metric`` (equal norms) and
 ``system`` (equal ``norm_term``). The task is optional because the model fills it only when the table, caption
@@ -32,9 +34,10 @@ from pathlib import Path
 __all__ = ["find_results", "LANGUAGES", "NOTE", "language_matches", "MAX_TUPLES"]
 
 NOTE = "the tuple table is incomplete; absence is not evidence"
-LABELS_NOTE = ("value, quote and headers are verbatim from the table; task, dataset, metric, system, language and "
-               "split are model-written labels (local LLM, facts/v1) checked against the table and its context; "
-               "label_source 'inferred' = task or language not found in the paper's text")
+LABELS_NOTE = ("value, quote, row_labels and col_path are verbatim from the table; task, dataset, metric, system, "
+               "language and split are model-written labels (local LLM, facts/v1) checked against the cell's own "
+               "labels and the table's context; is_own is not verified; label_source 'inferred' = task or language "
+               "not found in the paper's text")
 MAX_TUPLES = 32_000
 ROW_LISTS = ["row-bm25", "chunk-bm25"]
 # ISO 639-1 code -> English name (languages common in NLP evaluation tables)
@@ -148,51 +151,63 @@ def _paper_info(corpus: Path, store, pids: list[str]) -> dict:
 def _fact_out(f: dict, info: dict) -> dict:
     return {"value": f["value"], "unit": f.get("unit"), "metric": f.get("metric"), "system": f.get("system"),
             "dataset": f.get("dataset"), "language": f.get("language"), "split": f.get("split"),
-            "task": f.get("task"), "label_source": f.get("label_source") or "stated", "is_own": f.get("is_own"),
+            "task": f.get("task"), "label_source": f.get("label_source"), "is_own": f.get("is_own"),
+            "is_own_status": "unverified",
             "paper_id": f["paper_id"], "title": info.get("title"), "arxiv_id": info.get("arxiv_id"),
             "year": info.get("year"), "page": f.get("page"), "table_id": f.get("object_id"), "row": f.get("row"),
             "col": f.get("col"), "row_header": f.get("row_header"), "col_header": f.get("col_header"),
+            "row_labels": f.get("row_labels"), "col_path": f.get("col_path"),
             "quote": f.get("quote"), "fact_id": f["fact_id"]}
 
 
+_LIGHT = "fact_id, paper_id, object_id, row, col, n_language, dataset, row_header, col_header"
+
+
 def _tuples(corpus: Path, store, *, task, dataset, language, metric, system, k) -> tuple[list[dict], dict]:
+    """Two steps: the matching tuples' light columns (SQL filters on task, dataset, metric, system; the
+    language in Python) choose the tables (newest paper first); then every matching tuple of those tables."""
     from ..enrich.schema import norm_term
-    from ..enrich.store import current_facts_profile, current_profile, facts_matching, load_aliases, query_norm
+    from ..enrich.store import (FACT_SOURCE_FACTS, current_facts_profile, db_facts_profile, facts_matching,
+                                load_aliases, query_norm)
     aliases = load_aliases(corpus)
     q = {"task": query_norm(aliases, "task", task) if task else None,
          "dataset": query_norm(aliases, "dataset", dataset) if dataset else None,
-         "metric": query_norm(aliases, "metric", metric) if metric else None}
-    info = {"normalised": {**q, "system": norm_term(system) if system else None},
-            "facts_profile": current_facts_profile(corpus) or current_profile(corpus)}
-    rows = facts_matching(corpus, n_task=q["task"], n_dataset=q["dataset"], n_metric=q["metric"], limit=MAX_TUPLES)
-    if rows is None:
+         "metric": query_norm(aliases, "metric", metric) if metric else None,
+         "system": query_norm(aliases, "system", system) if system else None}
+    curf, dbf = current_facts_profile(corpus), db_facts_profile(corpus)
+    info = {"normalised": dict(q), "facts_profile": curf}
+    if not curf or dbf != curf:  # B4: only the strict tuples of the committed facts profile
+        info["unavailable"] = ("no result tuples (no facts profile is current)" if not curf else
+                               f"the tuple table belongs to {dbf!r}, not the current facts profile {curf!r}")
+        return [], info
+    light = facts_matching(corpus, n_task=q["task"], n_dataset=q["dataset"], n_metric=q["metric"],
+                           n_system=q["system"], source=FACT_SOURCE_FACTS, columns=_LIGHT, limit=MAX_TUPLES)
+    if light is None:
         info["unavailable"] = "no enrich.sqlite (no result tuples)"
         return [], info
-    info["capped"] = len(rows) >= MAX_TUPLES
-    if system:
-        ns = norm_term(system)
-        rows = [f for f in rows if norm_term(f.get("system")) == ns]
+    info["capped"] = len(light) >= MAX_TUPLES
     if language:
         names, codes = _lang_terms(language, aliases)
         info["normalised"]["language"] = {"names": sorted(names), "codes": sorted(codes)}
-        rows = [f for f in rows if language_matches(f, names, codes)]
-    pids = sorted({f["paper_id"] for f in rows})
+        light = [f for f in light if language_matches(f, names, codes)]
+    pids = sorted({f["paper_id"] for f in light})
     pinfo = _paper_info(corpus, store, pids)
 
-    def key(f):
-        y = pinfo[f["paper_id"]].get("year")
-        return (-(y if isinstance(y, int) else -10 ** 6), f["paper_id"], f.get("object_id") or "",
-                f.get("row") if f.get("row") is not None else -1, f.get("col") if f.get("col") is not None else -1,
-                f["fact_id"])
+    def tkey(t):
+        y = pinfo[t[0]].get("year")
+        return (-(y if isinstance(y, int) else -10 ** 6), t[0], t[1] or "")
 
-    rows.sort(key=key)
-    tables: list = []
-    for f in rows:
-        t = (f["paper_id"], f.get("object_id"))
-        if t not in tables:
-            tables.append(t)
-    keep = set(tables[:k])
-    out = [_fact_out(f, pinfo[f["paper_id"]]) for f in rows if (f["paper_id"], f.get("object_id")) in keep]
+    tables = sorted({(f["paper_id"], f.get("object_id")) for f in light}, key=tkey)
+    keep = tables[:k]
+    ids = {f["fact_id"] for f in light if (f["paper_id"], f.get("object_id")) in set(keep)}
+    full = facts_matching(corpus, n_task=q["task"], n_dataset=q["dataset"], n_metric=q["metric"],
+                          n_system=q["system"], source=FACT_SOURCE_FACTS, tables=keep) or []
+    rows = [f for f in full if f["fact_id"] in ids]
+    order = {t: i for i, t in enumerate(keep)}
+    rows.sort(key=lambda f: (order[(f["paper_id"], f.get("object_id"))],
+                             f.get("row") if f.get("row") is not None else -1,
+                             f.get("col") if f.get("col") is not None else -1, f["fact_id"]))
+    out = [_fact_out(f, pinfo[f["paper_id"]]) for f in rows]
     info["tables_matched"] = len(tables)
     return out, info
 
@@ -241,7 +256,9 @@ def find_results(corpus, *, task: str | None = None, dataset: str | None = None,
         facts, info = _tuples(corpus, st, task=task, dataset=dataset, language=language, metric=metric,
                               system=system, k=k)
         args = {"task": task, "dataset": dataset, "language": language, "metric": metric, "system": system, "k": k}
-        out: dict = {"path": "tuples" if facts else "rows", "args": args, "note": NOTE}
+        note = NOTE + ("; the candidate tuples were capped at 32 000: narrow the query (more arguments)"
+                       if info.get("capped") else "")
+        out: dict = {"path": "tuples" if facts else "rows", "args": args, "note": note}
         if facts:
             out.update(facts=facts, n=len(facts), n_tables=len({(f["paper_id"], f["table_id"]) for f in facts}),
                        labels_note=LABELS_NOTE)

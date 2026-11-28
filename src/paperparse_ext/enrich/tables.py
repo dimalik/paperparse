@@ -6,7 +6,8 @@ import re
 
 from ..chandra.htmlmd import soup_of, table_grid
 
-__all__ = ["grid", "number", "numbers", "numeric_cells", "header_path", "label", "bare_number"]
+__all__ = ["grid", "number", "numbers", "numeric_cells", "header_path", "header_rows", "header_components", "label",
+           "bare_number"]
 
 _SEP_CELL = re.compile(r"^:?-{2,}:?$")
 _STRIP = re.compile(r"\*\*|__|[*_`$]")
@@ -132,6 +133,7 @@ def numbers(text) -> list[str]:
 
 def numeric_cells(table: dict) -> list[dict]:
     g = grid(table)
+    comps = header_components(g, header_rows(table))
     out = []
     for r, row in enumerate(g):
         for c, cell in enumerate(row):
@@ -139,7 +141,7 @@ def numeric_cells(table: dict) -> list[dict]:
             if v is None:
                 continue
             rh = next((x for x in row[:c] if x.strip() and number(x) is None), "")
-            ch = " / ".join(header_path(g, r, c))
+            ch = " / ".join(x for i, x in comps.get(c, ()) if i < r)
             out.append({"row": r, "col": c, "value": v, "row_header": rh, "col_header": ch})
     return out
 
@@ -153,26 +155,75 @@ def bare_number(text) -> bool:
     return bool(_BARE.fullmatch(_clean(text).strip()))
 
 
-def header_path(g: list[list[str]], row: int, col: int) -> list[str]:
-    """The column header components of a cell: non-empty cells above it, top down, that are not numbers.
-    A cell holding a number counts as a header (``80%``, ``$k = 0$``) when it is not a bare number
-    (``bare_number``) and lies above the first data row (most of its non-empty cells bare numbers); bare numbers
-    never do."""
-    def data_row(r: list[str]) -> bool:  # most non-empty cells are bare numbers
-        cells = [x for x in r if x.strip()]
-        return bool(cells) and 2 * sum(bare_number(x) for x in cells) > len(cells)
+def _pipe_head_rows(md: str) -> int:
+    """Rows of a pipe table above its separator line (0 without one)."""
+    n = 0
+    for line in (md or "").splitlines():
+        t = line.strip()
+        if not t:
+            continue
+        cells = [c.strip() for c in t.strip("|").split("|")]
+        if all(_SEP_CELL.match(c) for c in cells):
+            return n
+        n += 1
+    return 0
 
-    first = next((i for i, r in enumerate(g) if data_row(r)), len(g))
 
-    def head(i: int) -> bool:
-        x = g[i][col]
-        if not x.strip():
-            return False
-        if number(x) is None:
-            return True
-        return i < first and not bare_number(x)
+def header_rows(table: dict) -> int:
+    """The leading header rows the table's own structure states (C-176, structure first): for ``html``
+    the ``<thead>`` rows, or else the leading rows whose own cells are all ``<th>``; for a pipe table the
+    rows above the separator. Without structure: 1 (row 0 only). Compute once per table."""
+    html = table.get("html") or ""
+    if html.strip() and table_grid(html):
+        t = soup_of(html).find("table")
+        n = 0
+        if t is not None and t.find("thead") is not None:
+            n = len(t.find("thead").find_all("tr"))
+        origin, is_th = _origins(html)
+        rows: dict = {}
+        for p, o in origin.items():
+            if p == o:
+                rows.setdefault(p[0], []).append(bool(is_th.get(p)))
+        k = 0
+        while rows.get(k) and all(rows[k]):
+            k += 1
+        n = max(n, k)
+        return n if n > 0 else 1
+    n = _pipe_head_rows(table.get("md") or "")
+    return n if n > 0 else 1
 
-    return [g[i][col] for i in range(row) if col < len(g[i]) and head(i)]
+
+_DIGIT = re.compile(r"\d")
+
+
+def _is_head(g: list[list[str]], i: int, x: str, n_head: int) -> bool:
+    if not x.strip():
+        return False
+    if i < n_head:
+        return not bare_number(x)
+    if number(x) is not None:
+        return False
+    return not (_DIGIT.search(x) and any(number(y) is not None for y in g[i]))
+
+
+def header_path(g: list[list[str]], row: int, col: int, n_head: int = 1) -> list[str]:
+    """The column header components of a cell, top down. Inside the table's structural header rows
+    (``n_head``, from ``header_rows``): every non-empty cell that is not a bare number (``80%``, ``$k = 0$``
+    count). Below them: a non-numeric cell (a group heading such as "Large models"), except one holding a digit
+    in a row that holds a number — a value with a unit (``110M``) is data, not a header. A bare number is
+    never a header."""
+    return [g[i][col] for i in range(row) if col < len(g[i]) and _is_head(g, i, g[i][col], n_head)]
+
+
+def header_components(g: list[list[str]], n_head: int = 1) -> dict:
+    """``{col: [(row, text)]}``: every header component of the grid, computed once (``header_path`` of
+    cell (r, c) = the texts of ``col`` with ``row < r``)."""
+    out: dict = {}
+    for i, r in enumerate(g):
+        for c, x in enumerate(r):
+            if _is_head(g, i, x, n_head):
+                out.setdefault(c, []).append((i, x))
+    return out
 
 
 def label(caption_md) -> str | None:

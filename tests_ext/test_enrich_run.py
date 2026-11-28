@@ -53,7 +53,7 @@ def test_records_grounded_stored_indexed_and_bundles_untouched(corpus):
     for pid in (PID_A, PID_B, PID_C):
         rec = _rec(corpus, pid)
         assert validate(rec) == [] and prompt_meta.base_profile(rec["profile"]) == PROF and rec["facts"] == []
-        assert rec["profile"]["params"]["run"] == {"ground_format": 2, "sampling": {"name": "greedy", "seed": 20261127}}
+        assert rec["profile"]["params"]["run"] == {"ground_format": 3, "sampling": {"name": "greedy", "seed": 20261127}}
         assert rec["usage"]["cost_usd"] == 0 and rec["usage"]["tokens_in"] > 0 and "created" not in rec
         assert rec["stats"]["meta_items"] == 2 and rec["stats"]["meta_grounded"] == 2
         assert rec["summary"]["tldr"]["grounded"] is True

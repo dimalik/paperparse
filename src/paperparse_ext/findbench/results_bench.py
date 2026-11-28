@@ -19,14 +19,17 @@ index build — is unchanged):
   query text, as ``find-results`` would.
 
 Scores per (variant, query): ``cell_hit@5`` — 1 when one of the first 5 distinct items (tuples deduped by
-cell, rows by table row) shows the gold cell: a tuple at the gold (paper, table, row, col), a tuple of the
-gold table whose value equals the gold value (``set_results.norm_value``), a row of the gold table at the
-gold row whose text holds the gold value, or the gold table's record holding it; the same rule and depth
-for both variants (a perfect system scores 1.0). ``tuple_precision`` (``find-results`` only, None when no
-shown tuple hits the gold cell): the share of shown tuples hitting the gold cell whose task, dataset and
-metric agree with the query's structured form (the gold labels; G-d's are human-reviewed queries) after
-``enrich.store.query_norm`` — equal, or one's words contained in the other's; an empty gold slot is not
-judged.
+cell, rows by table row) shows the gold cell: a tuple of the gold table at the gold row whose column is the
+gold column or whose value equals the gold value, or a row of the gold table at the gold row whose text holds
+the gold value; a value match always needs the gold row (a table record without a row never counts); the same
+rule and depth for both variants (a perfect system scores 1.0).
+
+Precision (B3 ruling): automatic numbers are report-only — ``cell_report`` fetches the stored tuple at each
+gold locator directly (unfiltered) and reports cell coverage and label agreement with the query's structured
+form, QS-R and G-d separately. The deciding precision is the human audit ``bench/gold/results-tuples.tsv``
+(``write_tuple_sheet``: grounded tuples stratified by paper, ≤ 3 per table; verdict ``ok | wrong_metric |
+wrong_dataset | wrong_system | not_a_result``, bound to fact id + ``label_sha256``; ``sheet_precision``),
+bootstrapped by paper in G-RES2; until it holds verdicts from ≥ 20 papers G-RES2 is "not decided" (rows).
 """
 
 from __future__ import annotations
@@ -37,13 +40,14 @@ import time
 from pathlib import Path
 from typing import Callable, Sequence
 
-__all__ = ["slot_coverage", "RESULTS_RUNS", "VARIANTS", "K", "result_queries", "slots_of", "run_step11", "load_results",
+__all__ = ["slot_coverage", "cell_report", "write_tuple_sheet", "sheet_precision", "label_sha256", "SHEET",
+           "VERDICTS", "RESULTS_RUNS", "VARIANTS", "K", "result_queries", "slots_of", "run_step11", "load_results",
            "score_lines", "shown_items", "hit_item", "labels_agree"]
 
 RESULTS_RUNS = "bench/runs/results"
 VARIANTS = ("rows", "find-results")
 K = 5
-STEP11_FORMAT = 2  # 2: task optional in find-results
+STEP11_FORMAT = 3  # 3: hit needs the gold row; task optional
 
 
 def result_queries(queries: Sequence[dict]) -> list[dict]:
@@ -61,8 +65,7 @@ def slots_of(q: dict) -> dict:
     if any(k in src for k in ("task", "dataset", "language", "metric")):
         return {k: src.get(k) for k in ("task", "dataset", "language", "metric", "system")} | {
             "slots": src.get("slots", "parsed")}
-    cell = (q.get("gold") or {}).get("cell") or {}
-    return query_slots(q.get("query") or "", cell.get("row_header"))
+    return query_slots(q.get("query") or "")
 
 
 def slot_coverage(queries: Sequence[dict]) -> dict:
@@ -142,16 +145,19 @@ def _value_in(text: str, values) -> bool:
 
 
 def hit_item(it: dict, gold: dict) -> bool:
+    """The item shows the gold cell: a tuple of the gold table at the gold row whose column is the gold column
+    or whose value equals the gold value; a row of the gold table at the gold row holding the gold value. A
+    table record without a row never counts (M7: a value match needs the gold row)."""
     from .set_results import norm_value
-    if it["paper_id"] != gold["paper_id"] or it.get("table_id") != gold["table_id"]:
+    if it["paper_id"] != gold["paper_id"] or it.get("table_id") != gold["table_id"] or it.get("row") != gold["row"]:
         return False
     if it["kind"] == "tuple":
-        if it.get("row") == gold["row"] and it.get("col") == gold["col"]:
+        if it.get("col") == gold["col"]:
             return True
         return norm_value(str(it.get("value") or "")) in {norm_value(v or "") for v in gold["values"] if v}
     if it["kind"] == "row":
-        return it.get("row") == gold["row"] and _value_in(it.get("text"), gold["values"])
-    return _value_in(it.get("text"), gold["values"])
+        return _value_in(it.get("text"), gold["values"])
+    return False
 
 
 def labels_agree(fact: dict, slots: dict, aliases: dict) -> bool | None:
@@ -199,7 +205,8 @@ def _read_lines(p: Path) -> dict:
     return out
 
 
-def run_step11(root: Path, store, queries: Sequence[dict], *, log: Callable | None = None, clock=None) -> dict:
+def run_step11(root: Path, store, queries: Sequence[dict], *, log: Callable | None = None, clock=None,
+               seed: int = 0) -> dict:
     """Run both variants over the results queries; returns ``{variant: {"n", "reused", "ran", "status"}}``."""
     from ..enrich.run import facts_table_digest
     from ..index.layout import write_text_atomic
@@ -244,10 +251,15 @@ def run_step11(root: Path, store, queries: Sequence[dict], *, log: Callable | No
         if log:
             log(f"step 11 {v}: {len(lines)} queries ({ran} run, {reused} reused, {errors} errors)")
     cov = slot_coverage(queries)
+    rep = cell_report(root, queries)
+    sheet = write_tuple_sheet(root, seed)
     if log:
         log(f"step 11 query slots filled: {cov}")
+        log(f"step 11 tuple at the gold cell (report-only): {rep}")
+        log(f"step 11 tuple audit sheet: {sheet}")
     write_text_atomic(out_dir / "meta.json", json.dumps({"format": STEP11_FORMAT, "facts_digest": digest,
-                                                         "variants": meta, "slot_coverage": cov},
+                                                         "variants": meta, "slot_coverage": cov,
+                                                         "cell_report": rep, "audit_sheet": sheet},
                                                         indent=1, sort_keys=True) + "\n")
     return meta
 
@@ -261,9 +273,8 @@ def load_results(root: Path) -> dict | None:
 
 
 def score_lines(lines: dict, queries: Sequence[dict], root: Path | None = None) -> dict:
-    """``{variant: {qid: {"cell_hit@5", "tuple_precision"}}}``."""
-    from ..enrich import store as es
-    aliases = es.load_aliases(root) if root is not None else {}
+    """``{variant: {qid: {"cell_hit@5"}}}``. Precision is not a per-query score: the deciding precision is the
+    human tuple audit (``sheet_precision``); ``cell_report`` gives automatic, report-only numbers."""
     qmap = {q["qid"]: q for q in result_queries(queries)}
     out: dict = {}
     for v, by in (lines or {}).items():
@@ -272,14 +283,171 @@ def score_lines(lines: dict, queries: Sequence[dict], root: Path | None = None) 
             if q is None or ln.get("error"):
                 continue
             gold = _gold(q)
-            items = ln.get("items") or []
-            hits = [it for it in items if hit_item(it, gold)]
-            s = {"cell_hit@5": 1.0 if hits else 0.0, "tuple_precision": None}
-            if v == "find-results":
-                slots = ln.get("slots") or slots_of(q)
-                judged = [labels_agree(it, slots, aliases) for it in hits if it["kind"] == "tuple"]
-                judged = [x for x in judged if x is not None]
-                if judged:
-                    s["tuple_precision"] = sum(judged) / len(judged)
-            out.setdefault(v, {})[qid] = s
+            hits = [it for it in ln.get("items") or [] if hit_item(it, gold)]
+            out.setdefault(v, {})[qid] = {"cell_hit@5": 1.0 if hits else 0.0}
     return out
+
+
+# --- automatic, report-only: the tuple at the gold cell --------------------------------------------------
+
+def _side(q: dict) -> str:
+    return "G-d" if "G-d" in (q.get("_sets") or []) or q.get("bucket") == "G-d" else "qs-r"
+
+
+def cell_report(root: Path, queries: Sequence[dict], qids=None) -> dict:
+    """Per side (QS-R, G-d): ``cell_coverage`` — the share of results queries whose gold cell holds a grounded
+    tuple (fetched directly at the gold locator, unfiltered) — and ``label_agreement`` — the share of those
+    tuples whose task, dataset and metric agree with the query's structured form (``labels_agree``; queries
+    with no slot to judge left out). Report-only (B3)."""
+    from ..enrich import store as es
+    aliases = es.load_aliases(root)
+    qs = [q for q in result_queries(queries) if qids is None or q["qid"] in qids]
+    want = sorted({(_gold(q)["paper_id"], _gold(q)["table_id"]) for q in qs})
+    rows = es.facts_matching(root, tables=want) if want else []
+    at = {}
+    for f in rows or []:
+        at.setdefault((f["paper_id"], f.get("object_id"), f.get("row"), f.get("col")), []).append(f)
+    out: dict = {}
+    for side in ("qs-r", "G-d"):
+        sq = [q for q in qs if _side(q) == side]
+        cov = agree = judged = 0
+        for q in sq:
+            g = _gold(q)
+            fs = at.get((g["paper_id"], g["table_id"], g["row"], g["col"])) or []
+            if not fs:
+                continue
+            cov += 1
+            a = [labels_agree(f, slots_of(q), aliases) for f in fs]
+            a = [x for x in a if x is not None]
+            if a:
+                judged += 1
+                agree += all(a)
+        out[side] = {"queries": len(sq), "cell_coverage": round(cov / len(sq), 4) if sq else None,
+                     "judged": judged, "label_agreement": round(agree / judged, 4) if judged else None}
+    out["note"] = "report-only: the deciding precision is the human tuple audit (bench/gold/results-tuples.tsv)"
+    return out
+
+
+# --- the human tuple audit (deciding precision, B3 ruling) -----------------------------------------------
+
+SHEET = "bench/gold/results-tuples.tsv"
+SHEET_COLUMNS = ("fact_id", "label_sha256", "paper_id", "title", "page", "table_id", "row", "col", "value", "quote",
+                 "row_labels", "col_path", "metric", "dataset", "system", "split", "task", "language", "verdict",
+                 "note")
+VERDICTS = ("ok", "wrong_metric", "wrong_dataset", "wrong_system", "not_a_result")
+SHEET_FILLED = ("verdict", "note")
+PER_TABLE = 3
+MIN_PAPERS = 20
+SHEET_SIZE = 150
+
+
+def label_sha256(f: dict) -> str:
+    """The labels a verdict is about: value, cell and every model-written label (a change makes it stale)."""
+    keys = ("value", "metric", "dataset", "system", "split", "task", "language", "object_id", "row", "col")
+    return hashlib.sha256(json.dumps([f.get(k) for k in keys], ensure_ascii=False).encode("utf-8")).hexdigest()[:16]
+
+
+def _sheet_row(f: dict, title: str | None) -> dict:
+    return {"fact_id": f["fact_id"], "label_sha256": label_sha256(f), "paper_id": f["paper_id"], "title": title,
+            "page": f.get("page"), "table_id": f.get("object_id"), "row": f.get("row"), "col": f.get("col"),
+            "value": f.get("value"), "quote": f.get("quote"), "row_labels": " | ".join(f.get("row_labels") or []),
+            "col_path": " / ".join(f.get("col_path") or []), "metric": f.get("metric"), "dataset": f.get("dataset"),
+            "system": f.get("system"), "split": f.get("split"), "task": f.get("task"), "language": f.get("language"),
+            "verdict": "", "note": ""}
+
+
+def write_tuple_sheet(root: Path, seed: int, *, size: int = SHEET_SIZE) -> dict:
+    """``bench/gold/results-tuples.tsv``: grounded tuples of the current facts profile, stratified by paper
+    (seeded paper order; per paper one seeded table per round, at most ``PER_TABLE`` tuples of a table) until
+    ``size`` tuples; every filled row of an existing sheet whose tuple still exists with the same labels is
+    kept (carried by fact id + ``label_sha256``). When a filled row cannot be carried the existing sheet is left
+    untouched and the new one goes to ``results-tuples.new.tsv`` (never overwritten). TSV cells are made safe
+    (``review.write_tsv``)."""
+    import random
+    from ..enrich import store as es
+    from ..enrich.prompt_facts import title_of
+    from .review import read_tsv, write_tsv
+    root = Path(root)
+    path = root / SHEET
+    facts = es.facts_matching(root) or []
+    if es.current_facts_profile(root) is None or es.db_facts_profile(root) != es.current_facts_profile(root):
+        facts = []
+    by_id = {f["fact_id"]: f for f in facts}
+    by_paper: dict = {}
+    for f in facts:
+        by_paper.setdefault(f["paper_id"], {}).setdefault(f.get("object_id"), []).append(f)
+    rng = random.Random(f"{seed}|results-tuples")
+    papers = sorted(by_paper)
+    rng.shuffle(papers)
+    queues = {}
+    for p in papers:
+        tabs = sorted(by_paper[p])
+        rng.shuffle(tabs)
+        queues[p] = [(t, sorted(rng.sample(by_paper[p][t], min(PER_TABLE, len(by_paper[p][t]))),
+                                key=lambda f: f["fact_id"])) for t in tabs]
+    chosen: list = []
+    while len(chosen) < size and any(queues.values()):
+        for p in papers:
+            if queues[p] and len(chosen) < size:
+                chosen += queues[p].pop(0)[1][:size - len(chosen)]
+    old: dict = {}
+    if path.is_file():
+        _, rows = read_tsv(path)
+        old = {r.get("fact_id"): r for _, r in rows if any((r.get(k) or "").strip() for k in SHEET_FILLED)}
+    ids = [f["fact_id"] for f in chosen]
+    lost = []
+    for fid, r in old.items():
+        f = by_id.get(fid)
+        if f is None or label_sha256(f) != r.get("label_sha256"):
+            lost.append(fid)
+        elif fid not in ids:
+            ids.append(fid)  # a filled verdict is never dropped from the sheet
+    titles: dict = {}
+    out_rows = []
+    for fid in ids:
+        f = by_id[fid]
+        if f["paper_id"] not in titles:
+            try:
+                titles[f["paper_id"]] = title_of(es.load_doc(root, f["paper_id"])[0])
+            except Exception:  # noqa: BLE001
+                titles[f["paper_id"]] = None
+        row = _sheet_row(f, titles[f["paper_id"]])
+        if fid in old and fid not in lost:
+            for k in SHEET_FILLED:
+                row[k] = old[fid].get(k) or ""
+        out_rows.append(row)
+    target = path if not lost else path.with_name("results-tuples.new.tsv")
+    target.parent.mkdir(parents=True, exist_ok=True)
+    n = write_tsv(target, SHEET_COLUMNS, out_rows)
+    return {"rows": n, "papers": len({r["paper_id"] for r in out_rows}), "written": target.name,
+            "kept_existing": bool(lost), "not_carried": sorted(lost)[:20]}
+
+
+def sheet_precision(root: Path) -> dict | None:
+    """The deciding precision from the filled audit sheet: ``{scores: {fact_id: {"tuple_ok"}}, units:
+    {fact_id: paper_id}, judged, stale, invalid}``; a verdict counts only when its ``label_sha256`` equals the
+    stored tuple's now. None without a sheet."""
+    from ..enrich import store as es
+    from .review import read_tsv
+    path = Path(root) / SHEET
+    if not path.is_file():
+        return None
+    _, rows = read_tsv(path)
+    facts = {f["fact_id"]: f for f in es.facts_matching(Path(root)) or []}
+    scores, units = {}, {}
+    stale = invalid = 0
+    for _, r in rows:
+        v = (r.get("verdict") or "").strip()
+        if not v:
+            continue
+        if v not in VERDICTS:
+            invalid += 1
+            continue
+        f = facts.get(r.get("fact_id"))
+        if f is None or label_sha256(f) != r.get("label_sha256"):
+            stale += 1
+            continue
+        scores[r["fact_id"]] = {"tuple_ok": 1.0 if v == "ok" else 0.0}
+        units[r["fact_id"]] = f["paper_id"]
+    return {"scores": scores, "units": units, "judged": len(scores), "stale": stale, "invalid": invalid,
+            "papers": len(set(units.values()))}

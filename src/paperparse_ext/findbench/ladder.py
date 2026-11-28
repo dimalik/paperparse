@@ -821,7 +821,9 @@ def run_ladder(root: Path, store, steps: Sequence[int], *, queries: Sequence[dic
                     derive_vector_set(root, src, dims=vf.get("dims"), int8=vf.get("dtype") == "int8")
         if step == 11 and variants:  # PKG-182: its own runner and run files (bench/runs/results/)
             from .results_bench import run_step11
-            meta11 = run_step11(root, store, queries, log=log, clock=clock)
+            cfgp = root / "index.json"
+            seed11 = int((json.loads(cfgp.read_text(encoding="utf-8")).get("seed") or 0) if cfgp.is_file() else 0)
+            meta11 = run_step11(root, store, queries, log=log, clock=clock, seed=seed11)
             ev = G.Evidence.load(root, queries, judged=judged, links=links)
             gres, after = decide(step, ev, cin, inv, variants)
             state["steps"][str(step)] = {"title": STEPS[step], "variants": variants, "notes": notes, "gates": gres,

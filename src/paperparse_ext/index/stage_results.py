@@ -17,14 +17,15 @@ up to 10 tables, no manifest; prints the grounded share; exit 0 when every asked
 Settings: ``index.json: results`` (every key optional): ``mode`` [``rows``] — ``tuples`` is the committed
 decision that the full run's tuple pass happens: on an index without ``sample`` (the full run) the stage
 refuses (exit 2, ``preflight``) unless ``mode`` is ``tuples``; a pilot (``sample`` set) and ``--smoke`` always may run; ``threads`` per
-endpoint [24], ``max_chars`` per table input [6 000], ``max_tokens`` [12 288], ``max_tables`` per paper
-[12]. Model, serve profile and sampling come from ``index.json: enrich`` (``stage_enrich.llm_settings``);
+endpoint [24], ``max_chars`` per table input [6 000], ``max_tokens`` [12 288], ``tables_per_paper`` [12]
+(a profile parameter: part of the record's identity). Model, serve profile and sampling come from ``index.json: enrich`` (``stage_enrich.llm_settings``);
 endpoints and preflight as the enrich stage (``--endpoint``, ``$PAPERPARSE_LLM_ENDPOINT``, the serve
 profile's running servers; served model and vLLM version checked before the first request, else exit 5).
 ``gate_role``: ``ran`` when ``mode`` is ``tuples``, else ``optional`` (not run: nothing; failed: a warning).
 
 Input hash: the bundle shards, the profile (prompt + ``PROMPT_SHA256``, model, sampling, seed, max_chars,
-max_tokens, max_tables) and ``enrich.run.FACTS_GROUND_FORMAT`` (a change grounds stored records again
+max_tokens, tables_per_paper; ``PROMPT_SHA256`` covers ``prompt_facts.CONTEXT_FORMAT`` and ``TABLE_GRID_FORMAT``)
+and ``enrich.run.FACTS_GROUND_FORMAT`` (a change grounds stored records again
 without a model call). Manifest shards: ``results-NNNN`` (digest of each kept paper's current record file)
 , ``results-sqlite`` (content digest of the tuple rows), ``reports/results-sample.tsv`` and the failed list
 (file digests), so ``verify`` covers every written file.
@@ -64,7 +65,7 @@ MIN_GROUNDED_SHARE = 0.90
 MAX_FAILED_SHARE = 0.01
 MAX_PROBE_SHARE = 0.02
 TABLE_SHARD = "results-sqlite"
-_BOUNDS = {"threads": (1, 256), "max_chars": (1_000, 50_000), "max_tokens": (256, 32_768), "max_tables": (1, 100)}
+_BOUNDS = {"threads": (1, 256), "max_chars": (1_000, 50_000), "max_tokens": (256, 32_768), "tables_per_paper": (1, 100)}
 
 
 def results_params(cfg: dict) -> dict:
@@ -81,7 +82,7 @@ def results_params(cfg: dict) -> dict:
         raise StageError("usage", f"index.json results has unknown keys {bad}; known: {sorted({'mode', *_BOUNDS})}",
                          EXIT_USAGE)
     out = {"mode": raw.get("mode", "rows"), "threads": DEFAULT_THREADS, "max_chars": prompt_facts.DEFAULT_MAX_CHARS,
-           "max_tokens": prompt_facts.DEFAULT_MAX_TOKENS, "max_tables": prompt_facts.MAX_TABLES}
+           "max_tokens": prompt_facts.DEFAULT_MAX_TOKENS, "tables_per_paper": prompt_facts.MAX_TABLES}
     if out["mode"] not in MODES:
         raise StageError("usage", f"index.json results.mode must be one of {list(MODES)}", EXIT_USAGE)
     for k, (lo, hi) in _BOUNDS.items():
@@ -104,6 +105,7 @@ class ResultsStage(Stage):
     order = ORDER
     needs = NEEDS
     options = ("endpoint",)
+    formats = ("TABLE_GRID_FORMAT",)  # shared grid code (enrich.tables via chandra.htmlmd.table_grid)
 
     def gate_role(self, cfg: dict) -> str:
         try:
@@ -128,7 +130,7 @@ class ResultsStage(Stage):
         from ..enrich import prompt_facts
         p = results_params(cfg)
         return prompt_facts.profile(p["served_model"], max_chars=p["max_chars"], max_tokens=p["max_tokens"],
-                                    sampling=p["sampling"], max_tables=p["max_tables"])
+                                    sampling=p["sampling"], tables_per_paper=p["tables_per_paper"])
 
     def _profile_id(self, cfg) -> str:
         from ..enrich.schema import profile_id
@@ -146,6 +148,8 @@ class ResultsStage(Stage):
         except StageError as e:
             ins["profile"] = {"invalid": str(e)}
         ins["ground_format"] = FACTS_GROUND_FORMAT
+        from ..enrich.prompt_facts import CONTEXT_FORMAT
+        ins["context_format"] = CONTEXT_FORMAT  # the chunker's table record (section path, mention context)
         return ins
 
     def outputs(self, ctx):
@@ -211,7 +215,8 @@ class ResultsStage(Stage):
         pre = llm_preflight(urls, s, log)
         try:
             out = run_facts(root, endpoints=urls, model_name=s["served_model"], workers=p["threads"], paper_ids=pids,
-                            max_tables=max_tables, max_chars=p["max_chars"], max_tokens=p["max_tokens"],
+                            max_tables=max_tables, tables_per_paper=p["tables_per_paper"],
+                            max_chars=p["max_chars"], max_tokens=p["max_tokens"],
                             sampling=p["sampling"], transport=llm.TRANSPORT, provenance=provenance_of(pre),
                             require=req, max_model_len=pre["max_model_len"],
                             universe=universe if universe is not None else pids, log=log)
@@ -226,36 +231,47 @@ class ResultsStage(Stage):
             raise StageError("usage", str(e), EXIT_USAGE)
 
     def _write_sample(self, ctx, loaded: dict) -> int:
+        """``SAMPLE_ROWS`` grounded tuples sampled by table: seeded table order, one tuple per table in turn
+        (a seeded pick within it), so one large table never fills the sample."""
         from ..enrich import store
         from ..enrich.prompt_facts import title_of
         seed = int(ctx.cfg.get("seed") or 0)
-        cands = []
+        by_table: dict = {}
         for pid in sorted(loaded):
             for f in loaded[pid][0].get("facts") or []:
                 if f.get("grounded"):
-                    cands.append((pid, f))
-        pick = sorted(random.Random(seed).sample(range(len(cands)), min(SAMPLE_ROWS, len(cands))))
+                    by_table.setdefault((pid, (f.get("locator") or {}).get("object_id")), []).append(f)
+        rng = random.Random(seed)
+        keys = sorted(by_table)
+        rng.shuffle(keys)
+        pools = {k: rng.sample(by_table[k], len(by_table[k])) for k in keys}
+        picked: list = []
+        while len(picked) < SAMPLE_ROWS and any(pools.values()):
+            for k in keys:
+                if pools[k] and len(picked) < SAMPLE_ROWS:
+                    picked.append((k[0], pools[k].pop()))
         head = ["paper_id", "title", "page", "table_id", "row", "col", "value", "metric", "task", "dataset", "language",
-                "split", "system", "is_own", "label_source", "row_header", "col_header", "quote"]
-        lines = ["# result tuples (facts/v1, local LLM): value, quote and headers are verbatim from the table; task, "
-                 "dataset, metric, system, language, split are model-written labels checked against the table; "
-                 "label_source inferred = task or language not found in the paper's text", "\t".join(head)]
+                "split", "system", "is_own (unverified)", "label_source", "row_labels", "col_path", "quote"]
+        lines = ["# result tuples (facts/v1, local LLM): value, quote, row labels and column path are verbatim from the "
+                 "table; task, dataset, metric, system, language, split are model-written labels checked against the "
+                 "cell's own labels and context; is_own is not verified; label_source inferred = task or language "
+                 "not found in the paper's text; sampled by table", "\t".join(head)]
         titles: dict = {}
-        for i in pick:
-            pid, f = cands[i]
+        for pid, f in picked:
             if pid not in titles:
                 try:
                     titles[pid] = title_of(store.load_doc(ctx.root, pid)[0])
                 except Exception:  # noqa: BLE001
                     titles[pid] = ""
             loc = f.get("locator") or {}
+            t = (f.get("checks") or {}).get("tuple") or {}
             lines.append("\t".join(_tsv(x) for x in (
                 pid, titles[pid], f.get("page"), loc.get("object_id"), loc.get("row"), loc.get("col"), f.get("value"),
                 f.get("metric"), f.get("task"), f.get("dataset"), f.get("language"), f.get("split"), f.get("system"),
-                f.get("is_own"), ((f.get("checks") or {}).get("tuple") or {}).get("label_source"),
-                loc.get("row_header"), loc.get("col_header"), f.get("quote"))))
+                f.get("is_own"), t.get("label_source"), " | ".join(t.get("row_labels") or []),
+                " / ".join(t.get("col_path") or []), f.get("quote"))))
         write_text_atomic(ctx.layout.reports / "results-sample.tsv", "\n".join(lines) + "\n")
-        return len(pick)
+        return len(picked)
 
     def run(self, ctx: Context) -> StageResult:
         from ..enrich.run import (FACTS_GROUND_FORMAT, current_records, facts_negative_probe, facts_table_mismatch,
@@ -317,7 +333,7 @@ class ResultsStage(Stage):
                            params={"mode": p["mode"], "serve_profile": p["serve_profile"],
                                    "served_model": p["served_model"], "threads_per_endpoint": p["threads"],
                                    "max_chars": p["max_chars"], "max_tokens": p["max_tokens"],
-                                   "max_tables": p["max_tables"], "sampling": p["sampling"],
+                                   "tables_per_paper": p["tables_per_paper"], "sampling": p["sampling"],
                                    "temperature": prof["params"]["temperature"], "seed": prof["params"]["seed"],
                                    "prompt": prof["prompt"], "prompt_sha256": prof["prompt_sha256"],
                                    "ground_format": FACTS_GROUND_FORMAT,

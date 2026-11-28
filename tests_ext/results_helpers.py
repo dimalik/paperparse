@@ -61,7 +61,9 @@ def facts_answer(user: str, *, wrong_value: bool = False, extra: dict | None = N
             val = v.strip().strip("*")
             if wrong_value:
                 val = str(round(float(val.replace(",", "")) + 7.7, 1))
-            metric = "F0.5" if "F0.5" in user else (col or "value")
+            in_head = any(v.strip() == "F0.5" for h in head for v in g[h].values())
+            # a metric named by the caption or mentions, unless it is another column's header (conflict rule)
+            metric = "F0.5" if ("F0.5" in user and not in_head) else (col or "value")
             facts.append({"row": r, "col": c, "value": val, "metric": metric, "task": "", "dataset": "",
                           "language": "", "split": "", "system": label, "is_own": None, "row_header": label,
                           "col_header": col})

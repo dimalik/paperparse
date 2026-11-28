@@ -128,3 +128,42 @@ def test_task_is_optional(tmp_path):
     assert find_results(corpus, task="grammatical error correction", metric="BLEU")["path"] == "rows"
     with pytest.raises(ValueError):
         find_results(corpus, language="it")
+
+
+def test_legacy_index_never_gives_tuples(tmp_path):
+    """B4: facts of an old single-profile index (loosely grounded, source NULL) never reach the tuples path."""
+    from enrich_helpers import example_record
+    corpus = _corpus(tmp_path)
+    rec = example_record(PID_A)
+    store.put(corpus, rec)  # a meta-profile record with a (ground-only) fact
+    assert store.facts(corpus, task="grammatical error correction")  # it is in the fact table …
+    out = find_results(corpus, task="grammatical error correction")
+    assert out["path"] == "rows" and out["n"] == 0  # … but never shown as a strict tuple
+    assert "no facts profile is current" in out["tuples"]["unavailable"]
+
+
+def test_profile_file_and_database_must_agree(tmp_path):
+    corpus = _corpus(tmp_path)
+    _put_lang(corpus)
+    assert store.db_facts_profile(corpus) == "facts-v1__m"
+    p = corpus / "enrich" / "profile.json"
+    d = json.loads(p.read_text())
+    p.write_text(json.dumps({**d, "current_facts": "facts-v1__other"}))  # published, never committed
+    out = find_results(corpus, metric="F0.5")
+    assert out["path"] == "rows" and "belongs to 'facts-v1__m'" in out["tuples"]["unavailable"]
+
+
+def test_tuple_fields_system_in_sql_and_capped_note(tmp_path, monkeypatch):
+    from paperparse_ext.corpus import results as R
+    corpus = _corpus(tmp_path)
+    _put_lang(corpus)
+    out = find_results(corpus, system="GECToR")
+    f = out["facts"][0]
+    assert [x["system"] for x in out["facts"]] == ["GECToR", "GECToR"]
+    assert f["row_labels"] == ["GECToR"] and f["col_path"] == ["English"] and f["is_own_status"] == "unverified"
+    assert f["label_source"] == "stated"
+    rows = store.facts_matching(corpus, n_system="gector")
+    assert len(rows) == 2 and {r["n_system"] for r in rows} == {"gector"}
+    monkeypatch.setattr(R, "MAX_TUPLES", 2)
+    out = find_results(corpus, metric="F0.5")
+    assert out["tuples"]["capped"] and "capped" in out["note"] and out["note"].startswith(NOTE)
