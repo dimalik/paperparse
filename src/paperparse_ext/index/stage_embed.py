@@ -592,8 +592,8 @@ class EmbedStage(Stage):
     def provenance(self) -> dict:
         """``{file: sha256}`` of the lock and the reference file (paths relative to the checkout when
         inside it); ``status`` recomputes them to warn when they changed."""
-        from .refvec import refvec_path
-        files = [lock_path()] + ([refvec_path(self.model_id)] if self.spec.local else [])
+        from .refvec import refvec_source
+        files = [lock_path()] + ([refvec_source(self.model_id)[0]] if self.spec.local else [])
         return {_rel(f): _file_sha(f) for f in files}
 
     def _make_embedders(self, budget):
@@ -652,6 +652,8 @@ class EmbedStage(Stage):
             ref = load_refvec(self.model_id)
         except RefvecMissing as e:
             raise StageError("no_refvec", str(e), EXIT_USAGE)
+        ref_file = ref.get("derived_from") or f"{vector_dir_name(self.model_id)}.json"
+        ref_info = {"file": ref_file, "derived_dims": ref.get("derived_dims")}
         if int(ref.get("dim") or 0) != self.spec.out_dim:
             raise StageError("no_refvec", f"reference width {ref.get('dim')} differs from {self.model_id}'s "
                                           f"{self.spec.out_dim}; make the reference again", EXIT_USAGE)
@@ -665,11 +667,13 @@ class EmbedStage(Stage):
             ctx.log(f"smoke {ep.url}: min cosine {v}")
             if v < MIN_SMOKE:
                 raise StageError("smoke", f"smoke on {ep.url}: min cosine {v} < {MIN_SMOKE} against "
-                                          f"serve/refvec/{vector_dir_name(self.model_id)}.json (wrong model, "
+                                          f"serve/refvec/{ref_file}"
+                                          f"{' cut to %d' % ref_info['derived_dims'] if ref_info['derived_dims'] else ''}"
+                                          f" (wrong model, "
                                           f"pooling, template or truncation?); no shard written", EXIT_SERVICE,
                                  smoke_min_cosine=v)
         return {"vllm_version": ver, "lock_version": lock if self.backend == "vllm" else None,
-                "smoke_min_cosine": min(vals), "backend": self.backend}
+                "smoke_min_cosine": min(vals), "backend": self.backend, "refvec": ref_info}
 
     def _meta_info(self) -> dict:
         from ..corpus.embed import TRUNCATION_RULE
@@ -756,7 +760,9 @@ class EmbedStage(Stage):
             else:
                 pre = self._preflight_local(ctx, eps)
                 vs.set_meta(vllm_version=pre["vllm_version"], backend=pre["backend"],
-                            smoke_min_cosine=pre["smoke_min_cosine"])
+                            smoke_min_cosine=pre["smoke_min_cosine"], refvec=pre["refvec"])
+                numbers["refvec"] = pre["refvec"]
+                ctx.manifest["refvec"] = pre["refvec"]
             ctx.manifest["provenance"] = prov
             ctx.save()
             shard_info = {"vllm_version": pre.get("vllm_version"), "lock_version": pre.get("lock_version"),
@@ -820,6 +826,8 @@ class EmbedStage(Stage):
                                  default=None),
             provenance=ctx.manifest.get("provenance"), provenance_now=prov)
         numbers[local_cut_key] = sum(int(s.get("cut", 0)) for s in mine)
+        if sp.local:
+            numbers.setdefault("refvec", meta.get("refvec"))  # a no-op rerun: the reference of the last smoke
         if resmoke:
             numbers["resmoke_min_cosine"] = meta.get("smoke_min_cosine")
         summary = (f"{self.model_id} → vectors/{self.vecdir}: {numbers['vectors']} vectors in {len(names)} shards; "

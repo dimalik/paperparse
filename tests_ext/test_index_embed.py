@@ -624,3 +624,59 @@ def test_crash_between_write_shard_and_record_shard_rewrites_the_shard(idx, monk
         len({c["text_sha256"] for c in _records(idx, s)}) for s in ("shard-0001", "shard-0002"))
     rc, out, _ = run("verify", "--index", idx, "--stage", f"embed.{VDIR}")
     assert rc == 0 and out["shards_ok"] == 3
+
+
+# --- MRL width cut: the reference is the base model's file cut and re-normalised -----------------
+
+CUT = "qwen3-embedding-0.6b@512"
+CUT_VDIR = stage_embed.vector_dir_name(CUT)
+
+
+def test_width_cut_smokes_against_the_derived_base_reference(idx, tmp_path):
+    refs = tmp_path / "refs-cut"
+    with fake_embed_env(FakeEndpoint(), refs):  # makes only the base model's file
+        assert not refvec.refvec_path(CUT).exists() and refvec.refvec_path(MODEL).exists()
+        rc, out, err = run("run", "embed", "--index", idx, "--model", CUT, "--endpoint", FAKE_EMBED_URL)
+    assert rc == 0, (out, err)
+    marker = {"file": f"{VDIR}.json", "derived_dims": 512}
+    assert out["numbers"]["refvec"] == marker and out["numbers"]["smoke_min_cosine"] >= 0.99
+    meta = VecStore(idx / "vectors" / CUT_VDIR).meta()
+    assert meta["refvec"] == marker and meta["dim"] == 512
+    man = json.loads((idx / "state" / f"embed.{CUT_VDIR}.json").read_text())
+    assert man["refvec"] == marker
+    assert any(f.endswith(f"{VDIR}.json") for f in man["provenance"])  # the base file is the provenance
+
+
+def test_width_cut_with_a_wrong_model_still_fails_the_smoke(idx, tmp_path):
+    with fake_embed_env(FakeEndpoint(rotate=True), tmp_path / "refs-cut"):
+        rc, out, _ = run("run", "embed", "--index", idx, "--model", CUT, "--endpoint", FAKE_EMBED_URL)
+    assert rc == 5 and out["error"]["code"] == "smoke" and out["error"]["smoke_min_cosine"] < 0.99
+    assert f"{VDIR}.json cut to 512" in out["error"]["message"]
+
+
+def test_width_cut_without_the_base_file_is_no_refvec(idx, tmp_path):
+    with fake_embed_env(FakeEndpoint(), tmp_path / "refs-cut"):
+        refvec.refvec_path(MODEL).unlink()
+        rc, out, _ = run("run", "embed", "--index", idx, "--model", CUT, "--endpoint", FAKE_EMBED_URL)
+    assert rc == 2 and out["error"]["code"] == "no_refvec" and f"--model {MODEL} " in out["error"]["message"]
+
+
+def test_derived_reference_only_for_mrl_width_cuts(tmp_path, monkeypatch):
+    monkeypatch.setenv(refvec.REFVEC_ENV, str(tmp_path))
+    assert refvec.mrl_cut_ok(CUT) == (MODEL, 512)
+    for bad in ("qwen3-embedding-0.6b@int8", "qwen3-embedding-0.6b@1024", MODEL,
+                "openai/text-embedding-3-small@1024", "qwen/qwen3-embedding-4b@1024", "google/gemini-embedding-001@768"):
+        assert refvec.mrl_cut_ok(bad) is None, bad
+        with pytest.raises(refvec.RefvecMissing):
+            refvec.load_refvec(bad)
+    # the model's own file wins over the derivation
+    with fake_embed_env(FakeEndpoint(), tmp_path):
+        refvec.make_refvec(CUT, "http://fake-embed/v1", transport=FakeEndpoint())
+        own = refvec.load_refvec(CUT)
+        assert "derived_dims" not in own and own["dim"] == 512
+        refvec.refvec_path(CUT).unlink()
+        der = refvec.load_refvec(CUT)
+    assert der["derived_dims"] == 512 and der["model_id"] == CUT and der["dim"] == 512
+    m = np.asarray(der["vectors"])
+    assert m.shape[1] == 512 and np.allclose(np.linalg.norm(m, axis=1), 1.0, atol=1e-5)
+    assert np.allclose(m, np.asarray(own["vectors"]), atol=1e-5)  # the same cut as the endpoint's

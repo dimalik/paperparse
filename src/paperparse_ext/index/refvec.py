@@ -15,6 +15,17 @@ command, before their first ``run embed`` (which stops with exit 2 ``no_refvec``
 ``--backend vllm`` (from a running endpoint) exists for diagnosis only; the stage accepts it but the
 file records it in ``made_with``.
 
+Width-cut (Matryoshka) arms ``<base>@<dims>`` need no file of their own: when
+``<slug(base@dims)>.json`` is absent, the reference is the base model's file with every row cut to
+the first ``dims`` components and re-normalised -- the rule the stored vectors follow
+(``corpus.embed.fit_width``, ``findbench.ladder.derive_vector_set``, ``corpus.cli._WidthCut``). The
+loaded reference then carries ``derived_from`` / ``derived_dims`` and the embed stage records
+``refvec: {file, derived_dims}`` in its manifest numbers and ``meta.json``. The registry has no MRL
+flag (``corpus.models``: "MRL" appears only in the qwen3 notes), so the fallback is allowed only for
+local arms of the ``MRL_FAMILIES`` (the qwen3-embedding family, whose cards state MRL support) and
+only for an integer width below the native one; an int8 or other non-width form, a hosted id or
+another family still stops with ``no_refvec``.
+
 The directory is ``serve/refvec/`` of this checkout, or ``$PAPERPARSE_REFVEC_DIR`` (tests).
 Vectors are stored as float lists rounded to 6 decimals; no wall-clock value is written.
 """
@@ -28,11 +39,15 @@ from pathlib import Path
 from .layout import repo_root, write_text_atomic
 
 __all__ = ["TEXTS", "QUERIES", "MIN_COSINE", "REFVEC_ENV", "refvec_dir", "refvec_path", "load_refvec", "make_refvec",
-           "make_refvec_transformers", "weights_revision", "smoke", "RefvecMissing", "LONG_TEXT"]
+           "make_refvec_transformers", "weights_revision", "smoke", "RefvecMissing", "LONG_TEXT", "MRL_FAMILIES",
+           "mrl_cut_ok", "refvec_source", "cut_refvec"]
 
 MIN_COSINE = 0.99
 REFVEC_ENV = "PAPERPARSE_REFVEC_DIR"
 SCHEMA = "paperparse-refvec/2"
+# Base-model name prefixes whose model cards support Matryoshka (MRL) width cuts. The registry has no
+# MRL field, so this list is the authority for the derived-reference fallback (see the module doc).
+MRL_FAMILIES = ("qwen3-embedding-",)
 
 # far above 8 192 tokens (≈ 19 k): the server must truncate exactly as the reference does
 LONG_TEXT = "Appendix › Proofs\n\n" + " ".join(
@@ -82,17 +97,69 @@ def refvec_path(model_id: str) -> Path:
     return refvec_dir() / f"{slug(model_id)}.json"
 
 
-def load_refvec(model_id: str) -> dict:
-    p = refvec_path(model_id)
+def mrl_cut_ok(model_id: str) -> tuple[str, int] | None:
+    """``(base, dims)`` when ``model_id`` is a width cut ``<base>@<dims>`` of a local MRL-capable model
+    (``MRL_FAMILIES``) with ``dims`` below the native width; else None (no derived reference)."""
+    from ..corpus import models
+
+    try:
+        base, dims = models.split_id(model_id)
+    except ValueError:  # ``@int8`` or another non-width form
+        return None
+    sp = models.MODELS.get(base)
+    if dims is None or sp is None or not sp.local or not base.startswith(MRL_FAMILIES):
+        return None
+    if not sp.native_dim or dims >= sp.native_dim:
+        return None
+    return base, dims
+
+
+def refvec_source(model_id: str) -> tuple[Path, int | None]:
+    """The file the reference of ``model_id`` is read from and the width it is cut to (None: as is).
+    The model's own file wins; a missing file of an MRL width cut falls back to the base model's."""
+    own = refvec_path(model_id)
+    cut = None if own.exists() else mrl_cut_ok(model_id)
+    return (refvec_path(cut[0]), cut[1]) if cut else (own, None)
+
+
+def _read(p: Path, model_id: str, make_id: str) -> dict:
     try:
         d = json.loads(p.read_text(encoding="utf-8"))
     except FileNotFoundError:
         raise RefvecMissing(f"no reference vectors {p}; make them (laptop for 0.6B, server for 4B / 8B): "
-                            f"scripts/paperparse-index refvec make --backend transformers --model {model_id} "
+                            f"scripts/paperparse-index refvec make --backend transformers --model {make_id} "
                             f"--weights $PP_MODELS/<dir>")
     if not isinstance(d, dict) or d.get("schema") != SCHEMA or d.get("model_id") != model_id:
         raise RefvecMissing(f"{p} is not a {SCHEMA} file for {model_id}; make it again")
     return d
+
+
+def cut_refvec(ref: dict, dims: int, model_id: str, source: Path) -> dict:
+    """``ref`` with every row cut to the first ``dims`` components and re-normalised (the width cut of
+    the stored vectors), relabelled as ``model_id`` and marked ``derived_from`` / ``derived_dims``."""
+    import numpy as np
+
+    m = np.asarray(ref["vectors"], dtype=np.float32)
+    if m.ndim != 2 or m.shape[1] < dims:
+        raise RefvecMissing(f"{source}: width {m.shape[-1] if m.ndim else '?'} cannot be cut to {dims}")
+    m = m[:, :dims]
+    m /= np.maximum(np.linalg.norm(m, axis=1, keepdims=True), 1e-12)
+    return dict(ref, model_id=model_id, dim=dims, vectors=m.tolist(), derived_from=source.name, derived_dims=dims)
+
+
+def load_refvec(model_id: str) -> dict:
+    """The reference of ``model_id``: its own file, or (MRL width cut, own file absent) the base model's
+    file cut to the width and re-normalised (``derived_dims`` set)."""
+    p, dims = refvec_source(model_id)
+    if dims is None:
+        return _read(p, model_id, model_id)
+    base, _ = mrl_cut_ok(model_id)
+    from ..corpus import models
+    ref = _read(p, base, base)
+    if int(ref.get("dim") or 0) != models.MODELS[base].native_dim:
+        raise RefvecMissing(f"{p} has width {ref.get('dim')}, not {base}'s native "
+                            f"{models.MODELS[base].native_dim}; cannot derive the {model_id} reference")
+    return cut_refvec(ref, dims, model_id, p)
 
 
 def smoke(embedder, ref: dict) -> float:

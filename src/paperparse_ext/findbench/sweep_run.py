@@ -1594,14 +1594,17 @@ def preflight(root: Path, cfg: dict, *, where: str = "S", allow_hosted: bool = F
                 errors.append(f"$PP_VLLM vllm --version {got!r} != serve/vllm.lock {ver!r}")
         else:
             warnings.append("PP_VLLM is not set: the server's vLLM version is checked by serve-model.sh at start")
-        from paperparse_ext.index.refvec import refvec_path
+        from paperparse_ext.index.refvec import refvec_source
         embedders = sorted({m for s in scope for m in (s["params"].get("embedder") or []) if models.spec(m).local}
                            | {n.split(":", 1)[1] for s in scope for n in (s["needs"] if isinstance(s["needs"], list)
                                                                            else [s["needs"]]) if n.startswith("embed:")})
-        miss = [m for m in embedders if m in models.MODELS and not refvec_path(m).is_file()]
+        # an MRL width cut ``<base>@<dims>`` is smoked against the base model's file (index.refvec)
+        src = {m: refvec_source(m) for m in embedders if m in models.MODELS or refvec_source(m)[1]}
+        miss = [m for m, (p, _) in src.items() if not p.is_file()]
         checks["refvec_missing"] = miss
         for m in miss:
-            errors.append(f"no reference vectors for {m}: paperparse-index refvec make --model {m} --weights <dir>")
+            mk = m if src[m][1] is None else models.split_id(m)[0]
+            errors.append(f"no reference vectors for {m}: paperparse-index refvec make --model {mk} --weights <dir>")
         rr_models = sorted({m for s in scope for m in (s["params"].get("rerank_model") or []) if m not in (None, "none")})
         from paperparse_ext.index.rerank_smoke import load_smoke, reference_supported
         try:
