@@ -96,6 +96,8 @@ def test_template_filled_by_emit_config_and_review_is_accepted(tmp_path, parsed)
     s2 = json.loads((tmp_path / "s2" / "index.json").read_text())
     assert s2["sample_of"]["build_id"] == "full" and s2["resweep"] == cfg["resweep"]
     assert s2["build_id"] == "sample-2-of-full"  # its own build id, not the pilot's
+    rc, plan, _ = main("plan", "--index", tmp_path / "s2")
+    assert rc == 0 and not _row(plan, "sweeps")["run"]  # S2 takes the full build's sweep values; no re-sweep
     # the same S2 init again is a no-op (the build id is stable)
     rc, out, _ = main("init", "--index", tmp_path / "s2", "--config", full, "--parsed", parsed, "--sample", "2",
                       "--sample-of", tmp_path / "full")

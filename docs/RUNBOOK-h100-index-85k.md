@@ -489,7 +489,10 @@ Tell the owner the machine's address and the value of `$PP_INDEX`; the owner pul
 with `paperparse-index pull` over SSH. Its size is the "sample release" figure that `plan` prints at the end (stderr
 line `total [est.]`): the SQLite store (the "projected SQLite size" of `reports/chunk.md`, 3–6 GB) + the dense records
 of `reports/chunk.md` × 15.4 KB (the three arms' vectors: 1 024 + 2 560 + 4 096 dimensions × 2 bytes) + 0.4 MB per
-paper of text — about 0.5 M records → 7.7 GB of vectors, ≈ 12–16 GB in total. Leave `$PP_INDEX` exactly as it is.
+paper of text — about 0.5 M records → 7.7 GB of vectors, ≈ 12–16 GB in total. That figure covers the base vector
+sets only: the vector sets the sweeps built (text forms, chunk variants, derived widths) are in T3 too and add to it;
+when the laptop's disk is tight, the owner pulls one arm with `--model` (Appendix L.1b). Leave `$PP_INDEX` exactly as it
+is.
 
 If the owner asks for a push instead of a pull, the owner gives you an address on the laptop's side; push the same files
 with `rsync -a --partial --files-from=$PP_INDEX/release-files-sample.txt $PP_INDEX/` followed by that address (the list
@@ -768,7 +771,10 @@ scripts/serve-model.sh query status
 **If it fails:** as 3.4. If the owner does not want remote search, run `scripts/serve-model.sh query stop` instead;
 lexical, card, facet, graph and results searches keep working without it.
 
-## 7. The owner's queries (any visit, whenever a query file arrives)
+## 7. The owner's queries (whenever a query file arrives, at these points only)
+
+When it may run: in visit 1 only after 3.19 (every server of 3.4 stopped in 3.18); in visit 2 only after section 6
+(the full release exists; the query servers may hold GPU 0). Never while a stage of sections 3 or 5 is running.
 
 The owner puts the file into `$PP_OUT` as `user-queries.tsv`. GPU 0 may hold the query servers (section 6): the lines
 below use GPUs 1–5 only and stop only those.
@@ -966,7 +972,10 @@ git add configs/index-85k-full.json serve/refvec/qwen3-embedding-4b.json serve/r
 in the file by hand; `init` then exits 0 (it names any placeholder left, a second embedder, or an adopted setting the
 full build cannot apply yet), and `plan` exits 0 with no `WARN` line. Only then: delete the check directory, commit,
 tag `index-85k-r2`.
-**If it fails:** `sweeps not final`: the pilot's sweeps did not finish; read `reports/sweeps.md` of the bundle. `init`
+**If it fails:** `sweeps not final`: the pilot's sweeps did not finish; read `reports/sweeps.md` of the bundle. When a
+rerank arm was skipped on the server (3.19b: S-R stays pending), the review decides; if it accepts the pilot without
+that arm, run the `emit-config` line with `--allow-incomplete` added (S-R then keeps its default) and note it in the
+commit. `init`
 or `plan` refuses an adopted tokenizer, chunk setting, width or precision: the full build cannot apply it yet; do not
 tag (the fix is a separate package).
 

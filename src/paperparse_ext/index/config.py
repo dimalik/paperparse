@@ -730,7 +730,7 @@ def plan(root: str | Path, *, gpus: int | None = None) -> dict:
                     disk_gb=2 * sqlite_gb + 2 * chunks_gb + 3 * dense_rows * 1024 * 2 / 1e9,
                     note="lexical and chunk variants, their vectors and the derived vector sets; repeat `run sweeps` "
                          "after starting the server its `next:` names, until no sweep is pending")
-            elif rs:
+            elif rs and not is_sample:
                 only = "".join(f" --only {k}" for k in sorted(rs))
                 add(name, [f"{pi} run sweeps {idx} --where S --judge require{only}"], cpu_h=4.5,
                     disk_gb=0.6 * dense_rows * 1024 * 2 / 1e9, note="the reduced grids of index.json resweep (visit 2)")

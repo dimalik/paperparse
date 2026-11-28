@@ -254,7 +254,7 @@ step 16-enrich L - 0,1 "failed / grounded gates on 28 papers" -- $PI run enrich 
 step 17-results-smoke L - 0 "" -- $PI run results --index "$IDX" --smoke --endpoint "$LLM"
 step 18-results L - 0,1 "tables_per_paper 2" -- $PI run results --index "$IDX" --endpoint "$LLM"
 step 19-find-results L - 0 "" -- $PC --corpus "$IDX" find-results --task "classification" -k 5
-step 20-sets-fetch L - 0,1 "published sets: network; one may fail" -- $FB sets fetch --index "$IDX"
+step 20-sets-fetch L - 0,1 "litsearch_mteb only (34 MB)" -- $FB sets fetch --index "$IDX" --only litsearch_mteb
 step 20b-benchsets L - 0,1 "G150 cannot complete on 28 works" -- $PI run benchsets --index "$IDX" --endpoint "$LLM"
 step 20c-sets-status L - 0 "" -- $FB sets status --index "$IDX"
 step 21-embed-status Ge "$IDX" 0 "first start: every pid non-null" -- serve_status_pid "$IDX" $EMB
