@@ -30,14 +30,15 @@ SCHEMA = "paperparse-hosted-subset/1"
 SUBSET_FILE = "bench/hosted-subset.json"
 DEFAULT_SUBSET_MIN = 2000
 GOLD_FACTOR = 1.6
-MODES = ("interactive", "batch", "auto")
-HOSTED_DEFAULTS = {"subset_min": DEFAULT_SUBSET_MIN, "mode": "auto"}
+MODES = ("batch", "interactive")  # batch: embed-batch prepare / ingest (the harness skill); interactive: OpenRouter
+HOSTED_DEFAULTS = {"subset_min": DEFAULT_SUBSET_MIN, "mode": "batch"}
 RULE = ("every gold paper of the sets read by G4 and S-E (both splits) and G150 that is a pilot paper, then pilot "
         "papers in sample_key order up to min(pilot, max(subset_min, ceil(1.6 x gold)))")
 
 
 def hosted_config(cfg: dict | None) -> dict:
-    """``index.json: hosted`` with its defaults (``{subset_min: 2000, mode: "auto"}``); ValueError when malformed."""
+    """``index.json: hosted`` with its defaults (``{subset_min: 2000, mode: "batch"}``; ``mode`` is the path the
+    hosted arms take and prices the estimate); ValueError when malformed."""
     h = (cfg or {}).get("hosted")
     if h is None:
         return dict(HOSTED_DEFAULTS)

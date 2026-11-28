@@ -567,7 +567,7 @@ def derive_vector_set(root: Path, src_set: str, *, dims: int | None = None, int8
 
 def embed_qvecs(root: Path, model_id: str, queries: Sequence[dict], *, endpoints: Sequence[str] | None = None,
                 index: str | None = None, transport=None, budget=None, allow_hosted: bool = False, log=None,
-                template: str | None = None, direct: str | None = None, direct_transport=None) -> dict:
+                template: str | None = None) -> dict:
     """Embed the queries' texts for ``model_id`` into ``bench/sets/qvecs`` (only the missing ones).
     Local arms: a local endpoint only (``endpoints`` or the serve profile's running servers); a hosted
     fallback is refused (no substituted model). Hosted arms only with ``allow_hosted`` (the bake-off,
@@ -598,8 +598,7 @@ def embed_qvecs(root: Path, model_id: str, queries: Sequence[dict], *, endpoints
     else:
         if not allow_hosted:
             raise ValueError(f"{model_id} is a hosted arm: its query vectors come from the bake-off (--max-usd)")
-        qe = query_embedder(model_id, budget=budget, transport=transport, direct=direct,
-                            direct_transport=direct_transport)
+        qe = query_embedder(model_id, budget=budget, transport=transport)
         if qe.embedder is None or qe.source != "hosted":
             raise LookupError(f"{model_id}: {qe.detail}")
         emb, res["source"] = qe.embedder, "hosted"

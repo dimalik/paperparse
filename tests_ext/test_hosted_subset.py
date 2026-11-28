@@ -78,7 +78,7 @@ def test_the_hosted_subset_command(sub_idx, capsys):
     from paperparse_ext.findbench import eval_cli
     idx, pids = sub_idx
     cfg = json.loads((idx / "index.json").read_text())
-    cfg["hosted"] = {"subset_min": 12, "mode": "auto"}
+    cfg["hosted"] = {"subset_min": 12, "mode": "batch"}
     (idx / "index.json").write_text(json.dumps(cfg))
     try:
         assert eval_cli.main(["hosted-subset", "--index", str(idx)]) == 0
@@ -96,9 +96,9 @@ def test_the_hosted_subset_command(sub_idx, capsys):
 
 def test_hosted_config_validation():
     from paperparse_ext.index.config import ConfigError, validate_config
-    assert HS.hosted_config({}) == {"subset_min": 2000, "mode": "auto"}
-    validate_config({"hosted": {"subset_min": 2000, "mode": "auto"}})
-    for bad in ({"mode": "fast"}, {"subset_min": 0}, {"subset_min": True}, {"extra": 1}, "auto"):
+    assert HS.hosted_config({}) == {"subset_min": 2000, "mode": "batch"}
+    validate_config({"hosted": {"subset_min": 2000, "mode": "interactive"}})
+    for bad in ({"mode": "auto"}, {"subset_min": 0}, {"subset_min": True}, {"extra": 1}, "batch"):
         with pytest.raises(ConfigError):
             validate_config({"hosted": bad})
 
@@ -241,67 +241,17 @@ def test_hosted_estimate_counts_the_subset_chunk_dense_kinds_at_the_mode_price(t
     def chars(rs):
         return sum(len(f"Paper {r['paper_id']}") + len(r["text_embed"]) for r in rs)
     base = [r for r in recs if r["kind"] != "table_row"]
+    (tmp_path / "index.json").write_text(json.dumps({"hosted": {"mode": "interactive"}}))
     e = hosted_estimate(tmp_path, cfg)
     assert e["corpus_chars"] == chars(base) and e["arms"][SMALL]["mode"] == "interactive"
     std = models.spec(SMALL).price_per_token
     assert e["arms"][SMALL]["usd"] == pytest.approx(round(chars(base) / 4 * std * 1.25, 4))
+    assert "run embed" in e["arms"][SMALL]["command"]
     sub = ["p0000000", "p0000003"]
     HS.write_subset(tmp_path, {"schema": HS.SCHEMA, "paper_ids": sub, "sha256": HS.ids_sha256(sub)})
-    monkeypatch.setenv("OPENAI_API_KEY", "sk-test-xx")
+    (tmp_path / "index.json").unlink()  # the default mode: batch (the harness skill)
     e = hosted_estimate(tmp_path, cfg)
     assert e["corpus_chars"] == chars([r for r in base if r["paper_id"] in sub]) and e["subset_papers"] == 2
     assert e["arms"][SMALL]["mode"] == "batch" and e["arms"][SMALL]["price_per_token"] == \
         models.spec(SMALL).batch_price_per_token
-    assert "--papers" in e["arms"][SMALL]["command"] and "sk-test" not in json.dumps(e)
-
-
-def test_offline_bakeoff_on_the_hosted_subset(tmp_path, monkeypatch):
-    """The bake-off's run with a subset: hosted arms only on H (vectors of H only), local arms on both."""
-    from ann_helpers import clustered, records, write_db, write_vectors
-    from embed_helpers import FakeEndpoint
-    from paperparse_ext.findbench.bakeoff import bakeoff
-    from paperparse_ext.findbench.ladder import QVECS_DIR, inventory, plan_step
-    from paperparse_ext.findbench.run import QvecCache
-    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
-    root = tmp_path / "idx"
-    root.mkdir()
-    recs = records(100, rows_per_paper=10)
-    store = write_db(root / "corpus.sqlite", recs)
-    sub = sorted({r["paper_id"] for r in recs})[:5]
-    hrecs = [r for r in recs if r["paper_id"] in sub]
-    for name, mid, rs, seed, dim, extra in (
-            ("qwen3-embedding-0.6b", "qwen3-embedding-0.6b", recs, 1, 1024, {}),
-            ("qwen3-embedding-4b", "qwen3-embedding-4b", recs, 3, 2560, {}),
-            ("openai--text-embedding-3-large@1024", "openai/text-embedding-3-large@1024", hrecs, 2, 1024,
-             {"papers": {"sha256": HS.ids_sha256(sub), "n": 5}})):
-        write_vectors(root / "vectors" / name, rs, clustered(len(rs), dim, seed=seed), model_id=mid, **extra)
-    sdir = root / "bench" / "sets"
-    sdir.mkdir(parents=True)
-    qs = [{"qid": f"g{i}", "set": "qs-g", "type": "T2", "target": "passage", "origin": "llm", "query": f"text {i}",
-           "gold": {"chunk_ids": [recs[i]["chunk_id"]], "paper_ids": [recs[i]["paper_id"]], "sections": []}}
-          for i in range(0, 100, 4)]
-    (sdir / "qs-g.jsonl").write_text("".join(json.dumps(x) + "\n" for x in qs))
-    (sdir / "manifest.json").write_text(json.dumps({"sets": {"qs-g": {"n": len(qs), "counts": True, "minimum": 1}}}))
-    cache = QvecCache(root / QVECS_DIR)
-    rng = np.random.default_rng(0)
-    for mid, dim in (("qwen3-embedding-0.6b", 1024), ("qwen3-embedding-4b", 2560)):
-        cache.add(mid, {cache.key_for(mid, x["query"]): rng.standard_normal(dim) for x in qs})
-    # the ladder never scores a subset-only set on the full pilot
-    vs, notes = plan_step(2, inventory(root, store), {"chosen": {}})
-    assert not any("text-embedding-3-large" in v["name"] for v in vs) and any("hosted subset only" in n for n in notes)
-    code, rep = bakeoff(root, store, max_usd=1.0, ledger=tmp_path / "l.jsonl", transport=FakeEndpoint(1024))
-    assert code == 2 and "hosted subset only" in rep["error"]  # no subset file
-    HS.write_subset(root, {"schema": HS.SCHEMA, "paper_ids": sub, "sha256": HS.ids_sha256(sub), "counts": {"gold": 5}})
-    code, rep = bakeoff(root, store, max_usd=1.0, ledger=tmp_path / "l.jsonl", transport=FakeEndpoint(1024))
-    assert code == 0, rep
-    arms = {a["arm"]: a for a in rep["arms"]}
-    hosted = "dense-exact-text-embedding-3-large@1024@H"
-    assert arms[hosted]["kind"] == "hosted (comparison, on H)" and "dense-exact-text-embedding-3-large@1024" not in arms
-    assert arms["dense-exact-qwen3-embedding-0.6b@H"]["kind"] == "local (re-scored on H)"
-    assert arms[hosted]["n"] == sum(q["gold"]["paper_ids"][0] in sub for q in qs) == 13  # gold inside H
-    assert arms["dense-exact-qwen3-embedding-0.6b"]["n"] == len(qs)
-    assert rep["calibration"]["verdict"] in ("comparable", NOT_COMPARABLE) and rep["subset"]["n"] == 5
-    meta = json.loads((root / "bench" / "runs" / "run-meta.json").read_text()) if \
-        (root / "bench" / "runs" / "run-meta.json").is_file() else {}
-    assert not meta or meta["variants"][hosted]["paper_subset"]["excluded"] == 5
-    store.close()
+    assert "embed-batch prepare" in e["arms"][SMALL]["command"] and "--papers" in e["arms"][SMALL]["command"]

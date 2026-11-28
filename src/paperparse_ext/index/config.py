@@ -11,7 +11,7 @@ one JSON object whose keys must be ``index.json`` keys (``KNOWN_KEYS``); an unkn
 ``"{{sweep:…}}"`` / ``"{{sweeps:…}}"`` / ``"{{review:…}}"`` placeholder) is refused naming it: the full template is
 filled by ``sweep emit-config`` (sweep knobs) and the review (``review:`` choices) before it can be used. Every key is
 type- and shape-checked; every stage's own validator checks its key (``enrich``, ``results``, ``benchsets``,
-``ann``, ``ann_grid``, ``rich``, ``hosted``: ``{subset_min: 2000, mode: "auto"}`` — PKG-191). Embedders must be local registry models; a non-sample build has exactly one.
+``ann``, ``ann_grid``, ``rich``, ``hosted``: ``{subset_min: 2000, mode: "batch" | "interactive"}`` — PKG-191). Embedders must be local registry models; a non-sample build has exactly one.
 ``sample``, ``seed``, ``shard_papers``, ``workers`` and ``expected_papers`` may come from the file or the command line;
 given in both with different values is an error. ``reranker: "none"`` (the S-R default) is stored as ``null``.
 Every adopted value of ``sweeps_adopted`` is applied by the build (PKG-20261128-188: ``lex`` and ``chunk`` build the

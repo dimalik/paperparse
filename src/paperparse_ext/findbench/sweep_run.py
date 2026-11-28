@@ -47,7 +47,7 @@ the cut; their vectors cover H only) and the default arm is re-scored on H besid
 selectable); the record's ``hosted_subset`` holds each comparison arm against the default on H (the full-pilot
 default never meets a subset-only arm). ``hosted_estimate`` counts only the ``chunk-dense`` kinds (base kinds and
 ``section``) of the subset's papers (all papers without one) at the price of the mode the embed stage would use
-(``index.json: hosted.mode``; batch when the provider key is present under ``auto``).
+(``index.json: hosted.mode``, default ``batch``: the harness skill's batch through ``embed-batch``).
 
 **Drive**: rounds of (evaluate as ``run_stage("sweeps")`` → perform the build requests whose server is up, each
 through ``run_stage`` of its own stage) until nothing more can be built. Exit 0: every sweep in scope is final;
@@ -364,10 +364,10 @@ def prerequisites(root: Path, v: dict, services: Services, texts: Sequence[str],
         if not (root / "vectors" / base_set / "meta.json").is_file():
             if not sp.local:  # never embedded here (C-rules PKG-186): the embed stage's hosted path, own cap
                 from .hosted_subset import subset_path
-                papers = f" --mode auto --papers {idx}/bench/hosted-subset.json" if subset_path(root).is_file() else ""
+                papers = f" --papers {idx}/bench/hosted-subset.json" if subset_path(root).is_file() else ""
                 needs.append(Need(f"hosted vector set vectors/{base_set}/ (made beforehand)", None,
-                                  f"paperparse-index run embed --model {mid}{papers} --max-usd X --index {idx}",
-                                  hosted=True))
+                                  f"paperparse-index embed-batch prepare --model {mid}{papers} --max-usd X --index {idx}"
+                                  f" (then the harness skill, then embed-batch ingest)", hosted=True))
                 return needs
             prof = sp.serve_profile
             form = v.get("text_form") or "hdr"
@@ -1575,7 +1575,6 @@ def hosted_estimate(root: Path, cfg: dict, *, only=None, strict: bool = False) -
     hosted subset's papers — every paper without a subset file — / 4 tokens × the price of the mode the embed stage
     would use × 1.25), per arm. ``strict``: an unreadable corpus raises (never a silent $0)."""
     from paperparse_ext.corpus import models
-    from paperparse_ext.corpus.batch_embed import provider_available
     from paperparse_ext.corpus.search import DEFAULT_KINDS
     from paperparse_ext.corpus.vectors import slug
 
@@ -1604,7 +1603,7 @@ def hosted_estimate(root: Path, cfg: dict, *, only=None, strict: bool = False) -
     try:
         mode = hosted_config(_index_cfg(root))["mode"]
     except ValueError:
-        mode = "auto"
+        mode = "batch"
     out = {}
     for s in cfg["sweeps"]:
         if only and s["id"] not in only:
@@ -1615,15 +1614,16 @@ def hosted_estimate(root: Path, cfg: dict, *, only=None, strict: bool = False) -
                 continue
             sp = models.spec(mid)
             have = (root / "vectors" / slug(mid) / "meta.json").is_file()
-            batch = bool(sp.batch_price_per_token) and (mode == "batch" or (mode == "auto" and provider_available(sp)))
+            batch = bool(sp.batch_price_per_token) and (mode == "batch" or not sp.openrouter_ok)
             price = sp.batch_price_per_token if batch else sp.price_per_token
             usd = 0.0 if have else chars / 4.0 * price * 1.25
             idx = shlex_index(root)
             papers = f" --papers {idx}/bench/hosted-subset.json" if sub is not None else ""
+            cmd = (f"paperparse-index embed-batch prepare --model {mid}{papers} --max-usd X --index {idx} (then the "
+                   f"harness skill, then embed-batch ingest)" if batch else
+                   f"paperparse-index run embed --model {mid}{papers} --max-usd X --index {idx}")
             out[mid] = {"vectors_present": have, "usd": round(usd, 4), "price_per_token": price,
-                        "mode": "batch" if batch else "interactive",
-                        "command": None if have else f"paperparse-index run embed --model {mid} --mode {mode}{papers} "
-                                                     f"--max-usd X --index {idx}"}
+                        "mode": "batch" if batch else "interactive", "command": None if have else cmd}
     return {"arms": out, "total_usd": round(sum(x["usd"] for x in out.values()), 4), "corpus_chars": chars,
             "kinds": list(DEFAULT_KINDS), "subset_papers": len(sub) if sub is not None else None,
             "subset_note": sub_note, "ceiling_usd": S.HOSTED_CEILING_USD}

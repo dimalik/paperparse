@@ -22,8 +22,6 @@ def _corpus_offline(monkeypatch, tmp_path_factory):
     import paperparse_ext.corpus.embed as embed_mod
     d = tmp_path_factory.mktemp("corpus-offline")
     monkeypatch.delenv("OPENROUTER_API_KEY", raising=False)
-    for k in ("OPENAI_API_KEY", "GEMINI_API_KEY", "OPENAI_BASE_URL", "GEMINI_BASE_URL"):  # PKG-191 batch providers
-        monkeypatch.delenv(k, raising=False)
     monkeypatch.delenv("PAPERPARSE_EMBED_MODEL", raising=False)
     monkeypatch.delenv("PAPERPARSE_EMBED_DIM", raising=False)
     monkeypatch.delenv("PAPERPARSE_RERANK_MODEL", raising=False)

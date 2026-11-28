@@ -6,7 +6,8 @@ Commands: ``init``, ``preflight``, ``run <stage>``, ``status``, ``gate pilot``, 
 ``index.transfer``), ``compact --model ID`` (fold a vector set's delta into it and its first stages), ``refvec make --model ID --endpoint URL`` (laptop: reference vectors for
 the embed smoke, written to ``serve/refvec/<slug>.json``), ``rerank-smoke --profile P`` (the fixed-pair smoke of a
 running rerank server, exit 5 when it fails; ``--make-reference --weights DIR``: the model card's scores),
-``mark-profile --profile P (--unsupported --reason TEXT | --supported)`` (PKG-188: ``index.json:
+``embed-batch prepare|ingest --model ID`` (PKG-191: a hosted arm through the provider's batch API,
+the calls made by the server's harness skill; ``index.embed_batch``), ``mark-profile --profile P (--unsupported --reason TEXT | --supported)`` (PKG-188: ``index.json:
 unsupported_profiles``; the sweeps drop the arms that wait for a marked profile; ``index.unsupported``). Each prints one JSON object on stdout; human-readable lines go to stderr
 (and, for stages, to ``logs/<stage>.log``). An unexpected error prints one JSON error object; its
 traceback goes to ``logs/cli.log`` only.
@@ -129,13 +130,8 @@ def _build() -> argparse.ArgumentParser:
                    help="embed / cards: an OpenAI-compatible base URL (repeatable; default: serve-model.sh <profile> "
                         "status)")
     p.add_argument("--max-usd", type=float, metavar="X", help="embed: the cap for a hosted comparison arm (required)")
-    p.add_argument("--mode", choices=["interactive", "batch", "auto"], default=None,
-                   help="embed, hosted arms: the provider's batch API, interactive, or batch when the provider key "
-                        "is in the environment (default: index.json hosted.mode, else auto)")
     p.add_argument("--papers", metavar="FILE", help="embed, hosted arms: only the papers of this hosted subset "
                                                     "(paperparse-findbench hosted-subset)")
-    p.add_argument("--wave-tokens", type=_positive, metavar="N",
-                   help="embed --mode batch: estimated tokens per provider batch (the enqueued-token budget)")
     p.add_argument("--variant", metavar="NAME", help="build a variant named in index.json (lex_variants, chunk_variants); embed: the chunk set chunks.<NAME>/")
     p.add_argument("--types", metavar="T,T", help="ann: first stages to build and measure (hnsw,binary,ivfpq)")
     p.add_argument("--adopted", action="store_true",
@@ -242,11 +238,17 @@ def _build() -> argparse.ArgumentParser:
                         "(paperparse-corpus rerank-parity on bench/runs; at most --queries hosted calls)")
     p.add_argument("--n", type=_positive, default=200, help="records (default 200)")
     p.add_argument("--queries", type=_positive, default=50, help="regression queries for the overlap (default 50)")
-    p = cmd("batch-parity", "a hosted arm's provider batch against its direct interactive endpoint on N texts of the "
-                            "hosted subset (cosine >= 0.999; < $0.01)")
-    p.add_argument("--model", required=True, metavar="ID", help="a hosted comparison arm with a direct provider")
-    p.add_argument("--n", type=_positive, default=200, help="texts (default 200)")
-    p.add_argument("--max-usd", type=float, default=0.01, metavar="X", help="the cap (default 0.01)")
+    p = cmd("embed-batch", "a hosted arm through the provider's batch API via the server's harness skill: prepare "
+                           "request files, then ingest the result files")
+    p.add_argument("action", choices=["prepare", "ingest"])
+    p.add_argument("--model", required=True, metavar="ID", help="a hosted comparison arm (corpus/models.py)")
+    p.add_argument("--papers", metavar="FILE", help="prepare: the hosted subset (paperparse-findbench hosted-subset)")
+    p.add_argument("--out", metavar="DIR", help="prepare: the batch directory (default <index>/batch/<arm>)")
+    p.add_argument("--results", metavar="DIR", help="ingest: the batch directory (its results/ holds the provider's "
+                                                    "result files; default <index>/batch/<arm>)")
+    p.add_argument("--wave-tokens", type=_positive, metavar="N", help="prepare: estimated tokens per request file")
+    p.add_argument("--max-usd", type=float, metavar="X", help="prepare: the cap the worst-case reservation is booked "
+                                                              "under (at most the arm's approved cap)")
     p = cmd("latency", "G-REL: the regression queries through the CLI as subprocesses with the release defaults")
     p.add_argument("--n", type=_positive, default=100)
     p = sub.add_parser("skill-text", help="the papers-corpus skill text from its template; every named command is "
@@ -482,8 +484,7 @@ def _run(a) -> int:
                                       "refetch_missing": a.refetch_missing,
                                       "model": a.model, "text_form": a.text_form, "endpoint": a.endpoint,
                                       "max_usd": a.max_usd, "types": a.types, "allow_full": a.allow_full,
-                                      "mode": a.mode, "papers": _index_relative(a.index, a.papers),
-                                      "wave_tokens": a.wave_tokens,
+                                      "papers": _index_relative(a.index, a.papers),
                                       "steps": a.steps, "rerank_profile": a.rerank_profile,
                                       "allow_incomplete_sweeps": a.allow_incomplete_sweeps,
                                       "adopted": a.adopted, "dims": a.dims, "int8": a.int8,
@@ -510,9 +511,16 @@ def _index_relative(index, path) -> str | None:
         return str(p if p.is_absolute() else p.resolve())
 
 
-def _batch_parity(a) -> int:
-    from .batch_parity import batch_parity
-    code, out = batch_parity(Path(a.index), a.model, n=a.n, max_usd=a.max_usd, log=_say)
+def _embed_batch(a) -> int:
+    from . import embed_batch as EB
+    if a.action == "prepare":
+        if a.max_usd is None:
+            return _fail("usage", "embed-batch prepare needs --max-usd (the reservation is booked under it)", EXIT_USAGE)
+        code, out = EB.prepare(Path(a.index), a.model, papers=_index_relative(a.index, a.papers),
+                               out=Path(a.out) if a.out else None, wave_tokens=a.wave_tokens, max_usd=a.max_usd,
+                               log=_say)
+    else:
+        code, out = EB.ingest(Path(a.index), a.model, results=Path(a.results) if a.results else None, log=_say)
     _print(out)
     return code
 
@@ -920,8 +928,8 @@ def main(argv: list[str] | None = None) -> int:
             return _compact(a)
         if a.cmd == "mark-profile":
             return _mark_profile(a)
-        if a.cmd == "batch-parity":
-            return _batch_parity(a)
+        if a.cmd == "embed-batch":
+            return _embed_batch(a)
         if a.cmd in ("verify-release", "pull", "export", "defaults", "parity", "latency", "skill-text"):
             from . import release_cli
             return release_cli.dispatch(a, _print, _say, _fail)

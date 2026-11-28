@@ -59,21 +59,17 @@ it was made with (local; blocking); provenance current and identical texts in di
 (nearly) identical vectors (advisory). Numbers: texts and tokens per second per endpoint, cut inputs,
 seconds, versions, spend.
 
-PKG-20261128-191, cheaper hosted arms: ``--mode interactive|batch|auto`` (default ``index.json: hosted.mode``, else
-``auto``), ``--papers FILE`` (the hosted subset of ``paperparse-findbench hosted-subset``; a path inside the index is
-recorded relative to it) and ``--wave-tokens N`` (the enqueued-token budget of one provider batch). A hosted arm embeds
-only the kinds ``chunk-dense`` searches (``corpus.search.DEFAULT_KINDS``: the base kinds and ``section``; never
-``table_row`` or ``cite_context``) of ``dense_kinds``, and with ``--papers`` only the records of those papers (coverage
-is checked by id set over them). ``batch``: the provider's batch API (``corpus/batch_embed.py``; key and base URL from
-``OPENAI_API_KEY`` / ``GEMINI_API_KEY``, ``OPENAI_BASE_URL`` / ``GEMINI_BASE_URL``; refused without the key) at the
-registry's batch price (no live price exists there; the date it was checked is logged), its state in
-``state/embed.<dir>.batch.jsonl`` (a rerun resumes the jobs, never creating one twice), spend as committed
-reservations settled on completion; vectors go through the embedding cache, then into the shards as usual.
-``interactive``: OpenRouter as before (live price), or for an arm with task types (Gemini) its direct provider at the
-registry price (OpenRouter cannot send a task type). ``auto``: ``batch`` when the provider's key is present, else
-OpenRouter interactive, named as degraded in the log and report (an arm with task types and no provider key is
-refused). The mode is recorded in ``meta.json`` and the report only (it changes no stored byte within the parity
-tolerance); the subset's digest and the trimmed kinds are part of the input hash.
+PKG-20261128-191, cheaper hosted arms: ``--papers FILE`` (the hosted subset of ``paperparse-findbench hosted-subset``;
+a path inside the index is recorded relative to it). A hosted arm embeds only the kinds ``chunk-dense`` searches
+(``corpus.search.DEFAULT_KINDS``: the base kinds and ``section``; never ``table_row`` or ``cite_context``) of
+``dense_kinds``, and with ``--papers`` only the records of those papers (coverage is checked by id set over them).
+Interactive (``run embed``) goes through OpenRouter as before (live price); an arm with task types (Gemini) has no
+interactive path (OpenRouter cannot send a task type). The provider batch path is ``paperparse-index embed-batch
+prepare / ingest`` (``index/embed_batch.py``: the server's harness skill submits the files): ingest fills the
+embedding cache, then runs this stage with the internal option ``mode="external"``: no endpoint and no spend here, the
+shards are written from the cache (a text without a cached vector stops the stage, exit 1), the provenance mode
+``batch-external`` goes into ``meta.json`` and the report. The mode is never part of the input hash; the subset's
+digest and the trimmed kinds are.
 
 The input hash covers only what changes stored bytes: the chunk shards, the selection keys, the text
 form and variant, and the model's ``provider, api_model, native_dim, dims, doc_template, max_tokens,
@@ -127,14 +123,12 @@ EQUATION_MODES = ("all", "numbered", "none")
 HASHED_SPEC_FIELDS = ("provider", "api_model", "native_dim", "dims", "doc_template", "max_tokens", "send_dimensions",
                       "doc_task_type", "query_task_type")
 _OPTIONAL_HASHED = ("doc_task_type", "query_task_type")  # hashed only when set: other arms keep their input hash
-MODES = ("interactive", "batch", "auto")
+MODES = ("interactive", "external")  # external: vectors from embed-batch ingest (the cache), no endpoint
 # Hosted comparison arms and their approved per-command caps (design §0.5, user decision U2).
 HOSTED_CAPS = {"openai/text-embedding-3-small": 4.0, "openai/text-embedding-3-large": 22.0,
                "google/gemini-embedding-001": 26.0}
 _NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 TRANSPORT = None  # tests: a fake ``(url, body | None, key | None) -> (status, json)``; None = HTTP
-BATCH_TRANSPORT = None  # tests: a fake ``(method, url, headers, data) -> (status, headers, bytes)`` (batch + direct)
-BATCH_POLL_S = None     # tests: the poll interval (None: batch_embed.POLL_S)
 _sleep = time.sleep  # tests replace it
 
 
@@ -432,7 +426,7 @@ class EmbedStage(Stage):
     needs = NEEDS
     config_keys = ("dense_kinds", "equation_dense")
     formats = ("VECTORS_FORMAT", "EMBED_FORMAT")
-    options = ("model", "text_form", "endpoint", "max_usd", "variant", "mode", "papers", "wave_tokens")
+    options = ("model", "text_form", "endpoint", "max_usd", "variant", "mode", "papers")
 
     model_id: str | None = None
     text_form = "hdr"
@@ -442,7 +436,6 @@ class EmbedStage(Stage):
     vecdir = ""
     mode: str | None = None          # requested (None: index.json hosted.mode); meta only
     papers_file: str | None = None   # the hosted subset file (relative to the index when inside it)
-    wave_tokens: int | None = None
     _papers_cache: tuple | None = None
 
     # --- configuration ------------------------------------------------------------------------
@@ -489,7 +482,7 @@ class EmbedStage(Stage):
         if sp.local:
             if options.get("max_usd") is not None:
                 raise StageError("usage", f"{model} is local ($0); --max-usd is for hosted comparison arms", EXIT_USAGE)
-            for o in ("mode", "papers", "wave_tokens"):
+            for o in ("mode", "papers"):
                 if options.get(o) is not None:
                     raise StageError("usage", f"--{o.replace('_', '-')} is for hosted comparison arms; {model} is "
                                               f"local (local arms embed the whole pilot)", EXIT_USAGE)
@@ -498,67 +491,31 @@ class EmbedStage(Stage):
         if cap is None:
             raise StageError("usage", f"{model} is not a hosted comparison arm; allowed: {sorted(HOSTED_CAPS)}",
                              EXIT_USAGE)
+        mode = options.get("mode") or "interactive"
+        if mode not in MODES:
+            raise StageError("usage", f"embed mode must be one of {list(MODES)}, not {mode!r}", EXIT_USAGE)
+        if not cfg.get("sample"):
+            raise StageError("usage", "hosted arms run only on a sample index (index.json sample is not set); "
+                                      "embedding the full corpus with a hosted model is not in the plan", EXIT_USAGE)
+        if mode == "external":  # embed-batch ingest: the cache holds every vector; no call, no spend here
+            return
         mx = options.get("max_usd")
         if mx is None:
             raise StageError("usage", f"{model} is a paid hosted arm: give --max-usd (at most {cap:g})", EXIT_USAGE)
         if not (0 < float(mx) <= cap):
             raise StageError("usage", f"--max-usd {mx:g} is outside (0, {cap:g}], the approved cap for {sp.name}",
                              EXIT_USAGE)
-        if not cfg.get("sample"):
-            raise StageError("usage", "hosted arms run only on a sample index (index.json sample is not set); "
-                                      "embedding the full corpus with a hosted model is not in the plan", EXIT_USAGE)
         if options.get("endpoint"):
             raise StageError("usage", "--endpoint is for local servers; a hosted arm always uses OpenRouter",
                              EXIT_USAGE)
-        wt = options.get("wave_tokens")
-        if wt is not None and (isinstance(wt, bool) or not isinstance(wt, int) or wt <= 0):
-            raise StageError("usage", "--wave-tokens must be a positive integer", EXIT_USAGE)
-        mode = self._requested_mode(options.get("mode"), cfg)
-        self.resolve_mode(sp, mode)  # refuses a mode this machine cannot run (no key)
-
-    @staticmethod
-    def _requested_mode(mode: str | None, cfg: dict) -> str:
-        from ..findbench.hosted_subset import hosted_config
-        try:
-            hc = hosted_config(cfg)
-        except ValueError as e:
-            raise StageError("usage", f"index.json {e}", EXIT_USAGE)
-        mode = mode or hc["mode"]
-        if mode not in MODES:
-            raise StageError("usage", f"--mode must be one of {list(MODES)}, not {mode!r}", EXIT_USAGE)
-        return mode
-
-    @staticmethod
-    def resolve_mode(sp, mode: str) -> tuple[str, str | None]:
-        """``(how, degraded note)``: ``batch`` (the provider's batch API), ``openrouter`` (interactive, live price) or
-        ``direct`` (the provider's interactive API: an arm with task types). StageError (exit 2) when this machine
-        lacks what the mode needs; keys are only tested for presence, never shown."""
-        from ..corpus.batch_embed import PROVIDER_ENV, provider_available
-        from ..corpus.embed import load_key
-        env = PROVIDER_ENV[sp.direct_provider][0] if sp.direct_provider in PROVIDER_ENV else None
-        have = provider_available(sp)
-        if mode == "batch":
-            if not have:
-                raise StageError("usage", f"--mode batch needs the provider key {env or '(no direct provider)'} in "
-                                          f"the environment (the provider's batch API); none is set", EXIT_USAGE)
-            return "batch", None
-        if mode == "auto" and have:
-            return "batch", None
         if not sp.openrouter_ok:
-            if mode == "interactive" and have:
-                return "direct", None
-            raise StageError("usage", f"{sp.model_id} has task types ({sp.doc_task_type} / {sp.query_task_type}) "
-                                      f"that OpenRouter cannot send: it needs the provider key {env} in the "
-                                      f"environment (batch or direct interactive); none is set", EXIT_USAGE)
+            raise StageError("usage", f"{sp.model_id} has task types ({sp.doc_task_type} / {sp.query_task_type}) that "
+                                      f"OpenRouter cannot send: embed it with paperparse-index embed-batch prepare / "
+                                      f"ingest (the provider's batch API)", EXIT_USAGE)
+        from ..corpus.embed import load_key
         if not load_key():
-            if mode == "auto":
-                raise StageError("usage", f"no provider key ({env}) for batch and no OpenRouter key "
-                                          f"(OPENROUTER_API_KEY or the key file) for a hosted arm", EXIT_USAGE)
             raise StageError("usage", "no OpenRouter key (OPENROUTER_API_KEY or the key file) for a hosted arm",
                              EXIT_USAGE)
-        note = (f"auto: no {env} in the environment: OpenRouter interactive at the standard price (degraded: "
-                f"batch would cost half)") if mode == "auto" else None
-        return "openrouter", note
 
     def instance(self, options: dict, cfg: dict) -> "EmbedStage":
         model = options.get("model")
@@ -576,7 +533,6 @@ class EmbedStage(Stage):
         st.variant_of = NAME
         st.mode = options.get("mode") or None
         st.papers_file = str(options["papers"]) if options.get("papers") else None
-        st.wave_tokens = int(options["wave_tokens"]) if options.get("wave_tokens") else None
         st._papers_cache = None
         st.instance_options = {"model": st.model_id, "text_form": st.text_form, "variant": st.variant}
         if st.papers_file:  # identifies the instance's input (status / verify rebuild it from the manifest)
@@ -721,13 +677,8 @@ class EmbedStage(Stage):
         sp = self.spec
         base, dims = models.split_id(self.model_id)
         cfg = EmbedConfig(base, dims)
-        if how == "batch":  # no interactive endpoint: the provider's batch API (_run_batch)
+        if how == "external":  # no endpoint: the vectors are in the cache (embed-batch ingest)
             return []
-        if how == "direct":
-            from ..corpus.batch_embed import direct_embedder, provider_base
-            emb = direct_embedder(self.model_id, budget, cache=_LockedCache(default_cache_path()),
-                                  transport=BATCH_TRANSPORT)
-            return [_Endpoint(provider_base(sp.direct_provider), emb)]
         if not sp.local:
             client = OpenRouterClient(load_key(), TRANSPORT)
             return [_Endpoint(API_BASE, Embedder(cfg, client, budget, _LockedCache(default_cache_path())))]
@@ -853,43 +804,30 @@ class EmbedStage(Stage):
         endpoints_info: list = []
         t_start = time.monotonic()
         budget = None
-        how, note, papers = None, None, self._papers(L)
+        how, papers = None, self._papers(L)
         if not sp.local:
-            requested = self._requested_mode(self.mode, ctx.cfg)
-            how, note = self.resolve_mode(sp, requested)
-            numbers.update(mode_requested=requested, mode={"batch": "batch", "openrouter": "interactive (OpenRouter)",
-                                                           "direct": "interactive (direct)"}[how], kinds=kinds)
-            if note:
-                numbers["degraded"] = [note]
-                ctx.log(f"degraded: {note}")
+            how = "external" if self.mode == "external" else "openrouter"
+            numbers.update(mode="batch-external" if how == "external" else "interactive (OpenRouter)", kinds=kinds)
             if papers is not None:
                 sub = self._subset(L)
                 numbers["papers"] = {"file": self.papers_file, "sha256": sub["sha256"], "n": len(papers)}
-        vs.set_meta(**self._meta_info(), **({"mode": numbers.get("mode"), "mode_requested": numbers.get("mode_requested"),
-                                             "kinds": kinds, "papers": numbers.get("papers")} if not sp.local else {}))
+        vs.set_meta(**self._meta_info(), **({"mode": numbers.get("mode"), "kinds": kinds,
+                                             "papers": numbers.get("papers")} if not sp.local else {}))
         cache = None
         if todo or resmoke:
-            if not sp.local:
+            if not sp.local and how != "external":
                 budget = Budget(scope="bulk", command_cap=self.max_usd)
             self._root = L.root
             eps = self._make_embedders(budget, how)
             pre: dict = {}
-            if not sp.local:
-                if how == "openrouter":
-                    price = live = self._live_price(eps[0])
-                    numbers["live_price_per_mtok"] = round(live * 1e6, 6)
-                    ctx.log(f"live price ${live * 1e6:.4f}/M tokens (registry ${sp.price_per_token * 1e6:.4f}/M)")
-                    if live > sp.price_per_token * PRICE_TOLERANCE:
-                        raise StageError("price", f"live price ${live * 1e6:.4f}/M is above the registry's "
-                                                  f"${sp.price_per_token * 1e6:.4f}/M × {PRICE_TOLERANCE}; not starting",
-                                         EXIT_USAGE, live_price=live)
-                else:  # the provider's own price (no live price there): the registry's, with the date it was checked
-                    price = sp.batch_price_per_token if how == "batch" else sp.price_per_token
-                    if not price or price <= 0:
-                        raise StageError("price", f"no registry {how} price for {sp.name}; not starting", EXIT_USAGE)
-                    numbers["price_per_mtok"] = round(price * 1e6, 6)
-                    numbers["price_checked"] = sp.price_checked
-                    ctx.log(f"{how} price ${price * 1e6:.4f}/M tokens (registry, checked {sp.price_checked})")
+            if not sp.local and how == "openrouter":
+                price = live = self._live_price(eps[0])
+                numbers["live_price_per_mtok"] = round(live * 1e6, 6)
+                ctx.log(f"live price ${live * 1e6:.4f}/M tokens (registry ${sp.price_per_token * 1e6:.4f}/M)")
+                if live > sp.price_per_token * PRICE_TOLERANCE:
+                    raise StageError("price", f"live price ${live * 1e6:.4f}/M is above the registry's "
+                                              f"${sp.price_per_token * 1e6:.4f}/M × {PRICE_TOLERANCE}; not starting",
+                                     EXIT_USAGE, live_price=live)
                 est_tok = 0
                 for n in todo:
                     seen = set()
@@ -904,7 +842,7 @@ class EmbedStage(Stage):
                 if est > self.max_usd:
                     raise StageError("estimate", f"estimate ${est:.4f} exceeds --max-usd {self.max_usd:g}; not starting",
                                      EXIT_USAGE, estimate_usd=est)
-            else:
+            elif sp.local:
                 pre = self._preflight_local(ctx, eps)
                 vs.set_meta(vllm_version=pre["vllm_version"], backend=pre["backend"],
                             smoke_min_cosine=pre["smoke_min_cosine"], refvec=pre["refvec"])
@@ -915,10 +853,9 @@ class EmbedStage(Stage):
             shard_info = {"vllm_version": pre.get("vllm_version"), "lock_version": pre.get("lock_version"),
                           "smoke_min_cosine": pre.get("smoke_min_cosine")} if sp.local else {}
             try:
-                if how == "batch":
+                if how == "external":
                     from ..corpus.embed import default_cache_path
                     cache = _LockedCache(default_cache_path())
-                    numbers["batch"] = self._run_batch(ctx, todo, kinds, eq, owners, papers, budget, price, cache)
                 for n in todo:
                     recs = list(iter_records(cdir / f"{n}.jsonl.gz", kinds, eq, self.text_form, owners, self._ctx(L, n),
                                              papers))
@@ -927,7 +864,7 @@ class EmbedStage(Stage):
                     for _, sha, t in keep:
                         uniq.setdefault(sha, t)
                     items = sorted(uniq.items(), key=lambda kv: (len(kv[1]), kv[0]))
-                    if how == "batch":
+                    if how == "external":
                         vec = self._from_cache(cache, n, list(uniq))
                         batches = []
                         cut = sum(1 for t in uniq.values() if len(sp.doc_text(t)) > sp.max_chars)
@@ -956,12 +893,6 @@ class EmbedStage(Stage):
                             f"{' (estimate)' if sp.local else ''})")
             except CapExceeded as e:
                 raise StageError("cap", f"spend cap reached: {e}; finished shards are kept", EXIT_USAGE)
-            except _batch_errors() as e:
-                from ..corpus.batch_embed import BatchPending
-                if isinstance(e, BatchPending):
-                    raise StageError("batch_pending", f"{e}; finished shards are kept", EXIT_SERVICE)
-                raise StageError("batch", f"{e}; finished shards are kept, the state is in "
-                                          f"state/{self.name}.batch.jsonl (rerun the same command)", EXIT_GATE)
             finally:
                 secs = time.monotonic() - t_start
                 for ep in eps:
@@ -1005,46 +936,13 @@ class EmbedStage(Stage):
                                    "threads_per_endpoint": threads,
                                    "endpoints": len(endpoints_info) or None})
 
-    def batch_state_path(self, L: Layout) -> Path:
-        return L.root / "state" / f"{self.name}.batch.jsonl"
-
-    def _run_batch(self, ctx, todo, kinds, eq, owners, papers, budget, price, cache) -> dict:
-        """Every text of the shards to do that the cache lacks, through the provider's batch API (waves, state,
-        reservations, resume: ``corpus.batch_embed.run_batches``); the vectors land in the cache."""
-        import numpy as np
-
-        from ..corpus.batch_embed import WaveState, batch_client, run_batches
-        from ..corpus.embed import DTYPE, _est_tokens
-        sp = self.spec
-        L = ctx.layout
-        client = batch_client(sp, BATCH_TRANSPORT)
-        texts: dict = {}
-        for n in todo:
-            for _, sha, t in iter_records(self.chunk_dir(L) / f"{n}.jsonl.gz", kinds, eq, self.text_form, owners,
-                                          self._ctx(L, n), papers):
-                if t.strip() and sha not in texts:
-                    texts[sha] = sp.doc_text(t)[:sp.max_chars]
-        cid = sp.cache_id
-
-        def put(vecs: dict) -> None:
-            cache.put_many(cid, [(s_, int(v.shape[0]), DTYPE, np.asarray(v, dtype=np.float16).tobytes())
-                                 for s_, v in vecs.items()])
-
-        kw = {"poll_s": BATCH_POLL_S} if BATCH_POLL_S is not None else {}
-        ctx.log(f"batch: {len(texts)} unique texts for {self.model_id} through {sp.direct_provider} "
-                f"(state state/{self.name}.batch.jsonl)")
-        st = run_batches(client, sorted(texts.items()), state=WaveState(self.batch_state_path(L)), budget=budget,
-                         have=lambda shas: cache.has_many(cid, shas), put=put, price=price,
-                         wave_tokens=self.wave_tokens, est=_est_tokens, log=ctx.log, sleep=_sleep, **kw)
-        return st
-
     def _from_cache(self, cache, shard: str, shas: list) -> dict:
         import numpy as np
         got = cache.get_many(self.spec.cache_id, shas)
         miss = [s_ for s_ in shas if s_ not in got]
         if miss:
-            raise StageError("batch", f"{shard}: {len(miss)} text(s) have no vector after the batches (e.g. "
-                                      f"{miss[:3]}); rerun the same command", EXIT_GATE)
+            raise StageError("batch", f"{shard}: {len(miss)} text(s) have no cached vector (e.g. {miss[:3]}): "
+                                      f"embed-batch ingest must hold every text first", EXIT_GATE)
         return {s_: np.frombuffer(b, dtype=dt).reshape(d).astype(np.float32) for s_, (d, dt, b) in got.items()}
 
     # --- checks -------------------------------------------------------------------------------
@@ -1124,11 +1022,6 @@ class EmbedStage(Stage):
             checks.append(Check("provenance_current", int(prov == nums.get("provenance_now")), 1, "==",
                                 advisory=True))
         return checks
-
-
-def _batch_errors() -> tuple:
-    from ..corpus.batch_embed import BatchError, BatchPending
-    return (BatchError, BatchPending)
 
 
 def _known(m) -> bool:

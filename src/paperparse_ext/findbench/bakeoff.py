@@ -178,20 +178,20 @@ def _cut_share(root: Path, model_id: str) -> float | None:
 
 
 def bakeoff(root: Path, store, *, max_usd: float = 1.0, ledger: Path | None = None, transport=None,
-            links=None, log: Callable | None = None, direct_transport=None) -> tuple[int, dict]:
+            links=None, log: Callable | None = None) -> tuple[int, dict]:
     """Under the index lock: ``_bakeoff``; the bench manifest then records the files it wrote."""
     from paperparse_ext.index.layout import Layout
     from paperparse_ext.index.stage_bench import refresh_manifest
     from paperparse_ext.index.stages import Lock
     with Lock(Layout(root), "bakeoff"):
         code, rep = _bakeoff(Path(root), store, max_usd=max_usd, ledger=ledger, transport=transport, links=links,
-                             log=log, direct_transport=direct_transport)
+                             log=log)
         refresh_manifest(root)
     return code, rep
 
 
 def _bakeoff(root: Path, store, *, max_usd: float = 1.0, ledger: Path | None = None, transport=None,
-             links=None, log: Callable | None = None, direct_transport=None) -> tuple[int, dict]:
+             links=None, log: Callable | None = None) -> tuple[int, dict]:
     """Run the bake-off; ``(exit code, report)``. Exit 2: fewer than two arms with query vectors."""
     from paperparse_ext.corpus.spend import Budget, CapExceeded
 
@@ -208,8 +208,7 @@ def _bakeoff(root: Path, store, *, max_usd: float = 1.0, ledger: Path | None = N
         if a["local"] or "hdr" not in a["sets"]:
             continue
         try:
-            r = embed_qvecs(root, mid, queries, allow_hosted=True, budget=budget, transport=transport, log=log,
-                            direct="auto", direct_transport=direct_transport)
+            r = embed_qvecs(root, mid, queries, allow_hosted=True, budget=budget, transport=transport, log=log)
             extras.setdefault(mid, {})["cost_usd"] = r["cost_usd"]
         except CapExceeded as e:
             notes.append(f"{mid}: stopped at the cap (${max_usd}): {e}")

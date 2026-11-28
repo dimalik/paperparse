@@ -11,7 +11,7 @@
  "ann": {"types": ["hnsw", "binary", "ivfpq"]},
  "enrich": {"serve_profile": "llm-qwen3.8-27b", "model": "Qwen/Qwen3.8-27B"},
  "results": {"mode": "tuples"},
- "hosted": {"subset_min": 2000, "mode": "auto"},
+ "hosted": {"subset_min": 2000, "mode": "batch"},
  "rerank_profiles": ["rerank-qwen3-4b", "rerank-nemotron-8b", "rerank-qwen3-8b"],
  "gpu_layout": {"embed-qwen3-0.6b": "0,1,2,3", "embed-qwen3-4b": "4,5,6,7", "embed-qwen3-8b": "8,9,10,11",
                 "llm-qwen3.8-27b": "12,13,14,15,16,17,18,19", "rerank-qwen3-4b": "20,21,22,23",

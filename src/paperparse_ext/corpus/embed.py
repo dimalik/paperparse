@@ -19,9 +19,8 @@ OpenAI-compatible endpoints (vLLM / llama.cpp, PKG-173).
   (``$PAPERPARSE_EMBED_ENDPOINT`` or ``scripts/serve-model.sh <profile> status``), else the
   registry's hosted fallback when a key exists, else the reason (the search layer reports it).
 - PKG-191: the cache's model id is ``spec.cache_id`` (``model_id`` plus the document task type of an arm that has
-  one). ``query_embedder(..., direct=...)``: a hosted arm's query vectors through its direct provider
-  (``corpus.batch_embed.direct_embedder``; key from ``OPENAI_API_KEY`` / ``GEMINI_API_KEY``): ``"auto"`` when the key
-  is present, else OpenRouter; an arm with a task type (Gemini) always goes direct (OpenRouter cannot send one).
+  one). An arm with task types (Gemini) has no OpenRouter path (OpenRouter cannot send one): ``query_embedder``
+  answers with the reason; its query vectors come from ``embed-batch`` like its documents.
 """
 
 from __future__ import annotations
@@ -537,8 +536,7 @@ def local_endpoints(profile: str | None, status_fn=None, index: str | None = Non
 
 
 def query_embedder(model_id: str, *, budget: Budget | None = None, cache=None, transport: Transport | None = None,
-                   status_fn=None, query_template: str | None = None, index: str | None = None,
-                   direct: str | None = None, direct_transport=None) -> QueryEmbedder:
+                   status_fn=None, query_template: str | None = None, index: str | None = None) -> QueryEmbedder:
     """The embedder for queries against vectors of ``model_id`` (design §8, U5): a running local
     endpoint for the model's ``serve_profile``, else the registry's ``hosted_fallback`` (a hosted
     model itself for hosted ids) when a key exists, else ``QueryEmbedder(None, None, reason)``.
@@ -564,15 +562,9 @@ def query_embedder(model_id: str, *, budget: Budget | None = None, cache=None, t
         emb = Embedder(EmbedConfig(fbase, fdims or dims, query_template), OpenRouterClient(key, transport),
                        budget or Budget(), cache, source=f"hosted fallback {fb}")
         return QueryEmbedder(emb, "hosted_fallback", fb)
-    if sp.direct_provider and (direct == "auto" or not sp.openrouter_ok):
-        from .batch_embed import PROVIDER_ENV, direct_embedder
-        emb = direct_embedder(model_id, budget or Budget(), purpose="query", cache=cache, transport=direct_transport)
-        if emb is not None:
-            emb.cfg = EmbedConfig(base, dims, query_template)
-            return QueryEmbedder(emb, "hosted", model_id)
-        if not sp.openrouter_ok:
-            return QueryEmbedder(None, None, f"{model_id} has task types (OpenRouter cannot send them): its query "
-                                             f"vectors need {PROVIDER_ENV[sp.direct_provider][0]} in the environment")
+    if not sp.openrouter_ok:
+        return QueryEmbedder(None, None, f"{model_id} has task types (OpenRouter cannot send them): its query vectors "
+                                         f"come from paperparse-index embed-batch (prepare / ingest)")
     key = load_key()
     if not key:
         return QueryEmbedder(None, None, f"no OpenRouter key for the hosted model {model_id} "

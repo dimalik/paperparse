@@ -18,10 +18,10 @@ Appendix L (owner's laptop, not for you).
 
 ## 0. Hard rules
 
-- Keys: this machine provides its API keys through its own environment (`OPENAI_API_KEY` and `GEMINI_API_KEY` for
-  the providers' batch APIs, `OPENROUTER_API_KEY` for OpenRouter; base-URL overrides, when the server has them, come
-  from the same environment). Never type, store or print a key. The only step that uses one is the optional 3.16: it
-  checks which keys are present (printing only "present" or "absent") and is skipped when they are absent.
+- Keys: this machine provides its API keys through its own environment (`OPENROUTER_API_KEY` for OpenRouter), and its
+  harness skill makes the provider batch calls with its own settings. Never type, store or print a key. The only step
+  that names one is the optional 3.16: it checks that the OpenRouter key is present (printing only "present" or
+  "absent"; it is used only for an advisory parity sample).
 - No SSH either way: nothing here connects to the owner's laptop, and the owner does not connect here. Code and
   configuration arrive through GitHub (`git fetch`); what goes back is the directory that `paperparse-index export`
   writes (sections 4 and 6), which you hand to the owner on any medium (its parts are below 4 GB, so FAT / exFAT
@@ -403,74 +403,70 @@ scripts/paperparse-findbench sweep plan --index $PP_INDEX --where S
 **Writes:** nothing.
 **Check:** exit 0; stderr lists every sweep with its needs and estimates, then `total [est.]` and
 `preflight errors: 0`. A warning that the hosted comparison arms are not run (with their estimate in $: the subset's
-dense-search records at the batch price when the provider keys are present) is expected: the optional step 3.16 makes
-their vectors when this machine has the keys.
+dense-search records at the batch price) is expected: the optional step 3.16 makes their vectors.
 **If it fails:** exit 2 lists preflight errors: reference vectors / rerank references missing → step 2.6; `$PP_VLLM`
 version differs from the lock → step 2.3; disk → stop and send the plan output. Exit 3: wrong `$PP_INDEX`.
 
-### 3.16 Optional: the hosted comparison arms (only when this machine provides the keys)
+### 3.16 Optional: the hosted comparison arms (through this machine's harness skill)
 
 The comparison arms embed a gold-anchored subset of the pilot with three hosted models: about 2 000 papers (every gold
 paper of the bake-off's and S-E's query sets, then distractors in the pilot's own order; `bench/hosted-subset.json`),
-and only the record kinds the dense search reads. With a provider's key they go through that provider's batch API at
-half price (`--mode auto`); without it the OpenAI arms go through OpenRouter at the standard price (the log says
-`degraded:`), and the Gemini arm is skipped (its task types cannot go through OpenRouter). Paid, at most $24 here (the
-ceiling is $56). They are optional: without them the sweeps finish as usual, and the owner may run them on the sample
-copy (Appendix L.3). First check which keys are in this machine's environment; the lines print only whether each is
-there, never a key.
+only the record kinds the dense search reads, through the providers' batch APIs at half price. The provider calls are
+made by this machine's harness skill: `embed-batch prepare` writes the request files, the skill submits them and writes
+the results back, `embed-batch ingest` checks and stores them. Paid, at most $24 here (the ceiling is $56). They are
+optional: without them the sweeps finish as usual, and the owner may run them on the sample copy (Appendix L.3).
+First check whether the OpenRouter key is in this machine's environment (only for an advisory parity sample during
+ingest); the line prints only whether it is there, never the key.
 
 ```bash
-test -n "${OPENAI_API_KEY:-}" && echo "openai key: present" || echo "openai key: absent"
-test -n "${GEMINI_API_KEY:-}" && echo "gemini key: present" || echo "gemini key: absent (skip the gemini lines)"
-test -n "${OPENROUTER_API_KEY:-}" && echo "hosted key: present" || echo "hosted key: absent"
+test -n "${OPENROUTER_API_KEY:-}" && echo "hosted key: present" || echo "hosted key: absent (ingest skips the parity sample)"
 ```
 **Takes:** instant.
 **Writes:** nothing.
-**Check:** at least `openai key: present` or `hosted key: present`: run the next blocks. Both absent: skip the rest of
-3.16 and run 3.17's first block (the plain one); note "3.16 skipped: no key" for the owner. `gemini key: absent`: run
-the next blocks without their gemini lines; note "gemini arm skipped: no key".
+**Check:** it prints `present` or `absent`; either way run the next block (absent: ingest notes the parity as not run).
 **If it fails:** nothing can fail here. Never type, export or print a key to make it pass.
 
-Only after the check above, and only if 3.15 printed a hosted estimate of at most $56. The subset first, then the
-parity of each provider's batch API against its interactive endpoint on 200 texts (under a cent each):
+Only if 3.15 printed a hosted estimate of at most $56. The subset, then one batch directory per arm:
 
 ```bash
 scripts/paperparse-findbench hosted-subset --index $PP_INDEX
-scripts/paperparse-index batch-parity --index $PP_INDEX --model openai/text-embedding-3-small@1024 --n 200 --max-usd 0.01
-scripts/paperparse-index batch-parity --index $PP_INDEX --model google/gemini-embedding-001@1536 --n 200 --max-usd 0.01
+scripts/paperparse-index embed-batch prepare --index $PP_INDEX --model openai/text-embedding-3-small@1024 --papers $PP_INDEX/bench/hosted-subset.json --out $PP_INDEX/batch/openai--text-embedding-3-small@1024 --max-usd 2
+scripts/paperparse-index embed-batch prepare --index $PP_INDEX --model openai/text-embedding-3-large@1024 --papers $PP_INDEX/bench/hosted-subset.json --out $PP_INDEX/batch/openai--text-embedding-3-large@1024 --max-usd 10
+scripts/paperparse-index embed-batch prepare --index $PP_INDEX --model google/gemini-embedding-001@1536 --papers $PP_INDEX/bench/hosted-subset.json --out $PP_INDEX/batch/google--gemini-embedding-001@1536 --max-usd 11
 ```
-**Takes:** seconds for the subset; minutes per parity line (a batch job of 200 texts; the line waits for it).
-**Writes:** `bench/hosted-subset.json`, `reports/batch-parity.<arm>.json`, `state/batch-parity.<arm>.jsonl`, two bulk
-ledger lines per parity line.
-**Check:** `hosted-subset` exits 0 and prints `counts` with `total` ≈ 2000 and `gold` > 0; each parity line exits 0
-with `"ok": true`, `min_cosine` ≥ 0.999 and `spent_usd` < 0.01.
-**If it fails:** `hosted-subset` exit 2 `no_gold`: 3.10 did not finish; stop and send. A parity line exit 2 `no_key`:
-that provider has no key here (expected when the check above printed `absent`): continue. Exit 1 (cosine below 0.999,
-or the batch failed): do not run that provider's arms below; note the line and its output for the owner. Exit 5: the
-batch still runs: run the same line again later (it resumes the job, never submits it twice).
+**Takes:** seconds to a minute per line.
+**Writes:** `bench/hosted-subset.json`; per arm `batch/<arm>/` with `requests-*.jsonl`, `queries-*.jsonl`,
+`manifest.json`, `README.md` and an empty `results/`; one pending bulk ledger line per arm (its worst case).
+**Check:** `hosted-subset` exits 0 and prints `counts` with `total` ≈ 2000 and `gold` > 0; each `prepare` exits 0 and
+prints its `estimate_usd` (under its `--max-usd`) and the files.
+**If it fails:** `hosted-subset` exit 2 `no_gold`: 3.10 did not finish; stop and send. `prepare` exit 2 `estimate` or
+`cap`: nothing was booked; skip that arm and note it.
+
+Now give each `$PP_INDEX/batch/<arm>/` directory to the harness skill: it submits every request file as the README
+there says and writes the provider's result files into that directory's `results/`. Wait until it reports every job
+finished (usually under an hour; the providers allow 24 h for OpenAI and 48 h for Gemini). Then:
 
 ```bash
-scripts/paperparse-index run embed --index $PP_INDEX --model openai/text-embedding-3-small@1024 --mode auto --papers $PP_INDEX/bench/hosted-subset.json --max-usd 2
-scripts/paperparse-index run embed --index $PP_INDEX --model openai/text-embedding-3-large@1024 --mode auto --papers $PP_INDEX/bench/hosted-subset.json --max-usd 10
-scripts/paperparse-index run embed --index $PP_INDEX --model google/gemini-embedding-001@1536 --mode auto --papers $PP_INDEX/bench/hosted-subset.json --max-usd 11
+scripts/paperparse-index embed-batch ingest --index $PP_INDEX --model openai/text-embedding-3-small@1024 --results $PP_INDEX/batch/openai--text-embedding-3-small@1024
+scripts/paperparse-index embed-batch ingest --index $PP_INDEX --model openai/text-embedding-3-large@1024 --results $PP_INDEX/batch/openai--text-embedding-3-large@1024
+scripts/paperparse-index embed-batch ingest --index $PP_INDEX --model google/gemini-embedding-001@1536 --results $PP_INDEX/batch/google--gemini-embedding-001@1536
 scripts/paperparse-findbench bakeoff --index $PP_INDEX --max-usd 1
 scripts/paperparse-findbench sweep plan --index $PP_INDEX --where S --allow-hosted --max-usd 56
 ```
-**Takes:** batch: usually under an hour per arm (the provider's window is 24 h for OpenAI, 48 h for Gemini; the line
-waits and polls every 30 s); OpenRouter: 5–20 min per arm; at most $24 in total, each line under its own cap; the plan
-seconds.
-**Writes:** `vectors/<hosted arm>/` (the subset's records only: ≈ 0.4 GB, 0.4 GB and 0.6 GB), `state/embed.<arm>.batch.jsonl`
-(the batch jobs), `reports/embed.<arm>.{json,md}`, the hosted arms' query vectors and the bake-off table with its
-calibration (local arms on the full pilot and on the subset).
-**Check:** each `run embed` first prints its mode (`batch`, or a `degraded:` line for OpenRouter), the price and its
-estimate, then `gate: pass`; `bakeoff` exits 0 and its table names the calibration verdict (`comparable` or `not
+**Takes:** a minute per ingest (it also runs the embed stage from the stored vectors); the bake-off and the plan
+minutes.
+**Writes:** `vectors/<hosted arm>/` (the subset's records only: ≈ 0.4 GB, 0.4 GB and 0.6 GB), `batch/<arm>/ingest.json`,
+`reports/embed-batch.<arm>.json`, `reports/embed.<arm>.{json,md}`, the hosted arms' query vectors, the settled ledger
+lines, the bake-off table with its calibration (local arms on the full pilot and on the subset).
+**Check:** each ingest exits 0 with `missing` 0, `stage.gate` `pass` and its `cost_usd`; `parity` is advisory (`ok`
+true, or `not run`: note it); `bakeoff` exits 0 and its table names the calibration verdict (`comparable` or `not
 comparable at subset size`); the last line exits 0 with `preflight errors: 0`. Then run 3.17's second block (the one
 with `--allow-hosted`).
-**If it fails:** an estimate above a line's cap stops that line with exit 2 before anything is spent: skip that arm and
-note it. `run embed` exit 2 naming a key or "task types": the key is not in the environment; skip that arm. Exit 5
-`batch_pending`, or the line was interrupted: run the same line again; it resumes its jobs (never submitting one
-twice). Exit 1 `batch`: a job failed; run the line once more; a second exit 1: skip that arm and send its message. The
-last line exits 2 naming an arm without vectors: an arm was skipped or did not finish; run 3.17's first block.
+**If it fails:** ingest exit 1 `partial`: some results are missing or refused; give `batch/<arm>/retry/` to the harness
+skill the same way (its results go into the same `results/`), then run that ingest line again (it is idempotent).
+Exit 1 `wrong_ids`: the results directory holds files of another batch: nothing was stored; send the message. Exit 3:
+the directory was not prepared. An arm that cannot be finished: skip it and note it; the last line then exits 2
+naming an arm without vectors: run 3.17's first block.
 
 ### 3.17 Sweeps: run until nothing is pending
 
@@ -1073,36 +1069,42 @@ scripts/paperparse-corpus --corpus $PP_LOCAL search "grammatical error correctio
 ### L.3 Hosted comparison arms on S1 (only when the server skipped 3.16), the hosted fallback parity, the audit sheets
 
 The paid lines below are the laptop fallback of the server's step 3.16: run them only when the operator noted
-"3.16 skipped" (S1 then has no `vectors/` of the hosted arms); never both. As on the server: the hosted subset, the
-batch parity per provider (a provider without its key in the laptop's environment answers exit 2 `no_key`: its OpenAI
-arms then go through OpenRouter, its Gemini arm is skipped), then the arms with `--mode auto` on the subset.
+"3.16 skipped" (S1 then has no `vectors/` of the hosted arms); never both. As on the server: the subset, `embed-batch
+prepare` per arm, then the batch calls by whatever makes them on the laptop (the same README in each
+`batch/<arm>/` directory: results into its `results/`), then `embed-batch ingest` per arm.
 
 ```bash
 df -h $PP_LOCAL
 scripts/paperparse-findbench hosted-subset --index $PP_LOCAL
-scripts/paperparse-index batch-parity --index $PP_LOCAL --model openai/text-embedding-3-small@1024 --n 200 --max-usd 0.01
-scripts/paperparse-index batch-parity --index $PP_LOCAL --model google/gemini-embedding-001@1536 --n 200 --max-usd 0.01
-scripts/paperparse-index run embed --index $PP_LOCAL --model openai/text-embedding-3-small@1024 --mode auto --papers $PP_LOCAL/bench/hosted-subset.json --max-usd 2
-scripts/paperparse-index run embed --index $PP_LOCAL --model openai/text-embedding-3-large@1024 --mode auto --papers $PP_LOCAL/bench/hosted-subset.json --max-usd 10
-scripts/paperparse-index run embed --index $PP_LOCAL --model google/gemini-embedding-001@1536 --mode auto --papers $PP_LOCAL/bench/hosted-subset.json --max-usd 11
+scripts/paperparse-index embed-batch prepare --index $PP_LOCAL --model openai/text-embedding-3-small@1024 --papers $PP_LOCAL/bench/hosted-subset.json --out $PP_LOCAL/batch/openai--text-embedding-3-small@1024 --max-usd 2
+scripts/paperparse-index embed-batch prepare --index $PP_LOCAL --model openai/text-embedding-3-large@1024 --papers $PP_LOCAL/bench/hosted-subset.json --out $PP_LOCAL/batch/openai--text-embedding-3-large@1024 --max-usd 10
+scripts/paperparse-index embed-batch prepare --index $PP_LOCAL --model google/gemini-embedding-001@1536 --papers $PP_LOCAL/bench/hosted-subset.json --out $PP_LOCAL/batch/google--gemini-embedding-001@1536 --max-usd 11
+```
+**Takes:** seconds to a minute per line.
+**Writes:** `bench/hosted-subset.json`, `batch/<arm>/` per arm, a pending bulk ledger line per arm.
+**Check:** `df` shows at least 3 GB free; every line exits 0; each `prepare` prints its estimate under its cap.
+**If it fails:** an estimate above a line's cap stops that line with exit 2 before anything is booked: skip that arm.
+
+After the batch results are in each `batch/<arm>/results/`:
+
+```bash
+scripts/paperparse-index embed-batch ingest --index $PP_LOCAL --model openai/text-embedding-3-small@1024 --results $PP_LOCAL/batch/openai--text-embedding-3-small@1024
+scripts/paperparse-index embed-batch ingest --index $PP_LOCAL --model openai/text-embedding-3-large@1024 --results $PP_LOCAL/batch/openai--text-embedding-3-large@1024
+scripts/paperparse-index embed-batch ingest --index $PP_LOCAL --model google/gemini-embedding-001@1536 --results $PP_LOCAL/batch/google--gemini-embedding-001@1536
 scripts/paperparse-findbench bakeoff --index $PP_LOCAL --max-usd 1
 scripts/paperparse-index parity --index $PP_LOCAL --hosted-fallback
 scripts/paperparse-findbench audit-apply --index $PP_LOCAL --pools $PP_LOCAL/bench/gold/audit-pools.tsv --agreement $PP_LOCAL/bench/gold/agreement.tsv
 scripts/paperparse-findbench gold apply --index $PP_LOCAL --sheet $PP_LOCAL/bench/gold/audit-queries.tsv
 ```
-**Takes:** seconds for the subset; minutes per parity line; batch usually under an hour per hosted arm (OpenRouter
-5–20 min); at most $24 for the three arms and the bake-off (the $56 ceiling), < $0.01 per parity line; seconds for the
-sheets.
-**Writes:** `bench/hosted-subset.json`, `reports/batch-parity.<arm>.json`, `vectors/<hosted arm>/` (the subset only:
-≈ 1.4 GB together), `state/embed.<arm>.batch.jsonl`, the bake-off table with its calibration, `gates.G-PAR-fallback`,
-the user's audit applied to judgments and the core gold.
-**Check:** `df` shows at least 3 GB free before the first `run embed` (else free space first, or import S1 again with the
-`--model` subset of L.1b); each parity line prints `"ok": true` (or exit 2 `no_key`); each `run embed` prints its
-mode, the price and its estimate first, then `gate: pass`; every other line exits 0.
-**If it fails:** an estimate above a line's cap stops that line with exit 2 before anything is spent: skip that arm.
-A parity line exit 1: do not run that provider's arms. `run embed` exit 5 or an interrupted line: run it again (it
-resumes its batch jobs). The hosted parity refuses without consent (deny by default): enable the fallback with
-`defaults set` only if the owner approves. The sheets: exit 2 names the malformed row.
+**Takes:** a minute per ingest; minutes for the bake-off; < $0.01 for the parity; seconds for the sheets. At most $24
+for the three arms and the bake-off (the $56 ceiling).
+**Writes:** `vectors/<hosted arm>/` (the subset only: ≈ 1.4 GB together), `reports/embed-batch.<arm>.json`, the settled
+ledger lines, the bake-off table with its calibration, `gates.G-PAR-fallback`, the user's audit applied to judgments
+and the core gold.
+**Check:** each ingest exits 0 with `missing` 0 and `stage.gate` `pass`; every other line exits 0.
+**If it fails:** ingest exit 1 `partial`: submit `batch/<arm>/retry/` the same way, then ingest again. The hosted parity
+refuses without consent (deny by default): enable the fallback with `defaults set` only if the owner approves. The
+sheets: exit 2 names the malformed row.
 
 ### L.4 The full configuration (after the review of visit 1)
 
