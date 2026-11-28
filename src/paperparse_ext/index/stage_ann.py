@@ -63,6 +63,17 @@ an existing intact one is reused, never rewritten); the sweep instance's table a
 ``ann/<dir>/recall.sn.json`` and ``ann/<dir>/meta.sn.json``, so search's default (``ann/<dir>/meta.json``) stays the
 plain instance's. ``--redo`` of the sweep instance removes only those two files.
 
+**The released tuned build (``--adopted`` on a ``--sample-of`` build; PKG-188 re-check).** The plain instance also
+builds the first stage the full release's defaults name — ``sample_of.defaults.first_stage`` with
+``params.ann_key`` (``hnsw`` ``M<m>-efc<e>``, ``ivfpq`` ``nlist<n>-m<m>``, ``binary`` ``sign``), when those defaults
+name this vector set — so the sample's release finds the build its inherited ``ann_key`` names. It enters the input
+hash (``instance.adopted_build``) only when it is not a combination of ``GRID_DEFAULTS`` (the default case is
+unchanged). An IVF list count above what the sample's rows allow is clamped (``vindex.resolve_nlist``, at most the
+rows): the clamped build is made and ``ann/<dir>/meta.json: adopted_build`` records ``adopted_key`` and
+``built_key``; the release reports the difference (advisory on a sample: "clamped for sample size"). Only the full
+release's defaults are read, never this build's own sweep state: on a full build the S-N sweep instance builds the
+tuned key, and reading the state would make the plain instance stale after every S-N adoption.
+
 **Recorded files.** Besides every build (``<type>/<key>``), an instance records ``rowmap.npz``
 (``vectors/<dir>/rowmap.npz``), its recall table and its decision file (``recall.json`` / ``meta.json``, or the
 ``.sn`` pair) as shards, so ``verify`` notices a removed or changed row map (``run derive --redo`` no longer removes
@@ -175,6 +186,7 @@ class AnnStage(Stage):
     formats = ("VECTORS_FORMAT", "ANN_FORMAT")
     options = ("model", "types", "text_form", "variant", "dims", "int8", "adopted", "sweep_grid")
     sweep_grid: dict | None = None
+    adopted_build: dict | None = None
     SWEEP_TAG = "sn"
 
     model_id: str | None = None
@@ -246,6 +258,9 @@ class AnnStage(Stage):
         st.vecdir = _vdir_name(st.model_id, st.text_form, st.variant) + (f"@{st.dims}" if st.dims else "") + \
             (".i8" if st.int8 else "")
         st.sweep_grid = self._sweep_grid(options.get("sweep_grid"))
+        st.adopted_build = None
+        if (options.get("adopted") or options.get("adopted_build")) and not st.sweep_grid:
+            st.adopted_build = _released_build(cfg, st.vecdir)
         st.name = f"{NAME}.{st.vecdir}" + (f"+{self.SWEEP_TAG}" if st.sweep_grid else "")
         st.variant_of = NAME
         st.instance_options = {"model": st.model_id, "text_form": st.text_form, "variant": st.variant,
@@ -254,6 +269,8 @@ class AnnStage(Stage):
             st.instance_options.update(dims=st.dims, int8=st.int8 or None)
         if st.sweep_grid:
             st.instance_options["sweep_grid"] = st.sweep_grid
+        if st.adopted_build:  # resolved again from index.json when the manifest rebuilds the instance
+            st.instance_options["adopted_build"] = st.adopted_build
         return st
 
     @property
@@ -309,6 +326,9 @@ class AnnStage(Stage):
         if self.sweep_grid:  # the sweep instance: its own grid, never index.json's
             ins["config"]["ann_grid"] = None
             ins["instance"]["sweep_grid"] = self.sweep_grid
+        ab = self.adopted_build
+        if ab and ab["params"] not in _build_combos(ab["type"], GRID_DEFAULTS):  # absent in the default case
+            ins["instance"]["adopted_build"] = ab
         return ins
 
     def preflight(self, layout, cfg: dict, options: dict) -> None:
@@ -398,22 +418,45 @@ class AnnStage(Stage):
         numbers: dict = {"model_id": self.model_id, "vector_set": self.vecdir, "rows": rows, "dim": shards.dim,
                          "types": types, "built_now": [], "reused": []}
         fp = vindex.fingerprint(shards.parts)
+
+        def one(t, eff):
+            key = vindex.build_key(t, eff)
+            d = adir / t / key
+            meta = vindex._read_json(d / "meta.json")
+            if meta and meta.get("coverage") == fp and _intact(t, d, meta) is None:
+                numbers["reused"].append(f"{t}/{key}")
+                secs = vindex._read_json(d / "build-info.json").get("seconds")
+            else:
+                meta, secs = _build(t, shards, d, eff, seed, ctx.log, ctx.workers)
+                numbers["built_now"].append(f"{t}/{key}")
+            ctx.record_shard(f"{t}/{key}", self.shard_sha256(ctx, f"{t}/{key}"), int(meta["n"]))
+            builds.append({"type": t, "key": key, "dir": d, "meta": meta, "build_seconds": secs})
+            return key
         for t in types:
             for bp in _build_combos(t, grid):
-                eff = vindex._check_build(t, bp, rows, shards.dim)
-                key = vindex.build_key(t, eff)
-                d = adir / t / key
-                meta = vindex._read_json(d / "meta.json")
-                if meta and meta.get("coverage") == fp and _intact(t, d, meta) is None:
-                    numbers["reused"].append(f"{t}/{key}")
-                    secs = vindex._read_json(d / "build-info.json").get("seconds")
-                else:
-                    meta, secs = _build(t, shards, d, eff, seed, ctx.log, ctx.workers)
-                    numbers["built_now"].append(f"{t}/{key}")
-                ctx.record_shard(f"{t}/{key}", self.shard_sha256(ctx, f"{t}/{key}"), int(meta["n"]))
-                builds.append({"type": t, "key": key, "dir": d, "meta": meta, "build_seconds": secs})
+                one(t, vindex._check_build(t, bp, rows, shards.dim))
+        extra_top, mtypes = None, list(types)
+        ab = self.adopted_build
+        if ab:  # the released tuned build (module notes), clamped to the rows when it must be
+            t, bp = ab["type"], dict(ab["params"])
+            if t == "ivfpq" and rows < 2_000_000:  # at most ≈ 4 √n lists, and never more lists than rows
+                cap = vindex.resolve_nlist(rows)
+                if cap > rows:
+                    cap = 1 << max(0, rows.bit_length() - 1)  # the largest power of two ≤ the rows
+                bp["nlist"] = min(int(bp["nlist"]), cap)
+            eff = vindex._check_build(t, bp, rows, shards.dim)
+            key = vindex.build_key(t, eff)
+            if not any(b["type"] == t and b["key"] == key for b in builds):
+                one(t, eff)
+            if t not in mtypes:
+                mtypes.append(t)
+            extra_top = {"adopted_build": {"type": t, "adopted_key": ab["key"], "built_key": key,
+                                           "clamped": key != ab["key"]}}
+            ctx.log(f"released tuned build {t}/{ab['key']}" + (f" (clamped for {rows} rows: {t}/{key})"
+                                                                if key != ab["key"] else ""))
         top, pick, sweep, qinfo = _measure_and_choose(L.root, self.vecdir, self.model_id, ctx.cfg, vs, rm, shards,
-                                                      builds, types, grid, seed, ctx.log, files=self.files)
+                                                      builds, mtypes, grid, seed, ctx.log, files=self.files,
+                                                      extra_top=extra_top)
         for f in ("rowmap.npz", *self.files):  # the row map, the table and the decision travel with the builds
             sha = self.shard_sha256(ctx, f)
             if sha is not None:
@@ -474,6 +517,39 @@ class AnnStage(Stage):
 
 
 # --- shared by run and compact ---------------------------------------------------------------------
+
+_KEY_RE = {"hnsw": (r"M(\d+)-efc(\d+)", ("M", "efConstruction")), "ivfpq": (r"nlist(\d+)-m(\d+)", ("nlist", "m")),
+           "binary": (r"sign", ())}
+
+
+def parse_build_key(t: str, key: str) -> dict | None:
+    """The build parameters of a build key (the inverse of ``vindex.build_key``), None when it is not one."""
+    import re
+    if t not in _KEY_RE or not isinstance(key, str):
+        return None
+    pat, names = _KEY_RE[t]
+    m = re.fullmatch(pat, key)
+    return {n: int(v) for n, v in zip(names, m.groups())} if m else None
+
+
+def _released_build(cfg: dict, vecdir: str) -> dict | None:
+    """``{type, key, params}`` of the tuned first stage the full release's defaults name for ``vecdir``
+    (``sample_of.defaults``: ``first_stage`` [``/key``] and ``params.ann_key``); None otherwise."""
+    so = cfg.get("sample_of") if isinstance(cfg.get("sample_of"), dict) else {}
+    d = so.get("defaults") if isinstance(so.get("defaults"), dict) else {}
+    fs = d.get("first_stage")
+    if not isinstance(fs, str):
+        return None
+    t, _, key = fs.partition("/")
+    key = key or (d.get("params") or {}).get("ann_key")
+    if t not in TYPES or not key:
+        return None
+    from .release import default_vector_set
+    if default_vector_set(d) != vecdir:
+        return None
+    params = parse_build_key(t, key)
+    return {"type": t, "key": key, "params": params} if params is not None else None
+
 
 def _ann_cfg(cfg: dict) -> dict:
     a = cfg.get("ann")
@@ -660,7 +736,8 @@ def _sweep(root: Path, vset: str, vs, rm, shards, builds: list[dict], grid: dict
 
 
 def _measure_and_choose(root: Path, vset: str, model_id: str, cfg: dict, vs, rm, shards, builds, types, grid, seed,
-                        log, record_count=None, files: tuple[str, str] = ("recall.json", "meta.json")):
+                        log, record_count=None, files: tuple[str, str] = ("recall.json", "meta.json"),
+                        extra_top: dict | None = None):
     """Sweep, choose, write ``ann/<set>/meta.json``. Returns ``(top, pick, sweep, qinfo)``."""
     from ..corpus import vindex
     from .annrecall import choose, rule_name
@@ -696,6 +773,7 @@ def _measure_and_choose(root: Path, vset: str, model_id: str, cfg: dict, vs, rm,
         top["default"] = {"type": "none", "key": None}
     top["gate"] = {"g_ann": "ok" if pick["gate_ok"] else ("fail" if sweep else "n.a."), "rule": rule,
                    "choice": "lowest rank_ms among passing types, ties to the smaller RAM; none passing: best recall"}
+    top.update(extra_top or {})
     vindex.write_json(vindex.ann_dir(root, vset) / files[1], top)  # the decision is recorded even without builds
     vindex.clear_cache()
     return top, pick, sweep, qinfo

@@ -504,7 +504,8 @@ def release_defaults(root: Path, cfg: dict) -> dict:
                rerank_hosted_fallback=None, rerank_hosted_fallback_candidate=rr_candidate, source=source)
     if results_note:
         out["results_note"] = results_note
-    out["build"], out["not_applied"] = _build_facts(root, out, sw_adopted.get("values") or {} if sweeps_src else {})
+    out["build"], out["not_applied"] = _build_facts(root, out, sw_adopted.get("values") or {} if sweeps_src else {},
+                                                    sample=bool(cfg.get("sample")))
     return out
 
 
@@ -536,10 +537,11 @@ def _normalise_vector_form(out: dict) -> None:
     out["vector_form"] = None if vf.get("dims") is None and vf.get("dtype", "float16") == "float16" else vf
 
 
-def _build_facts(root: Path, out: dict, vals: dict) -> tuple[dict, list]:
+def _build_facts(root: Path, out: dict, vals: dict, *, sample: bool = False) -> tuple[dict, list]:
     """``(build, not_applied)`` (PKG-188, R8): what the build's default output really is — the tokenizer and chunking
     the ``lex`` / ``chunk`` reports echo, the default vector set when it exists with shards, the first stage built
-    under ``ann/<set>/<type>/`` — and every adopted value it does not apply."""
+    under ``ann/<set>/<type>/`` — and every adopted value it does not apply. Each entry has a ``severity``
+    (``blocking``; ``advisory`` for a tuned IVF build the sample's rows forced to clamp: "clamped for sample size")."""
     lex = (_json(root / "reports" / "lex.json") or {}).get("params") or {}
     chk = (_json(root / "reports" / "chunk.json") or {}).get("params") or {}
     tok = lex.get("tokenizer") if (root / "corpus.sqlite").is_file() else None
@@ -562,6 +564,16 @@ def _build_facts(root: Path, out: dict, vals: dict) -> tuple[dict, list]:
     build = {"tokenizer": tok, "chunking": chunking, "vector_set": vset if have_set else None,
              "first_stage_build": fs_build}
     miss: list = []
+    if vset and fs_key and fs_build is None:  # the plain instance's released tuned build, clamped (stage_ann notes)
+        ab = (_json(root / "ann" / vset / "meta.json") or {}).get("adopted_build") or {}
+        if ab.get("type") == fs_type and ab.get("adopted_key") == fs_key and ab.get("built_key") and \
+                (root / "ann" / vset / fs_type / ab["built_key"] / "meta.json").is_file():
+            fs_build = build["first_stage_build"] = f"{fs_type}/{ab['built_key']}"
+            build.update(adopted_key=fs_key, built_key=ab["built_key"])
+            miss.append({"field": "first_stage", "adopted": f"{fs_type}/{fs_key}", "effective": fs_build,
+                         "severity": "advisory" if sample else "blocking",
+                         "why": "clamped for sample size" if sample else
+                         f"only the clamped {fs_build} is built (run the S-N sweep on this build)"})
     if vals.get("tokenizer") is not None and vals["tokenizer"] != tok:
         miss.append({"field": "tokenizer", "adopted": vals["tokenizer"], "effective": tok,
                      "why": "corpus.sqlite is not built with the adopted tokenizer (run lex --redo after the adoption)"
@@ -579,7 +591,10 @@ def _build_facts(root: Path, out: dict, vals: dict) -> tuple[dict, list]:
         where = f"ann/{vset}/{fs_type}/{fs_key}/" if fs_key else f"ann/{vset}/{fs_type}/"
         miss.append({"field": "first_stage", "adopted": f"{fs_type}/{fs_key}" if fs_key else fs, "effective": None,
                      "why": f"no build {where} (run ann --adopted --types {fs_type}"
-                            + (", or the S-N sweep that tuned it" if fs_key else "") + ")"})
+                            + ("; on a --sample-of build `run ann --adopted` also builds the full release's tuned key; "
+                               "on the full build the S-N sweep builds it" if fs_key else "") + ")"})
+    for x in miss:
+        x.setdefault("severity", "blocking")
     lists = out.get("lists") or {}
     flat = lists if isinstance(lists, list) else [x for v in lists.values() for x in (v or [])]
     if "card-dense" in flat and (out.get("vector_form") or {}).get("dims"):

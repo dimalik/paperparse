@@ -106,6 +106,8 @@ def resolve(options: dict, cfg: dict) -> dict:
     if not _NAME_RE.match(form):
         raise _usage(f"bad text form {form!r}")
     var = options.get("variant") or None
+    if var == "sn":  # reserved: ann.<set>+sn is the S-N sweep instance
+        raise _usage("the variant name 'sn' is reserved (the ann sweep instance)")
     if var is not None and not _NAME_RE.match(var):
         raise _usage(f"bad variant name {var!r}")
     nat = models.spec(model).native_dim

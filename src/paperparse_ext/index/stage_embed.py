@@ -437,6 +437,8 @@ class EmbedStage(Stage):
         if not _NAME_RE.match(form):
             raise StageError("usage", f"bad text form {form!r}", EXIT_USAGE)
         var = options.get("variant")
+        if var == "sn":  # reserved: ann.<set>+sn is the S-N sweep instance (stage_chunk.RESERVED_VARIANTS)
+            raise StageError("usage", "the variant name 'sn' is reserved (the ann sweep instance)", EXIT_USAGE)
         if var is not None and not _NAME_RE.match(var):
             raise StageError("usage", f"bad variant name {var!r} (lower case letters, digits, '-', '_')", EXIT_USAGE)
         if form == FORM_LLM and var is not None:

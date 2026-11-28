@@ -254,8 +254,11 @@ def _check_lex_variants(v) -> dict:
 
 
 def _check_chunk_variants(v) -> dict:
+    from .stage_chunk import RESERVED_VARIANTS
     v = _obj(v, "chunk_variants")
     for k, x in v.items():
+        if k in RESERVED_VARIANTS:
+            raise ConfigError(f"chunk_variants: the name {k!r} is reserved (ann.<set>+sn is the S-N sweep instance)")
         x = _obj(x, f"chunk_variants.{k}")
         if set(x) - {"max_tokens", "split_tokens", "overlap"}:
             raise ConfigError(f"chunk_variants.{k} keys: max_tokens, split_tokens, overlap")

@@ -767,7 +767,9 @@ From here on `PP_INDEX` is the sample. If the shell is restarted, `source` the v
 **If it fails:** `--sample-of`: "is itself a sample build": `PP_FULL` points at the wrong directory; fix it.
 
 Now run **5.4, 5.6, 5.7, 5.8, 5.9 and 5.10 again, exactly as written** (`$PP_INDEX` is the sample; 5.7's `run derive
---adopted` and `run ann --adopted` build the same adopted vector set on the sample; leave out 5.7's two `run results`
+--adopted` and `run ann --adopted` build the same adopted vector set on the sample, and `run ann --adopted` also builds
+the first stage the full release tuned (its `ann_key`; an IVF list count too large for 5 000 papers is clamped and
+reported as an advisory "clamped for sample size"); leave out 5.7's two `run results`
 lines when the plan above lists `skip results`; 1–2 h in total), then:
 
 ```bash
@@ -784,7 +786,7 @@ export PP_INDEX=$PP_FULL
 **Writes:** `$PP_SAMPLE/release.json`, `release-files-sample.txt`; the S2 report archive in `$PP_OUT`; `PP_INDEX` is the
 full build again.
 **Check:** `run release` ends `gate: pass` (its `defaults_not_applied` check is 0: the sample's default output is the
-adopted one); `verify-release` `ok`; `release-files-sample.txt` lists `vectors/<adopted set>/` and `ann/<adopted set>/`.
+adopted one; a `WARN defaults_not_applied_advisory` for a clamped IVF build is expected and does not block); `verify-release` `ok`; `release-files-sample.txt` lists `vectors/<adopted set>/` and `ann/<adopted set>/`.
 (A sample's G-PAR / G-REL are measured on the laptop.)
 **If it fails:** as 5.12.
 

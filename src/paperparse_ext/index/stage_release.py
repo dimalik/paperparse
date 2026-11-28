@@ -144,9 +144,10 @@ class ReleaseStage(Stage):
                 R.record_gate(root, k, v)
         tier_x = [e["path"] for e in files if e["tier"] == "X"]
         not_applied = defaults.get("not_applied") or []
+        blocking = [x for x in not_applied if x.get("severity") != "advisory"]
         ctx.result_numbers = {"unverified": len(check["bad"]), "sha_ok": int(bool(check["release_sha256_ok"])),
                               "stray": len(stray), "tier_x": len(tier_x), "gates": gates,
-                              "not_applied": len(not_applied)}
+                              "not_applied": len(blocking), "not_applied_advisory": len(not_applied) - len(blocking)}
         ctx.next_cmds = next_cmds
         lines = [f"release {rel['release']} ({rel['kind']}): {len(files)} files, {counts['bytes'] / 1e9:.3f} GB; "
                  f"tiers " + ", ".join(f"{k} {v['bytes'] / 1e9:.3f} GB" for k, v in rel["tiers"].items()),
@@ -155,8 +156,8 @@ class ReleaseStage(Stage):
         lines.append(f"default output: tokenizer {b.get('tokenizer')!r}, chunking {b.get('chunking')}, vector set "
                      f"{b.get('vector_set') or 'none'}, first stage build {b.get('first_stage_build') or 'none'}")
         for x in not_applied:
-            lines.append(f"not applied: {x['field']} adopted {json.dumps(x['adopted'])}, effective "
-                         f"{json.dumps(x['effective'])} — {x['why']}")
+            lines.append(f"not applied ({x.get('severity', 'blocking')}): {x['field']} adopted "
+                         f"{json.dumps(x['adopted'])}, effective {json.dumps(x['effective'])} — {x['why']}")
         if sweeps:
             for sid, arms in (sweeps.get("dropped_arms") or {}).items():
                 for arm, d in arms.items():
@@ -212,7 +213,9 @@ class ReleaseStage(Stage):
                Check("files_tier_x", n.get("tier_x"), 0, "==", advisory=True),
                # R8: blocking on a build that carries sweeps_adopted (full build, sample S2), advisory on the pilot
                Check("defaults_not_applied", n.get("not_applied"), 0, "==",
-                     advisory=not bool(ctx.cfg.get("sweeps_adopted")))]
+                     advisory=not bool(ctx.cfg.get("sweeps_adopted"))),
+               # entries of severity advisory (a tuned IVF build clamped for the sample's size): a warning only
+               Check("defaults_not_applied_advisory", n.get("not_applied_advisory"), 0, "==", advisory=True)]
         for g in ("G-PAR", "G-REL"):
             v = gates.get(g)
             if isinstance(v, dict):

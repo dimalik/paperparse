@@ -83,6 +83,8 @@ CITE_PREFIX = "cite-"  # chunks/cite-shard-NNNN.jsonl.gz: the citation contexts 
 META_FILE = "meta/arxiv-meta.jsonl"
 REFS_DIR = "refs"
 _VARIANT_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
+# ``sn`` names the ann sweep instance ``ann.<set>+sn`` (PKG-188): a chunk set ``<slug>+sn`` would collide with it
+RESERVED_VARIANTS = ("sn",)
 _PAPER_SHARD = re.compile(r"^shard-\d+$")
 
 
@@ -435,6 +437,8 @@ class ChunkStage(Stage):
         vs = cfg.get("chunk_variants") or {}
         if not _VARIANT_RE.match(variant or ""):
             raise StageError("usage", f"bad variant name {variant!r} (lower case letters, digits, '-', '_')", EXIT_USAGE)
+        if variant in RESERVED_VARIANTS:
+            raise StageError("usage", f"chunk variant name {variant!r} is reserved (the ann sweep instance)", EXIT_USAGE)
         if variant not in vs or not isinstance(vs[variant], dict):
             raise StageError("usage", f"variant {variant!r} is not in index.json chunk_variants (known: {sorted(vs)})",
                              EXIT_USAGE)

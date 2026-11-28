@@ -177,7 +177,7 @@ def test_a8_a_missing_derived_set_is_not_applied_and_blocks_with_sweeps_adopted(
     rel = json.loads((idx / "release.json").read_text())
     fields = {x["field"] for x in rel["defaults"]["not_applied"]}
     assert "vector_set" in fields and rel["defaults"]["build"]["vector_set"] is None
-    assert "not applied: vector_set" in (idx / "reports" / "release.md").read_text()
+    assert "not applied (blocking): vector_set" in (idx / "reports" / "release.md").read_text()
 
 
 def test_a8_without_sweeps_adopted_the_same_is_a_warning(tmp_path_factory, tmp_path):
@@ -313,9 +313,10 @@ def test_release_requires_the_exact_tuned_build_of_ann_key(tmp_path_factory, tmp
     d = RL.release_defaults(idx, cfg)
     assert d["build"]["first_stage_build"] is None
     assert [x for x in d["not_applied"] if x["field"] == "first_stage"] == [{
-        "field": "first_stage", "adopted": "binary/tuned-elsewhere", "effective": None,
-        "why": f"no build ann/{ASET}/binary/tuned-elsewhere/ (run ann --adopted --types binary, or the S-N sweep "
-               f"that tuned it)"}]
+        "field": "first_stage", "adopted": "binary/tuned-elsewhere", "effective": None, "severity": "blocking",
+        "why": f"no build ann/{ASET}/binary/tuned-elsewhere/ (run ann --adopted --types binary; on a --sample-of "
+               f"build `run ann --adopted` also builds the full release's tuned key; on the full build the S-N "
+               f"sweep builds it)"}]
 
 
 def test_the_width_cut_follows_an_explicit_vector_set_too(tmp_path_factory, qe):
@@ -439,3 +440,103 @@ def test_e12_s_n_after_run_ann_on_the_same_set_and_run_sweeps(tmp_path_factory, 
     assert (idx / "ann" / vset / "recall.sn.json").is_file() and (idx / "ann" / vset / "binary" / "sign").is_dir()
     code, res = SR.drive(idx, sweeps_file=f, where="L", judge="off", check_preflight=False)  # again: nothing to do
     assert code == S.EXIT_OK and res["built"] == []
+
+
+# --- re-check: the sample builds the first stage its inherited ann_key names ----------------------------------
+
+def _big_full(tmp_path_factory) -> Path:
+    """A 16-paper full build with the adopted values (enough rows for an IVF-PQ build on a 12-paper sample)."""
+    if "big" not in _BUILT:
+        base = tmp_path_factory.mktemp("adopted-big")
+        parsed = clean_tree(base, 16)
+        idx = base / "idx"
+        rc, out, err = _index_main("init", "--index", idx, "--config", _config_file(base), "--parsed", parsed,
+                                   "--workers", "1")
+        assert rc == 0, (out, err)
+        _stages(idx)
+        _BUILT["big"], _BUILT["big_parsed"] = idx, parsed
+    return _BUILT["big"]
+
+
+def _tuned_full(tmp_path_factory, tmp_path, ann_type: str, key: str, *, sweep_grid: dict | None) -> Path:
+    full = _copy(_big_full(tmp_path_factory), tmp_path / "full")
+    if sweep_grid:  # the full build's S-N sweep instance made the tuned build
+        rc, out, err = run("run", "ann", "--index", full, "--adopted", "--types", ann_type, "--sweep-grid",
+                           json.dumps(sweep_grid))
+        assert rc == 0 and out["stage"] == f"ann.{ASET}+sn", (out, err[-1500:])
+    st = {"schema": "paperparse-sweeps-state/1", "sweeps": {"S-N": {"status": "adopted"}},
+          "adopted": {"values": {**VALUES, "ann.type": ann_type}, "params": {"ann_key": key}}}
+    (full / "bench" / "sweeps").mkdir(parents=True, exist_ok=True)
+    (full / "bench" / "sweeps" / "state.json").write_text(json.dumps(st))
+    return full
+
+
+def _sample_of(full: Path, tmp_path) -> tuple[Path, int, dict]:
+    sidx = tmp_path / "sample"
+    rc, out, err = _index_main("init", "--index", sidx, "--config", _config_file(tmp_path), "--parsed",
+                               _BUILT["big_parsed"], "--sample", "12", "--sample-of", full, "--workers", "1")
+    assert rc == 0, (out, err)
+    _stages(sidx, release=False)
+    rc, out, err = run("run", "release", "--index", sidx)
+    return sidx, rc, out
+
+
+def test_a_sample_builds_the_full_releases_tuned_hnsw_key(tmp_path_factory, tmp_path, qe):
+    from paperparse_ext.index.stage_ann import GRID_DEFAULTS
+    key = "M8-efc40"
+    assert 8 not in GRID_DEFAULTS["hnsw"]["M"]  # not a default-grid build
+    full = _tuned_full(tmp_path_factory, tmp_path, "hnsw", key,
+                       sweep_grid={"hnsw": {"M": [8], "efConstruction": [40], "efSearch": [16]}})
+    rc, out, err = run("run", "release", "--index", full, "--redo")
+    assert rc == 0, (out, err[-1500:])
+    fd = json.loads((full / "release.json").read_text())["defaults"]
+    assert fd["first_stage"] == "hnsw" and fd["params"]["ann_key"] == key and fd["not_applied"] == []
+    sidx, rc, out = _sample_of(full, tmp_path)
+    assert rc == 0 and out["gate"] == "pass", out
+    man = json.loads((sidx / "state" / f"ann.{ASET}.json").read_text())
+    assert man["instance"]["adopted_build"] == {"type": "hnsw", "key": key, "params": {"M": 8, "efConstruction": 40}}
+    d = json.loads((sidx / "release.json").read_text())["defaults"]
+    assert d["build"]["first_stage_build"] == f"hnsw/{key}" and d["not_applied"] == []
+    rc, res = corpus_cli("search", "widgets", "--corpus", sidx)
+    assert rc == 0 and res["hits"] and res["mode"].startswith("hybrid"), res
+    assert res["release_defaults"]["applied"]["first_stage"] == "hnsw"
+    assert res["release_defaults"]["applied"]["params"]["ann_key"] == key
+    assert not [x for x in res.get("degraded") or [] if "vector" in x or "dense" in x or "first stage" in x]
+
+
+def test_a_clamped_ivfpq_key_is_advisory_on_the_sample_and_blocking_on_the_full_build(tmp_path_factory, tmp_path):
+    key = "nlist16384-m32"
+    full = _tuned_full(tmp_path_factory, tmp_path, "ivfpq", key, sweep_grid=None)
+    rc, out, err = run("run", "release", "--index", full, "--redo")
+    assert rc == 1 and out["gate"] == "fail", (out, err[-1500:])  # the full build: blocking
+    fna = json.loads((full / "release.json").read_text())["defaults"]["not_applied"]
+    assert [(x["field"], x["severity"]) for x in fna] == [("first_stage", "blocking")]
+    sidx, rc, out = _sample_of(full, tmp_path)
+    assert rc == 0 and out["gate"] == "pass", out
+    top = json.loads((sidx / "ann" / ASET / "meta.json").read_text())["adopted_build"]
+    assert top["adopted_key"] == key and top["clamped"] and top["built_key"].startswith("nlist") \
+        and top["built_key"].endswith("-m32") and top["built_key"] != key
+    d = json.loads((sidx / "release.json").read_text())["defaults"]
+    assert d["build"]["adopted_key"] == key and d["build"]["built_key"] == top["built_key"]
+    assert d["not_applied"] == [{"field": "first_stage", "adopted": f"ivfpq/{key}",
+                                 "effective": f"ivfpq/{top['built_key']}", "severity": "advisory",
+                                 "why": "clamped for sample size"}]
+    chk = {c["name"]: c for c in out["checks"]}
+    assert chk["defaults_not_applied"]["ok"] and chk["defaults_not_applied_advisory"]["value"] == 1
+    assert any("defaults_not_applied_advisory" in w for w in out["warnings"])
+
+
+def test_the_chunk_variant_name_sn_is_reserved(tmp_path_factory, tmp_path):
+    from paperparse_ext.index.config import ConfigError, validate_config
+    with pytest.raises(ConfigError, match="reserved"):
+        validate_config({"chunk_variants": {"sn": {"max_tokens": 200}}})
+    idx = _copy(adopted_build(tmp_path_factory), tmp_path / "sn")
+    p = idx / "index.json"
+    cfg = json.loads(p.read_text())
+    cfg["chunk_variants"] = {"sn": {"max_tokens": 200}}
+    p.write_text(json.dumps(cfg))
+    for args in (("run", "chunk", "--index", idx, "--variant", "sn"),
+                 ("run", "embed", "--index", idx, "--model", M, "--variant", "sn"),
+                 ("run", "derive", "--index", idx, "--model", M, "--variant", "sn", "--dims", "128")):
+        rc, out, _ = run(*args)
+        assert rc == 2 and "reserved" in out["error"]["message"], (args, out)
