@@ -5,7 +5,8 @@ to is mapped by caption to the paper's ``figure`` / ``table`` record (``evidence
 ``index.textmatch.title_sim`` (SequenceMatcher ratio of the folded texts) ≥ ``MIN_RATIO`` (0.85). Precision
 first: the best record must be unique (a second record within 0.01 → ``ambiguous``) and of the kind
 SPIQA names (else ``kind_mismatch``); every drop is counted. ``type: T4``, ``target: figure | table``,
-``origin: human``; qids are stable hashes of the SPIQA question key.
+``origin: human``; qids are stable hashes of the SPIQA question key; at most ``PER_PAPER`` (3) per
+paper (seeded); ``gold.block_ids`` and ``ease`` from the mapped record.
 
 Negative probe (advisory): the captions of the next matched paper against this paper's records.
 """
@@ -15,7 +16,7 @@ from __future__ import annotations
 from collections import Counter
 
 from .set_evidence import caption_of
-from .sets_common import arxiv_key, hkey, make_record, title_leak
+from .sets_common import PER_PAPER, arxiv_key, ease, hkey, make_record, title_leak
 
 __all__ = ["build", "match_caption", "MIN_RATIO"]
 
@@ -52,7 +53,8 @@ def build(corpus, rows: list[dict] | None) -> tuple[list[dict], dict]:
             for pid in by_pid}
     out = []
     for pid in sorted(by_pid):
-        for r in by_pid[pid]:
+        kept_here = 0
+        for r in sorted(by_pid[pid], key=lambda x: hkey("spiqa", x["question_id"])):
             rec, why = match_caption(r["caption"], recs[pid])
             if rec is None:
                 c[f"dropped_{why}"] += 1
@@ -63,12 +65,17 @@ def build(corpus, rows: list[dict] | None) -> tuple[list[dict], dict]:
             if title_leak(r["question"], corpus.papers[pid]["title"]):
                 c["dropped_title_in_query"] += 1
                 continue
+            if kept_here >= PER_PAPER:
+                c["dropped_paper_cap"] += 1
+                continue
+            kept_here += 1
             out.append(make_record(
                 qid=f"qss-{hkey('spiqa', r['question_id'])[:12]}", set_="qs-s", type_="T4", target=rec["kind"],
                 query=r["question"], origin="human",
                 source={"family": "spiqa", "paper_id": pid, "arxiv_id": corpus.papers[pid]["arxiv_id"],
                         "question_id": r["question_id"], "reference": r["reference"]},
-                paper_ids=[pid], chunk_ids=[rec["chunk_id"]],
+                paper_ids=[pid], chunk_ids=[rec["chunk_id"]], block_ids=rec.get("block_ids") or [],
+                ease_=ease(r["question"], rec.get("body") or "", corpus.papers[pid]["title"]),
                 sections=[[pid, rec["section_id"]]] if rec.get("section_id") else []))
             c["kept"] += 1
     pids = sorted(by_pid)

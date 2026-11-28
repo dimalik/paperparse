@@ -7,32 +7,41 @@ downloaded only by ``paperparse-findbench sets fetch``; never by this stage):
   ``qs-l`` / ``qs-l-any`` / ``qs-l-prime`` (LitSearch), ``qs-g`` (generated T1–T7), ``qs-q``
   (QASPER / QASA), ``qs-s`` (SPIQA test-A), ``qs-r`` (results) and ``qs-u`` (the user's file
   ``bench/sets/user.tsv`` when it exists; else empty), each canonical JSON lines;
-- ``bench/sets/litsearch-corpus/shard-NNNN.jsonl.gz`` (LitSearch's own corpus as chunk-shard lines);
+- ``bench/sets/litsearch-corpus/shard-NNNN.jsonl.gz`` (LitSearch's own corpus; the directory is exact);
+- ``bench/sets/split-preview.json``: the tuning / held-out split by component
+  (``sets_common.split_queries``; a ``bench/sets/split.json`` written by PKG-186 is honoured as prior);
 - ``bench/sets/manifest.json``: per set ``n, size, minimum, counts, sha256, qids_sha256, origins,
-  sources, error`` (no wall clock), the probes (M3SciQA, CiteME) and the effective parameters;
+  ease, sources, errors`` (no wall clock), the probes (M3SciQA, CiteME), the split summary and the
+  effective parameters;
 - ``bench/gold/core.built.jsonl``, ``core.jsonl``, ``core.meta.json`` (``findbench.gold_core``), the
-  sheets ``audit-queries.tsv`` and ``results-labels.tsv``; ``bench/sets/user-template.tsv``.
+  sheets ``audit-queries.tsv`` and ``results-labels.tsv`` (never overwritten once filled; never deleted
+  by ``--redo``); ``bench/sets/user-template.tsv``.
 
 Model calls go to local endpoints only (``index.json: enrich`` settings, as the enrich pass; ``--endpoint``
 or ``$PAPERPARSE_LLM_ENDPOINT`` or the serve profile's running servers) and only when a decision is
-missing from ``bench/sets/work/decisions.jsonl`` (resumable; ``--redo`` keeps the log, the dataset
-cache, the user file and the applied verdicts). Every sampler takes ``index.json: seed``.
+missing from ``bench/sets/work/decisions.jsonl`` (resumable; a decision made under another profile or
+other run facts — backend, locked vLLM version — is asked again; ``--redo`` keeps the log, the dataset
+cache, the user file, the sheets and the applied verdicts). Every sampler takes ``index.json: seed``.
 
 Parameters (``index.json: benchsets``, every key optional; defaults = design values, echoed under
 ``params``): ``sizes`` {set: n}, ``core`` {bucket: n}, ``gen_types`` {T: n}, ``pool_max``.
 
-Checks, blocking (correctness; thresholds fixed): ``g150_complete`` = 1 (each bucket at its size,
-substitutions listed), ``set_files_mismatch`` = 0 (the files on disk equal the manifest by sha256 and
-qid set), ``core_untraced`` = 0 (every core qid is in its set file), ``duplicate_qids`` = 0 (across all
-sets), ``title_leak`` = 0 (no query outside QS-K contains a gold title), ``results_value_leak`` = 0,
-``split_papers_on_both_sides`` = 0 and ``split_held_out_only_in_tuning`` = 0 (the preview of the
-sweeps' tuning / held-out split by source paper, ``sets_common.split_queries``). Advisory:
-``sets_below_minimum`` = 0 (such a set is written with ``counts: false`` and named), ``source_errors`` =
-0, the negative probes of the LitSearch / evidence / SPIQA mappings (false-map rate ≤ 0.01).
-For ``gate pilot`` the stage is optional (not run: nothing; failed or stale: a warning) — the query sets
-are an input of the benchmark, never of the build. Exit 1: G150 could not be completed — send the
-report; exit 5: the model server is down — restart it and rerun; exit 2 with ``config``: the first
-requests were all rejected (HTTP 400).
+Code hash: this module and the stage's private builders (``set_*.py``, ``gold_core.py``,
+``sets_llm.py``) whole; the shared modules (``sets_common``, ``sets_sources``, ``review``) through
+``SETS_FORMAT``; the deterministic filters through ``FILTER_FORMAT``.
+
+Checks, blocking (correctness; thresholds fixed): ``g150_complete`` = 1, ``set_files_mismatch`` = 0
+(each set file's bytes, canonical form, n and qid set equal the manifest; no unlisted file),
+``core_untraced`` = 0, ``duplicate_qids`` = 0 (across all sets), ``title_leak`` = 0 and
+``results_value_leak`` = 0 (all sets, variants and ``core.jsonl``; the corpus must load),
+``eligible_without_chunk_lines`` = 0, and from the split preview, re-derived by ``check_split``:
+``split_components_on_both_sides`` = 0, ``split_held_out_only_in_tuning`` = 0, ``split_unassigned`` = 0.
+Advisory: ``sets_below_minimum`` = 0, ``source_errors`` = 0, ``split_excluded`` = 0 (bridging queries),
+``split_largest_component_share`` ≤ 0.25, ``llm_endpoint_errors`` = 0, the negative probes of the
+evidence / SPIQA mappings (false-map rate ≤ 0.01). For ``gate pilot`` the stage must have run to the end
+and be current (a failed gate warns). Exit 1: G150 could not be completed — send the report; exit 5:
+the model server is down — restart it and rerun; exit 2 with ``config``: the first requests were all
+rejected (HTTP 400).
 """
 
 from __future__ import annotations
@@ -54,20 +63,25 @@ GOLD_DIR = "bench/gold"
 CACHE_DIR = "bench/sets/cache"
 DECISIONS = "bench/sets/work/decisions.jsonl"
 LS_EXPORT = "bench/sets/litsearch-corpus"
+SPLIT_PREVIEW = "bench/sets/split-preview.json"
+SPLIT_PRIOR = "bench/sets/split.json"
+CACHE_MEMO = "bench/sets/work/cache-digest.json"
+MAX_LARGEST_COMPONENT = 0.25
 SET_ORDER = ("qs-k", "qs-c", "qs-l", "qs-l-any", "qs-l-prime", "qs-g", "qs-q", "qs-s", "qs-r", "qs-u")
 MAX_FALSE_MAP = 0.01
-# Sources and licences (as recorded in findbench/SOURCES.md; the published ones are unverified there).
+# Sources and licences (findbench/SOURCES.md, checked against the cards 2026-11-28).
 SOURCE_INFO = {
     "qs-k": [{"name": "index (arXiv titles)", "licence": "arXiv metadata, CC0"}],
     "qs-c": [{"name": "index (citing sentences)", "licence": "the corpus papers' own licences"}],
     "qs-g": [{"name": "index (generated by the local model)", "licence": "derived"}],
     "qs-r": [{"name": "index (table cells; queries by the local model)", "licence": "derived"}],
-    "qs-l": [{"name": "LitSearch (princeton-nlp/LitSearch)", "licence": "see SOURCES.md (unverified)"}],
-    "qs-l-any": [{"name": "LitSearch (princeton-nlp/LitSearch)", "licence": "see SOURCES.md (unverified)"}],
-    "qs-l-prime": [{"name": "LitSearch (princeton-nlp/LitSearch)", "licence": "see SOURCES.md (unverified)"}],
-    "qs-q": [{"name": "QASPER (allenai/qasper)", "licence": "CC BY 4.0 (unverified)"},
-             {"name": "QASA", "licence": "see SOURCES.md (unverified)"}],
-    "qs-s": [{"name": "SPIQA test-A (google/spiqa)", "licence": "CC BY 4.0 (unverified)"}],
+    "qs-l": [{"name": "LitSearch (princeton-nlp/LitSearch)", "licence": "data unstated; code MIT"}],
+    "qs-l-any": [{"name": "LitSearch (princeton-nlp/LitSearch)", "licence": "data unstated; code MIT"}],
+    "qs-l-prime": [{"name": "LitSearch (princeton-nlp/LitSearch; or mteb/LitSearchRetrieval corpus, MIT)",
+                    "licence": "data unstated; code MIT"}],
+    "qs-q": [{"name": "QASPER (allenai/qasper)", "licence": "CC BY 4.0"},
+             {"name": "QASA (lgresearch/QASA)", "licence": "MIT"}],
+    "qs-s": [{"name": "SPIQA test-A (google/spiqa)", "licence": "CC BY 4.0"}],
     "qs-u": [{"name": "the user", "licence": "private"}],
 }
 _KNOB_KEYS = {"sizes", "core", "gen_types", "pool_max"}
@@ -103,6 +117,21 @@ def _prompts() -> dict:
     return {**set_generated.PROMPTS, **set_citation.PROMPTS, **set_results.PROMPTS}
 
 
+_PRIVATE = ("set_known.py", "set_citation.py", "set_litsearch.py", "set_generated.py", "set_evidence.py",
+            "set_spiqa.py", "set_results.py", "set_user.py", "set_probe.py", "gold_core.py", "sets_llm.py")
+
+
+def _prompts() -> dict:
+    from ..findbench import set_citation, set_generated, set_results
+    return {**set_generated.PROMPTS, **set_citation.PROMPTS, **set_results.PROMPTS}
+
+
+def _pct(vals: list) -> dict:
+    from .stages import percentiles
+    v = [x for x in vals if isinstance(x, (int, float))]
+    return {"n": len(v), **percentiles(v, qs=(50, 90))} if v else {"n": 0}
+
+
 class BenchsetsStage(Stage):
     name = NAME
     order = ORDER
@@ -111,7 +140,7 @@ class BenchsetsStage(Stage):
     formats = ("SHARD_FORMAT", "REFS_FORMAT", "QUALITY_FORMAT", "TABLE_GRID_FORMAT")
 
     def gate_role(self, cfg: dict) -> str:
-        return "optional"
+        return "ran"
 
     def validate_options(self, options: dict, cfg: dict) -> None:
         from .stage_enrich import llm_settings
@@ -121,10 +150,11 @@ class BenchsetsStage(Stage):
     def code_files(self):
         import paperparse_ext.findbench as fb
         d = Path(fb.__file__).parent
-        names = ("sets_common.py", "sets_llm.py", "sets_sources.py", "set_known.py", "set_citation.py",
-                 "set_litsearch.py", "set_generated.py", "set_evidence.py", "set_spiqa.py", "set_results.py",
-                 "set_user.py", "set_probe.py", "gold_core.py", "review.py")
-        return super().code_files() + [d / n for n in names]
+        return super().code_files() + [d / n for n in _PRIVATE]
+
+    def format_versions(self) -> dict:
+        from ..findbench.sets_common import FILTER_FORMAT, SETS_FORMAT
+        return {**super().format_versions(), "FILTER_FORMAT": FILTER_FORMAT, "SETS_FORMAT": SETS_FORMAT}
 
     def _profile(self, cfg: dict) -> dict:
         from ..findbench.sets_llm import profile_sha
@@ -134,8 +164,8 @@ class BenchsetsStage(Stage):
         return {"model": model, "sha256": profile_sha(model, _prompts(), seed)}
 
     def inputs(self, ctx: Context) -> dict:
-        from ..findbench.sets_common import SETS_FORMAT, dir_digest
-        from ..findbench.sets_sources import _EXT
+        from ..findbench.sets_common import dir_digest
+        from ..findbench.sets_sources import LOAD_EXT
         ins = super().inputs(ctx)
         ins["config"] = {"seed": ctx.cfg.get("seed"), "title_sim_min": (ctx.cfg.get("gates") or {}).get("title_sim_min")}
         try:
@@ -143,21 +173,20 @@ class BenchsetsStage(Stage):
             ins["profile"] = self._profile(ctx.cfg)
         except StageError as e:
             ins["profile"] = {"invalid": str(e)}
-        ins["sets_format"] = SETS_FORMAT
-        ins["cache"] = {k: v for k, v in dir_digest(ctx.root / CACHE_DIR).items() if Path(k).suffix in _EXT}
-        up = ctx.root / SETS_DIR / "user.tsv"
-        ins["user"] = file_sha256(up) if up.is_file() else None
+        ins["cache"] = dir_digest(ctx.root / CACHE_DIR, suffixes=LOAD_EXT, memo=ctx.root / CACHE_MEMO)
+        for k, rel in (("user", f"{SETS_DIR}/user.tsv"), ("prior_split", SPLIT_PRIOR)):
+            p = ctx.root / rel
+            ins[k] = file_sha256(p) if p.is_file() else None
         em = load_manifest(ctx.layout, "enrich") or {}
         ins["enrich"] = {k: v.get("sha256") for k, v in sorted((em.get("shards") or {}).items())} \
             if em.get("gate") == "pass" else None
         return ins
 
     def outputs(self, ctx):
-        from ..findbench.gold_core import AUDIT_SHEET, BUILT, CORE, LABEL_SHEET, META
+        from ..findbench.gold_core import BUILT, CORE, META
         r = ctx.root
         return ([r / SETS_DIR / f"{s}.jsonl" for s in SET_ORDER] + [r / SETS_DIR / "manifest.json", r / LS_EXPORT,
-                r / SETS_DIR / "user-template.tsv"] + [r / GOLD_DIR / n for n in (BUILT, CORE, META, AUDIT_SHEET,
-                                                                                   LABEL_SHEET)])
+                r / SPLIT_PREVIEW, r / SETS_DIR / "user-template.tsv"] + [r / GOLD_DIR / n for n in (BUILT, CORE, META)])
 
     # --- run ------------------------------------------------------------------------------------
 
@@ -165,23 +194,26 @@ class BenchsetsStage(Stage):
         from ..enrich import llm
         from ..findbench import (gold_core, set_citation, set_evidence, set_generated, set_known, set_litsearch,
                                  set_probe, set_results, set_spiqa, set_user, sets_sources)
-        from ..findbench.sets_common import (SETS, SETS_FORMAT, Corpus, DecisionLog, SourceFormatError, check_split,
-                                             split_queries, write_set)
+        from ..findbench.sets_common import (FILTER_FORMAT, SETS, SETS_FORMAT, Corpus, DecisionLog, SourceFormatError,
+                                             check_split, dir_digest, read_text, split_queries, write_set)
         from ..findbench.sets_llm import InputSystematic, LazyPool
-        from .stage_enrich import llm_settings
+        from .layout import write_json_atomic
+        from .stage_enrich import llm_require, llm_settings
         root = ctx.root
         kn = settings(ctx.cfg)
         seed = int(ctx.cfg.get("seed") or 0)
         prof = self._profile(ctx.cfg)
+        s = llm_settings(ctx.cfg)
+        dir_digest(root / CACHE_DIR, suffixes=sets_sources.LOAD_EXT, memo=root / CACHE_MEMO, write_memo=True)
         corpus = Corpus(root, title_sim_min=(ctx.cfg.get("gates") or {}).get("title_sim_min") or 0.9)
-        dlog = DecisionLog(root / DECISIONS)
-        pool = LazyPool(llm_settings(ctx.cfg), ctx.options, root, ctx.log, seed)
+        dlog = DecisionLog(root / DECISIONS, require=llm_require(s))
+        pool = LazyPool(s, ctx.options, root, ctx.log, seed)
         cache = root / CACHE_DIR
         errors: dict = {}
         stats: dict = {}
         sets: dict[str, list[dict]] = {}
         ctx.log(f"corpus: {len(corpus.papers)} kept papers, {len(corpus.eligible())} eligible (title_sim ≥ "
-                f"{corpus.title_sim_min})")
+                f"{corpus.title_sim_min}, chunk line)")
 
         def load(name, fn):
             try:
@@ -206,6 +238,7 @@ class BenchsetsStage(Stage):
             sets["qs-s"], stats["qs-s"] = set_spiqa.build(corpus, load("spiqa", sets_sources.spiqa))
             sets["qs-r"], stats["qs-r"] = set_results.build(corpus, seed, kn["sizes"]["qs-r"], log=dlog,
                                                              profile=prof["sha256"], pool=pool, model=prof["model"])
+            pool.close()
         except llm.ServiceDown as e:
             raise StageError("service", f"{e}. Check the model servers and rerun the same command (finished "
                                         f"decisions are kept)", EXIT_SERVICE)
@@ -215,7 +248,6 @@ class BenchsetsStage(Stage):
             raise StageError("config", str(e), EXIT_USAGE)
         probes = set_probe.count(corpus, cache)
         errors.update({k: v["error"] for k, v in probes.items() if v.get("error")})
-        # the user's set
         sdir = root / SETS_DIR
         set_user.write_template(sdir / set_user.TEMPLATE_NAME)
         up = sdir / set_user.USER_NAME
@@ -228,73 +260,100 @@ class BenchsetsStage(Stage):
                 errors["qs-u"] = "; ".join(probs[:5])
             else:
                 sets["qs-u"] = set_user.build(rows)
-        # sizes: cut the sets that have a size (the builders already stop at it)
         for name in ("qs-k", "qs-c", "qs-r", "qs-u"):
             sets[name] = sets[name][: kn["sizes"][name]]
-        # core gold
         core, cinfo = gold_core.assemble(sets, seed, kn["core"])
-        # files
+        # split preview: components over source ∪ gold ∪ citing papers ∪ links; a PKG-186 split.json is prior
+        links = corpus.links()
+        prior = json.loads(read_text(root / SPLIT_PRIOR)) if (root / SPLIT_PRIOR).is_file() else None
+        split_in = {k: v for k, v in sets.items() if k not in ("qs-l-prime", "qs-l-any")}
+        split_in["core"] = core
+        split = split_queries(split_in, seed, links=links, prior=prior)
+        write_json_atomic(root / SPLIT_PREVIEW, {"schema": "paperparse-split/1", "seed": seed, "links": len(links),
+                                                 "prior": bool(prior), **split})
+        ctx.record_shard(SPLIT_PREVIEW, file_sha256(root / SPLIT_PREVIEW), len(split["papers"]))
+        sp = check_split(split_in, split, links=links)
         man_sets = {}
         for name in SET_ORDER:
             recs = sets.get(name) or []
             d = write_set(sdir / f"{name}.jsonl", recs)
             spec = SETS[name]
-            n_min = spec["minimum"]
             origins = Counter(q["origin"] for q in recs)
             for q in recs:
                 origins.update(f"variant:{v}" for v in (q.get("variant_origin") or {}).values())
             src_err = {k: v for k, v in errors.items() if k in _set_sources(name)}
-            man_sets[name] = {"label": spec["label"], "n": d["n"], "size": kn["sizes"][name], "minimum": n_min,
-                              "counts": bool(d["n"]) and d["n"] >= n_min, "sha256": d["sha256"],
+            man_sets[name] = {"label": spec["label"], "n": d["n"], "size": kn["sizes"][name], "minimum": spec["minimum"],
+                              "counts": bool(d["n"]) and d["n"] >= spec["minimum"], "sha256": d["sha256"],
                               "qids_sha256": d["qids_sha256"], "origins": dict(sorted(origins.items())),
+                              "ease": {"containment": _pct([(q.get("ease") or {}).get("containment") for q in recs]),
+                                       "longest_ngram": _pct([(q.get("ease") or {}).get("longest_ngram") for q in recs]),
+                                       "title_share": _pct([(q.get("ease") or {}).get("title_share") for q in recs])},
                               "decides": spec["decides"], "held_out_only": bool(spec.get("held_out_only")),
                               "sources": SOURCE_INFO.get(name, []), "errors": src_err or None}
             ctx.record_shard(f"{SETS_DIR}/{name}.jsonl", file_sha256(sdir / f"{name}.jsonl"), d["n"])
-        exp = set_litsearch.export_corpus(export, root / LS_EXPORT) if export else {}
+        exp = set_litsearch.export_corpus(export, root / LS_EXPORT)
         for n_, sha in exp.items():
             ctx.record_shard(f"{LS_EXPORT}/{n_}", sha, 0)
+        for k in [k for k in ctx.manifest.get("shards") or {} if k.startswith(LS_EXPORT + "/")]:
+            if k.split("/")[-1] not in exp:
+                del ctx.manifest["shards"][k]
         gdir = root / GOLD_DIR
         gdir.mkdir(parents=True, exist_ok=True)
         bd = write_set(gdir / gold_core.BUILT, core)
         ctx.record_shard(f"{GOLD_DIR}/{gold_core.BUILT}", file_sha256(gdir / gold_core.BUILT), bd["n"])
         cmeta = gold_core.freeze(gdir, core)
+        for n_ in (gold_core.CORE, gold_core.META):
+            ctx.record_shard(f"{GOLD_DIR}/{n_}", file_sha256(gdir / n_), cmeta["n"] if n_ == gold_core.CORE else 0)
         sheets = gold_core.write_sheets(gdir, core, corpus)
-        # split preview (sweeps design §15.1 rule 2; PKG-186 writes split.json with the same function)
-        split_in = {k: v for k, v in sets.items() if k not in ("qs-l-prime", "qs-l-any")}
-        split_in["core"] = core
-        split = split_queries(split_in, seed)
-        sp = check_split(split_in, split)
-        bench_man = {"schema": "paperparse-benchsets/1", "sets_format": SETS_FORMAT, "seed": seed, "sets": man_sets,
+        warnings = []
+        if cmeta["verdicts"]["stale"]:
+            warnings.append(f"{cmeta['verdicts']['stale']} verdict(s) are stale (their query or gold changed): "
+                            f"{cmeta['verdicts']['stale_qids'][:5]}")
+        for k in ("audit", "labels"):
+            if sheets[k]["kept_existing"]:
+                warnings.append(f"a filled sheet was kept; the new one is {sheets[k]['written']}")
+        bench_man = {"schema": "paperparse-benchsets/1", "sets_format": SETS_FORMAT, "filter_format": FILTER_FORMAT,
+                     "seed": seed, "sets": man_sets,
                      "core": {"n": len(core), "built_sha256": bd["sha256"], "buckets": cinfo["buckets"],
-                              "substitutions": cinfo["substitutions"], "complete": cinfo["complete"]},
+                              "substitutions": cinfo["substitutions"], "complete": cinfo["complete"],
+                              "effective_by_bucket": cmeta["by_bucket"], "verdicts": cmeta["verdicts"]},
+                     "split": {"components": sp["components"], "largest_component_share": sp["largest_component_share"],
+                               "excluded": sp["excluded"], "per_set": sp["per_set"], "prior": bool(prior)},
                      "probes": probes, "model": prof["model"], "profile_sha256": prof["sha256"],
                      "params": kn, "litsearch_export": exp}
-        from .layout import write_json_atomic
         write_json_atomic(sdir / "manifest.json", bench_man)
         ctx.record_shard(f"{SETS_DIR}/manifest.json", file_sha256(sdir / "manifest.json"), len(man_sets))
         nums = {"papers_kept": len(corpus.papers), "papers_eligible": len(corpus.eligible()),
+                "eligible_without_chunk_lines": corpus.missing_chunk_lines(),
                 "sets": {k: {"n": v["n"], "minimum": v["minimum"], "counts": v["counts"]} for k, v in man_sets.items()},
+                "ease": {k: v["ease"] for k, v in man_sets.items()},
                 "core": {"n": len(core), "buckets": cinfo["buckets"], "substitutions": cinfo["substitutions"],
-                         "complete": cinfo["complete"], "sha256": cmeta["sha256"], "verdicts": cmeta["verdicts"]},
-                "split": {"per_set": sp["per_set"], "papers_on_both_sides": sp["papers_on_both_sides"],
-                          "held_out_only_in_tuning": sp["held_out_only_in_tuning"], "unassigned": sp["unassigned"]},
-                "stats": stats, "probes": probes, "source_errors": errors, "sheets": sheets,
+                         "complete": cinfo["complete"], "sha256": cmeta["sha256"], "verdicts": cmeta["verdicts"],
+                         "effective_by_bucket": cmeta["by_bucket"]},
+                "split": {k: sp[k] for k in ("per_set", "components", "largest_component_share", "excluded",
+                                             "components_on_both_sides", "papers_on_both_sides",
+                                             "held_out_only_in_tuning", "unassigned")},
+                "stats": stats, "probes": probes, "source_errors": errors, "sheets": sheets, "notes": warnings,
                 "llm": {"asked_now": pool.stats, "decisions_logged": len(dlog), "model": prof["model"],
                         "provenance": pool.provenance}}
         ctx.manifest["benchsets"] = {"core_sha256": cmeta["sha256"], "profile_sha256": prof["sha256"]}
         ctx.save()
-        return StageResult(numbers=nums, summary=_summary(man_sets, cinfo, sp, errors),
-                           params={"seed": seed, **kn, "model": prof["model"], "profile_sha256": prof["sha256"]})
+        return StageResult(numbers=nums, summary=_summary(man_sets, cinfo, sp, errors, warnings),
+                           params={"seed": seed, **kn, "model": prof["model"], "profile_sha256": prof["sha256"],
+                                   "filter_format": FILTER_FORMAT})
 
     # --- checks ---------------------------------------------------------------------------------
 
     def checks(self, ctx: Context) -> list[Check]:
+        import hashlib
+
         from ..findbench import gold_core
         from ..findbench.set_results import value_leaks
-        from ..findbench.sets_common import read_set, set_digest, title_leak
+        from ..findbench.sets_common import Corpus, check_split, read_bytes, read_set, read_text, set_digest, title_leak
+        from .layout import dumps_line
         root = ctx.root
         sdir = root / SETS_DIR
-        man = json.loads((sdir / "manifest.json").read_text(encoding="utf-8"))
+        man = json.loads(read_text(sdir / "manifest.json"))
         mismatch = 0
         on_disk = {p.name[:-len(".jsonl")] for p in sdir.glob("*.jsonl")}
         mismatch += len(on_disk ^ set(man["sets"]))
@@ -303,42 +362,60 @@ class BenchsetsStage(Stage):
             p = sdir / f"{name}.jsonl"
             if not p.is_file():
                 continue
+            raw = read_bytes(p)
             recs[name] = read_set(p)
             d = set_digest(recs[name])
-            mismatch += (d["sha256"] != e["sha256"]) + (d["qids_sha256"] != e["qids_sha256"])
-        core = read_set(root / GOLD_DIR / gold_core.BUILT)
+            canon = "".join(dumps_line(r) + "\n" for r in recs[name]).encode("utf-8")
+            mismatch += (hashlib.sha256(raw).hexdigest() != e["sha256"]) + (raw != canon)
+            mismatch += (d["n"] != e["n"]) + (d["qids_sha256"] != e["qids_sha256"])
+        built = read_set(root / GOLD_DIR / gold_core.BUILT)
+        core = read_set(root / GOLD_DIR / gold_core.CORE)
         qids = {name: {q["qid"] for q in rs} for name, rs in recs.items()}
-        untraced = sum(1 for q in core if q["qid"] not in qids.get(q.get("set"), set()))
+        untraced = sum(1 for q in built if q["qid"] not in qids.get(q.get("set"), set()))
         allq = [q["qid"] for rs in recs.values() for q in rs]
         dup = len(allq) - len(set(allq))
-        papers = {}
         try:
-            from ..findbench.sets_common import Corpus
-            papers = Corpus(root).papers
-        except (OSError, ValueError):
-            pass
-        leak = val = 0
-        for name, rs in recs.items():
-            for q in rs:
-                g = q.get("gold") or {}
-                if name != "qs-k" and name != "qs-l-prime":
-                    texts = [q["query"], *(q.get("variants") or {}).values()]
-                    leak += any(title_leak(t, papers.get(p, {}).get("title", "")) for p in g.get("paper_ids") or []
-                                for t in texts)
-                if g.get("value") is not None and q.get("origin") == "llm":
-                    val += value_leaks(q["query"], g.get("values") or [g["value"]])
+            corpus = Corpus(root)
+            papers = corpus.papers
+            links = corpus.links()
+        except (OSError, ValueError, KeyError) as e:
+            ctx.log(f"checks: the corpus does not load ({type(e).__name__}: {e}); leak checks fail")
+            corpus, papers, links = None, None, []
+        leak = val = None
+        if papers is not None:
+            leak = val = 0
+            for name, rs in [*recs.items(), ("core", core)]:
+                for q in rs:
+                    g = q.get("gold") or {}
+                    if q.get("set") not in ("qs-k", "qs-l-prime"):
+                        texts = [q["query"], *(q.get("variants") or {}).values()]
+                        leak += any(title_leak(t, papers.get(p, {}).get("title", "")) for p in g.get("paper_ids") or []
+                                    for t in texts)
+                    if g.get("value") is not None:
+                        val += value_leaks(q["query"], g.get("values") or [g["value"]])
+        split = json.loads(read_text(root / SPLIT_PREVIEW))
+        split_in = {k: v for k, v in recs.items() if k not in ("qs-l-prime", "qs-l-any")}
+        split_in["core"] = built
+        sp = check_split(split_in, split, links=links)
         n = ctx.result.numbers
         below = sorted(k for k, v in man["sets"].items() if not v["counts"] and k != "qs-l-any")
+        missing = len(corpus.missing_chunk_lines()) if corpus is not None else None
         out = [Check("g150_complete", int(bool(man["core"]["complete"])), 1, "=="),
                Check("set_files_mismatch", mismatch, 0, "=="),
                Check("core_untraced", untraced, 0, "=="),
                Check("duplicate_qids", dup, 0, "=="),
                Check("title_leak", leak, 0, "=="),
                Check("results_value_leak", val, 0, "=="),
-               Check("split_papers_on_both_sides", n["split"]["papers_on_both_sides"], 0, "=="),
-               Check("split_held_out_only_in_tuning", n["split"]["held_out_only_in_tuning"], 0, "=="),
+               Check("eligible_without_chunk_lines", missing, 0, "=="),
+               Check("split_components_on_both_sides", sp["components_on_both_sides"], 0, "=="),
+               Check("split_held_out_only_in_tuning", sp["held_out_only_in_tuning"], 0, "=="),
+               Check("split_unassigned", sp["unassigned"], 0, "=="),
                Check("sets_below_minimum", len(below), 0, "==", advisory=True),
-               Check("source_errors", len(n["source_errors"]), 0, "==", advisory=True)]
+               Check("source_errors", len(n["source_errors"]), 0, "==", advisory=True),
+               Check("split_excluded", sp["excluded"], 0, "==", advisory=True),
+               Check("split_largest_component_share", sp["largest_component_share"], MAX_LARGEST_COMPONENT, "<=",
+                     advisory=True),
+               Check("llm_endpoint_errors", n["llm"]["asked_now"].get("endpoint_errors", 0), 0, "==", advisory=True)]
         st = n["stats"]
         for label, probe in (("evidence", (st.get("qs-q") or {}).get("negative_probe")),
                              ("spiqa", (st.get("qs-s") or {}).get("negative_probe"))):
@@ -353,10 +430,13 @@ def _set_sources(name: str) -> tuple:
             "qs-q": ("qasper", "qasa"), "qs-s": ("spiqa",), "qs-u": ("qs-u",)}.get(name, ())
 
 
-def _summary(man_sets: dict, cinfo: dict, sp: dict, errors: dict) -> str:
-    lines = ["## Sets", "", "| set | n | minimum | counts |", "|---|---|---|---|"]
+def _summary(man_sets: dict, cinfo: dict, sp: dict, errors: dict, notes: list) -> str:
+    lines = ["## Sets", "", "| set | n | minimum | counts | containment p50 / p90 | longest n-gram p50 / p90 |",
+             "|---|---|---|---|---|---|"]
     for k, v in man_sets.items():
-        lines.append(f"| {v['label']} (`{k}`) | {v['n']} | {v['minimum']} | {'yes' if v['counts'] else 'false'} |")
+        c, g = v["ease"]["containment"], v["ease"]["longest_ngram"]
+        lines.append(f"| {v['label']} (`{k}`) | {v['n']} | {v['minimum']} | {'yes' if v['counts'] else 'false'} | "
+                     f"{c.get('p50', '—')} / {c.get('p90', '—')} | {g.get('p50', '—')} / {g.get('p90', '—')} |")
     below = [v["label"] for k, v in man_sets.items() if not v["counts"] and k != "qs-l-any"]
     lines += ["", "Below their minimum (written, `counts: false`): " + (", ".join(below) if below else "none"), ""]
     b = cinfo["buckets"]
@@ -366,10 +446,14 @@ def _summary(man_sets: dict, cinfo: dict, sp: dict, errors: dict) -> str:
               "| bucket | n | size |", "|---|---|---|"] + [f"| {k} | {v['n']} | {v['size']} |" for k, v in b.items()]
     for s in cinfo["substitutions"]:
         lines.append(f"- substitution: {s['bucket']} took {s['n']} from {s['from']} ({s['variant']})")
-    lines += ["", "## Split preview (tuning / held-out by source paper)", "",
-              f"papers on both sides: {sp['papers_on_both_sides']}; held-out-only sets in tuning: "
-              f"{sp['held_out_only_in_tuning']}", "", "| set | tuning | held out |", "|---|---|---|"]
-    lines += [f"| {k} | {v['tuning']} | {v['held_out']} |" for k, v in sp["per_set"].items()]
+    lines += ["", "## Split preview (tuning / held-out by component)", "",
+              f"components: {sp['components']}; largest component share: {sp['largest_component_share']}; "
+              f"components on both sides: {sp['components_on_both_sides']}; held-out-only sets in tuning: "
+              f"{sp['held_out_only_in_tuning']}; unassigned: {sp['unassigned']}; excluded (bridging): "
+              f"{sp['excluded']}", "", "| set | tuning | held out | excluded |", "|---|---|---|---|"]
+    lines += [f"| {k} | {v['tuning']} | {v['held_out']} | {v['excluded']} |" for k, v in sp["per_set"].items()]
+    if notes:
+        lines += ["", "## Notes", ""] + [f"- {x}" for x in notes]
     if errors:
         lines += ["", "## Source errors", ""] + [f"- {k}: {v}" for k, v in sorted(errors.items())]
     return "\n".join(lines)

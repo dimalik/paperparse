@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from .sets_common import guard_path, make_record, open_text
+from .sets_common import guard_path, make_qid, make_record
 
 __all__ = ["COLUMNS", "TARGETS", "TYPE_OF", "MIN_ROWS", "MAX_ROWS", "write_template", "validate", "build",
            "TEMPLATE_NAME", "USER_NAME"]
@@ -42,35 +42,40 @@ def write_template(path: Path) -> None:
 
 
 def validate(path: Path) -> tuple[list[dict], list[str]]:
-    """``(rows, problems)``; rows are ``{line, query, target, note}``."""
-    with open_text(path) as f:
-        lines = f.read().split("\n")
-    probs: list[str] = []
-    if not lines or [c.strip() for c in lines[0].split("\t")][:3] != list(COLUMNS):
+    """``(rows, problems)``; rows are ``{line, query, target, note}`` (``review.read_tsv`` rules: UTF-8
+    with or without BOM, quoted cells, equal widths)."""
+    from .review import SheetError, read_tsv
+    try:
+        head, recs = read_tsv(path)
+    except SheetError as e:
+        return [], [str(e)]
+    if head[:3] != list(COLUMNS):
         return [], [f"line 1: header must be {' / '.join(COLUMNS)} (tab-separated)"]
+    probs: list[str] = []
     rows = []
-    for i, ln in enumerate(lines[1:], 2):
-        if not ln.strip() or ln.lstrip().startswith("#"):
+    for line, r in recs:
+        q, t, note = (" ".join((r.get(k) or "").split()) for k in COLUMNS)
+        if q.startswith("#"):
             continue
-        parts = ln.split("\t")
-        if len(parts) > 3:
-            probs.append(f"line {i}: more than 3 columns (a tab inside a field?)")
-            continue
-        parts += [""] * (3 - len(parts))
-        q, t, note = (" ".join(p.split()) for p in parts)
         if not q:
-            probs.append(f"line {i}: empty query")
+            probs.append(f"line {line}: empty query")
         if t not in TARGETS:
-            probs.append(f"line {i}: target {t!r} is not one of {', '.join(TARGETS)}")
-        rows.append({"line": i, "query": q, "target": t, "note": note})
+            probs.append(f"line {line}: target {t!r} is not one of {', '.join(TARGETS)}")
+        rows.append({"line": line, "query": q, "target": t, "note": note})
     if not MIN_ROWS <= len(rows) <= MAX_ROWS:
         probs.append(f"{len(rows)} query rows; {MIN_ROWS} to {MAX_ROWS} are needed")
     return rows, probs
 
 
 def build(rows: list[dict]) -> list[dict]:
-    return [make_record(qid=f"qsu-{i:04d}", set_="qs-u", type_=TYPE_OF[r["target"]], target=r["target"],
-                        query=r["query"], origin="human", source={"family": "user", "line": r["line"],
-                                                                  "note": r["note"], "paper_ids": []},
-                        paper_ids=[])
-            for i, r in enumerate(rows, 1)]
+    from collections import Counter
+    seen: Counter = Counter()
+    out = []
+    for r in rows:
+        k = (r["query"].lower(), r["target"])
+        seen[k] += 1
+        qid = make_qid("qsu", *k) + ("" if seen[k] == 1 else f"#{seen[k]}")
+        out.append(make_record(qid=qid, set_="qs-u", type_=TYPE_OF[r["target"]], target=r["target"], query=r["query"],
+                               origin="human", source={"family": "user", "line": r["line"], "note": r["note"],
+                                                       "paper_ids": []}, paper_ids=[]))
+    return out

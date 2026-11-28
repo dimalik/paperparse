@@ -466,10 +466,11 @@ def test_advisory_failure_lets_the_next_stage_run_and_the_pilot_gate_go(tmp_path
         assert run_stage_offline(idx, "ann")[0] == 0
         assert run_stage_offline(idx, "enrich")[0] == 0
         assert run_stage_offline(idx, "cards")[0] == 0
+        assert run_stage_offline(idx, "benchsets")[0] in (0, 1)  # PKG-180: G150 incomplete on 5 papers warns
         rc, out, err = run("gate", "pilot", "--index", idx)
         assert rc == 0 and out["decision"] == "GO" and out["failing"] == []
         # lex's known-item warns too (same title); refs cannot measure title precision without corpus citations
-        assert [w for w in out["warnings"] if w["stage"] not in ("lex", "refs")] == [
+        assert [w for w in out["warnings"] if w["stage"] not in ("lex", "refs", "benchsets")] == [
             {"stage": "identity", "warnings": ["title_sim_share ≥ 0.97: WARN (value 0.8)"]}]
         lines = err.strip().splitlines()
         assert lines[0].startswith("WARN identity: title_sim_share") and lines[-1] == "GO"

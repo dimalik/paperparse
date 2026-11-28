@@ -51,8 +51,14 @@ def nxt(i: int, k: int = 1) -> int:
 
 
 def single(i: int) -> str:
-    return (f"Lovelace [1] showed that {TOPICS[i % len(TOPICS)]} reduce the memory needed by large widget models "
-            f"across many diverse benchmark tasks and settings.")
+    """The one-paper citation sentence: two co-authors of the cited entry and a non-corpus author."""
+    return (f"Lovelace and Babbage [1] showed that {TOPICS[i % len(TOPICS)]} reduce the memory needed by large "
+            f"widget models across many diverse benchmark tasks, unlike Hopper [3].")
+
+
+def single_clean(i: int) -> str:
+    return (f"showed that {TOPICS[i % len(TOPICS)]} reduce the memory needed by large widget models across many "
+            f"diverse benchmark tasks, unlike.")
 
 
 _VOCAB = ("amber basalt cedar delta ember fjord garnet harbor indigo jasper kelp lagoon mesa nectar onyx prairie "
@@ -128,7 +134,7 @@ def doc(i: int) -> dict:
     add("p002-b005", "figure_caption", fig_caption(i), page=2)
     add("p002-b006", "paragraph", _sent(30, f"experiment{i}"), page=2)
     add("p003-b000", "heading", "References", level=2, page=3)
-    refs = [f"[1] A. Lovelace. {title(nxt(i, 1))}. arXiv:{aid(nxt(i, 1))}, 2024.",
+    refs = [f"[1] A. Lovelace, B. Babbage, and G. Boole. {title(nxt(i, 1))}. arXiv:{aid(nxt(i, 1))}, 2024.",
             f"[2] B. Babbage. {title(nxt(i, 2))}. arXiv:{aid(nxt(i, 2))}, 2024.",
             "[3] C. Hopper, “Compilers for everyone and their many friends,” *J. Code*, vol. 1, 1952.",
             "[4] D. Knuth. The art of programming widgets. In *Comm. ACM*, 1974.",
@@ -202,9 +208,19 @@ def answer(user: str, attempt: int) -> dict:
         return {"query": "widget memory tuning"}
     if "The sentence cited one paper" in user:
         return {"query": "which work shows that compact adapters cut the memory of big models on many tasks?"}
+    if "Which row and which column does the researcher ask for?" in user:
+        q = re.search(r"^A researcher asks: (.*)$", user, re.M).group(1)
+        rows = re.findall(r"^(\d+)\. (.*)$", user.split("Rows:\n", 1)[1].split("\nColumns:", 1)[0], re.M)
+        cols = re.findall(r"^(\d+)\. (.*)$", user.split("Columns:\n", 1)[1].split("\n\n", 1)[0], re.M)
+        r = max((x for x in rows if x[1] in q), key=lambda x: len(x[1]), default=rows[0])
+        c = max((x for x in cols if x[1] in q), key=lambda x: len(x[1]), default=cols[0])
+        return {"row": int(r[0]), "col": int(c[0])}
+    if "Is this paper a good answer to the request" in user:
+        return {"answers": True}
     if "results for <task> on <dataset or language>, <metric>" in user:
         row = re.search(r"^Row: (.*)$", user, re.M).group(1)
-        return {"query": f"results for widget translation of the {row} system on the WMT widget benchmark, BLEU"}
+        col = re.search(r"^Column: (.*)$", user, re.M).group(1)
+        return {"query": f"results for widget translation of the {row} system on the WMT widget benchmark, {col}"}
     if "results for <task, model or method>" in user:
         return {"query": "results for widget translation systems on the standard benchmark data"}
     if "remembers this figure" in user:

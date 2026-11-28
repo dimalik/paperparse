@@ -13,10 +13,15 @@ up to its quota, pass 2 fills the rest in the same order. At most ``PER_PAPER`` 
 the set (T1 queries, paired with their T2, are not counted).
 
 Every candidate is decided once by the model and the decision is logged (``DecisionLog``; resumable;
-a second run asks nothing): generation → deterministic filter (words, T3 value / table number, T7
-LaTeX, the gold paper's title) → overlap with the source > 0.6 → one regeneration with the reason →
-answerable from the source record (model) → for T2 and T5: not answerable from title + abstract
-(model). ``origin: llm``; the model name and prompt sha256 are stored in ``source``.
+a second run asks nothing): generation → deterministic filters (``validate``: words, T3 value in any
+equivalent form / table number, T7 LaTeX, the gold paper's title — also for T1 — and for T6 the share
+of the title's content words, ``TITLE_SHARE_MAX``; copying from the source, ``sets_common.copy_reason``)
+→ one regeneration with the reason → answerable from the source record (model) → for T2 and T5: not
+answerable from title + abstract (model). T3 skips hyperparameter / configuration tables. Decision keys
+hash every input of generation and validation (prompt arguments, value, source text, title, abstract);
+accepted decisions are re-validated at assembly under the current filters (``FILTER_FORMAT``; a drop
+is counted, nothing is asked). qids are hashes of the candidate key. ``origin: llm``; the model name
+and prompt sha256 are stored in ``source``; ``ease`` against the source text.
 """
 
 from __future__ import annotations
@@ -26,8 +31,8 @@ import random
 import re
 from collections import Counter
 
-from .sets_common import (OVERLAP_MAX, PER_PAPER, category_of, hkey, make_record, overlap, stratified,
-                          title_leak, words)
+from .sets_common import (PER_PAPER, TITLE_SHARE_MAX, category_of, content_words, copy_reason, ease, hkey,
+                          make_qid, make_record, stratified, title_leak, title_share, words)
 from .sets_llm import fill, input_digest, select_in_order
 
 __all__ = ["build", "candidates", "type_counts", "category_quotas", "check_query", "aspect_of", "PROMPTS",
@@ -214,7 +219,21 @@ def check_query(qtype: str, query: str, values=(), title: str = "") -> str | Non
         return "the query contains LaTeX ($ or backslash); describe the equation in words"
     if title and title_leak(query, title):
         return "the query contains the paper's title; describe the content instead"
+    if qtype == "T6" and title and len(content_words(title)) >= 2 and title_share(query, title) >= TITLE_SHARE_MAX:
+        return "the query reuses the title's words; describe the topic in other words"
     return None
+
+
+def validate(qtype: str, query: str, cand: dict, title: str, source: str) -> tuple[str | None, str | None]:
+    """``(why, reason)`` of the deterministic filters (``FILTER_FORMAT``): words, value, LaTeX, title,
+    copying from the source; ``(None, None)`` when the query passes."""
+    reason = check_query(qtype, query, cand.get("values") or (), title)
+    if reason:
+        return "deterministic", reason
+    reason = copy_reason(query, source, qtype)
+    if reason:
+        return "copy", reason
+    return None, None
 
 
 def _passage_ok(c: dict) -> bool:
@@ -232,7 +251,7 @@ def _eq_context(body: str) -> tuple[str, str]:
 
 def candidates(corpus, loaded: dict, qtype: str, seed) -> dict[str, list[dict]]:
     """Eligible candidates per paper: ``{key, paper_id, chunks (first = source), …}``."""
-    from .set_results import _caption_of, cell_ok, table_cells, value_variants
+    from .set_results import _caption_of, cell_ok, config_table, table_cells, value_variants
     out: dict = {}
     for pid in sorted(loaded):
         paper = corpus.papers[pid]
@@ -254,9 +273,12 @@ def candidates(corpus, loaded: dict, qtype: str, seed) -> dict[str, list[dict]]:
                     if t is None:
                         continue
                     try:
-                        cells = [x for x in table_cells(t, _caption_of(c)) if cell_ok(x)]
+                        allc = table_cells(t, _caption_of(c))
                     except (ValueError, KeyError, IndexError, TypeError):
                         continue
+                    if config_table(_caption_of(c), allc):
+                        continue
+                    cells = [x for x in allc if cell_ok(x)]
                     if cells:
                         cell = random.Random(hkey(seed, "T3", c["chunk_id"])).choice(cells)
                         cands.append({"key": c["chunk_id"], "paper_id": pid, "chunks": [c], "cell": cell,
@@ -344,24 +366,18 @@ class _Decider:
         args = self.args(cand)
         src = self.source_text(cand)
         prev = reason = why = None
-        q, ov = None, 0.0
+        q = None
         for attempt in range(2):
             got, err = asker.query(fill(prompt, feedback=_feedback(prev, reason), **args))
             if got is None:
                 return {"outcome": "dropped", "why": err}
-            reason = check_query(t, got, cand.get("values") or (), p["title"] if t != "T1" else "")
-            ov = overlap(got, src)
-            if reason:
-                why = "deterministic"
-            elif ov > OVERLAP_MAX:
-                why = "overlap"
-                reason = f"the request reuses too many words of the text (word overlap {ov:.2f}); use different words"
-            else:
+            why, reason = validate(t, got, cand, p["title"], src)
+            if why is None:
                 q = got
                 break
             prev = got
         if q is None:
-            return {"outcome": "dropped", "why": why, "overlap": round(ov, 4)}
+            return {"outcome": "dropped", "why": why}
         c = cand["chunks"][0]
         where = f"{c['kind']} record" + (f", section {SEP.join(c.get('section_path') or [])}"
                                          if c.get("section_path") else "")
@@ -379,10 +395,10 @@ class _Decider:
                 return {"outcome": "dropped", "why": err}
             if ta:
                 return {"outcome": "dropped", "why": "title_abstract"}
-        return {"outcome": "accepted", "query": q, "overlap": round(ov, 4)}
+        return {"outcome": "accepted", "query": q}
 
 
-def _record(t: str, i: int, cand: dict, dec: dict, corpus, model: str) -> dict:
+def _record(t: str, cand: dict, dec: dict, corpus, model: str, src_text: str) -> dict:
     c = cand["chunks"][0]
     pid = cand["paper_id"]
     secs = [[pid, cand["section_id"]]] if t == "T5" else ([[pid, c["section_id"]]] if c.get("section_id") else [])
@@ -394,15 +410,17 @@ def _record(t: str, i: int, cand: dict, dec: dict, corpus, model: str) -> dict:
                  "cell": {"row_header": cell["row_header"], "col_header": cell["col_header"], "row": cell["row"],
                           "col": cell["col"]}}
     prompt = TYPE_PROMPT[t]
+    p = corpus.papers[pid]
     rec = make_record(
-        qid=f"qsg-{t.lower()}-{i:04d}", set_=SET, type_=t, target=TYPE_TARGET[t], query=dec["query"], origin="llm",
-        aspect=aspect_of(c.get("section_path") or []),
+        qid=make_qid(f"qsg-{t.lower()}", cand["key"]), set_=SET, type_=t, target=TYPE_TARGET[t], query=dec["query"],
+        origin="llm", aspect=aspect_of(c.get("section_path") or []),
         source={"family": "generated", "paper_id": pid, "chunk_id": c["chunk_id"], "kind": c["kind"],
                 "text_sha256": c.get("text_sha256"), "page": c.get("page_start"), "model": dec.get("model") or model,
-                "prompt": prompt, "prompt_sha256": PROMPT_SHA[prompt], "category": category_of(corpus.papers[pid]),
+                "prompt": prompt, "prompt_sha256": PROMPT_SHA[prompt], "category": category_of(p),
                 **({"paired_qid": cand["paired_qid"]} if t == "T1" else {})},
         paper_ids=[pid], chunk_ids=[] if t == "T6" else [x["chunk_id"] for x in cand["chunks"]],
-        sections=secs, overlap_=dec.get("overlap"), **extra)
+        block_ids=[b for x in cand["chunks"] for b in (x.get("block_ids") or [])],
+        sections=secs, ease_=ease(dec["query"], src_text, p["title"]), **extra)
     if t == "T1":
         rec["paired_qid"] = cand["paired_qid"]
     return rec
@@ -429,14 +447,26 @@ def build(corpus, seed, *, counts: dict | None = None, log, profile: str, pool=N
             continue
         acc: list = []
         decide = _Decider(corpus, t)
-        key = lambda c, _t=t, _d=decide: f"{SET}|{_t}|{c['key']}|{input_digest(_d.args(c), c.get('values'))}"  # noqa: E731
+        def key(c, _t=t, _d=decide):
+            p = papers[c["paper_id"]]
+            return f"{SET}|{_t}|{c['key']}|" + input_digest(_d.args(c), c.get("values"), _d.source_text(c), p["title"],
+                                                            p["abstract"])
+
+        revalid: dict = {}
+
+        def valid(c, d, _t=t, _d=decide):
+            why, _ = validate(_t, d["query"], c, papers[c["paper_id"]]["title"], _d.source_text(c))
+            if why is not None:
+                revalid[c["key"]] = why
+            return why is None
+
         if t == "T1":
             order = sorted(({"key": c["key"], "paper_id": c["paper_id"], "chunks": c["chunks"], "t2_query": d["query"],
                              "paired_qid": qid} for c, d, qid in accepted_t2),
                            key=lambda x: hkey(seed, SET, "T1", x["key"]))
             st["eligible"] = len(order)
             select_in_order(order, key=key, profile=profile, log=log, pool=pool, decide=decide,
-                            admissible=lambda c: True, accept=lambda c, d: acc.append((c, d)),
+                            admissible=lambda c: True, accept=lambda c, d: valid(c, d) and acc.append((c, d)),
                             done=lambda: len(acc) >= n_t, batch=batch)
         else:
             cands = candidates(corpus, loaded, t, seed)
@@ -452,6 +482,8 @@ def build(corpus, seed, *, counts: dict | None = None, log, profile: str, pool=N
             taken: set = set()
 
             def accept(c, d):
+                if not valid(c, d):
+                    return
                 acc.append((c, d))
                 taken.add(c["key"])
                 per[c["paper_id"]] += 1
@@ -471,13 +503,15 @@ def build(corpus, seed, *, counts: dict | None = None, log, profile: str, pool=N
             pos = {c["key"]: i for i, c in enumerate(order)}
             acc.sort(key=lambda x: pos[x[0]["key"]])
             st["by_category"] = dict(sorted(by_cat.items()))
-        for i, (c, d) in enumerate(acc, 1):
-            rec = _record(t, i, c, d, corpus, model)
+        for c, d in acc:
+            rec = _record(t, c, d, corpus, model, decide.source_text(c) if t != "T6" else
+                          f"{papers[c['paper_id']]['title']}\n{papers[c['paper_id']]['abstract']}")
             out.append(rec)
             if t == "T2":
                 accepted_t2.append((c, d, rec["qid"]))
         dropped = Counter(d.get("why") for k, d in log.lines.items()
                           if k.startswith(f"{SET}|{t}|") and d.get("profile") == profile and d.get("outcome") == "dropped")
         st.update(produced=len(acc), shortfall=max(0, n_t - len(acc)),
-                  dropped=dict(sorted((str(k), v) for k, v in dropped.items())))
+                  dropped=dict(sorted((str(k), v) for k, v in dropped.items())),
+                  revalidated_drops=dict(sorted(Counter(revalid.values()).items())))
     return out, stats

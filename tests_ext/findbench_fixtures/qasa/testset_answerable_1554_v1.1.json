@@ -1,0 +1,21 @@
+{
+ "0": {
+  "paper_id": "paper-003",
+  "title": "Widget study 3",
+  "question_id": 1,
+  "question": "What happens to widget latency after sixty four examples?",
+  "question_section": "Analysis",
+  "question_trigger_sentence": "",
+  "question_type": "deep",
+  "evidential_info": [
+   {
+    "context": "Our analysis of beam search calibration in paper number 3 measures how widget latency grows when the batch size doubles; the observed slope stays near one for small batches and bends upwards after sixty four examples, which we attribute to cache contention in the widget scheduler of system 3; the indigo willow quarry umber dune estuary ledge valley harbor jungle ember basalt estuary lagoon shoal zinc upland fjord oasis harbor garnet reef vista quarry ridge heath ridge ridge vista shoal pattern repeats.",
+    "rationale": "states the bend"
+   }
+  ],
+  "composition": "",
+  "arxiv_id": "2405.00003",
+  "s2orc_url": "",
+  "arxiv_url": "https://arxiv.org/abs/2405.00003"
+ }
+}

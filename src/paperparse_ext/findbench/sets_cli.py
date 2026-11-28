@@ -5,7 +5,8 @@
 - ``sets status --index DIR``: the table of ``bench/sets/manifest.json`` (set, n, minimum, counts), G150
   and whether the stage is current.
 - ``sets fetch --index DIR [--only NAME]…``: downloads the published sets into ``bench/sets/cache/``
-  (Hugging Face, no key; the only command of this package that uses the network).
+  (Hugging Face and GitHub; ``HF_TOKEN`` for gated CiteME; the only command of this package that uses
+  the network; ``--only litsearch_mteb`` for the 34 MB LitSearch corpus).
 - ``gold sheet --index DIR``: rewrites ``bench/gold/audit-queries.tsv`` and ``results-labels.tsv``.
 - ``gold apply --index DIR --sheet FILE``: applies a filled sheet's verdicts and re-freezes
   ``bench/gold/core.jsonl`` (exit 2 naming the row on an invalid verdict).
@@ -69,7 +70,8 @@ def main(argv: list[str] | None = None) -> int:
         if not mp.is_file():
             _print({"error": {"code": "not_found", "message": f"{mp} missing; run sets build"}})
             return 3
-        man = json.loads(mp.read_text(encoding="utf-8"))
+        from .sets_common import read_text
+        man = json.loads(read_text(mp))
         from ..index.layout import Layout
         from ..index.stages import StageError, load_config, stage_current
         try:
@@ -86,9 +88,11 @@ def main(argv: list[str] | None = None) -> int:
         from .sets_common import SourceFormatError
         from .sets_sources import SOURCES, fetch
         res, bad = {}, {}
-        for name in a.only or [k for k, v in SOURCES.items() if v["repo"]]:
+        for name in a.only or [k for k in SOURCES if k != "litsearch_mteb"]:
             try:
                 res[name] = fetch(name, root / CACHE_DIR, log=lambda s: print(s, file=sys.stderr))
+            except KeyError:
+                bad[name] = f"unknown source; known: {sorted(SOURCES)}"
             except (OSError, ValueError, SourceFormatError) as e:
                 bad[name] = f"{type(e).__name__}: {e}"
         _print({"fetched": {k: len(v) for k, v in res.items()}, "failed": bad})
@@ -104,8 +108,12 @@ def main(argv: list[str] | None = None) -> int:
         _print(gold_core.write_sheets(gdir, read_set(gdir / gold_core.CORE),
                                       Corpus(root)))
         return 0
+    from ..index.stages import StageError
     try:
         res = gold_core.apply_sheet(root, a.sheet)
+    except StageError as e:  # the index lock is held by a run
+        _print({"error": {"code": e.code, "message": str(e)}})
+        return e.exit_code
     except SheetError as e:
         _print({"error": {"code": "bad_sheet", "message": str(e)}})
         return 2

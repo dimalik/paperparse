@@ -9,7 +9,11 @@ is compared with the captions of the paper's ``table`` / ``figure`` records inst
 when F1 ≥ ``MIN_F1`` (0.8). A question keeps its mapped records as ``gold.chunk_ids`` (the paper as
 ``gold.paper_ids``); a question without evidence (unanswerable) or without any mapped evidence is
 dropped and counted. ``type: T2``, ``target: passage`` (``table`` / ``figure`` when only floats map),
-``origin: human``; qids are stable hashes of the published question id.
+``origin: human``; qids are stable hashes of the published question id; at most ``PER_PAPER`` (3)
+questions per paper (seeded); ``gold.block_ids`` = the mapped records' blocks; ``ease`` against the
+mapped records. A question that leans on "the paper" ("what dataset do they use?",
+``context_dependent``) carries ``scopes: ["in_paper"]`` (the runner's in-paper variant only; G-c
+uses it there), the others ``["in_paper", "corpus_wide"]``.
 
 Negative probe (advisory, C-175): the evidence of the next matched paper (sorted) mapped against this
 paper's units; the share that reaches ``MIN_F1`` is ``false_map_rate``.
@@ -20,13 +24,23 @@ from __future__ import annotations
 import re
 from collections import Counter
 
-from .sets_common import arxiv_key, hkey, make_record, title_leak
+from .sets_common import PER_PAPER, arxiv_key, ease, hkey, make_record, title_leak
 
-__all__ = ["build", "units", "map_evidence", "MIN_F1", "caption_of"]
+__all__ = ["build", "units", "map_evidence", "MIN_F1", "caption_of", "context_dependent"]
 
 MIN_F1 = 0.8
 _FLOAT = re.compile(r"^\s*FLOAT SELECTED:\s*", re.I)
 _FLOAT_LABEL = re.compile(r"^\s*(?:\*\*)?(Table|Tab\.|Figure|Fig\.)\s*\d", re.I)
+
+
+_DEICTIC = re.compile(r"\b(?:they|their|them|the authors?|this (?:paper|work|study|article|model|method|approach|"
+                      r"dataset|system|task)|the (?:proposed|presented|introduced) \w+|our|we|in this)\b", re.I)
+
+
+def context_dependent(question: str) -> bool:
+    """A question that leans on "the paper" (QASPER questions were written from title and abstract:
+    "what dataset do they use?"): only meaningful inside its paper (``scopes: ["in_paper"]``)."""
+    return bool(_DEICTIC.search(question or ""))
 
 
 def caption_of(rec: dict) -> str:
@@ -94,7 +108,8 @@ def build(corpus, sources: dict[str, list[dict] | None]) -> tuple[list[dict], di
     kind_of = {c["chunk_id"]: c for pid in matched for c in (loaded.get(pid) or {}).get("chunks") or []}
     out = []
     for pid in sorted(matched):
-        for name, r in matched[pid]:
+        kept_here = 0
+        for name, r in sorted(matched[pid], key=lambda x: hkey(x[0], x[1]["question_id"])):
             st = stats[name]
             if not r["evidence"]:
                 st["dropped_no_evidence"] = st.get("dropped_no_evidence", 0) + 1
@@ -111,6 +126,10 @@ def build(corpus, sources: dict[str, list[dict] | None]) -> tuple[list[dict], di
             if title_leak(r["question"], corpus.papers[pid]["title"]):
                 st["dropped_title_in_query"] = st.get("dropped_title_in_query", 0) + 1
                 continue
+            if kept_here >= PER_PAPER:
+                st["dropped_paper_cap"] = st.get("dropped_paper_cap", 0) + 1
+                continue
+            kept_here += 1
             kinds = {kind_of[c]["kind"] for c in got}
             target = "passage" if "passage" in kinds else sorted(kinds)[0]
             secs = [[pid, kind_of[c]["section_id"]] for c in got if kind_of[c].get("section_id")]
@@ -119,8 +138,12 @@ def build(corpus, sources: dict[str, list[dict] | None]) -> tuple[list[dict], di
                 query=r["question"], origin="human",
                 source={"family": name, "paper_id": pid, "arxiv_id": corpus.papers[pid]["arxiv_id"],
                         "question_id": r["question_id"], "n_evidence": len(r["evidence"]), "n_mapped": len(got),
-                        "evidence_f1": f1s},
-                paper_ids=[pid], chunk_ids=got, sections=list(dict.fromkeys(map(tuple, secs)))))
+                        "evidence_f1": f1s, "context_dependent": context_dependent(r["question"])},
+                paper_ids=[pid], chunk_ids=got, sections=list(dict.fromkeys(map(tuple, secs))),
+                block_ids=[b for c in got for b in (kind_of[c].get("block_ids") or [])],
+                ease_=ease(r["question"], "\n\n".join(kind_of[c].get("body") or "" for c in got),
+                           corpus.papers[pid]["title"]),
+                scopes=["in_paper"] if context_dependent(r["question"]) else ["in_paper", "corpus_wide"]))
             st["kept"] = st.get("kept", 0) + 1
     # negative probe: another paper's evidence must not map here
     pids = sorted(matched)

@@ -4,6 +4,8 @@ decisions (a second run asks nothing)."""
 
 from __future__ import annotations
 
+import re
+
 import sets_helpers as sh
 from llm_helpers import FakeChat, fake_llm
 
@@ -29,7 +31,11 @@ def test_types_counts_records_and_resume(tmp_path_factory, tmp_path):
     assert {t: len(v) for t, v in by.items()} == COUNTS
     for q in recs:
         assert q["origin"] == "llm" and q["source"]["model"] == "Qwen/Qwen3.8-27B" and q["target"] == sg.TYPE_TARGET[q["type"]]
-        assert q["source"]["prompt_sha256"] == sg.PROMPT_SHA[q["source"]["prompt"]] and q["overlap"] <= 0.6
+        assert q["source"]["prompt_sha256"] == sg.PROMPT_SHA[q["source"]["prompt"]]
+        assert q["ease"]["longest_ngram"] < 6 and q["overlap"] == q["ease"]["containment"]
+        assert q["qid"].startswith(f"qsg-{q['type'].lower()}-") and len(q["qid"]) == len(q["type"]) + 17
+        if q["type"] != "T6":
+            assert q["gold"]["block_ids"]
     for q in by["T1"]:
         pair = next(x for x in by["T2"] if x["qid"] == q["paired_qid"])
         assert pair["gold"] == q["gold"]
@@ -47,26 +53,48 @@ def test_types_counts_records_and_resume(tmp_path_factory, tmp_path):
     assert again == recs and f2.calls == []  # no request at all, not even GET /models
 
 
-def test_overlap_triggers_one_regeneration_then_drop(tmp_path_factory, tmp_path, monkeypatch):
+def test_verbatim_copy_triggers_one_regeneration_then_drop_at_production_thresholds(tmp_path_factory, tmp_path):
     c = sh.corpus(sh.shared_index(tmp_path_factory))
-    monkeypatch.setattr(sg, "OVERLAP_MAX", 0.05)  # the copied words always exceed it
     calls = {"n": 0}
 
     def ans(user, attempt):
         if "Write one question that a researcher would ask" in user:
             calls["n"] += 1
             text = user.split("Passage:\n", 1)[1].split("\n\nWrite one question", 1)[0]
-            return {"query": " ".join(text.split()[:30])}  # copies the passage
+            sent = [x for x in re.split(r"(?<=[.!?])\s+", text) if 6 <= len(x.split()) <= 30][0]
+            return {"query": sent}  # one sentence of the passage, verbatim
         return sh.answer(user, attempt)
 
     f = FakeChat(answer=ans)
     with fake_llm(f):
         recs, st = sg.build(c, 20261127, counts={"T2": 1}, log=DecisionLog(tmp_path / "d.jsonl"), profile="P",
                             pool=sh.pool(f, tmp_path), model="M")
-    assert recs == [] and st["types"]["T2"]["dropped"]["overlap"] >= 1
+    assert recs == [] and st["types"]["T2"]["dropped"]["copy"] >= 1
     regen = [b for _, b, _ in f.chat_calls if "Your previous answer was rejected" in b["messages"][1]["content"]]
-    assert regen and "word overlap" in regen[0]["messages"][1]["content"]
-    assert calls["n"] == 2 * st["types"]["T2"]["dropped"]["overlap"]
+    assert regen and "copies a run" in regen[0]["messages"][1]["content"]
+    assert calls["n"] == 2 * st["types"]["T2"]["dropped"]["copy"]
+
+
+def test_logged_decisions_are_revalidated_at_assembly_without_a_call(tmp_path_factory, tmp_path, monkeypatch):
+    c = sh.corpus(sh.shared_index(tmp_path_factory))
+    f = sh.fake()
+    with fake_llm(f):
+        recs, _ = sg.build(c, 20261127, counts={"T6": 2}, log=DecisionLog(tmp_path / "d.jsonl"), profile="P",
+                           pool=sh.pool(f, tmp_path), model="M")
+    assert len(recs) == 2
+    monkeypatch.setattr(sg, "TITLE_SHARE_MAX", 0.1)  # a stricter filter (FILTER_FORMAT would be bumped)
+    f2 = FakeChat(answer=lambda u, a: {"query": "papers about making widget processing cheaper in practice"}
+                  if "papers about" in u else sh.answer(u, a))
+    with fake_llm(f2):
+        again, st = sg.build(c, 20261127, counts={"T6": 2}, log=DecisionLog(tmp_path / "d.jsonl"), profile="P",
+                             pool=sh.pool(f2, tmp_path), model="M")
+    logged = [d for d in DecisionLog(tmp_path / "d.jsonl").lines.values() if d["outcome"] == "accepted"]
+    # every decision accepted in the first run (a batch of 8 was asked, 2 used) is dropped now, unasked
+    assert st["types"]["T6"]["revalidated_drops"] == {"deterministic": len(logged)} and len(logged) >= 2
+    assert again == []  # every other candidate fails the stricter title rule too
+    asked = {b["messages"][1]["content"].split("Abstract:\n", 1)[1][:60] for _, b, _ in f2.chat_calls
+             if "papers about" in b["messages"][1]["content"]}
+    assert not any(c.papers[r["gold"]["paper_ids"][0]]["abstract"][:60] in asked for r in recs)
 
 
 def test_title_abstract_answerable_drops(tmp_path_factory, tmp_path):
@@ -87,6 +115,10 @@ def test_title_abstract_answerable_drops(tmp_path_factory, tmp_path):
 
 def test_check_query_and_quotas():
     assert sg.check_query("T1", "one two three") is None
+    assert "title" in sg.check_query("T1", "neural turing machines memory", (), "Neural Turing Machines")
+    assert "title's words" in sg.check_query("T6", "papers about regularity of gaussian processes and entropy", (),
+                                             "Regularity of Gaussian processes, metric entropy")
+    assert "value" in sg.check_query("T3", "results for x on y reaching 91.2% on the test data", ["0.912"])
     assert "words" in sg.check_query("T1", "one two three four five six")
     assert "value" in sg.check_query("T3", "results for x on y with score 27.4 here", ["27.4"])
     assert "table number" in sg.check_query("T3", "results in table 2 for widgets on benchmark data", ["1.0"])

@@ -34,14 +34,18 @@ def test_mapping_case_punctuation_ambiguity_and_abstract_guard(built):
 
 def test_qs_l_only_fully_mapped_queries(built):
     _, data, (sets, stats, export) = built
-    assert [q["qid"] for q in sets["qs-l"]] == ["qsl-0000", "qsl-0001"]
-    assert sorted(q["qid"] for q in sets["qs-l-any"]) == ["qsla-0000", "qsla-0001", "qsla-0002"]
-    q2 = next(q for q in sets["qs-l-any"] if q["qid"] == "qsla-0002")
+    from paperparse_ext.findbench.sets_common import make_qid
+    rows = data["queries"]
+    assert [q["source"]["litsearch_row"] for q in sets["qs-l"]] == [0, 1]
+    assert [q["qid"] for q in sets["qs-l"]] == [make_qid("qsl", r["query"], tuple(sorted(r["corpusids"]))) for r in rows[:2]]
+    assert sorted(q["source"]["litsearch_row"] for q in sets["qs-l-any"]) == [0, 1, 2]
+    q2 = next(q for q in sets["qs-l-any"] if q["source"]["litsearch_row"] == 2)
     assert q2["gold"]["paper_ids"] == [sh.pid(2)] and q2["source"]["n_gold_total"] == 2
     for q in sets["qs-l"]:
         assert q["origin"] == "human" and q["target"] == "paper" and q["source"]["paper_ids"] == q["gold"]["paper_ids"]
     assert stats["by_category"]["qs-l"]["query_set"] == {"inline_acl": 1, "manual_acl": 1}
-    assert len(sets["qs-l-prime"]) == len(data["queries"])
+    assert len(sets["qs-l-prime"]) == len(data["queries"])  # published unchanged, nothing dropped
+    assert [q["query"] for q in sets["qs-l-prime"]] == [r["query"] for r in data["queries"]]
     assert sets == sl.build(built[0], data)[0]
 
 

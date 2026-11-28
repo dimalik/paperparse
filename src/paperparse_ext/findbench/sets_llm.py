@@ -12,7 +12,8 @@ item. Other ``LLMError`` propagate to ``enrich.llm.run_pool``, which puts the it
 against the endpoint (three in a row drop it; none left → ``ServiceDown``).
 
 If the first ``SYSTEMATIC_REJECTS`` (8) items are all rejected with HTTP 400, ``InputSystematic`` stops
-the run before those decisions are logged (a configuration error, exit 2), so nothing is frozen.
+the run before those decisions are logged (a configuration error, exit 2), so nothing is frozen
+(``LazyPool`` holds early 400s across runs; ``close()`` logs a short remainder).
 
 ``LazyPool`` preflights only when an item actually needs a request: a run whose decisions are all in
 the decision logs sends nothing (not even ``GET /models``).
@@ -118,7 +119,13 @@ class InputSystematic(RuntimeError):
 
 class LazyPool:
     """``run(items, fn, on_result)`` over the local endpoints; preflight on the first call only.
-    ``fn(asker, item) -> decision``. ``stats``: items asked, model calls, retries."""
+    ``fn(asker, item) -> decision``. ``stats``: items asked, model calls, retries, endpoint errors.
+
+    HTTP 400 answers that come before any other answer are held on the pool (not logged): after
+    ``SYSTEMATIC_REJECTS`` of them the run stops with ``InputSystematic`` and nothing is frozen; the
+    first other answer (in any later ``run``) logs them as per-item input errors, and so does
+    ``close()`` (a run that ended with fewer than ``SYSTEMATIC_REJECTS``). An item that fails on the
+    endpoints ``MAX_ITEM_ATTEMPTS`` times is not logged (asked again next run) and counted."""
 
     def __init__(self, settings: dict, options: dict, root, log: Callable[[str], None], seed: int):
         self.s = settings
@@ -128,9 +135,10 @@ class LazyPool:
         self.seed = seed
         self.endpoints = None
         self.provenance: dict = {}
-        self.stats = {"items": 0, "calls": 0, "retries": 0}
+        self.stats = {"items": 0, "calls": 0, "retries": 0, "endpoint_errors": 0, "input_rejected": 0}
         self.rejected = 0
         self.accepted_or_other = 0
+        self.held: list = []  # (on_result, item, decision)
 
     @property
     def model(self) -> str:
@@ -149,6 +157,15 @@ class LazyPool:
         self.endpoints = [llm.Endpoint(llm.ChatClient(u, model=self.s["served_model"], transport=llm.TRANSPORT))
                           for u in urls]
 
+    def _flush(self) -> None:
+        while self.held:
+            cb, item, dec = self.held.pop(0)
+            cb(item, dec)
+
+    def close(self) -> None:
+        """Log the held HTTP 400s as per-item input errors (fewer than ``SYSTEMATIC_REJECTS`` came)."""
+        self._flush()
+
     def run(self, items: list, fn: Callable, on_result: Callable) -> None:
         if not items:
             return
@@ -161,28 +178,33 @@ class LazyPool:
             res = fn(a, item)
             return res, a.calls, a.retries
 
-        held: list = []  # input_rejected decisions before any other answer: logged only once one arrives
-
         def done(item, res, ep):
             dec, calls, retries = res
             self.stats["items"] += 1
             self.stats["calls"] += calls
             self.stats["retries"] += retries
             dec = {**dec, "model": self.model, "calls": calls}
-            if dec.get("why") == "input_rejected" and self.accepted_or_other == 0:
-                self.rejected += 1
-                held.append((item, dec))
-                if self.rejected >= SYSTEMATIC_REJECTS:
-                    raise InputSystematic(f"the first {self.rejected} requests were all rejected with HTTP 400: a "
-                                          f"configuration error (model name, context length?); nothing more asked")
-                return
+            if dec.get("why") == "input_rejected":
+                self.stats["input_rejected"] += 1
+                if self.accepted_or_other == 0:
+                    self.rejected += 1
+                    self.held.append((on_result, item, dec))
+                    if self.rejected >= SYSTEMATIC_REJECTS:
+                        self.held.clear()
+                        raise InputSystematic(f"the first {self.rejected} requests were all rejected with HTTP 400: "
+                                              f"a configuration error (model name, context length?); nothing frozen")
+                    return
             self.accepted_or_other += 1
-            while held:
-                on_result(*held.pop(0))
+            self._flush()
             on_result(item, dec)
 
-        llm.run_pool(self.endpoints, items, int(self.s.get("threads") or 1), work, done, log=self.log)
-        # still held (no other answer yet in this process): not logged, so they are asked again next run
+        def failed(item, code, message):
+            self.stats["endpoint_errors"] += 1
+            self.log(f"an item failed on the endpoints {llm.MAX_ITEM_ATTEMPTS} times ({code}): {message[:200]}; "
+                     f"not logged, asked again next run")
+
+        llm.run_pool(self.endpoints, items, int(self.s.get("threads") or 1), work, done, log=self.log,
+                     on_fail=failed)
 
 
 class NoModel(RuntimeError):
@@ -220,7 +242,7 @@ def select_in_order(order: list, *, key: Callable, profile: str, log, pool: "Laz
 
             pool.run(pending, decide, on_result)
             dec = log.get(key(it), profile)
-            if dec is None:  # an HTTP 400 held back by the pool (see LazyPool): not frozen, skipped this run
+            if dec is None:  # held back (an early HTTP 400) or failed on the endpoints: skipped this run
                 i += 1
                 continue
         if dec.get("outcome") == "accepted":

@@ -9,17 +9,21 @@ Buckets (sizes from ``CORE_BUCKETS``, overridable for tests through ``index.json
   T2" — and listed;
 - G-d: the first 50 of QS-R.
 
-A core record is a copy of its set record with ``bucket`` (qid and ``set`` kept, so it traces back).
-Files (``bench/gold/``): ``core.built.jsonl`` (what the stage built; hashed), ``verdicts.jsonl`` (the
-applied verdicts, canonical, sorted by qid; never deleted by the stage), ``core.jsonl`` = built
-minus drops, fixes applied (``query_original`` kept, ``status: fixed``), accepts marked
-(``status: accepted``), and ``core.meta.json`` (``sha256`` of core.jsonl, n, the built and verdicts
-digests, counts). ``audit-queries.tsv`` (all core queries) and ``results-labels.tsv`` (G-d labels:
-``qid, query, caption, row_header, col_header, value, verdict, fixed_query``) are the sheets.
+A core record is a copy of its set record with ``bucket`` (qid and ``set`` kept, so it traces back;
+a QS-Q record keeps its ``scopes``, so a context-dependent QASPER question is used in-paper only).
+Files (``bench/gold/``): ``core.built.jsonl`` (what the stage built), ``verdicts.jsonl`` (the
+verdicts, each bound to the ``query_sha256`` — query + gold — it was given for; never deleted by the
+stage), ``core.jsonl`` = built minus drops, fixes applied (``query_original`` kept, ``status: fixed``),
+accepts marked (``status: accepted``); a verdict whose hash no longer matches its record is ``stale``
+(counted, listed, not applied) — and ``core.meta.json``. Sheets: ``audit-queries.tsv`` (all core
+queries) and ``results-labels.tsv`` (G-d labels), both with a ``query_sha256`` column. A sheet that
+holds any filled verdict, fixed query or note is never overwritten: filled cells are carried over by
+qid + hash, and when one cannot be carried the new sheet goes to ``<name>.new.tsv``.
 
-``apply_sheet(index, sheet)`` (``paperparse-findbench gold apply``) reads a filled sheet
-(``review.read_verdicts``: an invalid verdict is an error naming the row), merges it into
-``verdicts.jsonl`` and re-freezes ``core.jsonl`` with its new sha256.
+``apply_sheet(index, sheet)`` (``paperparse-findbench gold apply``) takes the index lock, reads a
+filled sheet (``review.read_verdicts``: an invalid verdict, or a fixed query holding a gold title or
+value, is an error naming the row), merges it into ``verdicts.jsonl``, re-freezes ``core.jsonl`` and
+records the new hashes of ``core.jsonl`` / ``core.meta.json`` in the stage manifest.
 """
 
 from __future__ import annotations
@@ -29,16 +33,19 @@ import hashlib
 import json
 from pathlib import Path
 
-from .review import read_verdicts, write_tsv
-from .sets_common import CORE_BUCKETS, hkey, read_jsonl, set_digest, write_set
+from .review import read_tsv, read_verdicts, write_tsv
+from .sets_common import (CORE_BUCKETS, hkey, query_sha256, read_bytes, read_jsonl, read_text, set_digest,
+                          title_leak, write_set)
 
 __all__ = ["assemble", "apply_verdicts", "freeze", "write_sheets", "apply_sheet", "AUDIT_COLUMNS", "LABEL_COLUMNS",
-           "gold_dir", "BUILT", "CORE", "META", "VERDICTS_FILE", "AUDIT_SHEET", "LABEL_SHEET"]
+           "gold_dir", "BUILT", "CORE", "META", "VERDICTS_FILE", "AUDIT_SHEET", "LABEL_SHEET", "fix_checker"]
 
 BUILT, CORE, META, VERDICTS_FILE = "core.built.jsonl", "core.jsonl", "core.meta.json", "verdicts.jsonl"
 AUDIT_SHEET, LABEL_SHEET = "audit-queries.tsv", "results-labels.tsv"
-AUDIT_COLUMNS = ("qid", "bucket", "set", "query", "gold", "verdict", "fixed_query", "note")
-LABEL_COLUMNS = ("qid", "query", "caption", "row_header", "col_header", "value", "verdict", "fixed_query")
+AUDIT_COLUMNS = ("qid", "bucket", "set", "query", "gold", "verdict", "fixed_query", "note", "query_sha256")
+LABEL_COLUMNS = ("qid", "query", "caption", "row_header", "col_header", "value", "verdict", "fixed_query",
+                 "query_sha256")
+FILLED = ("verdict", "fixed_query", "note")
 _STATUS = {"accept": "accepted", "fix": "fixed"}
 
 
@@ -81,12 +88,18 @@ def assemble(sets: dict[str, list[dict]], seed, sizes: dict | None = None) -> tu
 
 
 def apply_verdicts(built: list[dict], verdicts: dict[str, dict]) -> tuple[list[dict], dict]:
+    """Core records with the verdicts applied. A verdict applies only when its ``query_sha256`` equals
+    the built record's (query + gold): otherwise it is ``stale`` (counted, listed, not applied)."""
     out, counts = [], {"accept": 0, "fix": 0, "drop": 0, "stale": 0}
-    have = {q["qid"] for q in built}
-    counts["stale"] = sum(1 for k in verdicts if k not in have)
+    stale = []
+    have = {q["qid"]: q for q in built}
+    for k, v in verdicts.items():
+        if k not in have or v.get("query_sha256") != query_sha256(have[k]):
+            counts["stale"] += 1
+            stale.append(k)
     for q in built:
         v = verdicts.get(q["qid"])
-        if v is None:
+        if v is None or q["qid"] in stale:
             out.append(q)
             continue
         counts[v["verdict"]] += 1
@@ -98,6 +111,7 @@ def apply_verdicts(built: list[dict], verdicts: dict[str, dict]) -> tuple[list[d
             r["query_original"] = q["query"]
             r["query"] = v["fixed_query"]
         out.append(r)
+    counts["stale_qids"] = sorted(stale)[:50]
     return out, counts
 
 
@@ -115,7 +129,7 @@ def freeze(gdir: Path, built: list[dict]) -> dict:
     vp = gdir / VERDICTS_FILE
     meta = {"sha256": d["sha256"], "n": d["n"], "qids_sha256": d["qids_sha256"],
             "built_sha256": set_digest(built)["sha256"],
-            "verdicts_sha256": hashlib.sha256(vp.read_bytes()).hexdigest() if vp.is_file() else None,
+            "verdicts_sha256": hashlib.sha256(read_bytes(vp)).hexdigest() if vp.is_file() else None,
             "verdicts": counts, "by_bucket": {b: sum(1 for q in core if q.get("bucket") == b) for b in CORE_BUCKETS}}
     write_json_atomic(gdir / META, meta)
     return meta
@@ -135,14 +149,43 @@ def _gold_text(q: dict, corpus, chunks: dict) -> str:
     return titles + (" — " + ", ".join(locs) if locs else "")
 
 
+def _filled(path: Path) -> dict[str, dict]:
+    """``{qid: row}`` of the rows of an existing sheet that hold a verdict, a fixed query or a note."""
+    if not path.is_file():
+        return {}
+    _, rows = read_tsv(path)
+    return {r.get("qid"): r for _, r in rows if any((r.get(k) or "").strip() for k in FILLED)}
+
+
+def _write_sheet(path: Path, columns, rows: list[dict]) -> dict:
+    """Write a sheet; filled cells of the existing sheet are carried over by qid + ``query_sha256``.
+    When a filled row cannot be carried (its query changed or left the core), the existing sheet is
+    left untouched and the new one goes to ``<name>.new.tsv``."""
+    old = _filled(path)
+    by = {r["qid"]: r for r in rows}
+    lost = []
+    for qid, r in old.items():
+        new = by.get(qid)
+        if new is None or (r.get("query_sha256") and r["query_sha256"] != new["query_sha256"]):
+            lost.append(qid)
+            continue
+        for k in FILLED:
+            if k in columns and (r.get(k) or "").strip():
+                new[k] = r[k]
+    target = path if not lost else path.with_name(path.name[:-len(".tsv")] + ".new.tsv")
+    n = write_tsv(target, columns, rows)
+    return {"rows": n, "carried": len(old) - len(lost), "kept_existing": bool(lost), "written": target.name,
+            "not_carried": sorted(lost)[:20]}
+
+
 def write_sheets(gdir: Path, core: list[dict], corpus) -> dict:
     want = {p for q in core for p in (q.get("gold") or {}).get("paper_ids") or []}
     loaded = corpus.load(sorted(want)) if corpus is not None else {}
     chunks = {c["chunk_id"]: c for d in loaded.values() for c in d["chunks"]}
     rows = [{"qid": q["qid"], "bucket": q.get("bucket"), "set": q.get("set"), "query": q["query"],
              "gold": _gold_text(q, corpus, chunks) if corpus is not None else "", "verdict": "", "fixed_query": "",
-             "note": ""} for q in core]
-    n_a = write_tsv(gdir / AUDIT_SHEET, AUDIT_COLUMNS, rows)
+             "note": "", "query_sha256": query_sha256(q)} for q in core]
+    a = _write_sheet(gdir / AUDIT_SHEET, AUDIT_COLUMNS, rows)
     lab = []
     for q in core:
         if q.get("bucket") != "G-d":
@@ -150,24 +193,68 @@ def write_sheets(gdir: Path, core: list[dict], corpus) -> dict:
         cell = (q.get("gold") or {}).get("cell") or {}
         lab.append({"qid": q["qid"], "query": q["query"], "caption": (q.get("source") or {}).get("caption"),
                     "row_header": cell.get("row_header"), "col_header": cell.get("col_header"),
-                    "value": (q.get("gold") or {}).get("value"), "verdict": "", "fixed_query": ""})
-    n_l = write_tsv(gdir / LABEL_SHEET, LABEL_COLUMNS, lab)
-    return {"audit_rows": n_a, "label_rows": n_l}
+                    "value": (q.get("gold") or {}).get("value"), "verdict": "", "fixed_query": "",
+                    "query_sha256": query_sha256(q)})
+    b = _write_sheet(gdir / LABEL_SHEET, LABEL_COLUMNS, lab)
+    return {"audit_rows": a["rows"], "label_rows": b["rows"], "audit": a, "labels": b}
+
+
+def fix_checker(built: list[dict], titles: dict):
+    """``check_fix(qid, text)`` for ``review.read_verdicts``: a fixed query must not contain a gold
+    title or (results) the gold value in any equivalent form."""
+    from .set_results import value_leaks
+    by = {q["qid"]: q for q in built}
+
+    def check(qid: str, text: str) -> str | None:
+        q = by.get(qid) or {}
+        g = q.get("gold") or {}
+        for p in g.get("paper_ids") or []:
+            if titles.get(p) and title_leak(text, titles[p]):
+                return "it contains the gold paper's title"
+        if g.get("value") is not None and value_leaks(text, g.get("values") or [g["value"]]):
+            return "it contains the gold value"
+        return None
+    return check
 
 
 def apply_sheet(root, sheet) -> dict:
-    """Merge a filled sheet's verdicts into ``verdicts.jsonl`` and re-freeze ``core.jsonl``."""
-    from ..index.layout import dumps_line, write_text_atomic
+    """Under the index lock: merge a filled sheet's verdicts into ``verdicts.jsonl`` (bound to the
+    sheet row's ``query_sha256``, else the built record's), re-freeze ``core.jsonl`` and record the new
+    file hashes in the stage manifest (``verify`` covers them)."""
+    from ..index.layout import Layout, dumps_line, write_json_atomic, write_text_atomic
+    from ..index.stages import Lock, file_sha256, load_manifest
+    from .sets_common import Corpus
     gdir = gold_dir(root)
     if not (gdir / BUILT).is_file():
         raise FileNotFoundError(f"{gdir / BUILT} missing; run the benchsets stage first")
-    built = read_jsonl(gdir / BUILT, skip_torn=False)
-    old = json.loads((gdir / META).read_text(encoding="utf-8")).get("sha256") if (gdir / META).is_file() else None
-    new = read_verdicts(Path(sheet), known={q["qid"] for q in built})
-    merged = _verdicts(gdir)
-    for qid, v in new.items():
-        merged[qid] = {"qid": qid, "verdict": v["verdict"], "fixed_query": v["fixed_query"], "sheet": Path(sheet).name}
-    write_text_atomic(gdir / VERDICTS_FILE, "".join(dumps_line(merged[k]) + "\n" for k in sorted(merged)))
-    meta = freeze(gdir, built)
-    return {"applied": len(new), "previous_sha256": old, "sha256": meta["sha256"], "n": meta["n"],
-            "verdicts": meta["verdicts"]}
+    L = Layout(root)
+    with Lock(L, "gold-apply"):
+        built = read_jsonl(gdir / BUILT, skip_torn=False)
+        old = json.loads(read_text(gdir / META)).get("sha256") if (gdir / META).is_file() else None
+        try:
+            titles = {k: v["title"] for k, v in Corpus(root).papers.items()}
+        except (OSError, ValueError, KeyError):
+            titles = {}
+        new = read_verdicts(Path(sheet), known={q["qid"] for q in built}, check_fix=fix_checker(built, titles))
+        _, srows = read_tsv(Path(sheet))
+        sheet_hash = {r.get("qid"): (r.get("query_sha256") or "").strip() for _, r in srows}
+        bh = {q["qid"]: query_sha256(q) for q in built}
+        merged = _verdicts(gdir)
+        stale_now = []
+        for qid, v in new.items():
+            h = sheet_hash.get(qid) or bh[qid]
+            if h != bh[qid]:
+                stale_now.append(qid)
+            merged[qid] = {"qid": qid, "verdict": v["verdict"], "fixed_query": v["fixed_query"], "query_sha256": h,
+                           "sheet": Path(sheet).name}
+        write_text_atomic(gdir / VERDICTS_FILE, "".join(dumps_line(merged[k]) + "\n" for k in sorted(merged)))
+        meta = freeze(gdir, built)
+        man = load_manifest(L, "benchsets")
+        if man and isinstance(man.get("shards"), dict):
+            for name in (CORE, META):
+                rel = f"bench/gold/{name}"
+                man["shards"][rel] = {"status": "done", "sha256": file_sha256(gdir / name),
+                                      "n": meta["n"] if name == CORE else 0}
+            write_json_atomic(L.manifest("benchsets"), man)
+    return {"applied": len(new) - len(stale_now), "stale_in_sheet": sorted(stale_now), "previous_sha256": old,
+            "sha256": meta["sha256"], "n": meta["n"], "verdicts": meta["verdicts"]}

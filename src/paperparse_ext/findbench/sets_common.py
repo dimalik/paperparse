@@ -1,31 +1,39 @@
 """Shared helpers of the query sets (``benchsets`` stage, PKG-20261127-180; design [D85] §9.2, §9.3).
 
 - **Records.** ``make_record`` builds one query line in the runner's format (``run.load_queries``,
-  ``metrics``): ``qid, type, target, query, variants, gold{paper_ids, chunk_ids, section_ids,
-  sections, value?, values?}, source{…}, status`` plus the keys added here: ``set``, ``bucket``,
-  ``origin`` (``human`` | ``llm`` | ``citation``), ``variant_origin``, ``exclude{paper_ids,
-  citing_paper_ids}``, ``overlap``. ``source.paper_ids`` names the paper(s) a query was drawn from
-  (the split unit, below).
-- **Sampling.** Every order is a sort on ``sha256(seed | salt | key)`` (``seeded``), so it does not
-  depend on input order; ``stratified`` interleaves groups (arXiv categories) in proportion to their
-  size; ``cap_per`` keeps at most ``PER_PAPER`` items per paper.
-- **Files.** ``write_set`` writes canonical JSON lines (``layout.dumps_line``) atomically and returns
-  ``{n, sha256, qids_sha256}``; no wall-clock value is ever written into a set file.
-- **Split.** ``split_queries`` assigns every query of every set to ``tuning`` or ``held_out`` by
-  source paper (sweeps design §15.1 rule 2): papers joined by a query form one unit; a unit holding a
-  source paper of a held-out-only set (the core gold, the user set) is held out; the other units are
-  placed greedily, in seeded order, on the side that keeps every (set, type) count closest to 50 / 50.
-  A held-out-only query without a source paper (a user query) is simply held out.
-  ``check_split`` re-derives the leak counts independently. PKG-186 writes ``bench/sets/split.json``
-  with this function; this package only reports it.
-- **Corpus.** ``Corpus`` reads what the index stages wrote: kept inventory rows, ``meta/arxiv-meta.jsonl``,
-  ``meta/quality.jsonl`` (``title_sim``), the chunk shards and ``papers/<id>/paper.json``. A paper is
-  eligible as a source or gold when arXiv returned it, ``title_sim >= 0.9`` and it has a chunk line;
-  inventory already keeps one version per work.
-- **Blind paths.** ``guard_path`` refuses any path holding ``BLIND_MARKERS`` (the blind gold sets,
-  fold C, the fold file); every file this package opens goes through ``open_text`` / ``open_gz``.
-- **Decision log.** ``DecisionLog``: one JSON line per decided item (append + flush + fsync); a torn
-  last line is skipped; a line made under another profile is not current and is asked again.
+  ``metrics``): ``qid, type, target, query, variants, gold{paper_ids, chunk_ids, block_ids,
+  section_ids, sections, value?, values?}, source{…}, status`` plus ``set``, ``bucket``, ``origin``
+  (``human`` | ``llm`` | ``citation``), ``variant_origin``, ``exclude{paper_ids, citing_paper_ids}``,
+  ``overlap`` (= ``ease.containment``) and ``ease`` (lexical-ease measures against the gold text:
+  ``containment`` |q∩s|/|q| over content words, ``longest_ngram`` (words), ``title_share`` of the
+  gold title's content words found in the query). ``gold.block_ids`` (the union of the gold records'
+  parser block ids) locates the gold independently of the chunker. qids are ``<prefix>-<12 hex>`` of a
+  source key (``make_qid``), never positions. ``query_sha256`` binds a human verdict to the query and
+  its gold.
+- **Copy filter.** ``copy_reason``: a generated query is rejected when it shares a run of
+  ``NGRAM_MAX`` (6) words with its source, or when ≥ ``CONTAINMENT_MAX`` (0.9) of its ≥ 5 content words
+  occur in the source. Measured on the open folds (PKG-180 review): a verbatim sentence of a passage
+  scores containment 1.0 and an n-gram ≥ 7; the accepted live queries score ≤ 0.79 and ≤ 4 (T1 and
+  T3 / results queries are exempt: they must reuse the labels). ``FILTER_FORMAT`` versions every
+  deterministic filter; logged decisions are re-validated at assembly (dropped and counted, never asked
+  again).
+- **Sampling.** Every order is a sort on ``sha256(seed | salt | key)`` (``seeded``); ``stratified``
+  interleaves groups in proportion; ``cap_per`` keeps at most ``PER_PAPER`` per paper.
+- **Files.** ``write_set`` writes canonical JSON lines atomically (no wall clock).
+- **Split.** The unit is the connected component over each query's papers (source ∪ gold ∪ excluded
+  citing papers) and ``links`` (merge-candidate pairs, equal title keys). ``split_queries(…, prior=)``
+  keeps every paper side of a prior split and places only new units: a held-out-only unit is held out,
+  the others greedily (seeded order) toward 50 / 50 per (set, type). A new query whose papers touch
+  both sides (or a held-out-only query touching tuning) is ``excluded`` and counted, never re-sided.
+  ``check_split`` derives the components again (breadth-first, its own code) and counts leaks.
+- **Corpus.** ``Corpus`` reads the index: kept inventory rows, ``meta/arxiv-meta.jsonl``,
+  ``meta/quality.jsonl``, the chunk shards (which papers have a chunk line is read from the shards),
+  ``papers/<id>/paper.json``. Eligible = arXiv found, ``title_sim ≥ 0.9``, a chunk line.
+- **Blind paths.** ``guard_path`` checks the path components of the absolute and the resolved path
+  (symlinks followed) against ``BLIND_COMPONENTS``; every file this package reads or writes goes through
+  ``guard_path`` (``open_text``, ``open_gz``, ``read_text``, ``read_bytes``).
+- **Decision log.** One JSON line per decided item (append + flush + fsync); a torn last line is cut;
+  a line under another profile or other run facts (``require``) is not current and is asked again.
 """
 
 from __future__ import annotations
@@ -36,28 +44,33 @@ import io
 import json
 import os
 import re
-from collections import Counter, defaultdict
+from collections import Counter, defaultdict, deque
 from pathlib import Path
 from typing import Callable, Iterable, Sequence
 
 from ..index.layout import dumps_line, write_bytes_atomic
 
-__all__ = ["SETS_FORMAT", "SETS", "CORE_BUCKETS", "PER_PAPER", "TITLE_SIM_MIN", "BLIND_MARKERS", "BlindPath",
-           "guard_path", "open_text", "open_gz", "read_jsonl", "make_record", "content_words", "overlap",
-           "title_leak", "hkey", "seeded", "stratified", "cap_per", "write_set", "read_set", "set_digest",
-           "split_queries", "check_split", "source_papers", "Corpus", "DecisionLog", "words", "category_of",
-           "SourceFormatError", "file_sha256", "dir_digest", "arxiv_key"]
+__all__ = ["SETS_FORMAT", "FILTER_FORMAT", "SETS", "CORE_BUCKETS", "PER_PAPER", "TITLE_SIM_MIN", "BLIND_COMPONENTS",
+           "BlindPath", "guard_path", "open_text", "open_gz", "read_text", "read_bytes", "read_jsonl", "make_record",
+           "make_qid", "query_sha256", "content_words", "containment", "longest_ngram", "title_share", "ease",
+           "overlap", "copy_reason", "title_leak", "hkey", "seeded", "stratified", "cap_per", "write_set", "read_set",
+           "set_digest", "split_queries", "check_split", "query_papers", "source_papers", "Corpus", "DecisionLog",
+           "words", "category_of", "SourceFormatError", "file_sha256", "dir_digest", "arxiv_key", "NGRAM_MAX",
+           "CONTAINMENT_MAX", "TITLE_SHARE_MAX"]
 
 # Bump when the bytes of a set record change for the same corpus and decisions (field names, gold
-# rules, query cleaning). Hashed into the stage inputs, so a change rebuilds the sets without asking a
-# model again (the decision logs are kept).
-SETS_FORMAT = 1
+# rules, query cleaning, the shared modules sets_common / sets_sources / review). Part of the stage's
+# code hash, so a change rebuilds the sets without asking a model again (the decision log is kept).
+SETS_FORMAT = 2
+# Bump when a deterministic filter changes (copy, title, value, words); logged decisions are
+# re-validated at assembly under the current filters.
+FILTER_FORMAT = 1
 PER_PAPER = 3
 TITLE_SIM_MIN = 0.9
-OVERLAP_MAX = 0.6
+NGRAM_MAX = 6
+CONTAINMENT_MAX = 0.9
+TITLE_SHARE_MAX = 0.5  # T6: a topic query holding half of the title's content words names the paper
 
-# Wider sets ([D85] §9.2): size = target (None = all available), minimum = the size below which the
-# set does not count. ``held_out_only``: never in a tuning split.
 SETS: dict[str, dict] = {
     "qs-k": {"label": "QS-K", "size": 1000, "minimum": 1000, "decides": "sanity (G-LEX)"},
     "qs-c": {"label": "QS-C", "size": 400, "minimum": 200, "decides": "paper-level gates; G-CC"},
@@ -72,9 +85,10 @@ SETS: dict[str, dict] = {
 }
 CORE_BUCKETS = {"G-a": 40, "G-b": 30, "G-c": 30, "G-d": 50}
 
-# Path fragments that mark the blind sets; nothing here ever opens such a path.
-BLIND_MARKERS = ("gold_gen", "gold_shadow", "fold_c", "fold-c", "/folds/c/", "/folds/pairs.json", "folds/test",
-                 "folds/gen")
+# Path components (lower case) that mark the blind sets. ``folds`` followed by one of ``FOLD_BLIND`` is
+# blind too (fold C, test, gen and the fold file).
+BLIND_COMPONENTS = frozenset({"gold_gen", "gold_shadow", "fold_c", "fold-c", "foldc", "fold c"})
+FOLD_BLIND = frozenset({"c", "test", "gen", "pairs.json"})
 
 
 class BlindPath(PermissionError):
@@ -85,21 +99,42 @@ class SourceFormatError(ValueError):
     """A published dataset file does not have the fields its loader expects (named in the message)."""
 
 
+def _blind(parts) -> str | None:
+    low = [str(x).lower() for x in parts]
+    for i, c in enumerate(low):
+        if c in BLIND_COMPONENTS:
+            return c
+        if c == "folds" and i + 1 < len(low) and low[i + 1] in FOLD_BLIND:
+            return f"folds/{low[i + 1]}"
+    return None
+
+
 def guard_path(path) -> Path:
+    """``path`` unless its absolute or its resolved form (symlinks followed) names a blind set."""
     p = Path(path)
-    s = str(p).lower().replace("\\", "/")
-    for m in BLIND_MARKERS:
-        if m in s:
+    for form in (Path(os.path.abspath(p)), p.resolve(strict=False)):
+        m = _blind(form.parts)
+        if m:
             raise BlindPath(f"refusing to open {p}: the path names a blind set ({m!r})")
     return p
 
 
-def open_text(path):
-    return open(guard_path(path), encoding="utf-8")
+def open_text(path, mode: str = "r"):
+    return open(guard_path(path), mode, encoding="utf-8")
 
 
 def open_gz(path):
     return io.TextIOWrapper(gzip.open(guard_path(path), "rb"), encoding="utf-8")
+
+
+def read_text(path) -> str:
+    with open_text(path) as f:
+        return f.read()
+
+
+def read_bytes(path) -> bytes:
+    with open(guard_path(path), "rb") as f:
+        return f.read()
 
 
 def read_jsonl(path, *, gz: bool = False, skip_torn: bool = True) -> list[dict]:
@@ -127,24 +162,54 @@ def file_sha256(path) -> str:
     return h.hexdigest()
 
 
-def dir_digest(root) -> dict:
-    """``{relative path: sha256}`` of every file under ``root`` (sorted; empty when absent)."""
+def dir_digest(root, *, suffixes: tuple = (), memo=None, write_memo: bool = False) -> dict:
+    """``{relative path: sha256}`` of the files under ``root`` (only ``suffixes`` when given). ``memo``
+    (a JSON file ``{path: [size, mtime_ns, sha256]}``) avoids hashing unchanged files again; it is
+    written only with ``write_memo`` (the stage run; ``status`` only reads it)."""
     root = Path(root)
     if not root.is_dir():
         return {}
-    return {str(p.relative_to(root)): file_sha256(p) for p in sorted(root.rglob("*"))
-            if p.is_file() and not p.name.startswith(".")}
+    old = {}
+    if memo is not None and Path(memo).is_file():
+        try:
+            old = json.loads(read_text(memo))
+        except (OSError, ValueError):
+            old = {}
+    out, new = {}, {}
+    for p in sorted(root.rglob("*")):
+        if not p.is_file() or p.name.startswith(".") or (suffixes and p.suffix not in suffixes):
+            continue
+        rel = str(p.relative_to(root))
+        st = guard_path(p).stat()
+        o = old.get(rel)
+        sha = o[2] if isinstance(o, list) and o[:2] == [st.st_size, st.st_mtime_ns] else file_sha256(p)
+        out[rel] = sha
+        new[rel] = [st.st_size, st.st_mtime_ns, sha]
+    if memo is not None and write_memo and new != old:
+        write_bytes_atomic(guard_path(memo), (json.dumps(new, sort_keys=True) + "\n").encode("utf-8"))
+    return out
 
 
 # --- records ------------------------------------------------------------------------------------
 
+def make_qid(prefix: str, *key) -> str:
+    """``<prefix>-<12 hex>`` of the source key: stable when other candidates come or go."""
+    return f"{prefix}-{hashlib.sha256('|'.join(map(str, key)).encode('utf-8')).hexdigest()[:12]}"
+
+
+def query_sha256(q: dict) -> str:
+    """sha256 over the query text and its gold (what a human verdict was given for)."""
+    return hashlib.sha256(dumps_line({"query": q.get("query"), "gold": q.get("gold")}).encode("utf-8")).hexdigest()
+
+
 def make_record(*, qid: str, set_: str, type_: str, target: str, query: str, origin: str, source: dict,
                 paper_ids: Sequence[str], chunk_ids: Sequence[str] = (), sections: Sequence[Sequence[str]] = (),
-                value: str | None = None, values: Sequence[str] | None = None, cell: dict | None = None,
-                variants: dict | None = None, variant_origin: dict | None = None, exclude: dict | None = None,
-                overlap_: float | None = None, aspect: str | None = None, bucket: str | None = None,
-                status: str = "auto") -> dict:
+                block_ids: Sequence[str] = (), value: str | None = None, values: Sequence[str] | None = None,
+                cell: dict | None = None, variants: dict | None = None, variant_origin: dict | None = None,
+                exclude: dict | None = None, ease_: dict | None = None, aspect: str | None = None,
+                bucket: str | None = None, status: str = "auto", **extra) -> dict:
     gold: dict = {"paper_ids": list(dict.fromkeys(paper_ids)), "chunk_ids": list(dict.fromkeys(chunk_ids)),
+                  "block_ids": list(dict.fromkeys(block_ids)),
                   "sections": [list(s) for s in sections], "section_ids": list(dict.fromkeys(s[1] for s in sections))}
     if value is not None:
         gold["value"] = value
@@ -158,7 +223,8 @@ def make_record(*, qid: str, set_: str, type_: str, target: str, query: str, ori
            "source": src, "origin": origin,
            "exclude": {"paper_ids": list((exclude or {}).get("paper_ids") or []),
                        "citing_paper_ids": list((exclude or {}).get("citing_paper_ids") or [])},
-           "overlap": None if overlap_ is None else round(float(overlap_), 4), "status": status}
+           "overlap": None if not ease_ else ease_.get("containment"), "ease": dict(ease_ or {}), "status": status}
+    rec.update(extra)
     if bucket is not None:
         rec["bucket"] = bucket
     return rec
@@ -172,12 +238,60 @@ def content_words(s: str) -> set[str]:
     return set(re.findall(r"[a-z]{4,}", (s or "").lower()))
 
 
-def overlap(query: str, source: str) -> float:
-    """Content-word Jaccard (words of ≥ 4 letters) between a query and its source text (§9.3 rule 2)."""
-    a, b = content_words(query), content_words(source)
+def _tokens(s: str) -> list[str]:
+    return re.findall(r"[a-z0-9]+", (s or "").lower())
+
+
+def containment(query: str, source: str) -> float:
+    """Share of the query's content words (≥ 4 letters) that occur in the source."""
+    a = content_words(query)
+    return round(len(a & content_words(source)) / len(a), 4) if a else 0.0
+
+
+def longest_ngram(query: str, source: str) -> int:
+    """Length (words) of the longest word run the query shares with the source."""
+    a, b = _tokens(query), _tokens(source)
     if not a or not b:
-        return 0.0
-    return len(a & b) / len(a | b)
+        return 0
+    pos: dict = defaultdict(list)
+    for j, w in enumerate(b):
+        pos[w].append(j)
+    best, prev = 0, {}
+    for w in a:
+        cur = {}
+        for j in pos.get(w, ()):
+            cur[j] = prev.get(j - 1, 0) + 1
+            if cur[j] > best:
+                best = cur[j]
+        prev = cur
+    return best
+
+
+def title_share(query: str, title: str) -> float:
+    """Share of the title's content words that occur in the query."""
+    t = content_words(title)
+    return round(len(t & content_words(query)) / len(t), 4) if t else 0.0
+
+
+def ease(query: str, gold_text: str, title: str = "") -> dict:
+    return {"containment": containment(query, gold_text), "longest_ngram": longest_ngram(query, gold_text),
+            "title_share": title_share(query, title) if title else None}
+
+
+def overlap(query: str, source: str) -> float:  # the stored ``overlap`` (= containment)
+    return containment(query, source)
+
+
+def copy_reason(query: str, source: str, qtype: str = "") -> str | None:
+    """Why a generated query copies its source (``None`` when it does not); see the module notes."""
+    n = longest_ngram(query, source)
+    if n >= NGRAM_MAX:
+        return f"the request copies a run of {n} words from the text; use your own words"
+    if qtype not in ("T1", "T3"):
+        c = containment(query, source)
+        if c >= CONTAINMENT_MAX and len(content_words(query)) >= 5:
+            return f"the request reuses the text's words ({c:.2f} of its content words); use other words"
+    return None
 
 
 def title_leak(query: str, title: str) -> bool:
@@ -254,7 +368,8 @@ def write_set(path, records: Sequence[dict]) -> dict:
     """Canonical JSON lines, atomically. Returns ``{n, sha256, qids_sha256}``."""
     qids = [r["qid"] for r in records]
     if len(set(qids)) != len(qids):
-        raise ValueError(f"{path}: duplicate qids")
+        dup = sorted(q for q, n in Counter(qids).items() if n > 1)[:5]
+        raise ValueError(f"{path}: duplicate qids {dup}")
     data = "".join(dumps_line(r) + "\n" for r in records).encode("utf-8")
     write_bytes_atomic(guard_path(path), data)
     return set_digest(records)
@@ -264,12 +379,19 @@ def read_set(path) -> list[dict]:
     return read_jsonl(path, skip_torn=False)
 
 
-# --- split by source paper ----------------------------------------------------------------------
+# --- split by component ----------------------------------------------------------------------------
 
-def source_papers(q: dict) -> list[str]:
+def query_papers(q: dict) -> list[str]:
+    """The papers a query ties together: its source papers, its gold papers and the excluded citing
+    papers."""
     s = q.get("source") or {}
-    ps = s.get("paper_ids") or ([s["paper_id"]] if s.get("paper_id") else [])
-    return sorted(set(ps)) or sorted(set((q.get("gold") or {}).get("paper_ids") or []))
+    ps = set(s.get("paper_ids") or []) | ({s["paper_id"]} if s.get("paper_id") else set())
+    ps |= set((q.get("gold") or {}).get("paper_ids") or [])
+    ps |= set((q.get("exclude") or {}).get("citing_paper_ids") or [])
+    return sorted(ps)
+
+
+source_papers = query_papers  # the name PKG-180's first version used
 
 
 class _UF:
@@ -289,79 +411,163 @@ class _UF:
             if rb < ra:
                 ra, rb = rb, ra
             self.p[rb] = ra
+        return ra
 
 
-def split_queries(sets: dict[str, Sequence[dict]], seed, *, held_out_only: Iterable[str] = ("core", "qs-u")) -> dict:
-    """``{"queries": {set: {qid: side}}, "papers": {paper_id: side}}``, side ∈ {tuning, held_out}.
+def _ordered(sets: dict) -> list[tuple[str, dict]]:
+    return [(name, q) for name in sorted(sets) for q in sorted(sets[name], key=lambda q: q["qid"])]
 
-    Deterministic and independent of the order of sets and records (see the module notes)."""
+
+def split_queries(sets: dict[str, Sequence[dict]], seed, *, links: Iterable[Sequence[str]] = (),
+                  held_out_only: Iterable[str] = ("core", "qs-u"), prior: dict | None = None) -> dict:
+    """``{"queries": {set: {qid: tuning | held_out | excluded}}, "papers": {paper: side}, "excluded":
+    [{set, qid, reason}], "components": n, "largest_component_share": x}`` (see the module notes).
+    Deterministic and independent of the input order; ``prior`` (a previous result) is honoured."""
     held = set(held_out_only)
     uf = _UF()
-    loose = {name: [q for q in sets[name] if name in held and not source_papers(q)] for name in sets}
-    sets = {name: [q for q in sets[name] if not (name in held and not source_papers(q))] for name in sets}
-    for name in sorted(sets):
-        for q in sets[name]:
-            ps = source_papers(q)
-            if not ps:
-                raise ValueError(f"{name} {q.get('qid')}: no source paper")
-            for p in ps:
-                uf.find(p)
-            for p in ps[1:]:
-                uf.union(ps[0], p)
+    sides: dict = defaultdict(set)  # root -> fixed sides (prior)
+    for a, b in links:
+        uf.union(a, b)
+    prior_papers = (prior or {}).get("papers") or {}
+    for p, sd in prior_papers.items():
+        if sd in ("tuning", "held_out"):
+            sides[uf.find(p)].add(sd)
+    # roots may have merged after sides were noted: normalise
+    merged: dict = defaultdict(set)
+    for r, sd in sides.items():
+        merged[uf.find(r)] |= sd
+    sides = merged
+    out_q: dict = {name: {} for name in sets}
+    excluded = []
+    members: list = []
+    for name, q in _ordered(sets):
+        ps = query_papers(q)
+        if not ps:
+            if name in held:
+                out_q[name][q["qid"]] = "held_out"
+            else:
+                out_q[name][q["qid"]] = "excluded"
+                excluded.append({"set": name, "qid": q["qid"], "reason": "no paper"})
+            continue
+        roots = {uf.find(p) for p in ps}
+        sd = set().union(*(sides.get(r, set()) for r in roots))
+        if len(sd) > 1 or (name in held and "tuning" in sd):
+            out_q[name][q["qid"]] = "excluded"
+            excluded.append({"set": name, "qid": q["qid"],
+                             "reason": "bridges both sides" if len(sd) > 1 else "held-out-only query on a tuning unit"})
+            continue
+        r = ps[0]
+        for p in ps[1:]:
+            uf.union(r, p)
+        root = uf.find(r)
+        sides[root] = sd | set().union(*(sides.pop(x, set()) for x in roots if x != root))
+        members.append((name, q, ps))
     comp_counts: dict = defaultdict(Counter)
     forced: set = set()
-    for name in sorted(sets):
-        for q in sets[name]:
-            root = uf.find(source_papers(q)[0])
-            comp_counts[root][(name, q.get("type"))] += 1
-            if name in held:
-                forced.add(root)
+    for name, q, ps in members:
+        root = uf.find(ps[0])
+        comp_counts[root][(name, q.get("type"))] += 1
+        if name in held:
+            forced.add(root)
     side_of: dict = {}
     tune: Counter = Counter()
     hold: Counter = Counter()
-    for root in sorted(forced):
-        side_of[root] = "held_out"
-        hold.update({k: v for k, v in comp_counts[root].items() if k[0] not in held})
-    for root in sorted((r for r in comp_counts if r not in forced), key=lambda r: hkey(seed, "split", r)):
+
+    def place(root, side):
+        side_of[root] = side
+        c = {k: v for k, v in comp_counts[root].items() if k[0] not in held}
+        (tune if side == "tuning" else hold).update(c)
+
+    for root in sorted(comp_counts):
+        sd = sides.get(root) or set()
+        if sd:
+            place(root, next(iter(sd)))
+        elif root in forced:
+            place(root, "held_out")
+    for root in sorted((r for r in comp_counts if r not in side_of), key=lambda r: hkey(seed, "split", r)):
         c = {k: v for k, v in comp_counts[root].items() if k[0] not in held}
         to_t = sum(abs(tune[k] + v - hold[k]) - abs(tune[k] - hold[k]) for k, v in c.items())
         to_h = sum(abs(tune[k] - hold[k] - v) - abs(tune[k] - hold[k]) for k, v in c.items())
-        if to_t < to_h or (to_t == to_h and int(hkey(seed, "side", root)[0], 16) % 2 == 0):
-            side_of[root] = "tuning"
-            tune.update(c)
-        else:
-            side_of[root] = "held_out"
-            hold.update(c)
-    papers = {p: side_of[uf.find(p)] for p in sorted(uf.p)}
-    queries = {name: {q["qid"]: side_of[uf.find(source_papers(q)[0])] for q in sets[name]} for name in sorted(sets)}
-    for name, qs in loose.items():  # held-out-only queries without a source paper (the user's own)
-        queries[name].update({q["qid"]: "held_out" for q in qs})
-    return {"queries": queries, "papers": papers}
+        place(root, "tuning" if to_t < to_h or (to_t == to_h and int(hkey(seed, "side", root)[0], 16) % 2 == 0)
+              else "held_out")
+    for name, q, ps in members:
+        out_q[name][q["qid"]] = side_of[uf.find(ps[0])]
+    papers = {}
+    for p in sorted(set(uf.p) | set(prior_papers)):
+        r = uf.find(p)
+        if r in side_of:
+            papers[p] = side_of[r]
+        elif p in prior_papers:
+            papers[p] = prior_papers[p]
+    sizes = Counter(uf.find(ps[0]) for _, _, ps in members)
+    n = sum(sizes.values())
+    return {"queries": {k: dict(sorted(v.items())) for k, v in sorted(out_q.items())}, "papers": papers,
+            "excluded": excluded, "components": len(sizes),
+            "largest_component_share": round(max(sizes.values()) / n, 4) if n else 0.0}
 
 
-def check_split(sets: dict[str, Sequence[dict]], split: dict, *, held_out_only: Iterable[str] = ("core", "qs-u")) -> dict:
-    """Independent leak counts: ``papers_on_both_sides`` (a source paper with queries on both sides,
-    over all sets), ``held_out_only_in_tuning`` and ``unassigned``; per set ``{tuning, held_out}``."""
+def check_split(sets: dict[str, Sequence[dict]], split: dict, *, links: Iterable[Sequence[str]] = (),
+                held_out_only: Iterable[str] = ("core", "qs-u")) -> dict:
+    """Independent check: components are derived again (adjacency + breadth-first search over the
+    assigned queries' papers and ``links``). ``components_on_both_sides``, ``papers_on_both_sides``,
+    ``held_out_only_in_tuning``, ``unassigned`` (no side and not excluded), ``excluded``; per set
+    ``{tuning, held_out, excluded}``; ``largest_component_share`` (queries)."""
     held = set(held_out_only)
-    sides: dict = defaultdict(set)
-    unassigned = bad_held = 0
+    adj: dict = defaultdict(set)
+    for a, b in links:
+        adj[a].add(b)
+        adj[b].add(a)
+    assigned = []
+    unassigned = bad_held = n_excl = 0
     per_set: dict = {}
+    qmap = split.get("queries") or {}
     for name in sorted(sets):
         c = Counter()
         for q in sets[name]:
-            side = (split.get("queries", {}).get(name) or {}).get(q["qid"])
+            side = (qmap.get(name) or {}).get(q["qid"])
+            if side == "excluded":
+                n_excl += 1
+                c["excluded"] += 1
+                continue
             if side not in ("tuning", "held_out"):
                 unassigned += 1
                 continue
             c[side] += 1
             if name in held and side != "held_out":
                 bad_held += 1
-            for p in source_papers(q):
-                sides[p].add(side)
-        per_set[name] = {"tuning": c["tuning"], "held_out": c["held_out"]}
-    both = sorted(p for p, s in sides.items() if len(s) > 1)
-    return {"papers_on_both_sides": len(both), "held_out_only_in_tuning": bad_held, "unassigned": unassigned,
-            "per_set": per_set, "examples": both[:10]}
+            ps = query_papers(q)
+            for x in ps:
+                adj[x]  # noqa: B018 - make the node
+                for y in ps:
+                    if x != y:
+                        adj[x].add(y)
+            if ps:
+                assigned.append((ps[0], side))
+        per_set[name] = {"tuning": c["tuning"], "held_out": c["held_out"], "excluded": c["excluded"]}
+    comp: dict = {}
+    for start in sorted(adj):
+        if start in comp:
+            continue
+        comp[start] = start
+        dq = deque([start])
+        while dq:
+            x = dq.popleft()
+            for y in adj[x]:
+                if y not in comp:
+                    comp[y] = start
+                    dq.append(y)
+    csides: dict = defaultdict(set)
+    csize: Counter = Counter()
+    for p, side in assigned:
+        csides[comp[p]].add(side)
+        csize[comp[p]] += 1
+    bad = {c for c, s in csides.items() if len(s) > 1}
+    both_papers = sorted(p for p, c in comp.items() if c in bad)
+    n = sum(csize.values())
+    return {"components_on_both_sides": len(bad), "papers_on_both_sides": len(both_papers),
+            "held_out_only_in_tuning": bad_held, "unassigned": unassigned, "excluded": n_excl,
+            "per_set": per_set, "examples": both_papers[:10], "components": len(csize),
+            "largest_component_share": round(max(csize.values()) / n, 4) if n else 0.0}
 
 
 # --- corpus -------------------------------------------------------------------------------------
@@ -369,6 +575,13 @@ def check_split(sets: dict[str, Sequence[dict]], split: dict, *, held_out_only: 
 _SHARD = re.compile(r"^shard-\d+$")
 SLIM_KEYS = ("chunk_id", "paper_id", "kind", "ordinal", "section_id", "section_path", "page_start", "object_id",
              "block_ids", "body", "text_sha256", "n_tokens_est", "context", "meta")
+
+
+def _line_paper_id(ln: str) -> str | None:
+    """The paper id of a chunk-shard line without parsing it (the canonical keys put ``paper`` after
+    ``chunks``; nothing after ``paper`` holds a ``paper_id``)."""
+    i = ln.rfind('"paper_id":"')
+    return ln[i + 12:i + 28] if i >= 0 else None
 
 
 class Corpus:
@@ -380,6 +593,7 @@ class Corpus:
         self.root = Path(root)
         self.layout = Layout(self.root)
         self.title_sim_min = title_sim_min
+        guard_path(self.root / "inventory.jsonl")
         rows = kept_rows(self.root)
         meta = {}
         mp = self.root / "meta" / "arxiv-meta.jsonl"
@@ -393,6 +607,8 @@ class Corpus:
         ep = self.root / "chunks" / "errors.jsonl"
         if ep.is_file():
             errs = {r.get("paper_id") for r in read_jsonl(ep, skip_torn=False)}
+        self.chunk_errors = errs
+        self.chunked = self._chunked_ids()
         self.papers: dict[str, dict] = {}
         for r in rows:
             pid = r["paper_id"]
@@ -400,13 +616,30 @@ class Corpus:
             q = qual.get(pid) or {}
             ts = q.get("title_sim")
             found = bool(m.get("found", bool(m)))
+            matched = bool(found and isinstance(ts, (int, float)) and ts >= title_sim_min)
             self.papers[pid] = {
                 "paper_id": pid, "arxiv_id": r.get("arxiv_id"), "title": m.get("title") or "",
                 "abstract": m.get("abstract") or "", "authors": list(m.get("authors") or []),
                 "primary_category": m.get("primary_category") or None, "categories": list(m.get("categories") or []),
-                "title_sim": ts, "chunked": pid not in errs,
-                "eligible": bool(found and isinstance(ts, (int, float)) and ts >= title_sim_min and pid not in errs)}
+                "title_sim": ts, "chunked": pid in self.chunked, "title_matched": matched,
+                "eligible": matched and pid in self.chunked}
         self.by_arxiv = {p["arxiv_id"]: pid for pid, p in self.papers.items() if p["arxiv_id"]}
+
+    def _chunked_ids(self) -> set:
+        out = set()
+        for path in self.chunk_shards():
+            with open_gz(path) as f:
+                for ln in f:
+                    if ln.strip():
+                        pid = _line_paper_id(ln)
+                        if pid:
+                            out.add(pid)
+        return out
+
+    def missing_chunk_lines(self) -> list[str]:
+        """Kept, title-matched papers with neither a chunk line nor a chunk error (coverage)."""
+        return sorted(p for p, x in self.papers.items() if x["title_matched"] and not x["chunked"]
+                      and p not in self.chunk_errors)
 
     def eligible(self) -> list[str]:
         return sorted(pid for pid, p in self.papers.items() if p["eligible"])
@@ -416,9 +649,32 @@ class Corpus:
         c = Counter(category_of(self.papers[p]) for p in el)
         return {k: v / len(el) for k, v in sorted(c.items())} if el else {}
 
+    def links(self) -> list[tuple[str, str]]:
+        """Paper pairs that are one unit for the split: merge-candidate pairs (identity and refs files;
+        arXiv ids mapped to kept papers) and papers with equal ``title_key``."""
+        from ..lit.ids import title_key
+        out = set()
+        for name in ("merge-candidates.jsonl", "merge-candidates-refs.jsonl"):
+            p = self.root / "meta" / name
+            if p.is_file():
+                for r in read_jsonl(p, skip_torn=False):
+                    a, b = self.by_arxiv.get(arxiv_key(r.get("a"))), self.by_arxiv.get(arxiv_key(r.get("b")))
+                    if a and b and a != b:
+                        out.add(tuple(sorted((a, b))))
+        by_key: dict = defaultdict(list)
+        for pid, p in self.papers.items():
+            k = title_key(p["title"])
+            if k:
+                by_key[k].append(pid)
+        for pids in by_key.values():
+            pids = sorted(pids)
+            for x in pids[1:]:
+                out.add((pids[0], x))
+        return sorted(out)
+
     def chunk_shards(self) -> list[Path]:
         try:
-            man = json.loads((self.layout.state / "chunk.json").read_text(encoding="utf-8"))
+            man = json.loads(read_text(self.layout.state / "chunk.json"))
             names = [k for k, v in sorted((man.get("shards") or {}).items()) if _SHARD.match(k) and v.get("status") == "done"]
         except (OSError, ValueError):
             names = sorted(p.name[:-len(".jsonl.gz")] for p in self.layout.chunks.glob("shard-*.jsonl.gz"))
@@ -434,12 +690,10 @@ class Corpus:
         for path in self.chunk_shards():
             with open_gz(path) as f:
                 for ln in f:
-                    if not ln.strip():
+                    if not ln.strip() or _line_paper_id(ln) not in want:
                         continue
                     d = json.loads(ln)
                     pid = d["paper"]["paper_id"]
-                    if pid not in want:
-                        continue
                     if slim:
                         d = {"paper": d["paper"], "chunks": [
                             {k: (c.get(k)[:6000] if k == "body" and isinstance(c.get(k), str) else c.get(k))
@@ -466,7 +720,7 @@ class Corpus:
     def enrich_record(self, pid: str) -> dict | None:
         d = self.root / "enrich"
         try:
-            cur = json.loads((d / "profile.json").read_text(encoding="utf-8")).get("current")
+            cur = json.loads(read_text(d / "profile.json")).get("current")
             with open_text(d / pid / f"{cur}.json") as f:
                 return json.load(f)
         except (OSError, ValueError, TypeError):
@@ -476,15 +730,16 @@ class Corpus:
 # --- decision log -------------------------------------------------------------------------------
 
 class DecisionLog:
-    """``key -> decision`` lines (``{key, profile, outcome, …}``) appended with flush + fsync; the
-    latest line of a key wins; a torn last line is skipped; ``get`` returns only decisions made under
-    the given profile."""
+    """``key -> decision`` lines (``{key, profile, require, outcome, …}``) appended with flush + fsync;
+    the latest line of a key wins; a torn last line is cut; ``get`` returns a decision only when it was
+    made under the given profile and run facts (``require``)."""
 
-    def __init__(self, path):
+    def __init__(self, path, require: dict | None = None):
         self.path = guard_path(path)
+        self.require = dict(require or {})
         self.lines: dict[str, dict] = {}
         if self.path.is_file():
-            data = self.path.read_bytes()
+            data = read_bytes(self.path)
             if data and not data.endswith(b"\n"):  # a torn append: cut it so the next line starts clean
                 with open(self.path, "r+b") as f:
                     f.truncate(data.rfind(b"\n") + 1)
@@ -494,12 +749,17 @@ class DecisionLog:
 
     def get(self, key: str, profile: str) -> dict | None:
         r = self.lines.get(key)
-        return r if r is not None and r.get("profile") == profile else None
+        if r is None or r.get("profile") != profile:
+            return None
+        if self.require and (r.get("require") or {}) != self.require:
+            return None
+        return r
 
     def put(self, rec: dict) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        rec = {**rec, "require": self.require} if self.require else rec
         line = dumps_line(rec) + "\n"
-        with open(self.path, "a", encoding="utf-8") as f:
+        with open(guard_path(self.path), "a", encoding="utf-8") as f:
             f.write(line)
             f.flush()
             os.fsync(f.fileno())

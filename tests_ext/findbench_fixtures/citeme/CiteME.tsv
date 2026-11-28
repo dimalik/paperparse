@@ -1,0 +1,4 @@
+id	excerpt	target_paper_title	target_paper_url	source_paper_title	source_paper_url	year	split
+1	We follow [CITATION] for widgets.	Widget study 6: galaxy morphology for efficient systems	https://arxiv.org/abs/2405.00006	Something else entirely here		2024	test
+2	Twins [CITATION].	Shared title of twin widget papers		Another source paper title		2024	test
+3	See [CITATION].	A paper that we do not hold	https://arxiv.org/abs/2405.00007v2	Third source paper here		2023	test

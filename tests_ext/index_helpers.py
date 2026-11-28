@@ -96,7 +96,8 @@ def write_snapshot(index: Path, path: Path | None = None) -> Path:
     return path
 
 
-ALL_STAGES = ("inventory", "bundle", "meta", "identity", "refs", "chunk", "lex", "embed", "ann", "enrich", "cards")
+ALL_STAGES = ("inventory", "bundle", "meta", "identity", "refs", "chunk", "lex", "embed", "ann", "enrich", "benchsets",
+              "cards")
 FAKE_EMBED_URL = "http://fake-embed/v1"
 
 
@@ -120,6 +121,14 @@ def run_stage_offline(index: Path, stage: str, *extra) -> tuple[int, dict, str]:
             return run("run", stage, "--index", index, *extra)
     if stage == "ann" and "--model" not in extra:  # PKG-174: the 0.6B arm's vectors; small: exact, no FAISS
         extra = (*extra, "--model", "qwen3-embedding-0.6b")
+    if stage == "benchsets":  # PKG-180: the query-set builders' fake model (sets_helpers)
+        from llm_helpers import URL, fake_llm
+        from sets_helpers import fake
+
+        if "--endpoint" not in extra:
+            extra = (*extra, "--endpoint", URL)
+        with fake_llm(fake()):
+            return run("run", stage, "--index", index, *extra)
     if stage in ("enrich", "ctx"):  # PKG-177: a fake local chat endpoint (llm_helpers)
         from llm_helpers import URL, FakeChat, fake_llm
 
@@ -135,7 +144,8 @@ def build(index: Path, roots, *extra, stages=ALL_STAGES, rich: bool = False) -> 
     res = {}
     for s in stages:
         rc, out, err = run_stage_offline(index, s)
-        assert rc == 0, (s, out, err)
+        # benchsets on a tiny fixture: G150 cannot be complete (gate fail, exit 1); "ran" makes that a warning
+        assert rc == 0 or (s == "benchsets" and rc == 1 and out.get("gate") == "fail"), (s, out, err)
         res[s] = out
     return res
 

@@ -23,6 +23,7 @@ dev = ["pytest"]
 baselines = ["pymupdf4llm"]
 store = ["psycopg[binary]>=3"]
 index = ["faiss-cpu>=1.9", "threadpoolctl>=3"]
+bench = ["pyarrow>=14"]  # PKG-180: published query sets in parquet (LitSearch, QASPER, M3SciQA)
 
 [project.scripts]
 paperparse = "paperparse.cli:main"
