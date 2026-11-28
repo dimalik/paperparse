@@ -11,7 +11,7 @@
  "enrich": {"serve_profile": "llm-small", "model": "Qwen/Qwen3.5-4B", "threads": 16},
  "results": {"mode": "tuples", "tables_per_paper": 2, "threads": 16, "max_tokens": 8192},
  "benchsets": {"sizes": {"qs-k": 15, "qs-c": 10, "qs-g": 21, "qs-r": 5, "qs-u": 0},
-               "core": {"G-a": 2, "G-b": 2, "G-c": 2, "G-d": 2},
+               "core": {"G-a": 0, "G-b": 0, "G-c": 2, "G-d": 2},
                "gen_types": {"T1": 3, "T2": 4, "T3": 3, "T4": 3, "T5": 3, "T6": 3, "T7": 2},
                "pool_max": 200},
  "reranker": "qwen3-reranker-0.6b",
