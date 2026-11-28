@@ -201,6 +201,8 @@ def _is_head(g: list[list[str]], i: int, x: str, n_head: int) -> bool:
         return False
     if i < n_head:
         return not bare_number(x)
+    if not bare_number(x) and sum(1 for y in g[i] if y.strip()) == 1:
+        return True  # a group heading: the row's only content is one text cell ("Results (2019)", "Phase 2")
     if number(x) is not None:
         return False
     return not (_DIGIT.search(x) and any(number(y) is not None for y in g[i]))
@@ -209,7 +211,8 @@ def _is_head(g: list[list[str]], i: int, x: str, n_head: int) -> bool:
 def header_path(g: list[list[str]], row: int, col: int, n_head: int = 1) -> list[str]:
     """The column header components of a cell, top down. Inside the table's structural header rows
     (``n_head``, from ``header_rows``): every non-empty cell that is not a bare number (``80%``, ``$k = 0$``
-    count). Below them: a non-numeric cell (a group heading such as "Large models"), except one holding a digit
+    count). Below them: a group heading — a row whose only non-empty content is one cell that is not a bare
+    number ("Large models", "Results (2019)", "Phase 2") — or a non-numeric cell, except one holding a digit
     in a row that holds a number — a value with a unit (``110M``) is data, not a header. A bare number is
     never a header."""
     return [g[i][col] for i in range(row) if col < len(g[i]) and _is_head(g, i, g[i][col], n_head)]

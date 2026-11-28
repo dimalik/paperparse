@@ -435,10 +435,11 @@ def sheet_precision(root: Path) -> dict | None:
     _, rows = read_tsv(path)
     facts = {f["fact_id"]: f for f in es.facts_matching(Path(root)) or []}
     scores, units = {}, {}
-    stale = invalid = 0
+    stale = invalid = empty = 0
     for _, r in rows:
         v = (r.get("verdict") or "").strip()
         if not v:
+            empty += 1
             continue
         if v not in VERDICTS:
             invalid += 1
@@ -450,4 +451,5 @@ def sheet_precision(root: Path) -> dict | None:
         scores[r["fact_id"]] = {"tuple_ok": 1.0 if v == "ok" else 0.0}
         units[r["fact_id"]] = f["paper_id"]
     return {"scores": scores, "units": units, "judged": len(scores), "stale": stale, "invalid": invalid,
-            "papers": len(set(units.values()))}
+            "unfilled": empty, "rows": len(rows), "papers": len(set(units.values())),
+            "complete": bool(rows) and empty == 0 and stale == 0 and invalid == 0}

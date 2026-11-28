@@ -91,9 +91,9 @@ def test_enrich_writes_records_reports_and_never_touches_papers(tmp_path):
     assert len(fc) == 6 and fc[0]["items"][0]["evidence"][0]["found"] is True and "not paper text" in fc[0]["layer"]
     man = json.loads((L.state / "enrich.json").read_text())
     assert sorted(man["shards"]) == ["enrich-0000", "enrich-0001", "enrich-sqlite"]
-    assert man["shards"]["enrich-0001"]["n"] == 2 and man["ground_format"] == 3
+    assert man["shards"]["enrich-0001"]["n"] == 2 and man["ground_format"] == 4
     rec = json.loads(next((idx / "enrich").glob("*/meta-v1__qwen-qwen3.8-27b.json")).read_text())
-    assert rec["profile"]["params"]["run"] == {"backend": "vllm", "vllm_version": LOCK_VERSION, "ground_format": 3,
+    assert rec["profile"]["params"]["run"] == {"backend": "vllm", "vllm_version": LOCK_VERSION, "ground_format": 4,
                                               "weights_revision": "37561816e66b5b9153b1b64c10968c18c1e6f4a0",
                                               "sampling": {"name": "greedy", "seed": 20261127}}
     assert (idx / "enrich.sqlite").is_file() and json.loads((idx / "enrich" / "profile.json").read_text()) == {
@@ -416,8 +416,8 @@ def test_ground_format_is_hashed_and_recorded(tmp_path, monkeypatch):
     fake = FakeChat()
     rc, out, _ = _enrich(idx, fake, "--redo")
     assert fake.chat_calls == [] and out["numbers"]["run"]["regrounded"] == 3
-    assert out["numbers"]["meta_grounded"] == 0 and out["params"]["ground_format"] == 4
-    assert json.loads((idx / "state" / "enrich.json").read_text())["ground_format"] == 4
+    assert out["numbers"]["meta_grounded"] == 0 and out["params"]["ground_format"] == 5
+    assert json.loads((idx / "state" / "enrich.json").read_text())["ground_format"] == 5
 
 
 def test_projection_and_negative_probes_in_the_report(tmp_path):
@@ -601,4 +601,4 @@ def test_an_invalid_record_with_a_failing_reask_is_a_failed_paper_without_a_reco
         assert con.execute("SELECT COUNT(*) FROM enrichment WHERE paper_id = ?", (pid,)).fetchone()[0] == 0
     finally:
         con.close()
-    assert runmod.GROUND_FORMAT == 3  # PKG-182: header_path rule (structure first)
+    assert runmod.GROUND_FORMAT == 4  # PKG-182: header_path rule (structure first, group headings)

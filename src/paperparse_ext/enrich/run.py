@@ -56,7 +56,7 @@ __all__ = ["run_meta", "measure", "failed_path", "runs_path", "current_record", 
 
 # Bump by hand when ``enrich/ground.py`` (or the norms of ``enrich/schema.py``) change a computed field
 # of a stored record: reused records are then grounded again, without a model call.
-GROUND_FORMAT = 3  # 3 (PKG-182): non-bare numeric headers (80%, $k = 0$) count inside structural header rows only
+GROUND_FORMAT = 4  # 3 (PKG-182): non-bare numeric headers only inside structural header rows; 4: group headings
 TOP_FACETS = 30
 CONFIG_K = 20
 MIN_RETRY_TOKENS = 256
@@ -239,6 +239,7 @@ def rebuild_exact(corpus, prof: dict, paper_ids, require: dict | None = None, re
     db = store.db_path(corpus)
     curf = store.current_facts_profile(corpus)
     kept = _tuple_rows(db) if curf else None  # the facts profile's rows survive a meta rebuild as they are
+    kept_prof = _db_meta(db, "current_facts") if kept else None  # … stamped with the profile the old database stated
     for suffix in ("", "-wal", "-shm", "-journal"):
         Path(str(db) + suffix).unlink(missing_ok=True)
     store._set_current(corpus, pid_prof)
@@ -250,10 +251,23 @@ def rebuild_exact(corpus, prof: dict, paper_ids, require: dict | None = None, re
                 store._index(con, recs[p][0], aliases, with_facts=curf is None)
             if kept:
                 _restore_tuple_rows(con, kept)
-                store.set_db_facts_profile(con, curf)
+                store.set_db_facts_profile(con, kept_prof)
     finally:
         con.close()
     return {"profile_id": pid_prof, "indexed": len(recs), **table_digest(corpus)}
+
+
+def _db_meta(db: Path, key: str) -> str | None:
+    if not Path(db).is_file():
+        return None
+    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    try:
+        r = con.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+        return r[0] if r else None
+    except sqlite3.Error:
+        return None
+    finally:
+        con.close()
 
 
 def _tuple_rows(db: Path) -> dict | None:

@@ -127,7 +127,7 @@ def test_strict_rule_cases(tmp_path):
     assert rec["facts"][0]["checks"]["tuple"]["value_verbatim"] is False
     t = rec["facts"][7]["checks"]["tuple"]
     assert t["support"]["system"] == "cell" and t["support"]["metric"] == "cell" and t["support"]["dataset"] == "context"
-    assert t["row_labels"] == ["Baseline", "50.1", "48.0", "51.3"] and t["col_path"] == ["Test", "F0.5"]
+    assert t["row_labels"] == ["Baseline"] and t["col_path"] == ["Test", "F0.5"]  # bare numbers dropped
 
 
 def test_names_must_belong_to_the_cell_swaps(tmp_path):
@@ -217,6 +217,19 @@ def test_header_path_structure_first_fixtures():
     assert header_path(fx["all-percent"][0], 3, 1, 0) == ["Acc"]  # n_head 0: no numeric-looking header at all
     assert [bare_number(x) for x in ("61.5", "**90.1**", "5,926", "80%", "$k = 0$", "F0.5")] == [
         True, True, True, False, False, False]
+
+
+def test_group_heading_rows_count_even_with_a_number():
+    from paperparse_ext.enrich.tables import header_path
+    g = [["System", "Acc"], ["Results (2019)", ""], ["A", "80.1"], ["Phase 2", ""], ["B", "85.3"],
+         ["C 2", "12"], ["D", "90.0"]]
+    assert header_path(g, 6, 0, 1) == ["System", "Results (2019)", "A", "Phase 2", "B"]  # headings (+ labels)
+    assert "C 2" not in header_path(g, 6, 0, 1)  # a label with a digit in a data row is not a heading
+    assert header_path(g, 6, 1, 1) == ["Acc"]  # the headings are in column 0; "12" is data
+    g2 = [["System", "Acc"], ["2019", ""], ["A", "80.1"]]
+    assert header_path(g2, 2, 0, 1) == ["System"]  # a bare number alone in a row is not a heading
+    g3 = [["System", "Acc", "F1"], ["A", "110M", "80%"], ["B", "340M", "85%"]]
+    assert header_path(g3, 2, 1, 1) == ["Acc"]  # a value with a unit in a data row stays data
 
 
 def test_header_rows_from_structure():

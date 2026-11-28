@@ -65,6 +65,19 @@ def test_gate_not_decided_until_the_audit_has_20_papers():
     assert g["verdict"] == "not decided" and "19 paper(s)" in g["why"]
 
 
+def test_gate_not_decided_until_every_sheet_row_has_a_valid_verdict():
+    """D1: 20 filled rows of 150 (20 papers, all ok) is still not decided."""
+    fr, rows = _scores(lambda i: i < 32), _scores(lambda i: i < 20)
+    sp = _prec(lambda k: True, n_papers=20, per=1) | {"unfilled": 130, "rows": 150, "complete": False}
+    g = G.g_res2(_ev(fr, rows, prec=sp))
+    assert g["verdict"] == "not decided" and g["choice"] == "rows" and "130 row(s) without a verdict" in g["why"]
+    for bad in ({"stale": 1}, {"invalid": 1}):
+        sp = _prec(lambda k: True) | {"unfilled": 0, "complete": False, **bad}
+        assert G.g_res2(_ev(fr, rows, prec=sp))["verdict"] == "not decided"
+    sp = _prec(lambda k: True) | {"unfilled": 0, "rows": 50, "complete": True}
+    assert G.g_res2(_ev(fr, rows, prec=sp))["verdict"] == "pass"
+
+
 def test_gate_unit_minimum_and_gd_never_selects():
     fr, rows = _scores(lambda i: True, n=10), _scores(lambda i: False, n=10)
     g = G.g_res2(_ev(fr, rows, n=10, prec=_prec(lambda k: True)))
@@ -207,7 +220,7 @@ def test_tuple_audit_sheet_binding_and_never_overwritten(tmp_path):
     rows[0]["verdict"], rows[1]["verdict"], rows[2]["verdict"] = "ok", "wrong_system", "maybe"
     write_tsv(path, head, rows)
     sp = sheet_precision(corpus)
-    assert sp["judged"] == 2 and sp["invalid"] == 1 and sp["papers"] == 1
+    assert sp["judged"] == 2 and sp["invalid"] == 1 and sp["papers"] == 1 and sp["complete"] is False
     assert sorted(x["tuple_ok"] for x in sp["scores"].values()) == [0.0, 1.0]
     assert write_tuple_sheet(corpus, seed=1)["kept_existing"] is False  # verdicts carried
     assert [r["verdict"] for _, r in read_tsv(path)[1]][:2] == ["ok", "wrong_system"]

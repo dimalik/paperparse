@@ -63,7 +63,7 @@ import re
 from .ground import fold, strip_emphasis
 from .prompt_meta import CUT_RETRY, RETRY_NOTE, RUN_KEY, SAMPLING, base_profile, retry_messages, string_errors
 from .schema import SCHEMA, norm_term
-from .tables import grid, header_components, header_rows, number, numeric_cells
+from .tables import bare_number, grid, header_components, header_rows, number, numeric_cells
 
 __all__ = ["PROMPT_VERSION", "FACTS_INPUT_FORMAT", "TUPLE_GROUND_FORMAT", "SYSTEM", "USER_TEMPLATE", "SCHEMA_JSON",
            "PROMPT_SHA256", "REQUEST_SHAPE", "MIN_NUMERIC", "MAX_TABLES", "WINDOW_ROWS", "WINDOW_COLS", "MAX_FACTS",
@@ -407,8 +407,8 @@ class _TableIndex:
         return [x for i, x in self.comps.get(c, ()) if i < r]
 
     def row_labels(self, r: int, c: int) -> list[str]:
-        """Every non-empty cell left of the value, as printed (M9)."""
-        return [x for x in self.g[r][:c] if x.strip()]
+        """Every non-empty cell left of the value that is not a bare number, as printed (M9)."""
+        return [x for x in self.g[r][:c] if x.strip() and not bare_number(x)]
 
     def _labels_of_row(self, r: int) -> set:
         if r not in self._rowlabels:
@@ -467,9 +467,10 @@ def strict_ground(rec: dict, doc: dict) -> dict:
         inside = isinstance(r, int) and isinstance(c, int) and 0 <= r < len(g) and 0 <= c < len(g[r])
         cell = g[r][c] if inside else ""
         verbatim = inside and _verbatim(f.get("value"), cell)
-        left = ti.row_labels(r, c) if inside else []
-        row_labels = [n for n in (norm_term(x) for x in left if number(x) is None) if n]
-        printed = [n for n in (norm_term(x) for x in left) if n]
+        left = ti.row_labels(r, c) if inside else []  # stored / returned: bare numbers dropped
+        every = [x for x in g[r][:c] if x.strip()] if inside else []  # a stated row header may be any of them
+        row_labels = [n for n in (norm_term(x) for x in every if number(x) is None) if n]
+        printed = [n for n in (norm_term(x) for x in every) if n]
         rh = norm_term(loc.get("row_header"))
         if rh:
             row_ok = rh in printed or rh == " ".join(row_labels) or rh == " ".join(printed)

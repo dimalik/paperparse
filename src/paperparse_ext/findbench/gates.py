@@ -720,7 +720,8 @@ def g_res2(ev: Evidence) -> dict:
 
     - ``cell_hit@5`` gains ≥ 10 points over ``rows`` on the QS-R selection queries (never G-d / G150; tuning
       queries when split), paired over split units, ≥ ``MIN_UNITS`` units; and
-    - the human tuple audit (``results_bench.sheet_precision``; verdicts bound to fact id + label hash) gives a
+    - the human tuple audit (``results_bench.sheet_precision``; verdicts bound to fact id + label hash; every row
+      of the sheet holds a valid verdict, none stale or invalid — D1) gives a
       precision with mean ≥ 0.90 and lower bootstrap bound ≥ 0.85, bootstrapped by paper over ≥ ``MIN_UNITS``
       papers; and
     - with a split, the held-out side confirms: ≥ ``MIN_CONFIRM_UNITS`` units, same sign and ≥ half the gain,
@@ -771,11 +772,15 @@ def g_res2(ev: Evidence) -> dict:
         return _res("G-RES2", ev, "fail", value=hit["diff"], threshold=thr, interval=_iv(hit), variants=vs,
                     why=text + f"; cell_hit@5 gain {hit['diff']:+.3f} < +{RES2_MIN_GAIN}", choice="rows",
                     details=det, **_cn(hit))
-    if pm is None or pm["n_units"] < MIN_UNITS:
+    incomplete = sp.get("complete") is False or any(sp.get(k) for k in ("unfilled", "stale", "invalid"))
+    if pm is None or pm["n_units"] < MIN_UNITS or incomplete:
         n_p = 0 if pm is None else pm["n_units"]
+        why = (f"; tuple audit incomplete: {sp.get('unfilled', 0)} row(s) without a verdict, {sp.get('stale', 0)} "
+               f"stale, {sp.get('invalid', 0)} invalid (every row needs a valid verdict; fill "
+               f"bench/gold/results-tuples.tsv)" if incomplete else
+               f"; tuple audit: verdicts from {n_p} paper(s) ({MIN_UNITS} needed; fill bench/gold/results-tuples.tsv)")
         return _res("G-RES2", ev, NOT_DECIDED, value=hit["diff"], threshold=thr, interval=_iv(hit), variants=vs,
-                    why=text + f"; tuple audit: verdicts from {n_p} paper(s) ({MIN_UNITS} needed; fill "
-                    f"bench/gold/results-tuples.tsv)", choice="rows", details=det, **_cn(hit))
+                    why=text + why, choice="rows", details=det, **_cn(hit))
     p_ok = pm["mean"] >= RES2_MIN_PRECISION - 1e-12 and pm["lo"] >= RES2_MIN_PRECISION_LO - 1e-12
     text += f"; audited precision {pm['mean']:.3f} (lower bound {pm['lo']:.3f}, {pm['n_units']} papers)"
     if not p_ok:

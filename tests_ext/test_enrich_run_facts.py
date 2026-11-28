@@ -215,3 +215,17 @@ def test_rebuild_skips_a_stale_facts_record(tmp_path):
     assert out["facts_indexed"] == 1 and out["facts_skipped_stale"] == 1
     assert {f["paper_id"] for f in store.facts(corpus, limit=200)} == {PID_A}
     assert store.use(corpus, PROF)["facts_skipped_stale"] == 1
+
+
+def test_meta_rebuild_stamps_restored_rows_with_the_old_database_profile(tmp_path):
+    from paperparse_ext.enrich.run import rebuild_exact
+    corpus = make_corpus(tmp_path, (SHA_A,))
+    meta = example_record(PID_A)
+    meta["facts"] = []
+    store.put(corpus, meta)
+    go(corpus, fake())
+    p = corpus / "enrich" / "profile.json"
+    d = json.loads(p.read_text())
+    p.write_text(json.dumps({**d, "current_facts": "facts-v1__published-not-committed"}))
+    rebuild_exact(corpus, meta["profile"], [PID_A])
+    assert store.db_facts_profile(corpus) == PROF  # the rows' own profile, not profile.json's
