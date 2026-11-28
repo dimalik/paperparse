@@ -410,22 +410,22 @@ _FACET_CACHE: dict = {}  # per process: {corpus: {"key", "lang", "df", "n"}}
 FACET_CACHE_MAX = 200_000  # df entries kept per corpus
 
 
-def facet_cache_key(corpus: Path) -> str | None:
-    """The content digest of ``enrich.sqlite`` the cache is keyed by: the ``enrich-sqlite`` entry of the
-    index's ``state/enrich.json`` (``enrich.run.table_digest``, recorded by the enrich stage), else the
-    digest computed now. None without a table."""
+def facet_cache_key(corpus: Path):
+    """The cache key: the ``enrich.sqlite`` file's stat (inode, size, mtime_ns) together with the
+    ``enrich-sqlite`` content digest the index's ``state/enrich.json`` records (None without a
+    manifest). Never a table digest computed per query (seconds at 85k papers). None without a table."""
     corpus = Path(corpus)
     try:
-        man = json.loads((corpus / "state" / "enrich.json").read_text(encoding="utf-8"))
-        key = ((man.get("shards") or {}).get("enrich-sqlite") or {}).get("sha256")
-        if key:
-            return key
-    except (OSError, ValueError, AttributeError):
-        pass
-    if not db_path(corpus).is_file():
+        st = db_path(corpus).stat()
+    except OSError:
         return None
-    from .run import table_digest
-    return table_digest(corpus)["sha256"]
+    digest = None
+    try:
+        man = json.loads((corpus / "state" / "enrich.json").read_text(encoding="utf-8"))
+        digest = ((man.get("shards") or {}).get("enrich-sqlite") or {}).get("sha256")
+    except (OSError, ValueError, AttributeError):
+        digest = None
+    return (st.st_ino, st.st_size, st.st_mtime_ns, digest)
 
 
 def _cache(corpus: Path, con: sqlite3.Connection) -> dict:
@@ -448,7 +448,7 @@ def facet_postings(corpus: Path, pairs, limit: int | None = None) -> dict | None
     Returns ``{"profile_id", "n_papers" (indexed records), "values": {(kind, value): {"norm", "name",
     "df"}}}`` with only the pairs that match; None when there is no ``enrich.sqlite``. Read-only; ``df``
     is counted in SQL. Language names, ``df`` and ``n_papers`` are cached per process, keyed by the
-    table's content digest (``facet_cache_key``). ``limit`` is accepted for compatibility and unused."""
+    file's stat and the manifest's content digest (``facet_cache_key``). ``limit`` is accepted for compatibility and unused."""
     con = _open_ro(corpus)
     if con is None:
         return None

@@ -136,3 +136,16 @@ def test_lookups_are_read_only(corpus):
     assert enrich_store.facet_rows(corpus) > 0
     assert db.read_bytes() == before
     assert enrich_store.facet_postings(corpus.parent / "nowhere", [("task", "x")]) is None
+
+
+def test_the_facet_cache_sees_an_in_process_table_change(tmp_path):
+    import sqlite3
+    corpus = build_corpus(tmp_path, cards=False)
+    st = open_db(corpus / "corpus.sqlite")
+    assert facetmatch.match(st, "gec")["matches"][0]["df"] == 1  # cached now
+    con = sqlite3.connect(corpus / "enrich.sqlite")  # no manifest touched: the file's stat changes
+    con.execute("INSERT INTO facet VALUES(?,?,?,?,NULL)", (PID["C"], "task", "grammatical error correction", "GEC"))
+    con.commit()
+    con.close()
+    assert facetmatch.match(st, "gec")["matches"][0]["df"] == 2
+    st.close()
