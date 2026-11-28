@@ -248,8 +248,8 @@ def _regress(root: Path, store, *, update: bool = False, clock=None, log=None) -
             return 2, {"error": f"the baseline belongs to build {base.get('build_id')!r}, this index is {build!r}: "
                                 f"a baseline is never compared across builds (regress --update writes this index's)"}
         if base.get("pack_sha256") != pack_sha256(root):
-            return 2, {"error": "the regression pack changed since its baseline (queries, variants, judgments or "
-                                "query vectors): regress --update re-baselines it"}
+            return 2, {"error": "the regression pack changed since its baseline (the last bench report re-froze its "
+                                "queries, variants, judgments or query vectors): run regress --update to re-baseline"}
     try:
         now = measure(root, store, clock=clock, log=log)
     except FileNotFoundError as e:

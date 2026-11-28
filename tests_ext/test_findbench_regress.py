@@ -121,7 +121,7 @@ def test_missing_slice_lower_n_changed_pack_and_no_build_id(index):
     with (root / R.PACK / "judgments.jsonl").open("a") as f:
         f.write(json.dumps({"qid": "q000", "chunk_id": "x", "grade": 1}) + "\n")
     code, rep = R.regress(root, store)
-    assert code == 2 and "pack changed" in rep["error"]
+    assert code == 2 and "pack changed since its baseline" in rep["error"] and "run regress --update" in rep["error"]
     (root / "index.json").write_text(json.dumps({}))
     assert R.regress(root, store, update=True)[0] == 2
 

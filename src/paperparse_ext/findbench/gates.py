@@ -220,13 +220,29 @@ def _cn(c: dict) -> dict:
     return {"n": c.get("n"), "n_units": c.get("n_units"), "largest_share": c.get("largest_share")}
 
 
+MIN_CONFIRM_UNITS = 10
+
+
 def _confirm(ev: Evidence, a: str, b: str, metric: str, sets, gain: float, *, human=False, pred=None) -> tuple[bool, dict]:
-    """Held-out confirmation of a selected gain: same sign and ≥ half of it (True without a split)."""
+    """Held-out confirmation of a selected gain on the metric and population that won: same sign and ≥ half of
+    it. ``(rejected, details)``: ``rejected`` only when the held-out side can decide (≥ ``MIN_CONFIRM_UNITS``
+    split units, its pools fully judged) and disagrees; with fewer units or unjudged pools the choice stands,
+    labelled "not confirmed" (C-rules PKG-181 delta ruling). No split: nothing to confirm."""
     if ev.split is None:
-        return True, {}
-    c = ev.cmp(a, b, metric, ev.qids(sets, human=human, pred=pred, role="confirm"))
-    ok = bool(c["n"]) and c["diff"] > 0 and c["diff"] >= 0.5 * gain
-    return ok, {"held_out": {"diff": c["diff"], "interval": _iv(c), **_cn(c), "confirmed": ok}}
+        return False, {}
+    qids = ev.qids(sets, human=human, pred=pred, role="confirm")
+    c = ev.cmp(a, b, metric, qids)
+    det = {"diff": c["diff"], "interval": _iv(c), **_cn(c), "metric": metric}
+    if not c["n"] or c["n_units"] < MIN_CONFIRM_UNITS:
+        det.update(status="not confirmed", why=f"held-out side has {c['n_units']} split unit(s) "
+                                               f"(< {MIN_CONFIRM_UNITS}): the tuning choice stands, unconfirmed")
+        return False, {"held_out": det, "confirmation": "not confirmed (too few held-out units)"}
+    if metric in JUDGED_METRICS and ev.covered([a, b], qids) < 1.0:
+        det.update(status="not confirmed", why="held-out pools not fully judged: the tuning choice stands, unconfirmed")
+        return False, {"held_out": det, "confirmation": "not confirmed (held-out pools not fully judged)"}
+    ok = c["diff"] > 0 and c["diff"] >= 0.5 * gain
+    det.update(status="confirmed" if ok else "rejected")
+    return (not ok), {"held_out": det, "confirmation": "confirmed" if ok else "rejected"}
 
 
 def _gain(ev: Evidence, gate: str, a: str, b: str, metric: str, sets, min_gain: float, *, human=False, pred=None,
@@ -261,10 +277,12 @@ def _gain(ev: Evidence, gate: str, a: str, b: str, metric: str, sets, min_gain: 
     extra = {"slice_losses": losers} if slices_max_loss is not None else {}
     verdict = "pass" if ok else "fail"
     if ok:
-        conf, det = _confirm(ev, a, b, metric, sets, c["diff"], human=human, pred=pred)
+        rejected, det = _confirm(ev, a, b, metric, sets, c["diff"], human=human, pred=pred)
         extra.update(det)
-        if not conf:
-            verdict, why = NOT_CONFIRMED, why + "; not confirmed on the held-out queries (default kept)"
+        if rejected:
+            verdict, why = NOT_CONFIRMED, why + "; rejected on the held-out queries (default kept)"
+        elif det.get("confirmation", "").startswith("not confirmed"):
+            why += "; " + det["held_out"]["why"]
     return _res(gate, ev, verdict, value=c["diff"], threshold=thr, interval=_iv(c), variants=vs, why=why,
                 **_cn(c), **extra)
 
@@ -362,9 +380,13 @@ def g2(ev: Evidence) -> dict:
         verdict, why = "fail", why + ("; the human-origin sets disagree in sign" if neg
                                       else "; the human-origin sets show no gain (0 counts as disagreement)")
     elif ok:
-        conf, extra = _confirm(ev, "hybrid", "bm25", NDCG, RECORD_SETS, nd["diff"])
-        if not conf:
-            verdict, why = NOT_CONFIRMED, why + "; not confirmed on the held-out queries"
+        won_nd = nd["diff"] >= 0.03 and nd["excludes_zero"] and nd["lo"] > 0
+        rejected, extra = _confirm(ev, "hybrid", "bm25", NDCG if won_nd else "recall_deep", RECORD_SETS,
+                                   nd["diff"] if won_nd else rd["diff"])
+        if rejected:
+            verdict, why = NOT_CONFIRMED, why + "; rejected on the held-out queries"
+        elif extra.get("confirmation", "").startswith("not confirmed"):
+            why += "; " + extra["held_out"]["why"]
     return _res("G2", ev, verdict, value=nd["diff"], threshold=thr, interval=_iv(nd), variants=vs, why=why,
                 details={"ndcg10": nd, "recall_deep": rd, "human": hs}, **_cn(nd), **extra)
 
@@ -413,11 +435,16 @@ def g4(ev: Evidence, local: Sequence[str], hosted: Sequence[str] = (), min_gain:
         elif ok and not hs["agrees"]:
             ok, status = False, "human-origin sign disagrees (the smaller arm stays)"
         if ok:
-            conf, extra = _confirm(ev, big, chosen, NDCG, RECORD_SETS,
-                                   (det["record_ndcg10"].get("diff") or 0.0))
+            cr = det["record_ndcg10"]
+            rec_won = bool(cr.get("n")) and cr["diff"] >= min_gain - 1e-12 and cr["excludes_zero"] and cr["lo"] > 0
+            won = cr if rec_won else det["paper_recall20"]
+            rejected, extra = _confirm(ev, big, chosen, NDCG if rec_won else R20, RECORD_SETS if rec_won else PAPER_SETS,
+                                       won.get("diff") or 0.0)
             det.update(extra)
-            if not conf:
-                ok, status = False, "not confirmed on the held-out queries (the smaller arm stays)"
+            if rejected:
+                ok, status = False, "rejected on the held-out queries (the smaller arm stays)"
+            elif extra.get("confirmation", "").startswith("not confirmed"):
+                status = "replaces; " + extra["held_out"]["why"]
         steps.append({"larger": big, "smaller": chosen, "replaces": ok, "status": status, **det,
                       "human_agrees": hs["agrees"]})
         if ok:
@@ -434,6 +461,21 @@ def g4(ev: Evidence, local: Sequence[str], hosted: Sequence[str] = (), min_gain:
                 why=("the smallest local arm stays" if chosen == run[0] else f"{chosen} replaces the smaller arm(s)")
                 + ("; " + "; ".join(s["status"] for s in steps if not s["replaces"]) if steps else ""),
                 choice=chosen, comparisons=steps, hosted_lead=lead, **_cn(first))
+
+
+def _noninferiority(ev: Evidence, a: str, b: str, sets, tolerance: float, *, two_sided: bool = False) -> dict | None:
+    """Advisory held-out check of a tolerance choice (storage form, first stage; C-rules PKG-181 delta ruling):
+    the held-out diff of ``a`` against ``b`` stays within ``tolerance``. Never changes the verdict. None without
+    a split."""
+    if ev.split is None or a == b:
+        return None
+    qids = ev.qids(sets, role="confirm")
+    c = ev.cmp(a, b, NDCG, qids)
+    if not c["n"] or c["n_units"] < MIN_CONFIRM_UNITS:
+        return {"advisory": True, "status": "not checked", "why": f"{c['n_units']} held-out split unit(s)", **_cn(c)}
+    within = abs(c["diff"]) < tolerance if two_sided else c["diff"] >= -tolerance
+    return {"advisory": True, "status": "within tolerance" if within else "outside tolerance", "diff": c["diff"],
+            "interval": _iv(c), **_cn(c)}
 
 
 def storage_form(ev: Evidence, full: str, forms: Sequence[str], max_loss: float = 0.01) -> dict:
@@ -462,7 +504,8 @@ def storage_form(ev: Evidence, full: str, forms: Sequence[str], max_loss: float 
         return _res("storage-form", ev, NOT_DECIDED, threshold=-max_loss, variants=[full, *forms],
                     why=(rows[0]["problem"] if rows else "no derived form ran"), choice=full, forms=rows, **_cn(last))
     return _res("storage-form", ev, "pass", value=choice, threshold=-max_loss, variants=[full, *forms],
-                why="the smallest form within 1 point of the full form", choice=choice, forms=rows, **_cn(last))
+                why="the smallest form within 1 point of the full form", choice=choice, forms=rows,
+                held_out_check=_noninferiority(ev, choice, full, RECORD_SETS + PAPER_SETS, max_loss), **_cn(last))
 
 
 def header(ev: Evidence) -> dict:
@@ -482,10 +525,10 @@ def header(ev: Evidence) -> dict:
         cut = -c["diff"] / base["mean"]
         if cut >= 0.20 and c["excludes_zero"] and c["hi"] < 0 and g["verdict"] in ("fail", NOT_DECIDED):
             g.update(verdict="pass", why=f"fail@20 on QS-Q cut by {cut:.0%} (interval {_iv(c)})")
-            conf, det = _confirm(ev, "hdr", "hdr_llm", "fail@20", ("qs-q",), -c["diff"])
+            rejected, det = _confirm(ev, "hdr", "hdr_llm", "fail@20", ("qs-q",), -c["diff"])  # its own branch
             g.update(det)
-            if not conf:
-                g.update(verdict=NOT_CONFIRMED, why=g["why"] + "; not confirmed on the held-out queries")
+            if rejected:
+                g.update(verdict=NOT_CONFIRMED, why=g["why"] + "; rejected on the held-out queries")
     g["fail20_cut_qsq"] = cut
     g["fail20"] = {"diff": c["diff"], "interval": _iv(c), **_cn(c), "problem": prob}
     g["choice"] = "hdr_llm" if g["verdict"] == "pass" else "hdr"
@@ -522,8 +565,11 @@ def g_ann2(ev: Evidence, types: Sequence[str], max_diff: float = 0.01) -> dict:
     why = "|nDCG@10(ann) - nDCG@10(exact)| < 0.01; lowest p95 wins"
     if verdict == NOT_DECIDED:
         why = next((r["why"] for r in rows if r.get("why")), "no first stage ran")
+    hoc = _noninferiority(ev, f"dense-ann-{choice}", "dense-exact", RECORD_SETS + PAPER_SETS, max_diff,
+                          two_sided=True) if choice else None
     return _res("G-ANN2", ev, verdict, value=choice, threshold=max_diff, variants=["dense-exact"] +
-                [f"dense-ann-{t}" for t in types], why=why, choice=choice, types=rows, **_cn(last))
+                [f"dense-ann-{t}" for t in types], why=why, choice=choice, types=rows, held_out_check=hoc,
+                **_cn(last))
 
 
 # --- keep rules ----------------------------------------------------------------------------------

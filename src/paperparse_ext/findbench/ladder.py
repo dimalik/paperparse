@@ -684,6 +684,13 @@ def chosen_before(state: dict, step: int) -> dict:
     return copy.deepcopy(state["steps"][str(max(prev))].get("chosen_after") or {})
 
 
+def published_choices(state: dict) -> dict:
+    """The choices after the last step that is not stale (a stale step's choices are never published)."""
+    import copy
+    ok = [int(k) for k, st in (state.get("steps") or {}).items() if not st.get("stale")]
+    return copy.deepcopy(state["steps"][str(max(ok))].get("chosen_after") or {}) if ok else {}
+
+
 def replay(ev, state: dict, inv: dict) -> tuple[list[str], list[int]]:
     """Re-decide every step in order on ``ev``; a step planned on other choices than the chain now gives is
     stale (its adoptions are not applied; rerun it). Updates ``state`` (gates, ``chosen_after``, ``chosen``,
@@ -756,6 +763,13 @@ def run_ladder(root: Path, store, steps: Sequence[int], *, queries: Sequence[dic
     state = load_state(root)
     out: dict = {}
     for step in [s for s in steps if isinstance(s, int)]:
+        prev = [int(k) for k in state["steps"] if int(k) < step]
+        if prev and state["steps"][str(max(prev))].get("stale"):
+            note = f"step {step} refused: step {max(prev)} is stale (planned on choices since changed); rerun it first"
+            if log:
+                log(note)
+            out[step] = {"refused": note, "variants": [], "notes": [note], "gates": [], "status": {}}
+            continue
         cin = chosen_before(state, step)
         variants, notes = plan_step(step, inv, {"chosen": cin}, rerank_profile=rerank_profile)
         if step == 10 and variants:
@@ -794,7 +808,7 @@ def run_ladder(root: Path, store, steps: Sequence[int], *, queries: Sequence[dic
         for k in stale:
             state["steps"][str(k)]["stale"] = True
         state["stale_steps"] = sorted(set(stale))
-        state["chosen"] = state["steps"][str(max(int(k) for k in state["steps"]))].get("chosen_after") or {}
+        state["chosen"] = published_choices(state)
         save_state(root, state)
         out[step] = state["steps"][str(step)]
     return out

@@ -496,3 +496,126 @@ def test_g_rr_merges_rerank_arms_of_every_profile(tmp_path, monkeypatch):
     assert len(rr["arms"]) == 6  # decided over every arm that ran against the one shared R-0
     from paperparse_ext.findbench.gates import _rr_cost
     assert _rr_cost("rerank-qwen3-reranker-0.6b@200") < _rr_cost("rerank-qwen3-reranker-4b@50")
+
+
+# --- delta review: content signature, plan over all queries, empty maps, no words, gold hash ------------
+
+def test_changed_vectors_under_the_same_name_are_rerun(tmp_path):
+    from paperparse_ext.corpus import vindex
+    store, recs, vecs = _corpus(tmp_path)
+    qs = _qs(recs, range(0, 60, 6))
+    cache = QvecCache(tmp_path / "qv")
+    cache.add(A06, {cache.key_for(A06, q["query"]): vecs[int(q["qid"][1:])] for q in qs})
+    v = check_variant_v3({"name": "dense", "mode": "dense", "lists": ["chunk-dense"], "embedder": A06,
+                          "first_stage": "exact"})
+    emb = {"dense": (CachedEmbedder(cache, A06), "")}
+    run_variants(store, qs, [v], tmp_path / "runs", embedders=emb)
+    fp0 = {x["fp"] for x in _lines(tmp_path / "runs" / "dense.jsonl")}
+    run_variants(store, qs, [v], tmp_path / "runs", embedders=emb)
+    assert {x["fp"] for x in _lines(tmp_path / "runs" / "dense.jsonl")} == fp0  # unchanged index: reused
+    write_vectors(tmp_path / "vectors" / A06, recs, clustered(len(recs), 1024, seed=99, clusters=10), model_id=A06)
+    getattr(vindex, "_CACHE", {}).clear()
+    m = run_variants(store, qs, [v], tmp_path / "runs", embedders=emb)
+    now = _lines(tmp_path / "runs" / "dense.jsonl")
+    assert m["dense"]["status"] == "ok" and len(now) == len(qs) and not {x["fp"] for x in now} & fp0
+
+
+def test_fingerprint_normalises_params_and_hashes_target_and_gold(tmp_path):
+    store, recs, _ = _corpus(tmp_path)
+    qs = _qs(recs, range(0, 40, 4))
+    base = {"name": "h", "mode": "bm25", "lists": ["chunk-bm25"], "params": {"rrf_k": 60}}
+    run_variants(store, qs, [check_variant_v3(base)], tmp_path / "runs")
+    h0 = (tmp_path / "runs" / "h.jsonl").read_bytes()
+    for same in (dict(base, params={"rrf_k": 60.0}), dict(base, params={}), dict(base, note="x", step=9, sets=None),
+                 dict(base, text_form="hdr", pool=100, embedder=None)):
+        run_variants(store, qs, [check_variant_v3(same)], tmp_path / "runs")
+        assert (tmp_path / "runs" / "h.jsonl").read_bytes() == h0, same
+    qs2 = [dict(qs[0], gold=dict(qs[0]["gold"], chunk_ids=[recs[7]["chunk_id"]]))] + qs[1:]
+    run_variants(store, qs2, [check_variant_v3(base)], tmp_path / "runs")
+    l0 = next(x for x in _lines(tmp_path / "runs" / "h.jsonl") if x["qid"] == qs[0]["qid"])
+    assert l0["gold_units"] == [recs[7]["chunk_id"]]  # same text, new gold: re-run
+
+
+def test_only_qids_keeps_the_other_lines(tmp_path):
+    store, recs, _ = _corpus(tmp_path)
+    qs = _qs(recs, range(0, 40, 4))
+    v = check_variant_v3({"name": "bm", "mode": "bm25", "lists": ["chunk-bm25"]})
+    run_variants(store, qs, [v], tmp_path / "runs")
+    before = _lines(tmp_path / "runs" / "bm.jsonl")
+    new = _qs(recs, [41])
+    m = run_variants(store, qs + new, [v], tmp_path / "runs", only_qids={new[0]["qid"]})
+    after = _lines(tmp_path / "runs" / "bm.jsonl")
+    assert len(after) == len(before) + 1 and after[:len(before)] == before and m["bm"]["n_planned"] == len(qs) + 1
+
+
+def test_record_gold_with_an_empty_block_mapping_fails_the_arm(tmp_path):
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    store, recs, _ = _corpus(tmp_path / "a")
+    other = [dict(r, chunk_id="v" + r["chunk_id"][1:]) for r in recs[:20]]
+    vstore = write_db(tmp_path / "b" / "corpus.sqlite", other)  # no block_ids: nothing overlaps
+    qs = _qs(recs, [1, 3, 6])
+    for q in qs:
+        q["gold"]["block_ids"] = ["b-nowhere"]
+    v = check_variant_v3({"name": "c", "mode": "bm25", "lists": ["chunk-bm25"], "chunk_variant": "c"})
+    m = run_variants(store, qs, [v], tmp_path / "runs", stores={"chunk:c": vstore})
+    assert m["c"]["status"] == "failed" and m["c"]["reason"].startswith("refused: 3 queries")
+    assert _lines(tmp_path / "runs" / "c.jsonl") == []
+
+
+def test_no_searchable_words_is_the_same_empty_line_for_every_arm(tmp_path):
+    store, recs, vecs = _corpus(tmp_path)
+    qz = [{"qid": "qz", "set": "qs-g", "_sets": ["qs-g"], "type": "T2", "target": "passage", "query": "?? !!",
+           "gold": {"chunk_ids": [recs[0]["chunk_id"]], "paper_ids": [recs[0]["paper_id"]], "sections": []}}]
+    cache = QvecCache(tmp_path / "qv")
+    cache.add(A06, {cache.key_for(A06, "?? !!"): vecs[0]})
+    vs = [check_variant_v3({"name": n, "mode": md, "lists": ls, "embedder": A06 if md != "bm25" else None,
+                            "first_stage": "exact" if md != "bm25" else None})
+          for n, md, ls in (("b", "bm25", ["chunk-bm25"]), ("d", "dense", ["chunk-dense"]),
+                            ("h", "hybrid", ["chunk-bm25", "chunk-dense"]))]
+    m = run_variants(store, qz, vs, tmp_path / "runs", embedders={n: (CachedEmbedder(cache, A06), "") for n in "dh"})
+    for n in "bdh":
+        (ln,) = _lines(tmp_path / "runs" / f"{n}.jsonl")
+        assert m[n]["status"] == "ok" and ln["hits"] == [] and ln["error"] == "no searchable words"
+
+
+def test_a_stale_predecessor_refuses_the_step_and_choices_publish_from_the_last_valid_step(tmp_path):
+    store, recs, _ = _corpus(tmp_path)
+    qs = _qs(recs, range(0, 20, 4))
+    ladder.run_ladder(tmp_path, store, [1], queries=qs, links=())
+    st = ladder.load_state(tmp_path)
+    st["steps"]["1"]["chosen_after"] = {"arm": "x"}
+    st["steps"]["5"] = {"variants": [], "chosen_in": {"arm": "other"}, "chosen_after": {"arm": "other", "lists": ["y"]},
+                        "stale": True}
+    st["chosen"] = ladder.published_choices(st)
+    assert st["chosen"] == {"arm": "x"}
+    ladder.save_state(tmp_path, st)
+    out = ladder.run_ladder(tmp_path, store, [6], queries=qs, links=())
+    assert "refused" in out[6] and "step 5 is stale" in out[6]["refused"]
+    assert "6" not in ladder.load_state(tmp_path)["steps"]
+
+
+def test_judge_reads_a_variant_pool_from_its_own_store(tmp_path):
+    from paperparse_ext.findbench.judge import build_pool, judge_pool
+    (tmp_path / "a").mkdir()
+    (tmp_path / "b").mkdir()
+    store, recs, _ = _corpus(tmp_path / "a")
+    other = [dict(r, chunk_id="v" + r["chunk_id"][1:]) for r in recs[:20]]
+    vstore = write_db(tmp_path / "b" / "corpus.sqlite", other)
+    runs = tmp_path / "runs"
+    runs.mkdir()
+    q = _qs(recs, [1])[0]
+    (runs / "c.jsonl").write_text(json.dumps({"qid": "q1", "variant": "c", "space": "chunk:c", "hits": [
+        {"rank": 1, "chunk_id": other[1]["chunk_id"], "paper_id": other[1]["paper_id"]}]}) + "\n")
+    pool = build_pool(runs, [q], depth=5)
+    assert {r.get("space") for r in pool} == {"chunk:c", None}
+
+    class Fake:
+        def __call__(self, body):
+            return {"choices": [{"message": {"content": json.dumps({"grade": 2})}}]}
+    res = judge_pool(pool, store, tmp_path / "j.jsonl", endpoints=["http://127.0.0.1:1/v1/chat/completions"],
+                     transport=Fake(), stores={"chunk:c": vstore})
+    assert res["judged"] == 2 and res["errors"] == 0
+    res = judge_pool(pool, store, tmp_path / "k.jsonl", endpoints=["http://127.0.0.1:1/v1/chat/completions"],
+                     transport=Fake())
+    assert res["judged"] == 1 and res["errors"] == 1  # without its store the variant record cannot be read

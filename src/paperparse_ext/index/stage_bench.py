@@ -22,6 +22,11 @@ comma list of ``qvecs``, ladder steps ``1``–``10`` (ranges like ``1-9``), ``ju
 ``benchsets`` is checked in ``preflight`` like ``cards`` checks ``enrich``: it must have run to the end and be
 current (its gate may have failed: G150 incomplete on a small corpus warns), else exit 2.
 
+Order (runbook): ``qvecs`` per arm; ``1-9``; ``judge,report`` — the step-10 base (``R-0``) is built from the
+choices re-decided on the judged numbers; then ``10 --rerank-profile P`` per profile; then ``judge,report``
+again. A step planned after a stale step is refused (rerun the stale step first); ``bench/ladder.json:
+chosen`` is always the choices after the last step that is not stale.
+
 Sets absent from ``bench/sets/`` (QS-U before the user wrote it, published sets below their minimum) are
 skipped with a note and never fail a gate or the stage. Gates choose defaults; they never block: the
 stage's blocking check is ``run_lines_unaccounted`` = 0 (every planned (variant, query) has a run line or
@@ -190,7 +195,9 @@ class BenchStage(Stage):
         links_warn = len((ctx.result.numbers or {}).get("warnings") or [])
         return [Check("run_lines_unaccounted", unacc, 0, "=="),
                 Check("variants_failed", len(failed), 0, "==", advisory=True),
-                Check("split_links_unavailable", links_warn, 0, "==", advisory=True)]
+                Check("split_links_unavailable", links_warn, 0, "==", advisory=True),
+                Check("stale_steps", len((ctx.result.numbers or {}).get("stale_steps") or []), 0, "==",
+                      advisory=True)]
 
 
 def _owned_files(root: Path) -> list[str]:
@@ -296,12 +303,21 @@ def _judge(root: Path, store, queries, ctx: Context) -> dict:
         if down:
             raise StageError("service", f"judge server(s) not answering: {'; '.join(down)}: start them and rerun "
                                         f"`run bench --steps judge`", EXIT_SERVICE)
+    from ..corpus.db import open_db
+    stores = {}
+    for sp in sorted({r["space"] for r in pool if r.get("space")}):  # a db variant's records from its own file
+        f = root / f"corpus.{sp}.sqlite"
+        if not sp.startswith("chunk:") and f.is_file():
+            stores[sp] = open_db(f)
     try:
-        res = judge_pool(pool, store, out, max_pairs=10 ** 9, endpoints=eps, log=ctx.log)
+        res = judge_pool(pool, store, out, max_pairs=10 ** 9, endpoints=eps, log=ctx.log, stores=stores)
     except JudgeDown as e:
         raise StageError("service", f"{e}; the judgments so far are kept: restart the servers and rerun", EXIT_SERVICE)
     except JudgeSystematic as e:
         raise StageError("config", f"{e}: check the judge server's model and settings", EXIT_USAGE)
+    finally:
+        for st in stores.values():
+            st.close()
     return {"pool": len(pool), **res}
 
 

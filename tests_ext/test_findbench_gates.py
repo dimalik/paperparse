@@ -292,12 +292,49 @@ def test_split_selects_on_tuning_and_confirms_on_held_out():
     ev = ev_of(qs, {"+cited": a, "base@7": b}, ops={"+cited": {"baseline": "base@7"}})
     ev.split = split
     g = G.g_cc(ev)
-    assert g["verdict"] == "pass" and g["n"] == 40 and g["held_out"]["confirmed"] is True
+    assert g["verdict"] == "pass" and g["n"] == 40 and g["confirmation"] == "confirmed"
     weak = {x["qid"]: (0.1 if split[x["qid"]] == "tuning" else 0.02) for x in qs}  # < half the tuning gain
     a, b = table(qs, 0.3, weak, metric=G.R20)
     ev.scored = {"+cited": a, "base@7": b}
     g = G.g_cc(ev)
-    assert g["verdict"] == "not confirmed" and g["held_out"]["confirmed"] is False
+    assert g["verdict"] == "not confirmed" and g["confirmation"] == "rejected"
+    # too few held-out units: the tuning choice stands, labelled
+    few = {x["qid"]: ("tuning" if i < 40 else ("held_out" if i < 45 else "excluded")) for i, x in enumerate(qs)}
+    ev.split = few
+    g = G.g_cc(ev)
+    assert g["verdict"] == "pass" and g["confirmation"] == "not confirmed (too few held-out units)"
+    # unjudged held-out pools: also unconfirmed, never rejected
+    ev.split = split
+    ev.coverage = {v: {x["qid"]: split[x["qid"]] == "tuning" for x in qs} for v in ("+cited", "base@7")}
+    g = G.g_cc(ev)
+    assert g["verdict"] == "pass" and g["confirmation"] == "not confirmed (held-out pools not fully judged)"
+
+
+def test_g2_confirms_on_the_metric_that_won():
+    qs = [q(i) for i in range(80)] + [q(i, "qs-q", origin="human") for i in range(80)]
+    split = {x["qid"]: ("tuning" if i % 2 == 0 else "held_out") for i, x in enumerate(qs)}
+    # nDCG flat, Recall@25 +0.1 everywhere: G2 wins on recall and is confirmed on recall
+    a = {x["qid"]: {G.NDCG: 0.4, "recall_deep": 0.6} for x in qs}
+    b = {x["qid"]: {G.NDCG: 0.4, "recall_deep": 0.5} for x in qs}
+    for x in qs:
+        if x["origin"] == "human":
+            a[x["qid"]][G.NDCG] = 0.41  # the human-origin sign agrees
+    ev = ev_of(qs, {"hybrid": a, "bm25": b})
+    ev.split = split
+    g = G.g2(ev)
+    assert g["verdict"] == "pass" and g["held_out"]["metric"] == "recall_deep" and g["confirmation"] == "confirmed"
+
+
+def test_tolerance_choices_get_an_advisory_held_out_check():
+    qs = [q(i) for i in range(80)]
+    split = {x["qid"]: ("tuning" if i % 2 == 0 else "held_out") for i, x in enumerate(qs)}
+    full = {x["qid"]: {G.NDCG: 0.50} for x in qs}
+    i8 = {x["qid"]: {G.NDCG: 0.495 if split[x["qid"]] == "tuning" else 0.45} for x in qs}
+    ev = ev_of(qs, {"d": full, "d@int8": i8})
+    ev.split = split
+    g = G.storage_form(ev, "d", ["d@int8"])
+    assert g["verdict"] == "pass" and g["choice"] == "d@int8"  # advisory only: the choice stands
+    assert g["held_out_check"]["status"] == "outside tolerance" and g["held_out_check"]["advisory"]
 
 
 def test_partial_arm_and_unjudged_pools_do_not_decide():

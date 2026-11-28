@@ -41,6 +41,7 @@ def test_add_set_end_to_end(tmp_path_factory, tmp_path, monkeypatch):
         return {"choices": [{"message": {"content": json.dumps({"grade": 2 if "Widget study" in
                                                                  body["messages"][0]["content"] else 0})}}]}
 
+    runs_before = {p.name: p.read_text().splitlines() for p in (idx / "bench" / "runs").glob("*.jsonl")}
     store = open_db(idx / "corpus.sqlite")
     try:
         code, rep = add_set(idx, store, f, "QS-U", judge_transport=judge)
@@ -55,6 +56,10 @@ def test_add_set_end_to_end(tmp_path_factory, tmp_path, monkeypatch):
     assert {r["origin"] for r in recs} == {"human"} and {r["set"] for r in recs} == {"qs-u"}
     lines = [json.loads(x) for x in (idx / "bench" / "runs" / "bm25.jsonl").read_text().splitlines()]
     assert {r["qid"] for r in recs} <= {x["qid"] for x in lines}
+    new_qids = {r["qid"] for r in recs}
+    for name, before in runs_before.items():  # every other query's line is kept as it was
+        after = (idx / "bench" / "runs" / name).read_text().splitlines()
+        assert [x for x in after if json.loads(x)["qid"] not in new_qids] == before, name
     judged = {json.loads(x)["qid"] for x in (idx / "bench" / "judgments.jsonl").read_text().splitlines()}
     assert {r["qid"] for r in recs} & judged
     md = (idx / "reports" / "bench.md").read_text()

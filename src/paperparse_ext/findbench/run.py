@@ -484,7 +484,8 @@ class BlockMap:
         return self._by_paper[pid]
 
     def gold(self, q: dict, kinds: Sequence[str] | None) -> list[str] | None:
-        """The mapped gold records; None when the query has record gold but no ``block_ids`` (refused)."""
+        """The mapped gold records; None when the query has record gold that does not map (no ``block_ids``,
+        or no record of this chunking overlaps them): the arm is refused, never scored against empty gold."""
         g = q.get("gold") or {}
         if not g.get("chunk_ids"):
             return []
@@ -496,7 +497,7 @@ class BlockMap:
             for cid, kind, bl in self._paper(pid):
                 if bl & blocks and (kinds is None or kind in kinds) and kind not in ("paper", "section"):
                     out.append(cid)
-        return out
+        return out or None
 
 
 def _model_tag(model_id: str) -> str:
@@ -653,16 +654,86 @@ def _sha(obj) -> str:
     return hashlib.sha256(dumps_line(obj).encode("utf-8")).hexdigest()
 
 
-def variant_fingerprint(v: dict, resolved: dict, vset: str | None, build_id, *, k: int, max_chars: int) -> str:
-    """The effective variant: its definition (not its name or bookkeeping), the resolved search params, the
-    vector set, the index build and the scoring depth (addendum C-rules PKG-181)."""
-    return _sha({"def": {key: v.get(key) for key in sorted(v) if key not in _FP_SKIP}, "params": resolved,
-                 "vector_set": vset, "build": build_id, "k": k, "max_chars": max_chars, "pool_keep": POOL_KEEP})
+V3_DEFAULTS = {"target_from_query": True, "text_form": "hdr", "pool": 100, "planner": "auto", "query_field": "query",
+               "paper_mode": False, "add_kinds": [], "sets": None}
 
 
-def line_fingerprint(vfp: str, text: str, exclude, paper_id) -> str:
-    return _sha({"variant": vfp, "query_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
-                 "exclude": exclude, "paper_id": paper_id})
+def _norm(x):
+    """Canonical form for hashing: integral floats as ints, other floats rounded, None-valued keys dropped,
+    keys sorted (by ``dumps_line``)."""
+    if isinstance(x, bool) or x is None or isinstance(x, str):
+        return x
+    if isinstance(x, (int, float)):
+        f = float(x)
+        return int(f) if f.is_integer() else round(f, 12)
+    if isinstance(x, dict):
+        return {str(k): _norm(v) for k, v in x.items() if v is not None}
+    if isinstance(x, (list, tuple)):
+        return [_norm(v) for v in x]
+    return x
+
+
+def content_signature(store, v: dict, vset: str | None) -> dict:
+    """What the arm reads, by content: the lexical index (``lex`` manifest shards; without one the database
+    file's size and mtime), the vector set's ``meta.json`` (shard / delta / tombstone hashes) for dense lists,
+    the first stage's build metadata, the cards / enrich manifests for card and facet lists, the query-vector
+    tag and ``FINDBENCH_FORMAT`` (C-rules PKG-181: a changed index under the same names is re-run)."""
+    root = Path(getattr(store, "path", None) or ".").parent
+
+    def manifest(name):
+        p = root / "state" / f"{name}.json"
+        if not p.is_file():
+            return None
+        try:
+            m = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return "unreadable"
+        return _sha({k: (x or {}).get("sha256") for k, x in sorted((m.get("shards") or {}).items())})
+
+    def file_sig(p: Path):
+        if not p.is_file():
+            return None
+        st = p.stat()
+        return [st.st_size, st.st_mtime_ns]
+
+    lists = set(v.get("lists") or [])
+    sig: dict = {"format": FINDBENCH_FORMAT}
+    sig["lex"] = (manifest("lex") or file_sig(Path(store.path))) if getattr(store, "path", None) else None
+    dense = {x for x in lists if x.endswith("-dense")}
+    if dense and v.get("embedder"):
+        name = vset or vector_set_of({"embedder": v["embedder"]})
+        mp = root / "vectors" / name / "meta.json"
+        sig["vectors"] = hashlib.sha256(mp.read_bytes()).hexdigest() if mp.is_file() else None
+        sig["qvec_tag"] = _model_tag(v["embedder"])
+        fs = v.get("first_stage")
+        if fs and fs not in ("exact", "flat"):
+            d = root / "ann" / name / fs
+            sig["ann"] = _sha({p.relative_to(d).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+                               for p in sorted(d.rglob("meta.json"))}) if d.is_dir() else None
+    if lists & {"card-bm25", "card-dense"}:
+        sig["cards"] = manifest("cards")
+    if "facet" in lists or v.get("card_profile") == "card1":
+        sig["enrich"] = manifest("enrich")
+    if lists & {"cited-bm25", "cited-dense", "row-bm25", "row-dense"}:
+        sig["chunk"] = manifest("chunk")
+    return sig
+
+
+def variant_fingerprint(v: dict, resolved: dict, vset: str | None, build_id, *, k: int, max_chars: int,
+                        content: dict | None = None) -> str:
+    """The effective variant: its definition with defaults made explicit (not its name, bookkeeping or raw
+    ``params``), the resolved search params, the vector set, the index build, what it reads by content
+    (``content_signature``) and the scoring depth; numbers and empty keys normalised (``_norm``)."""
+    d = {**V3_DEFAULTS, **{key: x for key, x in v.items() if x is not None}}
+    d = {key: x for key, x in d.items() if key not in _FP_SKIP and key != "params"}
+    return _sha(_norm({"def": d, "params": resolved, "vector_set": vset, "build": build_id, "content": content,
+                       "k": k, "max_chars": max_chars, "pool_keep": POOL_KEEP}))
+
+
+def line_fingerprint(vfp: str, text: str, exclude, paper_id, target=None, gold=None) -> str:
+    return _sha(_norm({"variant": vfp, "query_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+                       "exclude": exclude, "paper_id": paper_id, "target": target,
+                       "gold_sha256": _sha(_norm(gold or {}))}))
 
 
 def _build_id(store):
@@ -753,15 +824,15 @@ def run_variants(store, queries: Sequence[dict], variants: Sequence[dict], out: 
             params["first_stage"] = "flat"
         if v.get("agg"):
             params["agg"] = "max" if v["agg"] == "best" else v["agg"]
-        if v.get("pool"):
-            params.setdefault("pool", int(v["pool"]))
+        params.setdefault("pool", int(v.get("pool") or 100))  # explicit, so the fingerprint sees one value
         try:  # the variant's knobs, checked once (a bad value fails the variant before any query)
             resolved = resolve_params(params or None)
         except ValueError as e:
             vm.update(status="failed", reason=f"params: {e}")
             say(f"{name}: failed ({vm['reason']})")
             continue
-        vfp = variant_fingerprint(v, resolved, vector_set_of(v), _build_id(st), k=k, max_chars=max_chars)
+        vfp = variant_fingerprint(v, resolved, vector_set_of(v), _build_id(st), k=k, max_chars=max_chars,
+                                  content=content_signature(st, v, vector_set_of(v)))
         vm["fingerprint"] = vfp
         emb = None
         if v.get("embedder"):
@@ -800,8 +871,6 @@ def run_variants(store, queries: Sequence[dict], variants: Sequence[dict], out: 
         for q in order:
             if sets is not None and not (set(q.get("_sets") or [q.get("set")]) & sets):
                 continue
-            if only_qids is not None and q["qid"] not in only_qids:
-                continue
             g = q.get("gold") or {}
             paper_id = None
             if v.get("paper_mode"):
@@ -820,13 +889,13 @@ def run_variants(store, queries: Sequence[dict], variants: Sequence[dict], out: 
             exclude = ({key: list(ex.get(key) or []) for key in ("paper_ids", "citing_paper_ids") if ex.get(key)}
                        or None)
             plan.append((q, text, target, kinds, lists, exclude, paper_id,
-                         line_fingerprint(vfp, text, exclude, paper_id)))
+                         line_fingerprint(vfp, text, exclude, paper_id, target, g)))
         if bmap is not None:
             unmapped = [q["qid"] for q, _, _, kinds, *_ in plan if bmap.gold(q, kinds) is None]
             if unmapped:
-                vm.update(status="failed", reason=f"refused: {len(unmapped)} queries have record gold without "
-                                                  f"gold.block_ids (e.g. {unmapped[:3]}); a {skey} arm is scored "
-                                                  f"only through block ids")
+                vm.update(status="failed", reason=f"refused: {len(unmapped)} queries have record gold that does not map "
+                                                  f"to {skey} (no gold.block_ids, or no record of it overlaps them; "
+                                                  f"e.g. {unmapped[:3]}); such an arm is scored only through block ids")
                 say(f"{name}: failed ({vm['reason']})")
                 continue
         vm["n_planned"] = len(plan)
@@ -835,11 +904,11 @@ def run_variants(store, queries: Sequence[dict], variants: Sequence[dict], out: 
         vm["n_done"] = len(done)
         tok = getattr(st, "tokenizer", None)
         for q, text, target, kinds, lists, exclude, paper_id, fp in plan:
-            if q["qid"] in done:
+            if q["qid"] in done or (only_qids is not None and q["qid"] not in only_qids):
                 continue
             expected = _expected_mode(lists) + ("+rerank" if reranker else "")
             gold_cids = bmap.gold(q, kinds) if bmap is not None else None
-            if any(x in _LEXICAL_LISTS for x in lists) and not ftsplan.query_tokens(text, tok):
+            if not ftsplan.query_tokens(text, tok):  # every arm scores such a query alike: an empty line
                 res, err, latency = {"mode": expected, "hits": [], "pool": []}, NO_WORDS, 0.0
             else:
                 kw = dict(k=k, max_chars=max_chars, kinds=kinds, target=target, lists=lists,

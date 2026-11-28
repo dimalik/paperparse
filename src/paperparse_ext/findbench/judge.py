@@ -135,7 +135,8 @@ def build_pool(runs: Path, queries: Sequence[dict], *, depth: int = 5, judgments
             if not line:
                 continue
             for h in line["hits"][:depths.get(qid, depth)]:
-                c = cand.setdefault(h["chunk_id"], {"best_rank": h["rank"], "variants": []})
+                c = cand.setdefault(h["chunk_id"], {"best_rank": h["rank"], "variants": [],
+                                                    "space": line.get("space") or "default"})
                 c["best_rank"] = min(c["best_rank"], h["rank"])
                 c["variants"].append(vname)
         gold = list((q.get("gold") or {}).get("chunk_ids") or [])
@@ -144,8 +145,11 @@ def build_pool(runs: Path, queries: Sequence[dict], *, depth: int = 5, judgments
         for cid, c in cand.items():
             if cid in judged.get(qid, {}):
                 continue
-            rows.append({"qid": qid, "type": q.get("type"), "query": judge_query(q), "chunk_id": cid,
-                         "gold": cid in gold, "best_rank": c["best_rank"], "variants": c["variants"]})
+            row = {"qid": qid, "type": q.get("type"), "query": judge_query(q), "chunk_id": cid,
+                   "gold": cid in gold, "best_rank": c["best_rank"], "variants": c["variants"]}
+            if c.get("space", "default") != "default":
+                row["space"] = c["space"]  # a chunk / db variant's record: judged from that store
+            rows.append(row)
     return rows
 
 
@@ -166,12 +170,13 @@ def _grade(resp: dict) -> int:
 
 def judge_pool(pool: Sequence[dict], store, out: Path, *, max_pairs: int = 2000,
                transport: Transport | None = None, prompt: str = JUDGE_PROMPT, judge: str = "qwen-local",
-               log=None, endpoints: Sequence[str] | None = None) -> dict:
+               log=None, endpoints: Sequence[str] | None = None, stores: dict | None = None) -> dict:
     """Grade unjudged pool pairs; append to ``out``; write ``flags.tsv`` beside it. ``endpoints``: chat
-    completion URLs, one worker each (more than one: concurrent)."""
+    completion URLs, one worker each. ``stores``: ``{space: store}`` — a pool row of a chunk / db variant
+    (``space``) is read from its own store."""
     if endpoints:
         return _judge_concurrent(pool, store, out, max_pairs=max_pairs, transport=transport, prompt=prompt,
-                                 judge=judge, log=log, endpoints=list(endpoints))
+                                 judge=judge, log=log, endpoints=list(endpoints), stores=stores)
     send = transport or http_transport
     out = Path(out)
     done = {(j["qid"], j["chunk_id"]): j.get("prompt_sha256") for j in _jsonl(out)}
@@ -227,7 +232,8 @@ class JudgeSystematic(ValueError):
     """The first answers all failed the same way (e.g. HTTP 400 on every request)."""
 
 
-def _judge_concurrent(pool, store, out: Path, *, max_pairs, transport, prompt, judge, log, endpoints) -> dict:
+def _judge_concurrent(pool, store, out: Path, *, max_pairs, transport, prompt, judge, log, endpoints,
+                      stores=None) -> dict:
     """One worker per endpoint over a shared queue; a pair judged with the same prompt sha256 is reused;
     a worker retires after ``RETIRE_AFTER`` consecutive failures and its pair goes back to the queue (at most
     ``MAX_ATTEMPTS`` tries per pair); ``JudgeSystematic`` when the first ``SYSTEMATIC_FIRST`` answers all failed
@@ -236,7 +242,14 @@ def _judge_concurrent(pool, store, out: Path, *, max_pairs, transport, prompt, j
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)
     done = {(j["qid"], j["chunk_id"]): j.get("prompt_sha256") for j in _jsonl(out)}
-    chunks = {r["chunk_id"]: store.get_chunk(r["chunk_id"]) for r in pool}  # the store stays on this thread
+    stores = stores or {}
+
+    def source(r):
+        return stores.get(r["space"]) if r.get("space") else store
+    chunks = {}
+    for r in pool:  # the stores stay on this thread
+        st = source(r)
+        chunks[r["chunk_id"]] = st.get_chunk(r["chunk_id"]) if st is not None else None
     todo: deque = deque()
     seen: set = set()
     n_missing = 0

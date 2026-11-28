@@ -192,3 +192,22 @@ def test_redo_keeps_fingerprinted_runs(idx, monkeypatch):
     monkeypatch.setattr(S, "search", lambda *a, **k: calls.append(1) or orig(*a, **k))
     assert run("run", "bench", "--index", idx, "--steps", "1", "--redo")[0] == 0
     assert calls == [] and (idx / "bench" / "runs" / "bm25.jsonl").read_text()
+
+
+def test_report_is_stable_and_names_stale_steps(idx):
+    import hashlib
+    assert run("run", "bench", "--index", idx)[0] == 0
+    h = lambda p: hashlib.sha256((idx / p).read_bytes()).hexdigest()  # noqa: E731
+    a = [h("bench/ladder.json"), h("bench/regress/variants.json"), h("bench/regress/queries.jsonl")]
+    assert run("run", "bench", "--index", idx, "--steps", "report")[0] == 0
+    assert [h("bench/ladder.json"), h("bench/regress/variants.json"), h("bench/regress/queries.jsonl")] == a
+    st = json.loads((idx / "bench" / "ladder.json").read_text())
+    k = sorted(st["steps"], key=int)[-1]
+    st["steps"][k]["chosen_in"] = {"arm": "other"}
+    (idx / "bench" / "ladder.json").write_text(json.dumps(st))
+    rc, out, _ = run("run", "bench", "--index", idx, "--steps", "report")
+    assert rc == 0 and out["numbers"]["stale_steps"] == [int(k)]
+    assert any(w.startswith("stale_steps") for w in out["warnings"])
+    assert "**Stale steps**" in (idx / "reports" / "bench.md").read_text()
+    st = json.loads((idx / "bench" / "ladder.json").read_text())
+    assert st["chosen"] == st["steps"][sorted((x for x in st["steps"] if x != k), key=int)[-1]]["chosen_after"]
