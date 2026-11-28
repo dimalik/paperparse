@@ -14,7 +14,7 @@
 #   scripts/paperparse-findbench add-set --index $PP_INDEX --file FILE --name QS-U
 R=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
 case "${1:-}" in
-  ladder|bakeoff|regress|audit-apply|add-set)
+  ladder|bakeoff|regress|audit-apply|add-set|sweep)
     exec "$R/.venv/bin/python" -m paperparse_ext.findbench.eval_cli "$@" ;;
 esac
 exec "$R/.venv/bin/python" -m paperparse_ext.findbench.sets_cli "$@"

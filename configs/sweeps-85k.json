@@ -1,0 +1,1355 @@
+{
+ "schema": "paperparse-sweeps/1",
+ "note": "Design part 2 §15.2 (DESIGN-20261127-indexing-85k-part2-sweeps.md). Written before the run; a sweep not in this file is not a result. min_gain and points are in points of the primary metric (0.01). Split: seed 20261127, 50 / 50 by connected unit; G150 and QS-U held out only.",
+ "split_seed": 20261127,
+ "sweeps": [
+  {
+   "joint": true,
+   "secondary": [
+    "p95:dense",
+    "p95:embed"
+   ],
+   "depends_on": [],
+   "needs": [
+    "embed:qwen3-embedding-0.6b",
+    "embed:qwen3-embedding-4b",
+    "embed:qwen3-embedding-8b"
+   ],
+   "tiebreak": [
+    {
+     "by": [
+      "embedder",
+      "dims",
+      "precision"
+     ],
+     "orders": {
+      "embedder": [
+       "qwen3-embedding-0.6b",
+       "qwen3-embedding-4b",
+       "qwen3-embedding-8b"
+      ],
+      "dims": [
+       256,
+       512,
+       1024,
+       2048,
+       "native"
+      ],
+      "precision": [
+       "binary",
+       "int8",
+       "float16"
+      ]
+     }
+    }
+   ],
+   "id": "S-E",
+   "title": "Embedder × dimension × precision (joint)",
+   "kind": "search",
+   "params": {
+    "embedder": [
+     "qwen3-embedding-0.6b",
+     "qwen3-embedding-4b",
+     "qwen3-embedding-8b"
+    ],
+    "dims": [
+     256,
+     512,
+     1024,
+     2048,
+     "native"
+    ],
+    "precision": [
+     "float16",
+     "int8",
+     "binary"
+    ]
+   },
+   "default": {
+    "embedder": "qwen3-embedding-0.6b",
+    "dims": 1024,
+    "precision": "float16"
+   },
+   "comparison": [
+    {
+     "embedder": "openai/text-embedding-3-small@1024",
+     "dims": "native",
+     "precision": "float16"
+    },
+    {
+     "embedder": "openai/text-embedding-3-large@1024",
+     "dims": "native",
+     "precision": "float16"
+    },
+    {
+     "embedder": "google/gemini-embedding-001@1536",
+     "dims": "native",
+     "precision": "float16"
+    }
+   ],
+   "base": {
+    "lists": [
+     "chunk-dense"
+    ],
+    "first_stage": "exact",
+    "text_form": "hdr"
+   },
+   "sets": {
+    "primary": [
+     "qs-g",
+     "qs-q",
+     "qs-s"
+    ],
+    "confirm": [
+     "qs-g",
+     "qs-q",
+     "qs-s",
+     "G-c"
+    ],
+    "must_not_lose": [
+     {
+      "sets": [
+       "qs-c",
+       "qs-l"
+      ],
+      "metric": "paper_recall@20"
+     }
+    ]
+   },
+   "primary_metric": "primary_ndcg@10",
+   "min_gain": {
+    "embedder": 5,
+    "dims": 1,
+    "precision": 1
+   },
+   "human_sign": true,
+   "binary_rescore": 1000,
+   "where": "S",
+   "recheck": true,
+   "recheck_fix": [
+    "dims",
+    "precision"
+   ],
+   "est_gpu_hours": 2.0,
+   "note": "native widths stored once (S, embed); every width and precision below is derived (L). Hosted arms are comparison only (never selected); their vectors are paid (--allow-hosted, $56 ceiling)."
+  },
+  {
+   "joint": false,
+   "secondary": [],
+   "depends_on": [],
+   "needs": "embed:qwen3-embedding-0.6b",
+   "tiebreak": [
+    {
+     "query_template": "none"
+    },
+    {
+     "query_template": [
+      "generic",
+      "nemo"
+     ]
+    }
+   ],
+   "id": "S-Q",
+   "title": "Query instruction / prefix form (adopted local arm)",
+   "kind": "search",
+   "params": {
+    "query_template": [
+     "none",
+     "paper",
+     "generic",
+     "nemo"
+    ]
+   },
+   "default": {
+    "query_template": "paper"
+   },
+   "base": {
+    "lists": [
+     "chunk-dense"
+    ],
+    "first_stage": "exact"
+   },
+   "sets": {
+    "primary": [
+     "qs-g",
+     "qs-q",
+     "qs-s"
+    ],
+    "confirm": [
+     "qs-g",
+     "qs-q",
+     "qs-s",
+     "G-c"
+    ],
+    "must_not_lose": [
+     {
+      "sets": [
+       "qs-c",
+       "qs-l"
+      ],
+      "metric": "paper_recall@20"
+     }
+    ]
+   },
+   "primary_metric": "primary_ndcg@10",
+   "min_gain": 2,
+   "where": "Lg",
+   "est_gpu_hours": 0.2,
+   "note": "per_target is not swept here: cached query vectors are keyed by text, not by target (one task per query text); the model card's template is the default arm."
+  },
+  {
+   "joint": true,
+   "secondary": [
+    "fail@20",
+    "primary_hit@5"
+   ],
+   "depends_on": [],
+   "needs": [
+    "rebuild:chunk",
+    "embed:qwen3-embedding-0.6b"
+   ],
+   "tiebreak": [
+    {
+     "by": [
+      "chunk.overlap",
+      "chunk.max_tokens"
+     ],
+     "orders": {
+      "chunk.max_tokens": [
+       800,
+       400,
+       200
+      ]
+     }
+    }
+   ],
+   "id": "S-C",
+   "title": "Chunk size × overlap (base chunker)",
+   "kind": "index",
+   "params": {
+    "chunk.max_tokens": [
+     200,
+     400,
+     800
+    ],
+    "chunk.overlap": [
+     0.0,
+     0.15
+    ]
+   },
+   "default": {
+    "chunk.max_tokens": 400,
+    "chunk.overlap": 0.0
+   },
+   "base": {
+    "lists": [
+     "chunk-bm25",
+     "chunk-dense"
+    ]
+   },
+   "sets": {
+    "primary": [
+     "qs-q",
+     "qs-g"
+    ],
+    "confirm": [
+     "qs-q",
+     "qs-g",
+     "G-c"
+    ],
+    "must_not_lose": []
+   },
+   "primary_metric": "primary_ndcg@10",
+   "min_gain": 3,
+   "where": "S",
+   "est_gpu_hours": 3.0,
+   "note": "arms are scored through gold.block_ids mapped to each variant's records (corpus.chunks.<NAME>.sqlite)"
+  },
+  {
+   "joint": false,
+   "secondary": [
+    "fail@20"
+   ],
+   "depends_on": [],
+   "needs": [
+    "embed:qwen3-embedding-0.6b",
+    "llm"
+   ],
+   "tiebreak": [
+    {
+     "text_form": "nohdr"
+    },
+    {
+     "text_form": "hdr_llm"
+    }
+   ],
+   "id": "S-H",
+   "title": "Header form",
+   "kind": "search",
+   "params": {
+    "text_form": [
+     "nohdr",
+     "hdr",
+     "hdr_llm"
+    ]
+   },
+   "default": {
+    "text_form": "hdr"
+   },
+   "base": {
+    "lists": [
+     "chunk-dense"
+    ],
+    "first_stage": "exact"
+   },
+   "sets": {
+    "primary": [
+     "qs-g",
+     "qs-q",
+     "qs-s"
+    ],
+    "confirm": [
+     "qs-g",
+     "qs-q",
+     "qs-s",
+     "G-c"
+    ],
+    "must_not_lose": []
+   },
+   "primary_metric": "primary_ndcg@10",
+   "min_gain": 3,
+   "where": "S",
+   "est_gpu_hours": 15.0,
+   "note": "the -20 % top-20-failure branch is the ladder's header gate (gates.header); this sweep decides on nDCG@10"
+  },
+  {
+   "joint": false,
+   "secondary": [],
+   "depends_on": [],
+   "needs": "none",
+   "tiebreak": [
+    {
+     "changed_to": false
+    }
+   ],
+   "id": "S-T",
+   "title": "Record types on / off around the current configuration",
+   "kind": "search",
+   "params": {
+    "kinds.section": [
+     true,
+     false
+    ],
+    "lists.row-bm25": [
+     true,
+     false
+    ],
+    "lists.row-dense": [
+     true,
+     false
+    ],
+    "lists.cited-bm25": [
+     true,
+     false
+    ],
+    "lists.cited-dense": [
+     true,
+     false
+    ],
+    "lists.card-bm25": [
+     true,
+     false
+    ],
+    "lists.card-dense": [
+     true,
+     false
+    ],
+    "lists.facet": [
+     true,
+     false
+    ]
+   },
+   "default": {
+    "kinds.section": "@base",
+    "lists.row-bm25": "@base",
+    "lists.row-dense": "@base",
+    "lists.cited-bm25": "@base",
+    "lists.cited-dense": "@base",
+    "lists.card-bm25": "@base",
+    "lists.card-dense": "@base",
+    "lists.facet": "@base"
+   },
+   "sets": {
+    "primary": [
+     "qs-g",
+     "qs-q",
+     "qs-s"
+    ],
+    "confirm": [
+     "qs-g",
+     "qs-q",
+     "qs-s",
+     "G-c"
+    ],
+    "must_not_lose": [
+     {
+      "sets": [
+       "qs-c",
+       "qs-l"
+      ],
+      "metric": "paper_recall@20"
+     },
+     {
+      "sets": [
+       "qs-r"
+      ],
+      "metric": "primary_hit@5"
+     }
+    ]
+   },
+   "primary_metric": "primary_ndcg@10",
+   "min_gain": 3,
+   "where": "L",
+   "est_gpu_hours": 0.0,
+   "note": "each switch toggled once around the current configuration (leave-one-out of what is on, add-one of what is off); equation_dense is an embedding setting (re-embed) and is not swept here"
+  },
+  {
+   "joint": false,
+   "secondary": [],
+   "depends_on": [],
+   "needs": "none",
+   "tiebreak": [
+    {
+     "by": [
+      "bm25_weights.title",
+      "bm25_weights.path",
+      "bm25_weights.context"
+     ]
+    }
+   ],
+   "id": "S-B1",
+   "title": "BM25 column weights",
+   "kind": "search",
+   "params": {
+    "bm25_weights.title": [
+     1,
+     2,
+     4,
+     8
+    ],
+    "bm25_weights.path": [
+     1,
+     2,
+     4
+    ],
+    "bm25_weights.context": [
+     0,
+     0.5,
+     1
+    ]
+   },
+   "default": {
+    "bm25_weights.title": 2,
+    "bm25_weights.path": 2,
+    "bm25_weights.context": 1
+   },
+   "sets": {
+    "primary": [
+     "qs-g",
+     "qs-q",
+     "qs-s"
+    ],
+    "confirm": [
+     "qs-g",
+     "qs-q",
+     "qs-s",
+     "G-c"
+    ],
+    "must_not_lose": [
+     {
+      "sets": [
+       "qs-c",
+       "qs-l"
+      ],
+      "metric": "paper_recall@20"
+     }
+    ]
+   },
+   "primary_metric": "primary_ndcg@10",
+   "min_gain": 2,
+   "human_sign": true,
+   "where": "L"
+  },
+  {
+   "joint": true,
+   "secondary": [
+    "p95:fts",
+    "p95"
+   ],
+   "depends_on": [],
+   "needs": "none",
+   "tiebreak": [],
+   "id": "S-B2",
+   "title": "BM25 k1, b (re-scored top 1 000)",
+   "kind": "search",
+   "params": {
+    "bm25_k1": [
+     0.6,
+     0.9,
+     1.2,
+     1.6,
+     2.0
+    ],
+    "bm25_b": [
+     0.3,
+     0.5,
+     0.75,
+     0.9
+    ]
+   },
+   "default": {
+    "bm25_k1": 1.2,
+    "bm25_b": 0.75
+   },
+   "sets": {
+    "primary": [
+     "qs-g",
+     "qs-q",
+     "qs-s"
+    ],
+    "confirm": [
+     "qs-g",
+     "qs-q",
+     "qs-s",
+     "G-c"
+    ],
+    "must_not_lose": [
+     {
+      "sets": [
+       "qs-c",
+       "qs-l"
+      ],
+      "metric": "paper_recall@20"
+     }
+    ]
+   },
+   "primary_metric": "primary_ndcg@10",
+   "min_gain": 2,
+   "human_sign": true,
+   "max_added_p95_ms": 50,
+   "where": "L"
+  },
+  {
+   "joint": false,
+   "secondary": [],
+   "depends_on": [],
+   "needs": "rebuild:lex",
+   "tiebreak": [
+    {
+     "tokenizer": "unicode61 remove_diacritics 2 tokenchars '-_'"
+    }
+   ],
+   "id": "S-B3",
+   "title": "Tokenizer",
+   "kind": "index",
+   "params": {
+    "tokenizer": [
+     "unicode61 remove_diacritics 2",
+     "porter unicode61 remove_diacritics 2",
+     "unicode61 remove_diacritics 2 tokenchars '-_'"
+    ]
+   },
+   "default": {
+    "tokenizer": "unicode61 remove_diacritics 2"
+   },
+   "sets": {
+    "primary": [
+     "qs-g",
+     "qs-q",
+     "qs-s"
+    ],
+    "confirm": [
+     "qs-g",
+     "qs-q",
+     "qs-s",
+     "G-c"
+    ],
+    "must_not_lose": [
+     {
+      "sets": [
+       "qs-k"
+      ],
+      "metric": "primary_hit@1",
+      "points": 0
+     }
+    ]
+   },
+   "primary_metric": "primary_ndcg@10",
+   "min_gain": 2,
+   "human_sign": true,
+   "where": "L"
+  },
+  {
+   "joint": false,
+   "secondary": [
+    "p95",
+    "p95:planner"
+   ],
+   "depends_on": [],
+   "needs": "none",
+   "tiebreak": [
+    {
+     "by": [
+      "planner_budget",
+      "planner_max_df"
+     ]
+    }
+   ],
+   "id": "S-B4",
+   "title": "Planner postings budget",
+   "kind": "search",
+   "rule": "noninferior",
+   "params": {
+    "planner_budget": [
+     100000,
+     200000,
+     400000,
+     800000,
+     "off"
+    ],
+    "planner_max_df": [
+     0.1,
+     0.2,
+     0.4
+    ]
+   },
+   "default": {
+    "planner_budget": 400000,
+    "planner_max_df": 0.2
+   },
+   "reference": {
+    "planner_budget": "off"
+   },
+   "base": {
+    "lists": [
+     "chunk-bm25"
+    ]
+   },
+   "sets": {
+    "primary": [
+     "qs-g",
+     "qs-q",
+     "qs-s",
+     "qs-c",
+     "qs-l"
+    ],
+    "confirm": [
+     "qs-g",
+     "qs-q",
+     "qs-s",
+     "G-c",
+     "qs-c",
+     "qs-l",
+     "G-a",
+     "G-b"
+    ],
+    "must_not_lose": []
+   },
+   "primary_metric": "ref_agree@50",
+   "min_gain": 0,
+   "max_loss": 1,
+   "where": "L",
+   "resweep_on_full": true
+  },
+  {
+   "joint": true,
+   "secondary": [],
+   "depends_on": [],
+   "needs": "none",
+   "tiebreak": [
+    {
+     "fusion": "rrf",
+     "rrf_k": 60
+    },
+    {
+     "fusion": "rrf"
+    },
+    {
+     "fusion": "wrrf"
+    },
+    {
+     "fusion": [
+      "convex_minmax",
+      "convex_z"
+     ]
+    }
+   ],
+   "id": "S-F1",
+   "title": "Fusion form × BM25-vs-dense weight (joint)",
+   "kind": "search",
+   "params": {
+    "fusion": [
+     "rrf",
+     "wrrf",
+     "convex_minmax",
+     "convex_z"
+    ],
+    "rrf_k": [
+     10,
+     30,
+     60,
+     100
+    ],
+    "list_weights.chunk-dense": [
+     0.4286,
+     0.6667,
+     1.0,
+     1.5,
+     2.3333,
+     4.0
+    ]
+   },
+   "default": {
+    "fusion": "rrf",
+    "rrf_k": 60,
+    "list_weights.chunk-dense": 1.0
+   },
+   "constraints": [
+    {
+     "if": {
+      "fusion": "rrf"
+     },
+     "then": {
+      "list_weights.chunk-dense": [
+       1.0
+      ]
+     }
+    },
+    {
+     "if": {
+      "fusion": [
+       "convex_minmax",
+       "convex_z"
+      ]
+     },
+     "then": {
+      "rrf_k": [
+       60
+      ]
+     }
+    }
+   ],
+   "base": {
+    "lists": [
+     "chunk-bm25",
+     "chunk-dense"
+    ]
+   },
+   "sets": {
+    "primary": [
+     "qs-g",
+     "qs-q",
+     "qs-s"
+    ],
+    "confirm": [
+     "qs-g",
+     "qs-q",
+     "qs-s",
+     "G-c"
+    ],
+    "must_not_lose": [
+     {
+      "sets": [
+       "qs-c",
+       "qs-l"
+      ],
+      "metric": "paper_recall@20"
+     }
+    ]
+   },
+   "primary_metric": "primary_ndcg@10",
+   "min_gain": 2,
+   "human_sign": true,
+   "where": "L",
+   "recheck": true,
+   "note": "list_weights.chunk-dense is the dense : BM25 ratio w / (1 − w) for a dense share w = 0.3 … 0.8 (BM25 weight 1), so w = 0.5 is the default 1.0 and the default arm's output is unchanged"
+  },
+  {
+   "joint": false,
+   "secondary": [],
+   "depends_on": [],
+   "needs": "none",
+   "tiebreak": [
+    {
+     "changed_to": 0
+    }
+   ],
+   "id": "S-F2",
+   "title": "Per-list weights (two passes)",
+   "kind": "search",
+   "passes": 2,
+   "params": {
+    "list_weights.card-bm25": [
+     0,
+     0.5,
+     1,
+     2
+    ],
+    "list_weights.card-dense": [
+     0,
+     0.5,
+     1,
+     2
+    ],
+    "list_weights.cited-bm25": [
+     0,
+     0.5,
+     1,
+     2
+    ],
+    "list_weights.cited-dense": [
+     0,
+     0.5,
+     1,
+     2
+    ],
+    "list_weights.row-bm25": [
+     0,
+     0.5,
+     1,
+     2
+    ],
+    "list_weights.facet": [
+     0,
+     0.5,
+     1,
+     2
+    ]
+   },
+   "default": {
+    "list_weights.card-bm25": 1,
+    "list_weights.card-dense": 1,
+    "list_weights.cited-bm25": 1,
+    "list_weights.cited-dense": 1,
+    "list_weights.row-bm25": 1,
+    "list_weights.facet": 1
+   },
+   "sets": {
+    "primary": [
+     "qs-g",
+     "qs-q",
+     "qs-s",
+     "qs-c",
+     "qs-l"
+    ],
+    "confirm": [
+     "qs-g",
+     "qs-q",
+     "qs-s",
+     "G-c",
+     "qs-c",
+     "qs-l",
+     "G-a",
+     "G-b"
+    ],
+    "must_not_lose": []
+   },
+   "primary_metric": "primary_ndcg@10",
+   "min_gain": 2,
+   "where": "L",
+   "note": "a weight on a list the configuration does not use changes nothing (tied with the default); section records are a kind, not a list (S-T)"
+  },
+  {
+   "joint": false,
+   "secondary": [
+    "primary_ndcg@10",
+    "p95"
+   ],
+   "depends_on": [],
+   "needs": "none",
+   "tiebreak": [
+    {
+     "by": [
+      "pool"
+     ]
+    }
+   ],
+   "id": "S-P",
+   "title": "Candidate depth per list",
+   "kind": "search",
+   "params": {
+    "pool": [
+     25,
+     50,
+     100,
+     200,
+     400
+    ]
+   },
+   "default": {
+    "pool": 100
+   },
+   "sets": {
+    "primary": [
+     "qs-g",
+     "qs-q",
+     "qs-s",
+     "qs-c",
+     "qs-l"
+    ],
+    "confirm": [
+     "qs-g",
+     "qs-q",
+     "qs-s",
+     "G-c",
+     "qs-c",
+     "qs-l",
+     "G-a",
+     "G-b"
+    ],
+    "must_not_lose": []
+   },
+   "primary_metric": "recall@100",
+   "min_gain": 2,
+   "where": "L",
+   "resweep_on_full": true,
+   "note": "default 100 = the ladder's base pool (findbench ladder BASE_POOL), not the 50 of [D85]"
+  },
+  {
+   "joint": false,
+   "secondary": [],
+   "depends_on": [],
+   "needs": "none",
+   "tiebreak": [],
+   "id": "S-A",
+   "title": "Paper aggregation",
+   "kind": "search",
+   "params": {
+    "agg": [
+     "max",
+     "sum3",
+     "mean3",
+     "sumlog"
+    ]
+   },
+   "default": {
+    "agg": "max"
+   },
+   "sets": {
+    "primary": [
+     "qs-c",
+     "qs-l"
+    ],
+    "confirm": [
+     "qs-c",
+     "qs-l",
+     "G-a",
+     "G-b"
+    ],
+    "must_not_lose": [
+     {
+      "sets": [
+       "qs-c",
+       "qs-l"
+      ],
+      "metric": "paper_ndcg@10"
+     }
+    ]
+   },
+   "primary_metric": "paper_recall@20",
+   "min_gain": 2,
+   "where": "L"
+  },
+  {
+   "joint": false,
+   "secondary": [],
+   "depends_on": [],
+   "needs": "none",
+   "tiebreak": [
+    {
+     "card_profile": "card0"
+    },
+    {
+     "facet_score": "count"
+    }
+   ],
+   "id": "S-K",
+   "title": "Facet and keyword weighting",
+   "kind": "search",
+   "params": {
+    "facet_score": [
+     "idf",
+     "count",
+     "idf_kind"
+    ],
+    "card_keywords": [
+     "all",
+     "in_text"
+    ],
+    "card_profile": [
+     "card0",
+     "card1"
+    ]
+   },
+   "default": {
+    "facet_score": "idf",
+    "card_keywords": "all",
+    "card_profile": "@base"
+   },
+   "sets": {
+    "primary": [
+     "qs-c",
+     "qs-l"
+    ],
+    "confirm": [
+     "qs-c",
+     "qs-l",
+     "G-a",
+     "G-b"
+    ],
+    "human_only": true,
+    "must_not_lose": []
+   },
+   "primary_metric": "paper_recall@20",
+   "min_gain": 3,
+   "where": "L"
+  },
+  {
+   "joint": false,
+   "secondary": [
+    "p95",
+    "ram",
+    "build"
+   ],
+   "depends_on": [],
+   "needs": "rebuild:ann",
+   "tiebreak": [
+    {
+     "by": [
+      "ann.type"
+     ]
+    }
+   ],
+   "id": "S-N",
+   "title": "First-stage index parameters",
+   "kind": "first_stage",
+   "rule": "first_stage",
+   "params": {
+    "ann.type": [
+     "binary",
+     "ivfpq",
+     "hnsw"
+    ],
+    "ann.hnsw.M": [
+     16,
+     32,
+     48
+    ],
+    "ann.hnsw.efConstruction": [
+     100,
+     200,
+     400
+    ],
+    "ann.hnsw.efSearch": [
+     64,
+     128,
+     256,
+     512
+    ],
+    "ann.ivfpq.nlist": [
+     4096,
+     16384,
+     65536
+    ],
+    "ann.ivfpq.m": [
+     64,
+     128,
+     256
+    ],
+    "ann.ivfpq.nprobe": [
+     16,
+     32,
+     64,
+     128,
+     256
+    ],
+    "ann.binary.rescore": [
+     200,
+     1000,
+     4000
+    ]
+   },
+   "default": {
+    "ann.type": "hnsw",
+    "ann.hnsw.M": 32,
+    "ann.hnsw.efConstruction": 200,
+    "ann.hnsw.efSearch": 128,
+    "ann.ivfpq.nlist": 16384,
+    "ann.ivfpq.m": 128,
+    "ann.ivfpq.nprobe": 64,
+    "ann.binary.rescore": 1000
+   },
+   "floors": {
+    "recall_at_100": 0.95,
+    "recall_at_10": 0.97
+   },
+   "sets": {
+    "primary": [],
+    "must_not_lose": []
+   },
+   "primary_metric": "ann_recall@100",
+   "min_gain": 0,
+   "where": "S",
+   "resweep_on_full": true,
+   "est_gpu_hours": 0.0,
+   "note": "the exact-rescore depth grid (200 / 500 / 1 000) is not crossed with the builds: 3× would exceed the ann stage's 64 combinations per type; the type default rescoring is used"
+  },
+  {
+   "joint": true,
+   "secondary": [
+    "p95:rerank"
+   ],
+   "depends_on": [],
+   "needs": [
+    "rerank:rerank-qwen3-4b",
+    "rerank:rerank-nemotron-8b",
+    "rerank:rerank-qwen3-8b"
+   ],
+   "tiebreak": [
+    {
+     "by": [
+      "rerank_model",
+      "rerank_pool"
+     ]
+    }
+   ],
+   "id": "S-R",
+   "title": "Reranker model × pool (joint)",
+   "kind": "search",
+   "params": {
+    "rerank_model": [
+     "none",
+     "qwen3-reranker-4b",
+     "nemotron-3.5-rerank-8b",
+     "qwen3-reranker-8b"
+    ],
+    "rerank_pool": [
+     20,
+     50,
+     100,
+     200
+    ]
+   },
+   "default": {
+    "rerank_model": "none",
+    "rerank_pool": 100
+   },
+   "constraints": [
+    {
+     "if": {
+      "rerank_model": "none"
+     },
+     "then": {
+      "rerank_pool": [
+       100
+      ]
+     }
+    }
+   ],
+   "sets": {
+    "primary": [
+     "qs-g",
+     "qs-q",
+     "qs-s",
+     "qs-c",
+     "qs-l"
+    ],
+    "confirm": [
+     "qs-g",
+     "qs-q",
+     "qs-s",
+     "G-c",
+     "qs-c",
+     "qs-l",
+     "G-a",
+     "G-b"
+    ],
+    "must_not_lose": []
+   },
+   "primary_metric": "primary_ndcg@10",
+   "min_gain": 3,
+   "where": "S",
+   "est_gpu_hours": 12.0,
+   "note": "every arm, R-0 included, shares one first stage: pool = 200 (C-rules PKG-179)"
+  },
+  {
+   "joint": false,
+   "secondary": [
+    "p95:rerank"
+   ],
+   "depends_on": [
+    "S-R"
+   ],
+   "needs": "rerank:rerank-qwen3-4b",
+   "tiebreak": [
+    {
+     "by": [
+      "rerank_input",
+      "rerank_doc_chars"
+     ]
+    }
+   ],
+   "id": "S-R2",
+   "title": "Rerank input form and document cut (adopted model)",
+   "kind": "search",
+   "params": {
+    "rerank_input": [
+     "plain",
+     "labelled",
+     "alex"
+    ],
+    "rerank_doc_chars": [
+     1000,
+     2000,
+     4000
+    ]
+   },
+   "default": {
+    "rerank_input": "plain",
+    "rerank_doc_chars": 2000
+   },
+   "requires": {
+    "rerank": true
+   },
+   "sets": {
+    "primary": [
+     "qs-g",
+     "qs-q",
+     "qs-s",
+     "qs-c",
+     "qs-l"
+    ],
+    "confirm": [
+     "qs-g",
+     "qs-q",
+     "qs-s",
+     "G-c",
+     "qs-c",
+     "qs-l",
+     "G-a",
+     "G-b"
+    ],
+    "must_not_lose": []
+   },
+   "primary_metric": "primary_ndcg@10",
+   "min_gain": 3,
+   "where": "S",
+   "est_gpu_hours": 3.0
+  },
+  {
+   "joint": false,
+   "secondary": [],
+   "depends_on": [],
+   "needs": "none",
+   "tiebreak": [
+    {
+     "graph.enabled": false
+    },
+    {
+     "graph.hops": 1,
+     "by": [
+      "graph.per_seed"
+     ]
+    }
+   ],
+   "id": "S-X",
+   "title": "Citation expansion (retrieval-only proxy)",
+   "kind": "graph",
+   "rule": "graph",
+   "params": {
+    "graph.enabled": [
+     true,
+     false
+    ],
+    "graph.seeds": [
+     5,
+     10,
+     20
+    ],
+    "graph.hops": [
+     1,
+     2
+    ],
+    "graph.per_seed": [
+     10,
+     25,
+     50,
+     100
+    ],
+    "graph.damping": [
+     0,
+     0.5,
+     1
+    ],
+    "graph.hub_percentile": [
+     99.0,
+     99.9
+    ]
+   },
+   "default": {
+    "graph.enabled": true,
+    "graph.seeds": 10,
+    "graph.hops": 1,
+    "graph.per_seed": 50,
+    "graph.damping": 1,
+    "graph.hub_percentile": 99.9
+   },
+   "sets": {
+    "primary": [
+     "qs-c",
+     "qs-l"
+    ],
+    "confirm": [
+     "qs-c",
+     "qs-l",
+     "G-a",
+     "G-b"
+    ],
+    "must_not_lose": [
+     {
+      "sets": [
+       "qs-c",
+       "qs-l"
+      ],
+      "metric": "graph_precision@20",
+      "points": 5
+     }
+    ]
+   },
+   "primary_metric": "graph_recall@100",
+   "min_gain": 5,
+   "where": "L"
+  },
+  {
+   "joint": false,
+   "secondary": [],
+   "depends_on": [],
+   "needs": "llm",
+   "tiebreak": [],
+   "id": "S-J",
+   "title": "Judge agreement (a check on the instrument, not a tunable)",
+   "kind": "check",
+   "rule": "check",
+   "params": {},
+   "default": {},
+   "sets": {
+    "primary": [],
+    "must_not_lose": []
+   },
+   "primary_metric": "kappa",
+   "min_gain": 0,
+   "threshold": 0.6,
+   "where": "L"
+  }
+ ]
+}

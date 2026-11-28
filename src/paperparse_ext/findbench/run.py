@@ -327,7 +327,8 @@ POOL_KEEP = 200       # fused units kept per line for Recall@pool / Recall@100
 V3_MODES = ("bm25", "dense", "hybrid")
 V3_KEYS = {"name", "step", "target_from_query", "target", "lists", "mode", "embedder", "vector_form", "text_form",
            "first_stage", "card_profile", "agg", "rerank", "sets", "baseline", "params", "db", "chunk_variant",
-           "vector_set", "pool", "add_kinds", "paper_mode", "planner", "query_field", "note", "derived_from"}
+           "vector_set", "pool", "add_kinds", "paper_mode", "planner", "query_field", "note", "derived_from",
+           "query_template"}
 TEXT_FORMS = ("hdr", "nohdr", "hdr_llm", "hdr_ctx")
 FIRST_STAGE_TYPES = (None, "exact", "flat", "hnsw", "binary", "ivfpq")
 # query target -> (search target, kinds); kinds None = the target's own (corpus.search.TARGET_KINDS)
@@ -698,13 +699,20 @@ def content_signature(store, v: dict, vset: str | None) -> dict:
 
     lists = set(v.get("lists") or [])
     sig: dict = {"format": FINDBENCH_FORMAT}
-    sig["lex"] = (manifest("lex") or file_sig(Path(store.path))) if getattr(store, "path", None) else None
+    if getattr(store, "path", None):  # a db variant reads its own file: its own manifest ``lex.<name>``
+        db = v.get("db")
+        sig["lex"] = (manifest(f"lex.{db}") if db else manifest("lex")) or file_sig(Path(store.path))
+        if v.get("chunk_variant"):
+            sig["chunk_variant"] = manifest(f"chunk.{v['chunk_variant']}")
+    else:
+        sig["lex"] = None
     dense = {x for x in lists if x.endswith("-dense")}
     if dense and v.get("embedder"):
         name = vset or vector_set_of({"embedder": v["embedder"]})
-        mp = root / "vectors" / name / "meta.json"
-        sig["vectors"] = hashlib.sha256(mp.read_bytes()).hexdigest() if mp.is_file() else None
+        sig["vectors"] = vector_content_signature(root / "vectors" / name)
         sig["qvec_tag"] = _model_tag(v["embedder"])
+        if v.get("query_template"):
+            sig["query_template"] = v["query_template"]
         fs = v.get("first_stage")
         if fs and fs not in ("exact", "flat"):
             d = root / "ann" / name / fs
@@ -717,6 +725,52 @@ def content_signature(store, v: dict, vset: str | None) -> dict:
     if lists & {"cited-bm25", "cited-dense", "row-bm25", "row-dense"}:
         sig["chunk"] = manifest("chunk")
     return sig
+
+
+def vector_content_signature(vdir: Path) -> str | None:
+    """What a vector set holds by content: its shard, delta and tombstone hashes, width and dtype (not the
+    whole ``meta.json``: a price, template or profile note edited there never forces a rerun)."""
+    mp = Path(vdir) / "meta.json"
+    if not mp.is_file():
+        return None
+    try:
+        m = json.loads(mp.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return "unreadable"
+
+    def parts(key):
+        return [{x: e.get(x) for x in ("name", "n", "sha256", "ids_sha256", "rows_sha256")}
+                for e in (m.get(key) or []) if isinstance(e, dict)]
+    tomb = m.get("tombstones")
+    if isinstance(tomb, dict):
+        tomb = {x: tomb.get(x) for x in ("n", "sha256", "file") if x in tomb}
+    return _sha(_norm({"shards": parts("shards"), "deltas": parts("deltas"), "extra": parts("extra"),
+                       "tombstones": tomb, "dim": m.get("dim"), "dtype": m.get("dtype"),
+                       "derived_from": m.get("derived_from")}))
+
+
+def space_db(root: Path, space: str | None) -> Path:
+    """The SQLite file of a run line's ``space`` (PKG-186 convention): ``default`` → ``corpus.sqlite``; a chunk
+    variant ``chunk:<NAME>`` → ``corpus.chunks.<NAME>.sqlite`` (its records, loaded from ``chunks.<NAME>/`` by
+    ``sweep_index.ensure_chunk_db``); a lexical db variant ``<NAME>`` → ``corpus.<NAME>.sqlite`` (``run lex
+    --variant NAME``; a variant name never contains a dot, so the two never collide)."""
+    root = Path(root)
+    if not space or space == "default":
+        return root / "corpus.sqlite"
+    if space.startswith("chunk:"):
+        return root / f"corpus.chunks.{space.split(':', 1)[1]}.sqlite"
+    return root / f"corpus.{space}.sqlite"
+
+
+def open_space_stores(root: Path, spaces) -> dict:
+    """``{space: store}`` for every non-default space whose file exists (``space_db``)."""
+    from paperparse_ext.corpus.db import open_db
+    out = {}
+    for sp in sorted({s for s in spaces if s and s != "default"}):
+        f = space_db(root, sp)
+        if f.is_file():
+            out[sp] = open_db(f)
+    return out
 
 
 def variant_fingerprint(v: dict, resolved: dict, vset: str | None, build_id, *, k: int, max_chars: int,
@@ -848,6 +902,11 @@ def run_variants(store, queries: Sequence[dict], variants: Sequence[dict], out: 
                 vm.update(status="failed", reason=f"embedder {getattr(emb, 'model_id', None)!r} is not the requested "
                                                   f"{v['embedder']!r} (no substituted model)")
                 continue
+            if v.get("query_template") and getattr(emb, "template", None) != v["query_template"]:
+                vm.update(status="failed", reason=f"embedder template {getattr(emb, 'template', None)!r} is not the "
+                                                  f"requested {v['query_template']!r}")
+                continue
+            vm["embedder"]["template"] = getattr(emb, "template", None)
         rr = v.get("rerank")
         reranker = None
         if rr:

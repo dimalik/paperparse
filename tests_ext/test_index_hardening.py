@@ -345,7 +345,8 @@ def test_framework_code_is_hashed_and_manifests_record_git(tmp_path, monkeypatch
                               ("QUALITY_FORMAT", "REFS_FORMAT", "SHARD_FORMAT", "TABLE_GRID_FORMAT", "FILTER_FORMAT",
                                "SETS_FORMAT")),  # PKG-180: private builders whole; shared modules via SETS_FORMAT
                 "bench": ({"stage_bench.py", "ladder.py", "gates.py", "regress.py", "bakeoff.py"},
-                          ("FINDBENCH_FORMAT",))}  # PKG-181: private modules whole; shared ones via FINDBENCH_FORMAT
+                          ("FINDBENCH_FORMAT",)),  # PKG-181: private modules whole; shared ones via FINDBENCH_FORMAT
+                "sweeps": ({"stage_sweeps.py"}, ())}  # PKG-186: an evaluation stage (state is fingerprinted)
     for s in stages.registry(reload=True):
         st = s.load()
         files = {p.name for p in st.code_files()}
@@ -430,7 +431,7 @@ def test_a_stage_with_broken_imports_cannot_break_status_or_gate(tmp_path, monke
     (extra / "stage_heavy.py").write_text(textwrap.dedent("""
         import a_module_that_does_not_exist_here  # noqa: F401
         NAME = "heavy"
-        ORDER = 95
+        ORDER = 99
         NEEDS = ["chunk"]
     """))
     monkeypatch.setattr(pkg, "__path__", [*pkg.__path__, str(extra)])

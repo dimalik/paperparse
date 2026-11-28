@@ -303,12 +303,10 @@ def _judge(root: Path, store, queries, ctx: Context) -> dict:
         if down:
             raise StageError("service", f"judge server(s) not answering: {'; '.join(down)}: start them and rerun "
                                         f"`run bench --steps judge`", EXIT_SERVICE)
-    from ..corpus.db import open_db
-    stores = {}
-    for sp in sorted({r["space"] for r in pool if r.get("space")}):  # a db variant's records from its own file
-        f = root / f"corpus.{sp}.sqlite"
-        if not sp.startswith("chunk:") and f.is_file():
-            stores[sp] = open_db(f)
+    from ..findbench.run import open_space_stores
+    # a chunk / db variant's records from its own file (findbench.run.space_db: corpus.<name>.sqlite,
+    # corpus.chunks.<name>.sqlite)
+    stores = open_space_stores(root, {r["space"] for r in pool if r.get("space")})
     try:
         res = judge_pool(pool, store, out, max_pairs=10 ** 9, endpoints=eps, log=ctx.log, stores=stores)
     except JudgeDown as e:

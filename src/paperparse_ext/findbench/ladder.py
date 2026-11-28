@@ -485,7 +485,8 @@ def derive_vector_set(root: Path, src_set: str, *, dims: int | None = None, int8
     origin = {"set": src_set, "shards": [(s["name"], s["sha256"]) for s in sm["shards"]], "dims": dims,
               "int8": bool(int8), "sample": sample if int8 else None, "seed": seed if int8 else None}
     dm = VecStore(dst_dir).meta() if dst_dir.is_dir() else {}
-    if dm.get("derived_from") == origin and len(dm.get("shards") or []) == len(sm["shards"]):
+    # compared in JSON form (the stored origin has lists where ``origin`` has tuples: PKG-186 found it rebuilt)
+    if dm.get("derived_from") == json.loads(json.dumps(origin)) and len(dm.get("shards") or []) == len(sm["shards"]):
         return name
     width = int(sm.get("dim") or 0)
     if dims and dims > width:
@@ -536,7 +537,8 @@ def derive_vector_set(root: Path, src_set: str, *, dims: int | None = None, int8
 # --- query vectors -------------------------------------------------------------------------------
 
 def embed_qvecs(root: Path, model_id: str, queries: Sequence[dict], *, endpoints: Sequence[str] | None = None,
-                index: str | None = None, transport=None, budget=None, allow_hosted: bool = False, log=None) -> dict:
+                index: str | None = None, transport=None, budget=None, allow_hosted: bool = False, log=None,
+                template: str | None = None) -> dict:
     """Embed the queries' texts for ``model_id`` into ``bench/sets/qvecs`` (only the missing ones).
     Local arms: a local endpoint only (``endpoints`` or the serve profile's running servers); a hosted
     fallback is refused (no substituted model). Hosted arms only with ``allow_hosted`` (the bake-off,
@@ -546,7 +548,7 @@ def embed_qvecs(root: Path, model_id: str, queries: Sequence[dict], *, endpoints
     cache = QvecCache(Path(root) / QVECS_DIR)
     sp = models.spec(model_id)
     texts = query_texts(queries)
-    sent = {cache.key(sp.query_text(t), model_id): sp.query_text(t) for t in texts}
+    sent = {cache.key(sp.query_text(t, template), model_id): sp.query_text(t, template) for t in texts}  # S-Q: template
     idx, _ = cache.load(model_id)
     todo = [(k, t) for k, t in sorted(sent.items()) if k not in idx]
     res = {"model": model_id, "source": None, "embedded": 0, "cached": len(sent) - len(todo), "cost_usd": 0.0}
@@ -793,9 +795,18 @@ def run_ladder(root: Path, store, steps: Sequence[int], *, queries: Sequence[dic
                     derive_vector_set(root, src, dims=vf.get("dims"), int8=vf.get("dtype") == "int8")
         run_now = [v for v in variants if step != 10 or not v.get("rerank")
                    or (v["rerank"].get("endpoint_profile") == rerank_profile)]
-        meta = run_variants(store, queries, run_now, root / RUNS_DIR, embedders=_embedders(root, run_now, inv),
-                            rerankers=_rerankers(run_now, endpoints=rerank_endpoints, index=str(root),
-                                                 transport=rerank_transport), log=log, clock=clock) if run_now else {}
+        from .run import open_space_stores
+        spaces = {v["db"] if v.get("db") else f"chunk:{v['chunk_variant']}" for v in run_now
+                  if v.get("db") or v.get("chunk_variant")}
+        vstores = open_space_stores(root, spaces)  # chunk / db variant arms (findbench.run.space_db)
+        try:
+            meta = run_variants(store, queries, run_now, root / RUNS_DIR, embedders=_embedders(root, run_now, inv),
+                                rerankers=_rerankers(run_now, endpoints=rerank_endpoints, index=str(root),
+                                                     transport=rerank_transport), stores=vstores, log=log,
+                                clock=clock) if run_now else {}
+        finally:
+            for st_ in vstores.values():
+                st_.close()
         ev = G.Evidence.load(root, queries, judged=judged, links=links)
         gres, after = decide(step, ev, cin, inv, variants) if variants else ([], dict(cin))
         prev_status = (state["steps"].get(str(step)) or {}).get("status") or {}

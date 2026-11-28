@@ -130,6 +130,14 @@ def _build() -> argparse.ArgumentParser:
     p.add_argument("--steps", metavar="S", help="bench: comma list of qvecs, 1-10 (ranges like 1-9), judge, report "
                                                "(default 1-9,report)")
     p.add_argument("--rerank-profile", metavar="P", help="bench step 10: the rerank serve profile, e.g. rerank-qwen3-4b")
+    p.add_argument("--only", action="append", metavar="ID", help="sweeps: run only this sweep (repeatable)")
+    p.add_argument("--where", choices=["L", "Lg", "S"], default=None,
+                   help="sweeps: L = no model (laptop), Lg = small local model, S = every server that is up (default)")
+    p.add_argument("--judge", choices=["auto", "require", "off"], default=None,
+                   help="sweeps: judge added arms' pools (require: wait for the llm server; default auto)")
+    p.add_argument("--allow-hosted", action="store_true",
+                   help="sweeps: embed the hosted comparison arms (paid; needs --max-usd ≤ the $56 ceiling)")
+    p.add_argument("--sweeps-file", metavar="FILE", help="sweeps: the sweep file (default configs/sweeps-85k.json)")
     cmd("status", "every stage: status, gate, shard progress, seconds")
     p = cmd("compact", "fold the delta of a vector set into it and into its first-stage indexes (ann)")
     p.add_argument("--model", required=True, metavar="ID")
@@ -376,6 +384,8 @@ def _smoke(a) -> int:
 def _run(a) -> int:
     if a.smoke:
         return _smoke(a)
+    if a.stage == "sweeps":  # PKG-186: the driver (evaluation rounds of the stage + the builds between them)
+        return _run_sweeps(a)
     code, report = run_stage(Layout(a.index), a.stage, redo=a.redo, force=a.force, workers=a.workers,
                              options={"snapshot": a.snapshot, "adopt": a.adopt,
                                       "refetch_missing": a.refetch_missing,
@@ -390,6 +400,19 @@ def _run(a) -> int:
     for c in report["checks"]:
         _say(f"  {Check(c['name'], c['value'], c['threshold'], c['op'], advisory=c.get('advisory', False)).line()}")
     _say(f"next: {report['next']}")
+    return code
+
+
+def _run_sweeps(a) -> int:
+    from ..findbench.sweep_run import drive
+    if a.redo or a.force or a.variant:
+        return _fail("usage", "run sweeps takes no --redo / --force / --variant (it resumes by itself)", EXIT_USAGE)
+    code, out = drive(Path(a.index), sweeps_file=a.sweeps_file, only=a.only, where=a.where or "S",
+                      judge=a.judge or "auto", judge_endpoints=a.endpoint, allow_hosted=a.allow_hosted,
+                      max_usd=a.max_usd or 0.0, log=_say)
+    _print(out)
+    if out.get("next"):
+        _say(f"next: {out['next']}")
     return code
 
 

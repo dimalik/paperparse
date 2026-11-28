@@ -217,6 +217,66 @@ def cmd_add_set(a) -> int:
     return code
 
 
+def _sweep_cfg(a):
+    from paperparse_ext.index.layout import repo_root
+
+    from .sweep import DEFAULT_FILE, load
+    return load(Path(a.sweeps_file or (repo_root() / DEFAULT_FILE)))
+
+
+def cmd_sweep(a) -> int:
+    """``sweep run | status | plan | emit-config | bundle`` (PKG-20261127-186)."""
+    from . import sweep as S
+    from . import sweep_report as R
+    from . import sweep_run as SR
+    if a.sweep_cmd == "run":
+        code, out = SR.drive(Path(a.index), sweeps_file=a.sweeps_file, only=a.only, where=a.where, judge=a.judge,
+                             judge_endpoints=a.endpoint, allow_hosted=a.allow_hosted, max_usd=a.max_usd or 0.0,
+                             log=_err)
+        print(json.dumps(out, ensure_ascii=False, indent=1))
+        return code
+    try:
+        cfg = _sweep_cfg(a)
+    except S.SweepError as e:
+        print(json.dumps({"error": {"code": "usage", "message": str(e)}}))
+        return S.EXIT_USAGE
+    root = Path(a.index)
+    if a.sweep_cmd == "status":
+        st = S.load_state(root)
+        rows = [{"id": s["id"], "status": (st["sweeps"].get(s["id"]) or {}).get("status", "not run"),
+                 "why": (st["sweeps"].get(s["id"]) or {}).get("why")} for s in cfg["sweeps"]]
+        for r in rows:
+            _err(f"{r['id']:6} {r['status']:14} {r['why'] or ''}")
+        print(json.dumps({"sweeps_sha256": cfg["sha256"], "sweeps": rows, "adopted": st.get("adopted")},
+                         ensure_ascii=False, indent=1))
+        return 0
+    if a.sweep_cmd == "plan":
+        out = SR.plan(root, cfg, where=a.where, allow_hosted=a.allow_hosted, max_usd=a.max_usd or 0.0, only=a.only)
+        for r in out["sweeps"]:
+            _err(f"{r['id']:6} {r['where']:2} {r['status']:14} arms {r['arms']:4} gpu-h {r['est_gpu_hours']:5} "
+                 f"cpu-s {r['est_cpu_seconds']}  needs {r['needs']}" + (f"  next: {r['commands'][0]}"
+                                                                         if r['commands'] else ""))
+        _err(f"total [est.]: {out['est_gpu_hours_total']} GPU-h, {out['est_cpu_hours_total']} CPU-h; "
+             f"preflight errors: {len(out['preflight']['errors'])}")
+        print(json.dumps(out, ensure_ascii=False, indent=1))
+        return S.EXIT_USAGE if out["preflight"]["errors"] else 0
+    if a.sweep_cmd == "emit-config":
+        tpl = json.loads(Path(a.template).read_text(encoding="utf-8"))
+        try:
+            out = R.emit_config(cfg, S.load_state(root), tpl)
+        except ValueError as e:
+            print(json.dumps({"error": {"code": "usage", "message": str(e)}}))
+            return S.EXIT_USAGE
+        from paperparse_ext.index.layout import write_json_atomic
+        write_json_atomic(Path(a.out), out)
+        print(json.dumps({"out": a.out, "sweeps_sha256": out["sweeps_sha256"], "resweep": out["resweep"]}))
+        return 0
+    if a.sweep_cmd == "bundle":
+        print(json.dumps(SR.bundle(root, Path(a.out)), ensure_ascii=False, indent=1))
+        return 0
+    return S.EXIT_USAGE
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="findbench-eval", description=__doc__.split("\n")[0])
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -292,6 +352,29 @@ def build_parser() -> argparse.ArgumentParser:
     ad.add_argument("--endpoint", action="append", default=None, help="local embed endpoint for the arms in use")
     ad.add_argument("--judge-endpoint", action="append", default=None, help="local chat endpoint(s) for judging")
     ad.set_defaults(fn=cmd_add_set)
+    sw = sub.add_parser("sweep", help="pre-registered parameter sweeps (configs/sweeps-85k.json)")
+    swsub = sw.add_subparsers(dest="sweep_cmd", required=True)
+    for name, help_ in (("run", "run the sweeps (resumable; builds what the servers allow)"),
+                        ("status", "every sweep's status"), ("plan", "order, needs, estimates, preflight"),
+                        ("emit-config", "the full-run config from the adopted state"),
+                        ("bundle", "the results to copy back (no vectors, no run lines)")):
+        x = swsub.add_parser(name, help=help_)
+        x.add_argument("--index", required=True)
+        x.add_argument("--sweeps-file", default=None)
+        if name in ("run", "plan"):
+            x.add_argument("--only", action="append", default=None)
+            x.add_argument("--where", choices=["L", "Lg", "S"], default="S")
+            x.add_argument("--allow-hosted", action="store_true")
+            x.add_argument("--max-usd", type=float, default=None)
+        if name == "run":
+            x.add_argument("--judge", choices=["auto", "require", "off"], default="auto")
+            x.add_argument("--endpoint", action="append", default=None, help="judge chat endpoint(s)")
+        if name == "emit-config":
+            x.add_argument("--template", required=True)
+            x.add_argument("--out", required=True)
+        if name == "bundle":
+            x.add_argument("--out", required=True)
+        x.set_defaults(fn=cmd_sweep)
     return p
 
 

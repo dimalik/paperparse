@@ -103,9 +103,11 @@ class Evidence:
 
     @classmethod
     def load(cls, root: Path, queries: Sequence[dict] | None = None, *, judged=None, links: Iterable | None = None,
-             store=None, runs: dict | None = None, info: dict | None = None) -> "Evidence":
+             store=None, runs: dict | None = None, info: dict | None = None,
+             meta_path: Path | None = None) -> "Evidence":
         """``links`` None: read from the index (a failure is an advisory warning); with ``split.json`` its
-        components are the units (PKG-186 wrote them)."""
+        components are the units (PKG-186 wrote them). ``meta_path``: another runner's ``run-meta.json``
+        (the sweeps' ``bench/sweeps/runs``)."""
         from .judge import load_all_judgments, load_runs
         from .ladder import RUNS_DIR, load_bench
         from .report import _split, ops_v3, score_runs_v3
@@ -117,7 +119,7 @@ class Evidence:
         if judged is None:
             judged = load_all_judgments(root / "bench")
         runs = load_runs(root / RUNS_DIR) if runs is None else runs
-        meta_p = root / RUNS_DIR / "run-meta.json"
+        meta_p = Path(meta_path) if meta_path is not None else root / RUNS_DIR / "run-meta.json"
         meta = json.loads(meta_p.read_text(encoding="utf-8")) if meta_p.is_file() else {}
         warnings = []
         if links is None:
@@ -523,7 +525,8 @@ def header(ev: Evidence) -> dict:
     prob = ev.problem(["hdr_llm", "hdr"], "fail@20", c, qq)
     if not prob and base["mean"]:
         cut = -c["diff"] / base["mean"]
-        if cut >= 0.20 and c["excludes_zero"] and c["hi"] < 0 and g["verdict"] in ("fail", NOT_DECIDED):
+        if cut >= 0.20 and c["excludes_zero"] and c["hi"] < 0 and g["verdict"] in ("fail", NOT_DECIDED,
+                                                                                    NOT_CONFIRMED):
             g.update(verdict="pass", why=f"fail@20 on QS-Q cut by {cut:.0%} (interval {_iv(c)})")
             rejected, det = _confirm(ev, "hdr", "hdr_llm", "fail@20", ("qs-q",), -c["diff"])  # its own branch
             g.update(det)

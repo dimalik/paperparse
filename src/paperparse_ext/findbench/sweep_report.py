@@ -1,0 +1,255 @@
+"""Sweep reports (design part 2 §15.4; PKG-20261127-186).
+
+``build(cfg, state)`` → the report object (``reports/sweeps-detail.json``); ``render_md`` → ``reports/sweeps.md``:
+the sweep file's sha256 first, then the counts line (split, adopted / confirmed / rejected …) and the note on
+expected false adoptions, then the **summary table of held-out numbers only**, then one section per sweep: the
+grid, the selection-split table (every row of it carries ``TUNING_LABEL``; the label appears nowhere else),
+the selected arm and why (gain, tie-break step), the held-out line and the outcome. ``tunables_md`` is the
+first table of ``reports/bench.md`` (default, adopted value, held-out gain with interval, outcome).
+``emit_config`` fills a full-run config template from the adopted state.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import re
+from pathlib import Path
+
+from . import sweep as S
+
+__all__ = ["build", "render_md", "tunables_md", "write", "emit_config", "TUNING_LABEL", "TUNABLES_MARK"]
+
+TUNING_LABEL = "[tuning]"
+TUNABLES_MARK = ("<!-- tunables -->", "<!-- /tunables -->")
+_PH = re.compile(r"^\{\{(sweep|sweeps):([^{}]+)\}\}$")
+
+
+def _n(x, nd=4):
+    if x is None:
+        return "–"
+    if isinstance(x, float):
+        return f"{x:.{nd}f}"
+    return str(x)
+
+
+def _iv(iv):
+    if not iv or iv[0] is None:
+        return "–"
+    return f"[{iv[0]:+.4f}, {iv[1]:+.4f}]"
+
+
+def _held(rec: dict) -> dict | None:
+    return ((rec.get("adoption") or {}).get("held_out")) or None
+
+
+def build(cfg: dict, state: dict) -> dict:
+    sweeps = state.get("sweeps") or {}
+    counts = {k: 0 for k in ("adopted", "confirmed", "not confirmed", "default kept", "blocked", "pending", "failed",
+                             "checked")}
+    rows = []
+    for s in cfg["sweeps"]:
+        r = sweeps.get(s["id"]) or {"status": "pending", "why": "not run"}
+        st = r.get("status", "pending")
+        counts[st] = counts.get(st, 0) + 1
+        conf = (r.get("adoption") or {}).get("confirmation")
+        if st == "adopted" and conf == "confirmed":
+            counts["confirmed"] += 1
+        h = _held(r) or {}
+        rows.append({"id": s["id"], "title": s["title"], "status": st, "why": r.get("why"),
+                     "adopted": r.get("adopted_values") if st == "adopted" else None,
+                     "confirmation": conf, "judged": r.get("judged"),
+                     "held_out": {"metric": h.get("metric"), "diff": h.get("diff"), "interval": h.get("interval"),
+                                  "n": h.get("n"), "n_units": h.get("n_units"), "status": h.get("status")} if h else None,
+                     "interaction": (state.get("recheck") or {}).get(s["id"], {}).get("interaction")})
+    decided = sum(counts[k] for k in ("adopted", "not confirmed", "default kept"))
+    return {"schema": "paperparse-sweeps-report/1", "sweeps_sha256": cfg.get("sha256"),
+            "split_sha256": state.get("split_sha256"), "counts": counts, "decided": decided,
+            "expected_false_adoptions": round(decided * 0.05, 2), "summary": rows, "sweeps": {
+                s["id"]: {"definition": s, **(sweeps.get(s["id"]) or {})} for s in cfg["sweeps"]},
+            "recheck": state.get("recheck"), "adopted": state.get("adopted")}
+
+
+def render_md(rep: dict, split: dict | None = None) -> str:
+    c = rep["counts"]
+    sp = ""
+    if split:
+        tot = {"tuning": 0, "held_out": 0, "excluded": 0}
+        for v in (split.get("counts") or {}).values():
+            for k in tot:
+                tot[k] += int(v.get(k) or 0)
+        sp = (f"split {str(split.get('sha256'))[:12]}: {tot['held_out']} held-out / {tot['tuning']} selection / "
+              f"{tot['excluded']} excluded queries, {split.get('components')} units; ")
+    L = [f"sweep file sha256: {rep['sweeps_sha256']}", "",
+         sp + f"adopted {c['adopted']} (confirmed {c['confirmed']}) · not confirmed {c['not confirmed']} · default "
+              f"kept {c['default kept']} · blocked {c['blocked']} · pending {c['pending']} · failed {c['failed']}"
+         + (f" · checked {c['checked']}" if c.get("checked") else ""), "",
+         f"With {rep['decided']} decided sweeps at 95 %, about {rep['expected_false_adoptions']:g} false adoption(s) "
+         f"are expected if every default were truly best; the held-out confirmation is the guard.", "",
+         "## Summary (held-out numbers only)", "",
+         "| sweep | outcome | adopted | held-out metric | held-out gain | interval | units | confirmation | judged |",
+         "|---|---|---|---|---|---|---|---|---|"]
+    for r in rep["summary"]:
+        h = r.get("held_out") or {}
+        L.append(f"| {r['id']} {r['title']} | {r['status']} | {json.dumps(r['adopted']) if r['adopted'] else '–'} | "
+                 f"{h.get('metric') or '–'} | {_n(h.get('diff'))} | {_iv(h.get('interval'))} | {_n(h.get('n_units'))} | "
+                 f"{r.get('confirmation') or '–'} | {'yes' if r.get('judged') else 'no'} |")
+    if rep.get("recheck"):
+        L += ["", "Re-check under the final state: " + "; ".join(
+            f"{k}: {v.get('interaction') or v.get('status')}" for k, v in rep["recheck"].items())]
+    for sid, s in rep["sweeps"].items():
+        d = s["definition"]
+        L += ["", f"## {sid} — {d['title']}", "",
+              f"- grid ({'joint' if d.get('joint') else 'coordinate-wise'}): "
+              + "; ".join(f"{p} ∈ {json.dumps(v)}" for p, v in d["params"].items()),
+              f"- default: {json.dumps(d['default'])}; primary {d['primary_metric']} on {', '.join(d['sets']['primary'])};"
+              f" min gain {json.dumps(d['min_gain'])} points; rule {d.get('rule', 'gain')}",
+              f"- outcome: **{s.get('status', 'pending')}** — {s.get('why') or ''}"]
+        if s.get("not_applicable"):
+            L.append(f"- not applicable: {len(s['not_applicable'])} arm(s) (e.g. "
+                     f"{next(iter(s['not_applicable'].items()))[1]})")
+        bad = {k: v for k, v in (s.get("arm_status") or {}).items() if (v or {}).get("status") != "ok"}
+        if bad:
+            L.append("- arms not scored (failed / partial, never selected): " + "; ".join(
+                f"{k} ({v.get('status')}: {v.get('reason')})" for k, v in bad.items()))
+        if s.get("not_run"):
+            L.append("- not run: " + "; ".join(f"{k} ({v})" for k, v in s["not_run"].items()))
+        if s.get("commands"):
+            L.append("- next: " + " ; ".join(s["commands"]))
+        sel = s.get("selection") or {}
+        table = sel.get("table") or s.get("table")
+        if table:
+            L += ["", f"### Selection table {TUNING_LABEL}", ""]
+            if "arm" in table[0]:
+                L += [f"| arm {TUNING_LABEL} | {sel.get('metric')} | 95 % CI | vs default | interval | units | "
+                      f"status | secondary |", "|---|---|---|---|---|---|---|---|"]
+                for r in table:
+                    vd = r.get("vs_default") or {}
+                    tag = " (default)" if r.get("default") else (" (comparison, never selected)"
+                                                                 if r.get("comparison") else "")
+                    L.append(f"| {r['arm']}{tag} {TUNING_LABEL} | {_n(r.get('mean'))} | {_iv(r.get('ci'))} | "
+                             f"{_n(vd.get('diff'))} | {_iv(vd.get('interval'))} | {_n(r.get('n_units'))} | "
+                             f"{r.get('status')} | {json.dumps(r.get('secondary') or {})} |")
+            else:
+                cols = [k for k in table[0] if not k.startswith("_")]
+                L += ["| " + " | ".join(cols) + f" | {TUNING_LABEL} |", "|" + "---|" * (len(cols) + 1)]
+                L += ["| " + " | ".join(_n(r.get(k)) for k in cols) + f" | {TUNING_LABEL} |" for r in table]
+            L += ["", f"- selected {TUNING_LABEL}: {sel.get('winner')} ({sel.get('status')}; gain "
+                      f"{_n(sel.get('gain'))} {_iv(sel.get('interval'))}; tie-break step {sel.get('tiebreak_step')}; "
+                      f"{sel.get('why')})"]
+            if sel.get("skipped"):
+                L.append(f"- skipped candidates {TUNING_LABEL}: " + "; ".join(f"{x['arm']} ({x['why']})"
+                                                                              for x in sel["skipped"]))
+        h = _held(s)
+        if h:
+            L.append(f"- held-out: {h.get('metric')} {_n(h.get('diff'))} {_iv(h.get('interval'))}, "
+                     f"{_n(h.get('n_units'))} units — {h.get('status') or (s.get('adoption') or {}).get('confirmation')}")
+        elif s.get("adoption"):
+            L.append(f"- held-out: {(s.get('adoption') or {}).get('confirmation') or 'none'}")
+        if s.get("interaction"):
+            L.append(f"- interaction: {s['interaction']}")
+    return "\n".join(L) + "\n"
+
+
+def tunables_md(cfg: dict, state: dict) -> str:
+    """The first table of ``reports/bench.md``: every tunable with its default, adopted value, held-out gain and
+    outcome."""
+    sweeps = state.get("sweeps") or {}
+    L = [TUNABLES_MARK[0], "## Tunables (sweeps; held-out numbers)", "",
+         "| sweep | tunable | default | adopted | held-out gain | interval | outcome |", "|---|---|---|---|---|---|---|"]
+    for s in cfg["sweeps"]:
+        r = sweeps.get(s["id"]) or {}
+        h = _held(r) or {}
+        st = r.get("status", "pending")
+        conf = (r.get("adoption") or {}).get("confirmation")
+        label = {"adopted": "confirmed" if conf == "confirmed" else f"adopted ({conf or 'unconfirmed'})"}.get(st, st)
+        for p in s["params"]:
+            adopted = (r.get("adopted_values") or {}).get(p) if st == "adopted" else None
+            L.append(f"| {s['id']} | {p} | {json.dumps(s['default'].get(p))} | "
+                     f"{json.dumps(adopted) if adopted is not None else '–'} | {_n(h.get('diff'))} | "
+                     f"{_iv(h.get('interval'))} | {label} |")
+    L.append(TUNABLES_MARK[1])
+    return "\n".join(L)
+
+
+def put_tunables(md: str, table: str) -> str:
+    """``md`` with the tunables table as its first table (after the title line), replacing an older one."""
+    a, b = TUNABLES_MARK
+    if a in md and b in md:
+        head, rest = md.split(a, 1)
+        _, tail = rest.split(b, 1)
+        return head + table + tail
+    lines = md.split("\n")
+    if lines and lines[0].startswith("#"):
+        return "\n".join([lines[0], "", table, ""] + lines[1:])
+    return table + "\n\n" + md
+
+
+def write(root: Path, cfg: dict, state: dict, split: dict | None = None) -> tuple[Path, Path]:
+    """``reports/sweeps-detail.json`` and ``reports/sweeps.md``; the tunables table into ``reports/bench.md``
+    when it exists. (The ``sweeps`` stage's own ``reports/sweeps.{json,md}`` carry the same summary.)"""
+    from paperparse_ext.index.layout import write_json_atomic, write_text_atomic
+    root = Path(root)
+    rep = build(cfg, state)
+    out = root / "reports"
+    out.mkdir(parents=True, exist_ok=True)
+    jp, mp = out / "sweeps-detail.json", out / "sweeps.md"
+    write_json_atomic(jp, rep)
+    write_text_atomic(mp, render_md(rep, split))
+    bp = out / "bench.md"
+    if bp.is_file():
+        write_text_atomic(bp, put_tunables(bp.read_text(encoding="utf-8"), tunables_md(cfg, state)))
+    return jp, mp
+
+
+# --- emit-config ----------------------------------------------------------------------------------
+
+def _neighbours(grid: list, value) -> list:
+    keys = [S._canon(x) for x in grid]
+    try:
+        i = keys.index(S._canon(value))
+    except ValueError:
+        return [value]
+    return [grid[j] for j in range(max(0, i - 1), min(len(grid), i + 2))]
+
+
+def emit_config(cfg: dict, state: dict, template: dict) -> dict:
+    """The template with every ``"{{sweep:<knob>}}"`` replaced by the adopted value (else the sweep's default),
+    ``"{{sweeps:params}}"`` by the adopted ``search()`` params, plus ``sweeps_sha256`` and ``resweep`` (for the
+    sweeps flagged ``resweep_on_full``: the neighbours of the adopted value in the original grid). Raises
+    ValueError for a placeholder of an unknown knob."""
+    adopted = (state.get("adopted") or {}).get("values") or {}
+    defaults = {p: v for s in cfg["sweeps"] for p, v in s["default"].items()}
+
+    def fill(x):
+        if isinstance(x, dict):
+            return {k: fill(v) for k, v in x.items()}
+        if isinstance(x, list):
+            return [fill(v) for v in x]
+        if isinstance(x, str):
+            m = _PH.match(x)
+            if m:
+                kind, name = m.groups()
+                if kind == "sweeps":
+                    if name == "params":
+                        return copy.deepcopy((state.get("adopted") or {}).get("params") or {})
+                    raise ValueError(f"unknown placeholder {x!r}")
+                if name in adopted:
+                    return copy.deepcopy(adopted[name])
+                if name in defaults:
+                    return copy.deepcopy(defaults[name])
+                raise ValueError(f"placeholder {x!r}: no sweep has the knob {name!r}")
+        return x
+    out = fill(copy.deepcopy(template))
+    out["sweeps_sha256"] = cfg.get("sha256")
+    res = {}
+    for s in cfg["sweeps"]:
+        if not s.get("resweep_on_full"):
+            continue
+        cur = S.reference_values(s, state)
+        res[s["id"]] = {p: _neighbours(vals, cur[p]) for p, vals in s["params"].items()}
+    out["resweep"] = res
+    left = [m for m in re.findall(r"\{\{sweeps?:[^{}]+\}\}", json.dumps(out))]
+    if left:
+        raise ValueError(f"unfilled placeholders {left}")
+    return out
