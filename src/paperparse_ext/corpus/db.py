@@ -46,7 +46,7 @@ from .ftsplan import DEFAULT_TOKENIZER, DEFAULT_WEIGHTS, TOKENIZERS
 
 __all__ = ["SCHEMA", "SqliteStore", "EmbedCache", "open_db", "index_paper", "TOKENIZERS", "FTS_COLUMNS",
            "LEGACY_FTS_COLUMNS", "split_header", "QueryTimeout", "CARDS_DIR", "CARD_DB", "CARD_SCHEMA", "CARD_FILE_FORMAT",
-           "card_db_path", "check_card_profile", "CardsUnavailable", "card_rows_digest", "write_card_db", "read_card_db", "read_card_texts"]
+           "card_db_path", "check_card_profile", "CardsUnavailable", "card_rows_digest", "write_card_db", "read_card_db", "read_card_texts", "card_db_content"]
 
 SCHEMA = "paperparse-corpus/1"
 FTS_COLUMNS = ("title", "path", "body", "context")
@@ -1289,6 +1289,25 @@ def read_card_db(path: str | Path) -> dict:
     finally:
         con.close()
     return {"meta": meta, "rows": rows, "fts_rows": len(fts), "fts_ids": fts}
+
+
+def card_db_content(path: str | Path) -> dict:
+    """A card file judged by its content, not its ``card_meta``: ``{digest}`` = ``card_rows_digest`` of
+    the rows as stored (``text_sha256`` recomputed from the text), ``fts_ok`` (``card_fts`` holds exactly
+    the ``card`` rows: same row ids, paper ids and text), ``schema``, ``format``. Raises
+    ``sqlite3.DatabaseError`` for a file that is not SQLite."""
+    import hashlib
+    con = sqlite3.connect(f"file:{Path(path)}?mode=ro", uri=True)
+    try:
+        meta = {r[0]: r[1] for r in con.execute("SELECT key, value FROM card_meta")}
+        rows = [{"paper_id": r[0], "text_sha256": hashlib.sha256((r[1] or "").encode("utf-8")).hexdigest(),
+                 "fidelity": r[2]} for r in con.execute("SELECT paper_id, text, fidelity FROM card ORDER BY rowid")]
+        card = {r[0]: (r[1], r[2]) for r in con.execute("SELECT rowid, paper_id, text FROM card")}
+        fts = {r[0]: (r[1], r[2]) for r in con.execute("SELECT rowid, paper_id, text FROM card_fts")}
+    finally:
+        con.close()
+    return {"digest": card_rows_digest(rows), "fts_ok": card == fts and len(card) == len(rows),
+            "schema": meta.get("schema"), "format": meta.get("format")}
 
 
 def read_card_texts(path: str | Path) -> list[tuple[str, str, str]]:

@@ -25,7 +25,7 @@ __all__ = ["INDEX_SCHEMA", "DB_NAME", "StoreError", "enrich_dir", "db_path", "lo
            "alias", "query_norm", "current_profile", "record_path", "compute", "put", "get", "records",
            "rebuild", "use", "status", "facets", "papers", "facts", "FACET_KINDS", "facet_postings", "facet_rows", "facet_values",
            "facet_paper_scores", "facet_paper_rows",
-           "facet_in_text_known"]
+           "facet_in_text_known", "facet_cache_key"]
 
 INDEX_SCHEMA = "paperparse-enrich-index/1"
 DB_NAME = "enrich.sqlite"
@@ -406,51 +406,92 @@ def _open_ro(corpus: Path) -> sqlite3.Connection | None:
 _CODE_LIKE = __import__("re").compile(r"^[a-z]{2,3}$")
 
 
+_FACET_CACHE: dict = {}  # per process: {corpus: {"key", "lang", "df", "n"}}
+FACET_CACHE_MAX = 200_000  # df entries kept per corpus
+
+
+def facet_cache_key(corpus: Path) -> str | None:
+    """The content digest of ``enrich.sqlite`` the cache is keyed by: the ``enrich-sqlite`` entry of the
+    index's ``state/enrich.json`` (``enrich.run.table_digest``, recorded by the enrich stage), else the
+    digest computed now. None without a table."""
+    corpus = Path(corpus)
+    try:
+        man = json.loads((corpus / "state" / "enrich.json").read_text(encoding="utf-8"))
+        key = ((man.get("shards") or {}).get("enrich-sqlite") or {}).get("sha256")
+        if key:
+            return key
+    except (OSError, ValueError, AttributeError):
+        pass
+    if not db_path(corpus).is_file():
+        return None
+    from .run import table_digest
+    return table_digest(corpus)["sha256"]
+
+
+def _cache(corpus: Path, con: sqlite3.Connection) -> dict:
+    key = facet_cache_key(corpus)
+    c = _FACET_CACHE.get(str(corpus))
+    if c is None or c["key"] != key or key is None:
+        lang: dict = {}
+        for r in con.execute("SELECT DISTINCT norm, name FROM facet WHERE kind = 'language' ORDER BY norm, name"):
+            lang.setdefault(norm_term(r["name"]), r["norm"])
+        c = {"key": key, "lang": lang, "df": {}, "n": con.execute("SELECT count(*) FROM enrichment").fetchone()[0]}
+        _FACET_CACHE[str(corpus)] = c
+    return c
+
+
 def facet_postings(corpus: Path, pairs, limit: int | None = None) -> dict | None:
     """For ``(kind, value)`` pairs (query n-grams, as typed): the stored value they name and its
     document frequency. Kinds other than ``language``: ``query_norm`` (normalised, alias applied).
     ``language``: by name only — ``norm_term`` then the alias, or the normalised name of a stored
     language; a bare 2–3 letter token (``it``, ``to``) never matches (free text is full of them).
     Returns ``{"profile_id", "n_papers" (indexed records), "values": {(kind, value): {"norm", "name",
-    "df"}}}`` with only the pairs that match; None when there is no ``enrich.sqlite``. Read-only;
-    ``df`` is counted in SQL. ``limit`` is accepted for compatibility and unused."""
+    "df"}}}`` with only the pairs that match; None when there is no ``enrich.sqlite``. Read-only; ``df``
+    is counted in SQL. Language names, ``df`` and ``n_papers`` are cached per process, keyed by the
+    table's content digest (``facet_cache_key``). ``limit`` is accepted for compatibility and unused."""
     con = _open_ro(corpus)
     if con is None:
         return None
     try:
         aliases = load_aliases(corpus)
-        lang_names: dict | None = None
+        cache = _cache(Path(corpus), con)
         want: dict = {}
         for kind, value in pairs:
             if kind == "language":
                 v = norm_term(value)
                 if not v or _CODE_LIKE.match(v):
                     continue
-                if lang_names is None:
-                    lang_names = {}
-                    for r in con.execute("SELECT DISTINCT norm, name FROM facet WHERE kind = 'language'"):
-                        lang_names.setdefault(norm_term(r["name"]), r["norm"])
                 cands = {alias(aliases, "language", v)}
-                if v in lang_names:
-                    cands.add(lang_names[v])
+                if v in cache["lang"]:
+                    cands.add(cache["lang"][v])
                 for n in cands:
                     want.setdefault((kind, n), []).append((kind, value))
                 continue
             n = query_norm(aliases, kind, value)
             if n:
                 want.setdefault((kind, n), []).append((kind, value))
-        n_papers = con.execute("SELECT count(*) FROM enrichment").fetchone()[0]
-        out: dict = {}
-        keys = sorted(want)
-        for i in range(0, len(keys), 400):
-            part = keys[i:i + 400]
+        df = cache["df"]
+        todo = sorted(kn for kn in want if kn not in df)
+        for i in range(0, len(todo), 400):
+            part = todo[i:i + 400]
             cond = " OR ".join("(kind = ? AND norm = ?)" for _ in part)
-            for r in con.execute(f"SELECT kind, norm, MIN(name) AS name, COUNT(DISTINCT paper_id) AS df FROM facet "
-                                 f"WHERE {cond} GROUP BY kind, norm", [x for kn in part for x in kn]):
-                for pair in want[(r["kind"], r["norm"])]:
-                    if pair not in out or out[pair]["df"] < r["df"]:
-                        out[pair] = {"norm": r["norm"], "name": r["name"] or r["norm"], "df": r["df"]}
-        return {"profile_id": current_profile(corpus), "n_papers": n_papers, "values": out}
+            got = {(r["kind"], r["norm"]): (r["name"], r["df"]) for r in con.execute(
+                f"SELECT kind, norm, MIN(name) AS name, COUNT(DISTINCT paper_id) AS df FROM facet WHERE {cond} "
+                f"GROUP BY kind, norm", [x for kn in part for x in kn])}
+            if len(df) + len(part) > FACET_CACHE_MAX:
+                df.clear()
+            for kn in part:
+                df[kn] = got.get(kn)  # None: no such value (cached too)
+        out: dict = {}
+        for kn in sorted(want):
+            hit = df.get(kn)
+            if hit is None:
+                continue
+            name, n_df = hit
+            for pair in want[kn]:
+                if pair not in out or out[pair]["df"] < n_df:
+                    out[pair] = {"norm": kn[1], "name": name or kn[1], "df": n_df}
+        return {"profile_id": current_profile(corpus), "n_papers": cache["n"], "values": out}
     finally:
         con.close()
 
@@ -501,7 +542,7 @@ def facet_paper_scores(corpus: Path, weights: dict, paper_ids, *, keywords_in_te
             for j in range(0, len(ids), 500):
                 ipart = ids[j:j + 500]
                 for r in con.execute(f"SELECT paper_id, SUM(CASE {case} ELSE 0 END) FROM "
-                                     f"(SELECT DISTINCT paper_id, kind, norm FROM facet WHERE ({cond}){kw} AND paper_id IN "
+                                     f"(SELECT DISTINCT paper_id, kind, norm FROM facet INDEXED BY facet_paper WHERE ({cond}){kw} AND paper_id IN "
                                      f"({','.join('?' * len(ipart))})) GROUP BY paper_id",
                                      [*cargs, *kargs, *ipart]):
                     out[r[0]] = out.get(r[0], 0.0) + float(r[1])
@@ -527,7 +568,7 @@ def facet_paper_rows(corpus: Path, values, paper_ids, *, keywords_in_text: bool 
             for j in range(0, len(ids), 500):
                 ipart = ids[j:j + 500]
                 out += [tuple(r) for r in con.execute(
-                    f"SELECT DISTINCT paper_id, kind, norm, name FROM facet WHERE ({cond}){kw} AND paper_id IN "
+                    f"SELECT DISTINCT paper_id, kind, norm, name FROM facet INDEXED BY facet_paper WHERE ({cond}){kw} AND paper_id IN "
                     f"({','.join('?' * len(ipart))})", [x for kn in kpart for x in kn] + ipart)]
         return sorted(out)
     finally:

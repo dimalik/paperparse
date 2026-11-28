@@ -11,15 +11,22 @@ of date stops the stage (exit 2: run enrich first); only an index where enrich n
 alone, and card1 sets left from an earlier enrich are then refused, never deleted implicitly. Each
 profile is one file ``cards/<profile>/cards.sqlite`` (``card``, ``card_fts``) written by
 ``corpus/db.py: write_card_db``; ``corpus.sqlite`` belongs to ``lex`` (its manifest records the file's
-sha256) and is never written here. A file is rewritten only when its content digests changed.
+sha256) and is never written here. A card file is kept only when its content (the rows as stored,
+their text hashed again, and ``card_fts`` holding exactly those rows) equals what this run builds;
+otherwise it is rewritten — with or without ``--redo``, which deletes nothing here.
+
+Refusals (exit 2, "run enrich first") come from ``preflight``, before ``--redo`` deletes the manifest
+and before any card file is written: enrich unfinished or out of date, enrich never ran while card1
+sets exist, or the records / ``enrich.sqlite`` no longer hash as the enrich manifest recorded (an edit
+outside the stage publishes nothing).
 
 Vectors: for ``--model ID``, else every model of ``index.json: embedders``, the cards of every profile
 are embedded through the model's local endpoints (``--endpoint`` URLs, else ``serve-model.sh <profile>
 status``) with the embed stage's pool, version lock and reference-vector smoke (exit 5 when no endpoint
 answers or the smoke fails) into ``cards/<profile>/<vector set>/cards.{f16,ids}.npy`` + ``meta.json``
 (``cards_digest`` = the card set they were made from; search refuses vectors of another set). A set is
-kept when its card digest and model fields are unchanged and its files hash as the previous manifest
-recorded; every other directory under ``cards/<profile>/`` that is not a current set is removed (sole
+kept when its card digest and model fields are unchanged, its vector and id files hash as its
+``meta.json`` records and the set hashes as the previous manifest recorded; every other directory under ``cards/<profile>/`` that is not a current set is removed (sole
 writer), and every kept set is recorded, so ``verify`` hashes every file. Hosted models are refused.
 
 Input hash: the ``lex`` shard (``corpus.sqlite``), ``meta/arxiv-meta.jsonl`` and, when an enrich
@@ -165,28 +172,58 @@ class CardsStage(Stage):
         recs = current_records(ctx.root, st._profile(ctx.cfg), pids, st._require(ctx.cfg))
         return recs, {name: st._group_digest(rows, recs)[0] for name, rows in groups}
 
-    def run(self, ctx: Context) -> StageResult:
-        from ..corpus.cards import ENRICHED, PROFILES, build_cards, load_arxiv_meta
-        from ..corpus.db import CARD_FILE_FORMAT, CARD_SCHEMA, SqliteStore, card_db_path, card_rows_digest, read_card_db, write_card_db
-
-        L = ctx.layout
-        root = L.root
-        en = self._enrich(L, ctx.cfg)
+    def preflight(self, layout: Layout, cfg: dict, options: dict) -> None:
+        """Refusals decided before ``--redo`` deletes anything (the previous manifest stays): enrich
+        unfinished or out of date; enrich never ran but card1 sets exist; the records or the facet table
+        no longer match what the enrich manifest recorded (edited outside the stage). Exit 2."""
+        from ..corpus.cards import ENRICHED
+        from ..corpus.db import card_db_path
+        from ..enrich.run import table_digest
+        from .stage_enrich import TABLE_SHARD
+        self._pre = None
+        en = self._enrich(layout, cfg)
         if en["state"] == "refuse":
             raise StageError("needs", f"{en['why']}: run enrich first (cards would mix records of another "
                                       f"state)", EXIT_USAGE)
         if en["state"] == "absent":
-            left = [p for p in ENRICHED if card_db_path(root, p).exists()]
+            left = [p for p in ENRICHED if card_db_path(layout.root, p).exists()]
             if left:
                 raise StageError("needs", f"enrich has no manifest but cards/{', cards/'.join(left)} exist from an "
                                           f"earlier enrich: run enrich first (they are never removed implicitly)",
                                  EXIT_USAGE, profiles=left)
+            self._pre = (str(layout.root), en, {}, {})
+            return
+        ctx = Context(layout, cfg, self, {})
+        recs, groups = self._records(ctx, en)
+        shards = (load_manifest(layout, "enrich") or {}).get("shards") or {}
+        bad = sorted(g for g, d in groups.items() if (shards.get(g) or {}).get("sha256") != d)
+        bad += sorted(g for g in shards if g != TABLE_SHARD and g not in groups)
+        if bad:
+            raise StageError("needs", f"enrich records differ from what the enrich manifest recorded (groups "
+                                      f"{', '.join(bad[:5])}): run enrich first", EXIT_USAGE, groups=bad)
+        if table_digest(layout.root)["sha256"] != (shards.get(TABLE_SHARD) or {}).get("sha256"):
+            raise StageError("needs", "enrich.sqlite differs from what the enrich manifest recorded: run enrich "
+                                      "first", EXIT_USAGE)
+        self._pre = (str(layout.root), en, recs, groups)
+
+    def run(self, ctx: Context) -> StageResult:
+        from ..corpus.cards import PROFILES, build_cards, load_arxiv_meta
+        from ..corpus.db import (CARD_FILE_FORMAT, CARD_SCHEMA, SqliteStore, card_db_content, card_db_path,
+                                 card_rows_digest, write_card_db)
+
+        L = ctx.layout
+        root = L.root
+        pre = getattr(self, "_pre", None)
+        if pre is None or pre[0] != str(root):  # run() without run_stage: the same refusals first
+            self.preflight(L, ctx.cfg, ctx.options)
+            pre = self._pre
+        _, en, recs, groups = pre
+        self._pre = None
         store = SqliteStore(root / DB_NAME)
         try:
             papers = store.papers_for_cards()
         finally:
             store.close()
-        recs, groups = (self._records(ctx, en) if en["state"] == "used" else ({}, {}))
         self._recs, self._groups_now = recs, groups
         prof_id = en.get("profile_id") or ""
         if not prof_id:
@@ -208,12 +245,11 @@ class CardsStage(Stage):
             path = card_db_path(root, prof)
             rel = path.relative_to(root).as_posix()
             rs = by[prof]
-            want = {"digest": card_rows_digest(rs), "schema": CARD_SCHEMA, "format": CARD_FILE_FORMAT}
+            want = {"digest": card_rows_digest(rs), "fts_ok": True, "schema": CARD_SCHEMA, "format": CARD_FILE_FORMAT}
             cur = None
             if path.is_file():
                 try:
-                    m = read_card_db(path)["meta"]
-                    cur = {"digest": m.get("digest"), "schema": m.get("schema"), "format": m.get("format")}
+                    cur = card_db_content(path)  # the rows as stored, not card_meta: an edited file is rewritten
                 except Exception:  # noqa: BLE001 - an unreadable file is rewritten
                     cur = None
             if cur != want:
@@ -252,14 +288,21 @@ class CardsStage(Stage):
                                    "models": self._models(ctx.options, ctx.cfg)})
 
     def _current_set(self, ctx: Context, vdir: Path, digest: str, fields: dict | None) -> bool:
-        """A vector set is kept when it was made from this card set (and these model fields, when known)
-        and its files still hash as the previous manifest recorded (no record: e.g. after ``--redo``)."""
+        """A vector set is kept when it was made from this card set (and these model fields, when known),
+        its vector and id files hash as its ``meta.json`` records, and the set hashes as the previous
+        manifest recorded (no record, e.g. after ``--redo``: the content checks alone)."""
         from ..corpus.vecstore import VecStore
         if not vdir.is_dir():
             return False
-        vm = VecStore(vdir).meta()
+        from ..corpus.cards import VECTOR_SHARD
+        vs = VecStore(vdir)
+        vm = vs.meta()
         sha = _triple_sha(vdir)
         if sha is None or vm.get("cards_digest") != digest or (fields is not None and vm.get("model_spec") != fields):
+            return False
+        entry = vs.shard(VECTOR_SHARD)  # content: the files hash as their meta.json says (with or without --redo)
+        if entry is None or file_sha256(vs.vec_path(VECTOR_SHARD)) != entry.get("sha256") \
+                or file_sha256(vs.ids_path(VECTOR_SHARD)) != entry.get("ids_sha256"):
             return False
         prev = ((ctx.previous or {}).get("shards") or {}).get(vdir.relative_to(ctx.root).as_posix())
         return prev is None or prev.get("sha256") == sha

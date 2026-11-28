@@ -205,11 +205,14 @@ def test_a_record_edited_outside_the_stage_is_detected(idx):
     rec = json.loads(f.read_text())
     rec["keywords"] = [{"term": "INJECTEDKEYWORD", "norm": "injectedkeyword", "in_text": True}]
     f.write_text(json.dumps(rec))  # profile and bundle sha unchanged: still "current" for enrich.run
-    rc, out, err = _cards(idx, FakeEndpoint())
-    assert rc == 1 and out["gate"] == "fail", err
-    c = {x["name"]: x for x in out["checks"]}
-    assert c["enrich_records_mismatch"]["value"] == 1 and not c["enrich_records_mismatch"]["advisory"]
-    assert c["enrich_table_mismatch"]["value"] == 0
+    before = _snapshot(idx)
+    for extra in ((), ("--redo",)):  # refused before anything is written: nothing published
+        rc, out, err = _cards(idx, FakeEndpoint(), *extra)
+        assert rc == 2 and "run enrich first" in out["error"]["message"] and out["error"]["groups"], (extra, err)
+        assert _snapshot(idx) == before, extra
+    s = open_db(idx / "corpus.sqlite")
+    assert search(s, "INJECTEDKEYWORD", target="paper", lists=["card-bm25"], k=3)["hits"] == []
+    s.close()
 
 
 def test_an_edited_facet_table_is_detected(idx):
@@ -219,9 +222,9 @@ def test_an_edited_facet_table_is_detected(idx):
     con.execute("INSERT INTO facet VALUES('0000000000000000', 'task', 'x', 'x', NULL)")
     con.commit()
     con.close()
+    before = _snapshot(idx)
     rc, out, _ = _cards(idx, FakeEndpoint())
-    c = {x["name"]: x for x in out["checks"]}
-    assert rc == 1 and c["enrich_table_mismatch"]["value"] == 1 and c["enrich_records_mismatch"]["value"] == 0
+    assert rc == 2 and "enrich.sqlite differs" in out["error"]["message"] and _snapshot(idx) == before
 
 
 def test_stale_or_unfinished_enrich_refuses_and_leftover_card1_is_kept(idx):
@@ -230,10 +233,14 @@ def test_stale_or_unfinished_enrich_refuses_and_leftover_card1_is_kept(idx):
     m = json.loads(mp.read_text())
     stale = dict(m, code_sha256="0" * 64)
     mp.write_text(json.dumps(stale))
+    man_before = (idx / "state" / "cards.json").read_text()
     for extra in ((), ("--redo",)):
         rc, out, _ = _cards(idx, FakeEndpoint(), *extra)
         assert rc == 2 and "run enrich first" in out["error"]["message"], extra
+        assert (idx / "state" / "cards.json").read_text() == man_before, extra  # refused before --redo deletes
     assert (idx / "cards" / "card1" / "cards.sqlite").is_file()
+    rc, v, _ = run("verify", "--index", idx, "--stage", "cards")
+    assert rc == 0 and v["status"] == "done"
     mp.write_text(json.dumps(dict(m, status="running")))
     rc, out, _ = _cards(idx, FakeEndpoint())
     assert rc == 2 and "run enrich first" in out["error"]["message"]
@@ -260,3 +267,75 @@ def test_vector_sets_are_swept_and_a_tampered_set_is_made_again(idx):
     assert sorted(man["shards"]) == ["cards/card0/cards.sqlite", "cards/card0/qwen3-embedding-0.6b"]
     rc, v, _ = run("verify", "--index", idx, "--stage", "cards")
     assert rc == 0 and v["shards_ok"] == 2
+
+
+def _snapshot(idx):
+    files = sorted(p for p in (idx / "cards").rglob("*") if p.is_file()) + [idx / "state" / "cards.json"]
+    return {str(p): p.read_bytes() for p in files}
+
+
+def test_an_edited_card_file_is_rewritten_by_a_plain_run_and_by_redo(idx):
+    import sqlite3
+    _enriched(idx)
+    cf = idx / "cards" / "card1" / "cards.sqlite"
+    good = cf.read_bytes()
+    for extra in ((), ("--redo",)):
+        con = sqlite3.connect(cf)  # text and its FTS row edited, card_meta untouched
+        con.execute("UPDATE card SET text = text || ' EDITEDCARD' WHERE rowid = 1")
+        con.execute("DELETE FROM card_fts WHERE rowid = 1")
+        con.execute("INSERT INTO card_fts(rowid, paper_id, profile, text) SELECT rowid, paper_id, profile, text "
+                    "FROM card WHERE rowid = 1")
+        con.commit()
+        con.close()
+        rc, out, err = _cards(idx, FakeEndpoint(), *extra)
+        assert rc == 0 and "card1" in out["numbers"]["written_now"] and cf.read_bytes() == good, (extra, err)
+        s = open_db(idx / "corpus.sqlite")
+        assert search(s, "EDITEDCARD", target="paper", lists=["card-bm25"], k=3)["hits"] == []
+        s.close()
+
+
+def test_a_damaged_vector_set_is_made_again_by_a_plain_run_and_by_redo(idx):
+    import numpy as np
+    rc, out, err = _cards(idx, FakeEndpoint())
+    assert rc == 0, err
+    vf = idx / "cards" / "card0" / "qwen3-embedding-0.6b" / "cards.f16.npy"
+    good = vf.read_bytes()
+    for extra in ((), ("--redo",)):
+        a = np.load(vf)
+        a[0] = a[1]
+        np.save(vf, a)  # meta.json untouched: only the content check sees it
+        fake = FakeEndpoint()
+        rc, out, err = _cards(idx, fake, *extra)
+        assert rc == 0 and out["numbers"]["vectors"][MODEL]["card0"]["embedded_now"] is True, (extra, err)
+        assert fake.embed_calls and vf.read_bytes() == good, extra
+
+
+def test_verify_fails_for_a_failed_manifest_and_preflight_is_a_no_op_elsewhere(idx):
+    from paperparse_ext.index.stages import Stage, get_stage
+    rc, out, err = _cards(idx, FakeEndpoint())
+    assert rc == 0, err
+    mp = idx / "state" / "cards.json"
+    m = json.loads(mp.read_text())
+    mp.write_text(json.dumps(dict(m, status="failed", error="stage_failed: boom")))
+    rc, v, _ = run("verify", "--index", idx, "--stage", "cards")
+    assert rc == 1 and v["shards_bad"] == [] and v["status"] == "failed"  # files intact, but not a result
+    assert Stage().preflight(Layout(idx), {}, {}) is None
+    assert type(get_stage("lex")).preflight is Stage.preflight
+
+
+def test_facet_ties_beyond_depth_keep_one_shared_rank_through_search(tmp_path):
+    import sqlite3
+    from cards_helpers import PID as P, build_corpus
+    corpus = build_corpus(tmp_path, vectors=False)
+    con = sqlite3.connect(corpus / "enrich.sqlite")
+    for p in P.values():
+        con.execute("INSERT INTO facet VALUES(?,?,?,?,NULL)", (p, "task", "foo", "Foo"))
+    con.commit()
+    con.close()
+    s = open_db(corpus / "corpus.sqlite")
+    out = search(s, "foo abstractword", target="paper", lists=["chunk-bm25", "facet"], k=5,
+                 params={"list_depth": {"facet": 1}})
+    assert out["lists"]["facet"] == 4 and {h["ranks"]["facet"] for h in out["hits"]} == {2.5}
+    alone = search(s, "foo", target="paper", lists=["facet"], k=5)
+    assert alone["hits"] == [] and "facet list is boost-only; combine with another list" in alone["degraded"]
+    s.close()

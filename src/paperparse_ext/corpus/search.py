@@ -1074,7 +1074,10 @@ def _fused_search(store, query: str, *, k, kinds, paper_id, pool, max_chars, mod
                                                   kind_weights=rp["facet_kind_weights"],
                                                   keywords=rp["facet_keywords"])
                 degraded.extend(x for x in notes if x not in degraded)
-                ranked_p = ranked_p[:depth]
+                if want == ["facet"]:
+                    degraded.append("facet list is boost-only; combine with another list")
+                # not cut at a depth: the candidates bound it, and a cut would split a block of tied scores
+                depth_eff[name] = len(ranked_p)
                 for p, _, why in ranked_p:
                     facet_why[p] = [dict(w, fidelity=f"enrich:{m.get('profile_id')}") for w in why]
                 items = [(p, s) for p, s, _ in ranked_p]

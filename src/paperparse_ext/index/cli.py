@@ -613,8 +613,10 @@ def _report(a) -> int:
 def _verify(a) -> int:
     res = verify_stage(Layout(a.index), a.stage)  # an instance: --stage embed.<key>
     _say(f"{a.stage}: {res['shards_ok']} shards ok, {len(res['shards_bad'])} differ")
+    if res.get("status") == "failed":  # the last run failed: whatever its files hash to, they are not a result
+        _say(f"{a.stage}: the manifest says the last run failed; its files are not a verified result")
     _print(res)
-    return EXIT_OK if not res["shards_bad"] else EXIT_GATE
+    return EXIT_OK if not res["shards_bad"] and res.get("status") != "failed" else EXIT_GATE
 
 
 def _refvec(a) -> int:

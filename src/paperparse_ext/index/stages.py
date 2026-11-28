@@ -400,6 +400,11 @@ class Stage:
         """Raise ``StageError`` for option values this stage refuses; called before the lock is taken
         and before the manifest is set to ``running``."""
 
+    def preflight(self, layout: Layout, cfg: dict, options: dict) -> None:
+        """Raise ``StageError`` to refuse a run because of the index's state; called under the lock after
+        the upstream checks and before ``--redo`` deletes anything, so a refused run leaves the previous
+        manifest and outputs as they were. Default: nothing."""
+
     variant_of: str | None = None  # the registered stage a variant instance belongs to
 
     instance_options: dict | None = None  # an instance's identifying options (recorded in its manifest)
@@ -752,6 +757,7 @@ def run_stage(layout: Layout, name: str, *, redo: bool = False, force: bool = Fa
         cleanup_tmp(layout)
         if not force:
             _check_upstream(layout, cfg, stage)
+        stage.preflight(layout, cfg, options)
         inputs_sha, code_sha = stage_hashes(layout, cfg, stage)
         old = load_manifest(layout, stage.name)
         if redo:
