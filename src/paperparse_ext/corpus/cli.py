@@ -6,8 +6,13 @@ as a delta part of the shards, through the query-side embedder (a local endpoint
 Reads: list, search, get-paper, get-section, get-object, get-chunk, facets (PKG-178).
 ``search --lists A,B --target T --card-profile P --agg A`` fuses named lists (PKG-178, ``search.LISTS``).
 Citation graph (PKG-175): graph related | path | co-cited | coupled | ppr | expand | stats (``refs.tools``).
+Rerank (PKG-179): ``search --rerank [MODEL]`` resolves through ``rerank.query_reranker`` — a running local
+server first (``--rerank-endpoint URL``, ``$PAPERPARSE_RERANK_ENDPOINT``, ``serve-model.sh`` status), else the
+model's hosted fallback (named in ``degraded``), else none; an explicit hosted model id (not a local arm of
+``rerank.RERANK_MODELS``) behaves as before. ``--rerank-pool N`` reranks the fused top N. ``rerank-parity``
+compares a local reranker's scores (a benchmark run file) with a hosted fallback's on the same documents.
 Paid calls (embed, query embedding, rerank) share hard caps: $0.50 per command, $2 per month.
-Exit codes: 0 ok, 1 partial failure (add, rebuild, index), 2 usage, 3 not found.
+Exit codes: 0 ok, 1 partial failure (add, rebuild, index; rerank-parity: the pass rule failed), 2 usage, 3 not found.
 Corpus directory: ``--corpus DIR``, else ``$PAPERPARSE_CORPUS``, else ``~/.local/share/paperparse/corpus``.
 """
 
@@ -87,8 +92,13 @@ def _build() -> argparse.ArgumentParser:
     p.add_argument("-k", type=int, default=8)
     p.add_argument("--mode", choices=MODES, default="hybrid")
     p.add_argument("--rerank", nargs="?", const="", default=None, metavar="MODEL",
-                   help="rerank the fused pool (off by default; default model $PAPERPARSE_RERANK_MODEL "
-                        "or cohere/rerank-v3.5)")
+                   help="rerank the fused pool (off by default). MODEL: a local arm (qwen3-reranker-0.6b|-4b|-8b, "
+                        "nemotron-3.5-rerank-8b; default $PAPERPARSE_RERANK_MODEL, else the index's reranker, else "
+                        "qwen3-reranker-0.6b) served locally, else its hosted fallback; or a hosted id (e.g. "
+                        "cohere/rerank-v3.5) as before")
+    p.add_argument("--rerank-pool", type=int, metavar="N", help="rerank the fused top N (default: --pool)")
+    p.add_argument("--rerank-endpoint", action="append", metavar="URL",
+                   help="a running local rerank server (base URL …/v1; repeatable)")
     p.add_argument("--group", choices=["paper"], help="best record per paper")
     p.add_argument("--pool", type=int, default=50, help="candidates per list before fusion")
     model_args(p)
@@ -109,6 +119,16 @@ def _build() -> argparse.ArgumentParser:
                                                                        "(default card1 when built, else card0)")
     p.add_argument("--agg", choices=["best", "max", "sum3", "mean3", "sumlog"],
                    help="records -> unit inside one list (alias of params.agg; default best)")
+    p = cmd("rerank-parity", "a local reranker's scores against its hosted fallback on the same documents "
+                             "(at most --n hosted calls; pass: mean top-10 overlap >= 0.8)")
+    p.add_argument("--queries", required=True, metavar="FILE", help="JSON lines with qid and query (file order)")
+    p.add_argument("--local-scores", required=True, metavar="FILE",
+                   help='JSON lines {"qid", "items": [{"id", "score", "doc"?}]} (doc: the text reranked; '
+                        'without it the record\'s header and body are read from the corpus)')
+    p.add_argument("--hosted", required=True, metavar="MODEL", help="the hosted reranker, e.g. nvidia/nemotron-3.5-rerank-8b:free")
+    p.add_argument("--n", type=int, default=20, help="queries (default 20)")
+    p.add_argument("--depth", type=int, default=50, help="documents per query, best local first (default 50)")
+    p.add_argument("--db", help="index file (default <corpus>/corpus.sqlite)")
     p = cmd("facets", "facet values of one kind (model-written, grounded; from enrich.sqlite)")
     p.add_argument("--kind", required=True, help="task, dataset, language, method, metric, model_family, keyword "
                                                  "or paper_type")
@@ -453,28 +473,118 @@ def _search(a, corpus: Path) -> int:
             emb, why, _ = _embedder(a, budget, store)
         if a.mode == "bm25":
             emb, why = None, None
+        rerank_why = "no OpenRouter key"
         if a.rerank is not None:
-            from .embed import OpenRouterClient, load_key
-            from .rerank import OpenRouterReranker
-            key = load_key()
-            if key:
-                reranker = OpenRouterReranker(OpenRouterClient(key), budget, a.rerank or None)
+            from .rerank import RERANK_MODELS
+            if a.rerank and a.rerank not in RERANK_MODELS:  # an explicit hosted id: as before PKG-179
+                if a.rerank_endpoint:
+                    return _fail("usage", f"--rerank-endpoint is for local rerankers ({', '.join(RERANK_MODELS)}), "
+                                          f"not the hosted {a.rerank}", 2)
+                from .embed import OpenRouterClient, load_key
+                from .rerank import OpenRouterReranker
+                key = load_key()
+                if key:
+                    reranker = OpenRouterReranker(OpenRouterClient(key), budget, a.rerank)
+            else:
+                from .rerank import query_reranker
+                idx = corpus if not a.db and ((corpus / "index.json").is_file() or
+                                              (corpus / "release.json").is_file()) else None
+                try:
+                    reranker, _, rerank_why = query_reranker(a.rerank or None, budget=budget, index=idx,
+                                                             endpoints=a.rerank_endpoint)
+                except ValueError as e:  # a --rerank-endpoint that is not local
+                    return _fail("usage", str(e), 2)
+        if a.rerank_pool is not None and a.rerank_pool < 1:
+            return _fail("usage", "--rerank-pool must be a positive integer", 2)
         try:
             res = search(store, a.query, k=a.k, kinds=a.kinds, paper_id=a.paper, max_chars=a.max_chars,
                          mode=a.mode, embedder=emb, embedder_error=why, reranker=reranker, group=a.group,
                          pool=max(1, a.pool), filters=filters, planner=a.planner, params=params,
                          lists=[x.strip() for x in a.lists.split(",") if x.strip()] if a.lists else None,
-                         target=a.target, card_profile=a.card_profile, agg=a.agg)
+                         target=a.target, card_profile=a.card_profile, agg=a.agg, rerank_pool=a.rerank_pool)
         except ValueError as e:
             return _fail("usage", str(e), 2)
         if a.rerank is not None and reranker is None:
-            res.setdefault("degraded", []).append("rerank unavailable: no OpenRouter key")
+            res.setdefault("degraded", []).append(f"rerank unavailable: {rerank_why}")
         if budget.spent:
             res["cost_usd"] = round(budget.spent, 8)
     finally:
         store.close()
     _print(res)
     return 0
+
+
+def _jsonl(path: str) -> list[dict]:
+    out = []
+    with open(path, encoding="utf-8") as f:
+        for n, line in enumerate(f, 1):
+            if line.strip():
+                v = json.loads(line)
+                if not isinstance(v, dict):
+                    raise ValueError(f"{path}:{n} is not a JSON object")
+                out.append(v)
+    return out
+
+
+def _rerank_parity(a, corpus: Path) -> int:
+    """At most ``--n`` hosted calls of at most ``--depth`` documents (caps and ledger as every paid call)."""
+    from .embed import EmbedError, OpenRouterClient, load_key
+    from .rerank import OpenRouterReranker, parity
+    from .spend import CapExceeded
+    if not 1 <= a.n <= 200 or not 1 <= a.depth <= 1000:
+        return _fail("usage", "--n must be in 1..200 and --depth in 1..1000", 2)
+    try:
+        queries = _jsonl(a.queries)
+        local = {str(r.get("qid")): r for r in _jsonl(a.local_scores)}
+    except (OSError, ValueError) as e:
+        return _fail("usage", f"{type(e).__name__}: {e}", 2)
+    todo = []
+    for q in queries:
+        r = local.get(str(q.get("qid")))
+        items = r.get("items") if r else None
+        if isinstance(items, list) and items and q.get("query"):
+            items = sorted(items, key=lambda x: -float(x["score"]))[:a.depth]
+            todo.append((q, items))
+        if len(todo) == a.n:
+            break
+    if not todo:
+        return _fail("not_found", "no query of --queries has local scores in --local-scores", 3)
+    need = sorted({str(x["id"]) for _, items in todo for x in items if not isinstance(x.get("doc"), str)})
+    chunks: dict = {}
+    if need:
+        store = open_db(a.db) if a.db else open_index(corpus)
+        try:
+            chunks = store.get_chunks(need)
+        finally:
+            store.close()
+        missing = [i for i in need if i not in chunks]
+        if missing:
+            return _fail("not_found", f"{len(missing)} scored records are not in the corpus (first {missing[0]}); "
+                                      f"give their text as items[].doc", 3)
+    key = load_key()
+    if not key:
+        return _fail("no_key", "no OpenRouter key (OPENROUTER_API_KEY or ~/.config/paperparse/openrouter.env)", 1)
+    budget = Budget()
+    rr = OpenRouterReranker(OpenRouterClient(key), budget, a.hosted)
+    rows = []
+    for q, items in todo:
+        docs = [x["doc"] if isinstance(x.get("doc"), str) else
+                f"{chunks[str(x['id'])]['header'] or ''}\n{chunks[str(x['id'])]['body'] or ''}" for x in items]
+        try:
+            hosted = rr.rerank(q["query"], docs)
+        except (EmbedError, CapExceeded) as e:
+            return _fail("hosted_failed", f"{type(e).__name__}: {e}", 1, done=len(rows))
+        rows.append({"qid": q.get("qid"), **parity([float(x["score"]) for x in items], hosted)})
+    taus = [r["kendall_tau"] for r in rows if r["kendall_tau"] is not None]
+    overlaps = [r["top10_overlap"] for r in rows if r["top10_overlap"] is not None]
+    mean_overlap = round(sum(overlaps) / len(overlaps), 6) if overlaps else None
+    out = {"hosted": a.hosted, "queries": len(rows), "depth": a.depth,
+           "mean_kendall_tau": round(sum(taus) / len(taus), 6) if taus else None,
+           "mean_top10_overlap": mean_overlap, "pass_rule": "mean top-10 overlap >= 0.8",
+           "pass": mean_overlap is not None and mean_overlap >= 0.8, "cost_usd": round(budget.spent, 8),
+           "per_query": rows}
+    _print(out)
+    return 0 if out["pass"] else 1
 
 
 def _facets(a, corpus: Path) -> int:
@@ -511,6 +621,8 @@ def main(argv: list[str] | None = None) -> int:
             return _search(a, corpus)
         if a.cmd == "facets":
             return _facets(a, corpus)
+        if a.cmd == "rerank-parity":
+            return _rerank_parity(a, corpus)
         if a.cmd == "embed":
             return _embed_cmd(a, corpus)
         if a.cmd == "spend":

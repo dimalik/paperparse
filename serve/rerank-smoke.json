@@ -1,0 +1,112 @@
+{
+ "schema": "paperparse-rerank-smoke/1",
+ "note": "6 fixed (query, relevant document, irrelevant document) triples; documents are the opening sentences of public arXiv abstracts (ids given). `paperparse-index rerank-smoke --profile P` sends each triple's two documents to the profile's running endpoint: the relevant one must score above the irrelevant one in 6 of 6, and where `reference` holds the model's scores from the model card's transformers code, every score must be within `max_abs_diff` of it and, as a logit log(p / (1 - p)), within `max_logit_diff` (else exit 5). Measured 2026-11-28, laptop, vLLM 0.34.0, rerank-qwen3-0.6b: 6/6, max |diff| 0.00045, max logit diff 0.07.",
+ "max_abs_diff": 0.05,
+ "max_logit_diff": 0.25,
+ "triples": [
+  {
+   "id": "t1-transformer",
+   "query": "attention-only architecture for sequence transduction without recurrence",
+   "relevant": {
+    "arxiv": "1706.03762",
+    "text": "The dominant sequence transduction models are based on complex recurrent or convolutional neural networks that include an encoder and a decoder. The best performing models also connect the encoder and decoder through an attention mechanism. We propose a new simple network architecture, the Transformer, based solely on attention mechanisms, dispensing with recurrence and convolutions entirely."
+   },
+   "irrelevant": {
+    "arxiv": "1512.03385",
+    "text": "Deeper neural networks are more difficult to train. We present a residual learning framework to ease the training of networks that are substantially deeper than those used previously. We explicitly reformulate the layers as learning residual functions with reference to the layer inputs, instead of learning unreferenced functions."
+   }
+  },
+  {
+   "id": "t2-resnet",
+   "query": "residual connections make very deep convolutional networks trainable",
+   "relevant": {
+    "arxiv": "1512.03385",
+    "text": "Deeper neural networks are more difficult to train. We present a residual learning framework to ease the training of networks that are substantially deeper than those used previously. We explicitly reformulate the layers as learning residual functions with reference to the layer inputs, instead of learning unreferenced functions."
+   },
+   "irrelevant": {
+    "arxiv": "1412.6980",
+    "text": "We introduce Adam, an algorithm for first-order gradient-based optimization of stochastic objective functions, based on adaptive estimates of lower-order moments. The method is straightforward to implement, is computationally efficient, has little memory requirements, is invariant to diagonal rescaling of the gradients, and is well suited for problems that are large in terms of data and/or parameters."
+   }
+  },
+  {
+   "id": "t3-adam",
+   "query": "optimizer with adaptive estimates of first and second moments of the gradient",
+   "relevant": {
+    "arxiv": "1412.6980",
+    "text": "We introduce Adam, an algorithm for first-order gradient-based optimization of stochastic objective functions, based on adaptive estimates of lower-order moments. The method is straightforward to implement, is computationally efficient, has little memory requirements, is invariant to diagonal rescaling of the gradients, and is well suited for problems that are large in terms of data and/or parameters."
+   },
+   "irrelevant": {
+    "arxiv": "1406.2661",
+    "text": "We propose a new framework for estimating generative models via an adversarial process, in which we simultaneously train two models: a generative model G that captures the data distribution, and a discriminative model D that estimates the probability that a sample came from the training data rather than G."
+   }
+  },
+  {
+   "id": "t4-bert",
+   "query": "pre-training deep bidirectional transformers on unlabeled text for language understanding",
+   "relevant": {
+    "arxiv": "1810.04805",
+    "text": "We introduce a new language representation model called BERT, which stands for Bidirectional Encoder Representations from Transformers. Unlike recent language representation models, BERT is designed to pre-train deep bidirectional representations from unlabeled text by jointly conditioning on both left and right context in all layers."
+   },
+   "irrelevant": {
+    "arxiv": "1312.5602",
+    "text": "We present the first deep learning model to successfully learn control policies directly from high-dimensional sensory input using reinforcement learning. The model is a convolutional neural network, trained with a variant of Q-learning, whose input is raw pixels and whose output is a value function estimating future rewards."
+   }
+  },
+  {
+   "id": "t5-rag",
+   "query": "retrieval-augmented generation combining a dense passage retriever with a seq2seq generator",
+   "relevant": {
+    "arxiv": "2005.11401",
+    "text": "Large pre-trained language models have been shown to store factual knowledge in their parameters, and achieve state-of-the-art results when fine-tuned on downstream NLP tasks. However, their ability to access and precisely manipulate knowledge is still limited. We explore a general-purpose fine-tuning recipe for retrieval-augmented generation (RAG) -- models which combine pre-trained parametric and non-parametric memory for language generation."
+   },
+   "irrelevant": {
+    "arxiv": "1810.04805",
+    "text": "We introduce a new language representation model called BERT, which stands for Bidirectional Encoder Representations from Transformers. Unlike recent language representation models, BERT is designed to pre-train deep bidirectional representations from unlabeled text by jointly conditioning on both left and right context in all layers."
+   }
+  },
+  {
+   "id": "t6-dqn",
+   "query": "learning control policies from raw pixels with deep Q-learning",
+   "relevant": {
+    "arxiv": "1312.5602",
+    "text": "We present the first deep learning model to successfully learn control policies directly from high-dimensional sensory input using reinforcement learning. The model is a convolutional neural network, trained with a variant of Q-learning, whose input is raw pixels and whose output is a value function estimating future rewards."
+   },
+   "irrelevant": {
+    "arxiv": "1706.03762",
+    "text": "The dominant sequence transduction models are based on complex recurrent or convolutional neural networks that include an encoder and a decoder. The best performing models also connect the encoder and decoder through an attention mechanism. We propose a new simple network architecture, the Transformer, based solely on attention mechanisms, dispensing with recurrence and convolutions entirely."
+   }
+  }
+ ],
+ "reference": {
+  "qwen3-reranker-0.6b": {
+   "revision": "e61197ed45024b0ed8a2d74b80b4d909f1255473",
+   "made_with": "model card transformers code (transformers 5.22.2, torch 2.14.0+cu130, cpu, float32, one pair per pass, token ids no=2152 yes=9693)",
+   "scores": [
+    [
+     0.999859,
+     0.001214
+    ],
+    [
+     0.999515,
+     0.009615
+    ],
+    [
+     0.999811,
+     0.025153
+    ],
+    [
+     0.999862,
+     0.000431
+    ],
+    [
+     0.988479,
+     0.004343
+    ],
+    [
+     0.999953,
+     0.00259
+    ]
+   ]
+  }
+ }
+}

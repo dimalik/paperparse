@@ -20,8 +20,13 @@
 # waits up to 15 minutes for the health URL and prints the endpoint URLs as a JSON list.
 # stop: kills the servers by pid file. status: a JSON list of {gpu, port, up, url, pid} for the
 # servers this script started (an empty list when none). The composite profile `query` acts on the
-# embedder of the index (release.json defaults.embedder, else index.json embedders[0]).
-# Exit: 0 ok, 1 failed (version mismatch, a server died or did not come up), 2 usage / unset variable.
+# embedder of the index (release.json defaults.embedder, else index.json embedders[0]) and on its
+# reranker (release.json defaults.reranker, else index.json reranker; PKG-179); with both on one GPU
+# each gets the composite's mem_fractions[role] (PP_MEM_FRACTION_EMBED / _RERANK, else PP_MEM_FRACTION).
+# A profile argument "{model_path}" stands for $PP_MODELS/<dir> (e.g. the checkpoint's chat template).
+# A profile whose "status" starts with "unsupported" is refused at start (exit 1, its status_note).
+# Exit: 0 ok, 1 failed (version mismatch, a server died or did not come up, unsupported profile),
+# 2 usage / unset variable.
 set -euo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -63,6 +68,10 @@ PY
 }
 role=$(field role) || die "unknown profile $PROFILE (see $PROFILES)" 2
 backend=$(field backend); backend=${backend:-vllm}
+pstatus=$(field status)
+if [ "$ACTION" = start ] && [[ $pstatus == unsupported* ]]; then
+  die "profile $PROFILE is marked $pstatus and is not started: $(field status_note)" 1
+fi
 [ "$backend" = vllm ] || [ "$role" = composite ] || die "profile $PROFILE has backend $backend; this script starts vLLM profiles only (llama.cpp: start llama-server --embedding --pooling last by hand)" 2
 
 # --- the run directory ---------------------------------------------------------------------------
@@ -80,34 +89,59 @@ if [ "$role" = composite ]; then
 import json, os, sys
 prof = json.load(open(sys.argv[1]))["profiles"][sys.argv[2]]
 idx = sys.argv[3]
-model = None
-if idx:
+
+
+def pick(rel_key, idx_key, first=False):
+    if not idx:
+        return None
     try:
-        model = (json.load(open(os.path.join(idx, "release.json"))).get("defaults") or {}).get("embedder")
-    except (OSError, ValueError):
-        model = None
-    if not model:
-        try:
-            em = json.load(open(os.path.join(idx, "index.json"))).get("embedders") or []
-            model = em[0] if em else None
-        except (OSError, ValueError):
-            model = None
+        v = (json.load(open(os.path.join(idx, "release.json"))).get("defaults") or {}).get(rel_key)
+    except (OSError, ValueError, AttributeError):
+        v = None
+    if v:
+        return v
+    try:
+        v = json.load(open(os.path.join(idx, "index.json"))).get(idx_key)
+    except (OSError, ValueError, AttributeError):
+        v = None
+    if first:
+        v = v[0] if isinstance(v, list) and v else None
+    return v if isinstance(v, str) and v else None
+
+
+model = pick("embedder", "embedders", first=True)
 if not model:
     sys.exit(4)
 m = prof["model_profiles"].get(model.split("@")[0])
 if not m:
     sys.exit(5)
-print(m)
+out = [(m, "embed")]
+rr = pick("reranker", "reranker")
+if rr:
+    r = (prof.get("rerank_profiles") or {}).get(rr)
+    if not r:
+        sys.exit(6)
+    out.append((r, "rerank"))
+fr = prof.get("mem_fractions") or {}
+for name, role in out:
+    print(name, role, fr.get(role, "") if len(out) > 1 else "")
 PY
-) || die "profile $PROFILE: no embedder named in \$PP_INDEX/release.json defaults.embedder or index.json embedders (PP_INDEX must point at the index)" 2
+) || { rc=$?; [ "$rc" = 6 ] && die "profile $PROFILE: the reranker named by the index has no serve profile (see rerank_profiles in $PROFILES)" 2
+       die "profile $PROFILE: no embedder named in \$PP_INDEX/release.json defaults.embedder or index.json embedders (PP_INDEX must point at the index)" 2; }
   args=(); [ -n "$GPUS" ] && args+=(--gpus "$GPUS"); [ "$PRINT_CMD" = 1 ] && args+=(--print-cmd)
   out="["; sep=""
-  for m in $members; do
-    r=$(bash "$0" "$m" "$ACTION" "${args[@]}") || exit $?
+  while read -r m mrole mfrac; do
+    [ -n "$m" ] || continue
+    menv=()
+    if [ -n "$mfrac" ]; then  # embedder + reranker on one GPU: the shares of the composite profile
+      ovar=PP_MEM_FRACTION_${mrole^^}
+      menv=(PP_MEM_FRACTION="${!ovar:-${PP_MEM_FRACTION:-$mfrac}}")
+    fi
+    r=$(env "${menv[@]}" bash "$0" "$m" "$ACTION" "${args[@]}") || exit $?
     if [ "$ACTION" = stop ] || [ "$PRINT_CMD" = 1 ]; then echo "$r"; continue; fi
     inner=${r#[}; inner=${inner%]}
     [ -n "$inner" ] && { out="$out$sep$inner"; sep=","; }
-  done
+  done <<< "$members"
   [ "$ACTION" = stop ] || [ "$PRINT_CMD" = 1 ] || echo "$out]"
   exit 0
 fi
@@ -201,8 +235,8 @@ need PP_MODELS "the directory with the model weights"
 [ -n "$GPUS" ] || die "PP_GPUS is not set (GPU indices, comma-separated, or --gpus LIST)" 2
 dir=$(field dir); served=$(field served_model_name)
 mem=${PP_MEM_FRACTION:-$(field mem_fraction)}
-mapfile -t extra < <("$PY" -c 'import json,sys; [print(a) for a in json.loads(sys.argv[1] or "[]")]' "$(field args)")
 model_path=$PP_MODELS/$dir
+mapfile -t extra < <("$PY" -c 'import json,sys; [print(a.replace("{model_path}", sys.argv[2])) for a in json.loads(sys.argv[1] or "[]")]' "$(field args)" "$model_path")
 
 cmd_for() {  # the serve command for GPU $1, one argument per line
   local port=$((port_base + $1))

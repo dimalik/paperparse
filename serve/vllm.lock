@@ -18,11 +18,35 @@
    "checks": "last-token pooling + L2 equal to the model card's transformers code: serve/refvec/qwen3-embedding-0.6b.json is made by `refvec make --backend transformers` (CPU, float32, revision 97b0c614) and the server's smoke is 0.99992 over 9 documents (one of 30 k tokens, truncated to 8 192 with EOS last) and 2 queries; truncate_prompt_tokens WITHOUT truncation_side (with it, vLLM 0.34 drops the EOS: cosine 0.71); /version answers 0.34.0",
    "measured": "fold pilot, 2 485 unique texts (≈ 645 k tokens), 8 client threads: 206 texts/s, 54 k tokens/s",
    "small_context": "--gpu-memory-utilization 0.07 --max-model-len 2048 --enforce-eager also serves (1 944 MiB process, query p50 10.7 ms); 0.07 with --max-model-len 8192 refuses (KV cache)"
+  },
+  "rerank-qwen3-0.6b": {
+   "args": [
+    "--runner",
+    "pooling",
+    "--max-model-len",
+    "8192",
+    "--dtype",
+    "auto",
+    "--hf-overrides",
+    "{\"architectures\": [\"Qwen3ForSequenceClassification\"], \"classifier_from_token\": [\"no\", \"yes\"], \"is_original_qwen3_reranker\": true}",
+    "--chat-template",
+    "{model_path}/chat_template.jinja"
+   ],
+   "api": "rerank",
+   "path": "rerank",
+   "template": "--chat-template {model_path}/chat_template.jinja (the checkpoint's own, sha256 6f682162495ec5b39fd9005c01b6aa2a74669379fe967039f1e2cbbe8752369d); without it vLLM 0.34 warns and scores the bare query + document concatenation (read in the installed source, not run)",
+   "date": "2026-11-28",
+   "where": "laptop RTX 5090 Laptop 24 GB, PP_MEM_FRACTION 0.15 and 0.35, revision e61197ed45024b0ed8a2d74b80b4d909f1255473",
+   "checks": "resolved architecture Qwen3ForSequenceClassification (from_2_way_softmax, token ids no=2152 yes=9693 = the checkpoint's 1_LogitScore); /v1/rerank and /v1/score both answer; rerank-smoke 6/6 with every score within 0.001 (probability) and 0.07 (logit) of serve/rerank-smoke.json reference (the model card's transformers code, CPU float32)",
+   "measured": "EndpointReranker, 2 000-character documents, a distinct query per call (no prefix-cache hits), p50 of 7: pool 20 = 0.36 s, 50 = 0.81 s, 100 = 1.43 s, 200 = 2.70 s (≈ 13.5 ms per document, compute-bound: the same at 0.15 and 0.35)"
   }
  },
  "unverified": [
   "embed-qwen3-4b",
   "embed-qwen3-8b",
-  "llm-qwen3.8-27b"
+  "llm-qwen3.8-27b",
+  "rerank-nemotron-8b",
+  "rerank-qwen3-4b",
+  "rerank-qwen3-8b"
  ]
 }

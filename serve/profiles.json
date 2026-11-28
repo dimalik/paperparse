@@ -61,15 +61,80 @@
    "backend": "vllm",
    "note": "K2 of design 85k section 6: an 8B-class second profile if llm-qwen3.8-27b is too slow; not chosen, not required. Fill hf_id, revision, dir, served_model_name, port_base and args before use (index.json enrich.serve_profile = llm-small)."
   },
+  "rerank-qwen3-0.6b": {
+   "role": "rerank",
+   "model_id": "qwen3-reranker-0.6b",
+   "hf_id": "Qwen/Qwen3-Reranker-0.6B",
+   "revision": "e61197ed45024b0ed8a2d74b80b4d909f1255473",
+   "dir": "Qwen3-Reranker-0.6B",
+   "served_model_name": "Qwen/Qwen3-Reranker-0.6B",
+   "port_base": 8500,
+   "mem_fraction": 0.9,
+   "args": ["--runner", "pooling", "--max-model-len", "8192", "--dtype", "auto", "--hf-overrides", "{\"architectures\": [\"Qwen3ForSequenceClassification\"], \"classifier_from_token\": [\"no\", \"yes\"], \"is_original_qwen3_reranker\": true}", "--chat-template", "{model_path}/chat_template.jinja"],
+   "health": "/health",
+   "api": "rerank",
+   "path": "rerank",
+   "score": "P(yes) = sigmoid(logit(yes) - logit(no)) of the last token (from_2_way_softmax; the model card's softmax over [no, yes]); the Sentence Transformers card prints the raw logit difference (same order)",
+   "template": "the checkpoint's own chat_template.jinja (sha256 6f682162…, identical in 0.6B / 4B / 8B at the pinned revisions; the Sentence Transformers prompt of the model card); vLLM 0.34 applies a template to /rerank and /score only when given with --chat-template. The template's instruction is its default 'Given a web search query, retrieve relevant passages that answer the query' (vLLM sends only the query and document roles)"
+  },
+  "rerank-qwen3-4b": {
+   "role": "rerank",
+   "model_id": "qwen3-reranker-4b",
+   "hf_id": "Qwen/Qwen3-Reranker-4B",
+   "revision": "22e683669bc0f0bd69640a1354a6d0aebcfeede5",
+   "dir": "Qwen3-Reranker-4B",
+   "served_model_name": "Qwen/Qwen3-Reranker-4B",
+   "port_base": 8600,
+   "mem_fraction": 0.9,
+   "args": ["--runner", "pooling", "--max-model-len", "8192", "--dtype", "auto", "--hf-overrides", "{\"architectures\": [\"Qwen3ForSequenceClassification\"], \"classifier_from_token\": [\"no\", \"yes\"], \"is_original_qwen3_reranker\": true}", "--chat-template", "{model_path}/chat_template.jinja"],
+   "health": "/health",
+   "api": "rerank",
+   "path": "rerank",
+   "score": "P(yes) = sigmoid(logit(yes) - logit(no)) of the last token (from_2_way_softmax; the model card's softmax over [no, yes]); the Sentence Transformers card prints the raw logit difference (same order)",
+   "template": "the checkpoint's own chat_template.jinja (sha256 6f682162…, identical in 0.6B / 4B / 8B at the pinned revisions; the Sentence Transformers prompt of the model card); vLLM 0.34 applies a template to /rerank and /score only when given with --chat-template. The template's instruction is its default 'Given a web search query, retrieve relevant passages that answer the query' (vLLM sends only the query and document roles)"
+  },
+  "rerank-qwen3-8b": {
+   "role": "rerank",
+   "model_id": "qwen3-reranker-8b",
+   "hf_id": "Qwen/Qwen3-Reranker-8B",
+   "revision": "77d193c791ed757ca307ee72715aa132723da912",
+   "dir": "Qwen3-Reranker-8B",
+   "served_model_name": "Qwen/Qwen3-Reranker-8B",
+   "port_base": 8700,
+   "mem_fraction": 0.9,
+   "args": ["--runner", "pooling", "--max-model-len", "8192", "--dtype", "auto", "--hf-overrides", "{\"architectures\": [\"Qwen3ForSequenceClassification\"], \"classifier_from_token\": [\"no\", \"yes\"], \"is_original_qwen3_reranker\": true}", "--chat-template", "{model_path}/chat_template.jinja"],
+   "health": "/health",
+   "api": "rerank",
+   "path": "rerank",
+   "score": "P(yes) = sigmoid(logit(yes) - logit(no)) of the last token (from_2_way_softmax; the model card's softmax over [no, yes]); the Sentence Transformers card prints the raw logit difference (same order)",
+   "template": "the checkpoint's own chat_template.jinja (sha256 6f682162…, identical in 0.6B / 4B / 8B at the pinned revisions; the Sentence Transformers prompt of the model card); vLLM 0.34 applies a template to /rerank and /score only when given with --chat-template. The template's instruction is its default 'Given a web search query, retrieve relevant passages that answer the query' (vLLM sends only the query and document roles)"
+  },
+  "rerank-nemotron-8b": {
+   "role": "rerank",
+   "model_id": "nemotron-3.5-rerank-8b",
+   "hf_id": "nvidia/Nemotron-3.5-Rerank-8B-BF16",
+   "revision": "a9fe147be7a1114faf3df1f5e700e798420d06aa",
+   "dir": "Nemotron-3.5-Rerank-8B",
+   "served_model_name": "nvidia/Nemotron-3.5-Rerank-8B-BF16",
+   "port_base": 8800,
+   "mem_fraction": 0.9,
+   "args": ["--runner", "pooling", "--dtype", "bfloat16", "--max-model-len", "32768", "--compilation-config", "{\"compile_mm_encoder\": true}", "--limit-mm-per-prompt", "{\"image\": 1}", "--pooler-config", "{\"seq_pooling_type\": \"MEAN\", \"use_activation\": false}", "--chat-template", "{model_path}/chat_template.jinja", "--chat-template-content-format", "openai"],
+   "health": "/health",
+   "api": "classify",
+   "path": "/classify",
+   "score": "the raw relevance logit (data[0].probs[0] with use_activation false), one query/document pair per request, add_special_tokens false (model card, 'Online Serving')",
+   "template": "the checkpoint's chat_template.jinja (the model card writes tokenizer.get_chat_template() to a file; the repository ships it as chat_template.jinja)",
+   "status": "unverified",
+   "status_note": "the model card serves it on vLLM 0.32.0 with these arguments; Mistral3ForSequenceClassification resolves to the registered Mistral3ForConditionalGeneration + the sequence-classification adapter in vLLM 0.34.0 (checked in the installed package), but it was not loaded: the weights (≈ 16 GB) are not on the laptop (9 GB free). Load it on the server first; if it does not load, set status to unsupported-vllm-0.34.0 and keep the hosted arm nvidia/nemotron-3.5-rerank-8b:free"
+  },
   "query": {
    "role": "composite",
-   "note": "the query-time models of an index: the embedder named in $PP_INDEX/release.json defaults.embedder, else the first of $PP_INDEX/index.json embedders (PKG-179 adds the reranker)",
-   "members_from": ["release.json:defaults.embedder", "index.json:embedders"],
-   "model_profiles": {
-    "qwen3-embedding-0.6b": "embed-qwen3-0.6b",
-    "qwen3-embedding-4b": "embed-qwen3-4b",
-    "qwen3-embedding-8b": "embed-qwen3-8b"
-   }
+   "note": "the query-time models of an index: the embedder named in $PP_INDEX/release.json defaults.embedder, else the first of $PP_INDEX/index.json embedders; and the reranker named in release.json defaults.reranker, else index.json reranker (none named: the embedder alone). With both, each member gets mem_fractions[role] of one GPU (PP_MEM_FRACTION_EMBED / PP_MEM_FRACTION_RERANK, else PP_MEM_FRACTION, override it)",
+   "members_from": ["release.json:defaults.embedder", "index.json:embedders", "release.json:defaults.reranker", "index.json:reranker"],
+   "model_profiles": {"qwen3-embedding-0.6b": "embed-qwen3-0.6b", "qwen3-embedding-4b": "embed-qwen3-4b", "qwen3-embedding-8b": "embed-qwen3-8b"},
+   "rerank_profiles": {"qwen3-reranker-0.6b": "rerank-qwen3-0.6b", "qwen3-reranker-4b": "rerank-qwen3-4b", "qwen3-reranker-8b": "rerank-qwen3-8b", "nemotron-3.5-rerank-8b": "rerank-nemotron-8b"},
+   "mem_fractions": {"embed": 0.35, "rerank": 0.5},
+   "laptop": "measured 2026-11-28 on the laptop (RTX 5090 Laptop 24 GB, nothing else on the GPU): query = embed-qwen3-0.6b at PP_MEM_FRACTION_EMBED=0.12 (3.1 GB; 0.10 refuses: KV cache below one 8 192-token request) + rerank-qwen3-0.6b at PP_MEM_FRACTION_RERANK=0.15 (3.8 GB): 7.0 GB together, leaving ≈ 17 GB for a Qwen / Chandra server beside them; rerank-qwen3-0.6b alone at 0.15: 3.6–3.8 GB"
   }
  }
 }

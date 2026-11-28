@@ -2,7 +2,8 @@
 
 Commands: ``init``, ``preflight``, ``run <stage>``, ``status``, ``gate pilot``, ``report [--tar]``,
 ``verify --stage NAME``, ``compact --model ID`` (fold a vector set's delta into it and its first stages), ``refvec make --model ID --endpoint URL`` (laptop: reference vectors for
-the embed smoke, written to ``serve/refvec/<slug>.json``). Each prints one JSON object on stdout; human-readable lines go to stderr
+the embed smoke, written to ``serve/refvec/<slug>.json``), ``rerank-smoke --profile P`` (the fixed-pair smoke of a
+running rerank server, exit 5 when it fails; ``--make-reference --weights DIR``: the model card's scores). Each prints one JSON object on stdout; human-readable lines go to stderr
 (and, for stages, to ``logs/<stage>.log``). An unexpected error prints one JSON error object; its
 traceback goes to ``logs/cli.log`` only.
 
@@ -147,6 +148,17 @@ def _build() -> argparse.ArgumentParser:
     p.add_argument("--device", default="cpu", help="transformers: cpu (default) or cuda")
     p.add_argument("--endpoint", metavar="URL", help="vllm / llama.cpp: a local OpenAI-compatible base URL")
     p.add_argument("--out", metavar="FILE", help="default serve/refvec/<slug>.json in this checkout")
+    p = sub.add_parser("rerank-smoke", help="6 fixed query / relevant / irrelevant triples through a running rerank "
+                                            "server (exit 5 unless 6/6 and within the reference)")
+    p.add_argument("--profile", required=True, metavar="P", help="a rerank serve profile, e.g. rerank-qwen3-4b")
+    p.add_argument("--index", help="the index (PP_INDEX for serve-model.sh status; default $PP_INDEX)")
+    p.add_argument("--endpoint", action="append", metavar="URL",
+                   help="a local base URL (repeatable; default: serve-model.sh <profile> status)")
+    p.add_argument("--make-reference", action="store_true",
+                   help="write the model card's transformers scores for the profile's model into serve/rerank-smoke.json "
+                        "(needs --weights; no server)")
+    p.add_argument("--weights", metavar="DIR", help="--make-reference: the weights at the profile's revision")
+    p.add_argument("--device", default="cpu", help="--make-reference: cpu (default) or cuda")
     return ap
 
 
@@ -636,6 +648,55 @@ def _refvec(a) -> int:
     return EXIT_OK
 
 
+def _rerank_smoke(a) -> int:
+    from ..corpus.rerank import EndpointReranker, RerankError, local_rerank_endpoints
+    from .rerank_smoke import SmokeError, load_smoke, make_reference, rerank_profile, smoke
+
+    try:
+        prof = rerank_profile(a.profile)
+    except SmokeError as e:
+        return _fail(e.code, str(e), EXIT_USAGE)
+    model_id = prof.get("model_id")
+    if a.make_reference:
+        if not a.weights:
+            return _fail("usage", "rerank-smoke --make-reference needs --weights DIR", EXIT_USAGE)
+        try:
+            out = make_reference(model_id, Path(a.weights), device=a.device)
+        except SmokeError as e:
+            return _fail(e.code, str(e), EXIT_USAGE)
+        if out.get("revision") != prof.get("revision"):
+            _say(f"WARNING the weights are at revision {out.get('revision')}, the profile pins {prof.get('revision')}")
+        _say(f"wrote the reference scores of {model_id} into {out['file']}")
+        _print(out)
+        return EXIT_OK
+    index = a.index or os.environ.get("PP_INDEX")
+    urls = local_rerank_endpoints(a.profile, endpoints=a.endpoint, index=index)
+    if not urls:
+        return _fail("no_endpoint", f"no running server of {a.profile} (scripts/serve-model.sh {a.profile} start, or "
+                                    f"--endpoint URL)", EXIT_USAGE)
+    try:
+        rr = EndpointReranker(urls, model_id, api=prof.get("api", "rerank"), path=prof.get("path"),
+                              served_model=prof.get("served_model_name"))
+    except ValueError as e:
+        return _fail("usage", str(e), EXIT_USAGE)
+    data = load_smoke()
+    try:
+        res = smoke(rr, data, model_id)
+    except RerankError as e:
+        _say(f"rerank-smoke {a.profile}: FAILED, the server did not answer: {e}")
+        _print({"profile": a.profile, "model_id": model_id, "endpoints": rr.bases, "ok": False,
+                "error": {"code": "rerank_error", "message": str(e)}})
+        return 5
+    res = {"profile": a.profile, "endpoints": rr.bases, **res}
+    ref = res["reference"]
+    _say(f"rerank-smoke {a.profile}: {res['order_ok']}/{res['of']} {'ok' if res['ok'] else 'FAILED'}"
+         + (f", reference max |diff| {ref['max_abs_diff']}, max logit diff {ref['max_logit_diff']} "
+               f"(tolerances {ref['tolerance']} / {ref['logit_tolerance']})" if ref else
+            ", no reference scores for this model"))
+    _print(res)
+    return EXIT_OK if res["ok"] else 5
+
+
 def _compact(a) -> int:
     from .stage_ann import compact
 
@@ -682,6 +743,8 @@ def main(argv: list[str] | None = None) -> int:
             return _report(a)
         if a.cmd == "refvec":
             return _refvec(a)
+        if a.cmd == "rerank-smoke":
+            return _rerank_smoke(a)
         if a.cmd == "compact":
             return _compact(a)
         return _verify(a)

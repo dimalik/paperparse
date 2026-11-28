@@ -26,6 +26,8 @@ def _corpus_offline(monkeypatch, tmp_path_factory):
     monkeypatch.delenv("PAPERPARSE_EMBED_DIM", raising=False)
     monkeypatch.delenv("PAPERPARSE_RERANK_MODEL", raising=False)
     monkeypatch.delenv("PAPERPARSE_EMBED_ENDPOINT", raising=False)
+    monkeypatch.delenv("PAPERPARSE_RERANK_ENDPOINT", raising=False)
+    monkeypatch.delenv("PAPERPARSE_RERANK_SMOKE", raising=False)
     monkeypatch.delenv("PAPERPARSE_REFVEC_DIR", raising=False)
     monkeypatch.delenv("PAPERPARSE_SERVE_DIR", raising=False)
     monkeypatch.delenv("PP_INDEX", raising=False)
