@@ -15,8 +15,9 @@ main index is opened read-only and never written; no model call, no paid call.
   key; round ``kind: "newer"``; the seeds go to ``newer_tried`` whether or not a round is written.
 - ``session fetch KEY… [--force] [--retry] [--no-parse]``: at most ``MAX_FETCH_KEYS`` keys, at most
   ``MAX_FETCHED`` downloaded or parsed per session (``--no-parse`` included; a key is counted in the
-  session's ``fetched`` under the fetch lock before its work starts, and released only when nothing was
-  fetched); per key one
+  session's ``fetched`` under the fetch lock before its work starts; it is released — whoever reserved it —
+  when the result is neither ``parsed`` nor ``downloaded`` and no PDF of the work is held, and kept
+  whenever a PDF is held); per key one
   result: ``indexed`` | ``have`` | ``refused`` | ``no_open_pdf`` | ``downloaded`` | ``parsed`` |
   ``failed`` (``error_code``). Exit 1 when any result failed.
 
@@ -560,6 +561,11 @@ def newer(a, corpus: Path) -> int:
 
 # --- fetch ----------------------------------------------------------------------------------------
 
+def _held(side, aliases) -> bool:
+    held = side.work_state(aliases)["held"]
+    return bool(held and side.pdf_path(held["sha256"]).is_file())
+
+
 def fetch(a, corpus: Path) -> int:
     from ..lit import acquire
     from ..lit.sources import Unpaywall
@@ -617,8 +623,8 @@ def fetch(a, corpus: Path) -> int:
                     S.add_fetched(corpus, sid, key)
                 res = fetch_work(env.side, wid, runner=runner, chandra=chandra, clients=clients, unpaywall=unpaywall,
                                  force=a.force, no_parse=a.no_parse, clock=CLOCK, aliases=tuple(aliases))
-                if reserved and res["status"] not in ("parsed", "downloaded"):
-                    S.remove_fetched(corpus, sid, key)  # nothing was fetched: the slot is free again
+                if res["status"] not in ("parsed", "downloaded") and not _held(env.side, aliases):
+                    S.remove_fetched(corpus, sid, key)  # no PDF is held: the slot is free again
                 results.append({"key": key, **res})
         out = {"session": sid, "results": results, "chandra": chandra.echo(), "params": params,
                "note": "read a parsed or held paper with `--corpus <read.corpus> get-section <read.paper_id> …` "

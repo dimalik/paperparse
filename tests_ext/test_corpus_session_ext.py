@@ -435,3 +435,39 @@ def test_no_parse_counts_toward_the_limit_and_a_crash_keeps_the_slot(fx, monkeyp
     with pytest.raises(KeyboardInterrupt):
         _cli("session", "fetch", x300, "--session", "np2", "--corpus", corpus)
     assert S.load(corpus, "np2")["fetched"] == [x300]  # counted before the work started
+
+
+def test_fetch_slot_released_after_an_interrupt_when_no_pdf_is_held(fx, monkeypatch):
+    from paperparse_ext.corpus import sidecorpus as SC
+
+    corpus = fx["corpus"]
+    _start(corpus, "slot")
+    rc, o, _ = _cli("session", "lookup", "widgets", "--session", "slot", "--corpus", corpus)
+    x300 = _x(o, "old widgets")
+    real = X.fetch_work
+
+    def crash(*a, **k):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(X, "fetch_work", crash)
+    with pytest.raises(KeyboardInterrupt):
+        _cli("session", "fetch", x300, "--session", "slot", "--corpus", corpus)
+    assert S.load(corpus, "slot")["fetched"] == [x300]  # kept by the crash
+    monkeypatch.setattr(X, "fetch_work", real)
+    fx["dl"].routes["https://example.org/old.pdf"] = (404, {}, b"")
+    rc, o, _ = _cli("session", "fetch", x300, "--session", "slot", "--corpus", corpus)
+    assert o["results"][0]["status"] == "no_open_pdf"
+    assert S.load(corpus, "slot")["fetched"] == []  # the re-run released it: nothing is held
+
+
+def test_fetch_slot_kept_after_a_parse_failure_with_a_held_pdf(fx):
+    corpus, run = fx["corpus"], fx["run"]
+    _start(corpus, "slot2")
+    rc, o, _ = _cli("session", "lookup", "widgets", "--session", "slot2", "--corpus", corpus)
+    x100 = _x(o, "widgets from arxiv")
+    run.fail = 1
+    rc, o, _ = _cli("session", "fetch", x100, "--session", "slot2", "--corpus", corpus)
+    assert rc == 1 and o["results"][0]["error_code"] == "parse_failed"
+    assert S.load(corpus, "slot2")["fetched"] == [x100]  # the PDF is held: the slot stays
+    rc, o, _ = _cli("session", "fetch", x100, "--session", "slot2", "--corpus", corpus)
+    assert o["results"][0]["status"] == "parsed" and S.load(corpus, "slot2")["fetched"] == [x100]

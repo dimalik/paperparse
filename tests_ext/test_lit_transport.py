@@ -430,3 +430,68 @@ def test_download_deadline_over_all_hops(env, monkeypatch):
     with pytest.raises(DownloadRefused) as e:
         c.stream("https://h0.example.org/x.pdf", 10)
     assert e.value.reason == "deadline" and len(seen) == 2 and seen[0][1] == 5.0 and seen[1][1] == pytest.approx(1.0)
+
+
+def test_api_same_origin_redirect_is_followed_with_its_headers():
+    seen = []
+
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):  # noqa: N802
+            seen.append((self.path, self.headers.get("x-api-key")))
+            if self.path.startswith("/old"):
+                self.send_response(302)
+                self.send_header("Location", "/new?x=1")
+                self.end_headers()
+                return
+            self.send_response(200)
+            self.send_header("Content-Length", "11")
+            self.end_headers()
+            self.wfile.write(b'{"ok": true}'[:11])
+
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    port = srv.server_address[1]
+    try:
+        st, h, body = T.http_transport("GET", f"http://127.0.0.1:{port}/old", {"x-api-key": FAKE_S2}, None, 5)
+        assert st == 200 and seen == [("/old", FAKE_S2), ("/new?x=1", FAKE_S2)]
+        seen.clear()  # same host name, another port: another origin, refused
+        class R(H):
+            def do_GET(self):  # noqa: N802
+                seen.append((self.path, self.headers.get("x-api-key")))
+                self.send_response(302)
+                self.send_header("Location", f"http://127.0.0.1:{port + 1 if port < 65535 else port - 1}/x")
+                self.end_headers()
+        srv2 = http.server.ThreadingHTTPServer(("127.0.0.1", 0), R)
+        threading.Thread(target=srv2.serve_forever, daemon=True).start()
+        try:
+            st, h, body = T.http_transport("GET", f"http://127.0.0.1:{srv2.server_address[1]}/a",
+                                           {"x-api-key": FAKE_S2}, None, 5)
+        finally:
+            srv2.shutdown()
+            srv2.server_close()
+        assert st == 302 and len(seen) == 1
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_redirect_origin_rule():
+    import urllib.request
+
+    class Req:
+        def __init__(self, url):
+            self.full_url = url
+    assert T._origin("https://api.semanticscholar.org/a") == ("https", "api.semanticscholar.org", 443)
+    h = T._NoRedirect()
+    for new in ("http://api.semanticscholar.org/b", "https://evil.example.org/b", "https://api.semanticscholar.org:8443/b"):
+        assert h.redirect_request(Req("https://api.semanticscholar.org/a"), None, 302, "", {}, new) is None
+    r = urllib.request.Request("https://api.semanticscholar.org/a", headers={"x-api-key": "k"})
+    out = h.redirect_request(r, None, 302, "", {}, "https://api.semanticscholar.org/b")  # urllib passes it absolute
+    assert out.full_url == "https://api.semanticscholar.org/b" and out.get_header("X-api-key") == "k"
+
+
+def test_vet_url_strips_once():
+    assert T.vet_url("  https://example.org/x.pdf \n")[3] == "https://example.org/x.pdf"

@@ -28,8 +28,9 @@ usage); ``state`` a ``ProviderState`` over ``provider-state.json``.
   A 200 adds its estimate, or the ``x-ratelimit-cost-usd`` header when it is a finite number in 0..1.
   The usage is counted in the catalog the client is given — the session corpus's — so the allowance is
   per session-corpus directory (``$PAPERPARSE_SESSION_CORPUS``), not per machine.
-- **API responses**: redirects are refused (a 3xx comes back as that status: ``failed: 30x``), so no
-  credential header or parameter ever reaches a second host; bodies are read up to ``MAX_API_BYTES``.
+- **API responses**: a redirect is followed only within the same origin (scheme, host, port); any other
+  is refused (the 3xx comes back as that status: ``failed: 30x``), so no credential header or parameter
+  ever reaches a second host and https is never downgraded; bodies are read up to ``MAX_API_BYTES``.
 - **Credentials**: the S2 key only as header ``x-api-key`` to ``api.semanticscholar.org``; the OpenAlex key
   only as parameter ``api_key`` to ``api.openalex.org``; the e-mail only as parameter ``email`` to
   ``api.unpaywall.org``. None is stored in the cache, the state, or any exception text (scrubbed);
@@ -282,11 +283,22 @@ class ProviderState:
 
 # --- real transports ------------------------------------------------------------------------------
 
+def _origin(url: str):
+    u = urllib.parse.urlsplit(url)
+    return u.scheme, (u.hostname or "").lower(), u.port or (443 if u.scheme == "https" else 80)
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    """Refuse every redirect: the 3xx comes back to the caller as an ``HTTPError`` with its status."""
+    """Follow a redirect only within the same origin (scheme, host and port: so never a downgrade and
+    never another host, and a credential header or parameter stays with its own host); any other 3xx
+    comes back to the caller as an ``HTTPError`` with its status."""
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
+        try:
+            same = _origin(req.full_url) == _origin(urllib.parse.urljoin(req.full_url, newurl))
+        except ValueError:
+            same = False
+        return super().redirect_request(req, fp, code, msg, headers, newurl) if same else None
 
 
 _OPENER = urllib.request.build_opener(_NoRedirect())
@@ -389,13 +401,17 @@ def _shadow(host: str) -> bool:
 _HOST_RE = re.compile(r"[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*\.?")
 
 
-def vet_url(url) -> tuple[str, str, int]:
-    """``(scheme, host, port)`` of a download URL, or ``ValueError(reason)``: ``bad_url`` (unparsable,
-    no or malformed host, bad port), ``bad_scheme``, ``userinfo``, ``shadow_host``."""
-    if not isinstance(url, str) or not url.strip() or any(c.isspace() for c in url.strip()):
+def vet_url(url) -> tuple[str, str, int, str]:
+    """``(scheme, host, port, url)`` of a download URL (``url`` stripped once, the form to request), or
+    ``ValueError(reason)``: ``bad_url`` (unparsable, no or malformed host, bad port), ``bad_scheme``,
+    ``userinfo``, ``shadow_host``."""
+    if not isinstance(url, str):
+        raise ValueError("bad_url")
+    url = url.strip()
+    if not url or any(c.isspace() for c in url):
         raise ValueError("bad_url")
     try:
-        u = urllib.parse.urlsplit(url.strip())
+        u = urllib.parse.urlsplit(url)
         host = (u.hostname or "").lower()
         port = u.port
     except ValueError:
@@ -415,7 +431,7 @@ def vet_url(url) -> tuple[str, str, int]:
         raise ValueError("bad_url")
     if _shadow(host):
         raise ValueError("shadow_host")
-    return u.scheme, host, port or (443 if u.scheme == "https" else 80)
+    return u.scheme, host, port or (443 if u.scheme == "https" else 80), url
 
 
 def url_ok(url) -> bool:
@@ -636,7 +652,7 @@ class Client:
         prev_scheme = None
         for _hop in range(MAX_REDIRECTS + 1):
             try:
-                scheme, host, port = vet_url(url)
+                scheme, host, port, url = vet_url(url)
             except ValueError as e:
                 raise DownloadRefused(self.provider, str(e), None) from None
             if prev_scheme == "https" and scheme == "http":
