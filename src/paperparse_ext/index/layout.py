@@ -83,7 +83,7 @@ ANN_FORMAT = 1
 # lines, labels, de-duplication, the fallback of card1 to card0, the arXiv fallback), the card file
 # ``corpus/db.py: write_card_db`` writes (DDL, row order, ``card_meta``, ``card_rows_digest``) and the card
 # vector files (``cards.write_card_vectors``).
-CARDS_FORMAT = 1
+CARDS_FORMAT = 2  # 2: card1 files without the keyword_in_text table (facet.in_text, PKG-177)
 FORMAT_NAMES = ("SHARD_FORMAT", "INVENTORY_FORMAT", "IDS_FORMAT", "BUNDLE_FORMAT", "ARXIV_META_FORMAT",
                 "QUALITY_FORMAT", "CATALOG_FORMAT", "CORPUS_FORMAT", "VECTORS_FORMAT", "EMBED_FORMAT",
                 "REFS_FORMAT", "TABLE_GRID_FORMAT", "ANN_FORMAT", "CARDS_FORMAT")

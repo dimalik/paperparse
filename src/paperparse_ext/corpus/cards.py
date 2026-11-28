@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Iterator
 
 __all__ = ["PROFILES", "BASE", "ENRICHED", "LIST_LABELS", "card0", "card0_parts", "card0_fidelity", "card1",
-           "card_row", "load_arxiv_meta", "keyword_flags", "build_cards", "dense_cards", "card_vector_dir",
+           "card_row", "load_arxiv_meta", "build_cards", "dense_cards", "card_vector_dir",
            "VECTOR_SHARD", "DenseCardsUnavailable", "write_card_vectors"]
 
 BASE = "card0"
@@ -167,18 +167,6 @@ def build_cards(corpus: Path, profile: str | None = None, *, papers: list[dict],
                 yield card_row(pid, prof, base, fid)
             else:
                 yield card_row(pid, prof, card1(p, m, rec, keywords=KEYWORDS_MODE[prof]), f"enrich:{profile}")
-
-
-def keyword_flags(records: dict, aliases: dict) -> list[tuple[str, str]]:
-    """``(paper_id, keyword norm as the facet table stores it)`` of every keyword found in its paper's
-    text (``in_text``), for the facet list's ``facet_keywords = in_text``."""
-    from ..enrich.store import alias
-    out = set()
-    for pid, rec in records.items():
-        for kw in rec.get("keywords") or []:
-            if isinstance(kw, dict) and kw.get("in_text") is True and kw.get("norm"):
-                out.add((pid, alias(aliases, "keyword", kw["norm"])))
-    return sorted(out)
 
 
 # --- dense search over a card vector set ---------------------------------------------------------

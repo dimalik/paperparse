@@ -45,8 +45,8 @@ from .chunker import OWN_FTS_KINDS, SEP, index_text
 from .ftsplan import DEFAULT_TOKENIZER, DEFAULT_WEIGHTS, TOKENIZERS
 
 __all__ = ["SCHEMA", "SqliteStore", "EmbedCache", "open_db", "index_paper", "TOKENIZERS", "FTS_COLUMNS",
-           "LEGACY_FTS_COLUMNS", "split_header", "QueryTimeout", "CARDS_DIR", "CARD_DB", "CARD_SCHEMA",
-           "card_db_path", "check_card_profile", "CardsUnavailable", "keywords_digest", "card_rows_digest", "write_card_db", "read_card_db", "read_card_texts"]
+           "LEGACY_FTS_COLUMNS", "split_header", "QueryTimeout", "CARDS_DIR", "CARD_DB", "CARD_SCHEMA", "CARD_FILE_FORMAT",
+           "card_db_path", "check_card_profile", "CardsUnavailable", "card_rows_digest", "write_card_db", "read_card_db", "read_card_texts"]
 
 SCHEMA = "paperparse-corpus/1"
 FTS_COLUMNS = ("title", "path", "body", "context")
@@ -1121,25 +1121,6 @@ class SqliteStore:
         got = self._card_query(profile, "SELECT value FROM card_meta WHERE key = 'digest'", [])
         return got[0][0] if got else None
 
-    def keywords_in_text(self, pairs: Sequence[tuple[str, str]]) -> set | None:
-        """The ``(paper_id, keyword norm)`` pairs whose keyword occurs in the paper's text (the ``card1``
-        file's ``keyword_in_text`` table, written by the cards stage from the enrich records); None when
-        there is no such table."""
-        try:
-            con = self._card_conn("card1")
-        except CardsUnavailable:
-            return None
-        if con is None or con.execute("SELECT 1 FROM sqlite_master WHERE name = 'keyword_in_text'").fetchone() is None:
-            return None
-        out: set = set()
-        want = list(dict.fromkeys(pairs))
-        for i in range(0, len(want), 400):
-            part = want[i:i + 400]
-            cond = " OR ".join("(paper_id = ? AND norm = ?)" for _ in part)
-            out |= {(r[0], r[1]) for r in con.execute(f"SELECT paper_id, norm FROM keyword_in_text WHERE {cond}",
-                                                      [x for pn in part for x in pn])}
-        return out
-
     def papers_present(self, paper_ids: Sequence[str]) -> set:
         """The subset of ``paper_ids`` that are papers of this file."""
         out: set = set()
@@ -1203,19 +1184,26 @@ class SqliteStore:
         from ..enrich import store as enrich_store
         return enrich_store.facet_postings(self.path.parent, pairs, limit=limit)
 
-    def facet_scores(self, weights: dict, paper_ids: Sequence[str]) -> dict | None:
-        """``{paper_id: Σ weight of the values it holds}`` (summed in SQL), ``paper_ids`` only."""
+    def facet_scores(self, weights: dict, paper_ids: Sequence[str], *, keywords_in_text: bool = False) -> dict | None:
+        """``{paper_id: Σ weight of the values it holds}`` (summed in SQL), ``paper_ids`` only;
+        ``keywords_in_text``: keyword values only where ``facet.in_text = 1``."""
         if self.path is None:
             return None
         from ..enrich import store as enrich_store
-        return enrich_store.facet_paper_scores(self.path.parent, weights, paper_ids)
+        return enrich_store.facet_paper_scores(self.path.parent, weights, paper_ids, keywords_in_text=keywords_in_text)
 
-    def facet_holdings(self, values, paper_ids: Sequence[str]) -> list | None:
+    def facet_holdings(self, values, paper_ids: Sequence[str], *, keywords_in_text: bool = False) -> list | None:
         """``(paper_id, kind, norm, name)`` of the values held by ``paper_ids``."""
         if self.path is None:
             return None
         from ..enrich import store as enrich_store
-        return enrich_store.facet_paper_rows(self.path.parent, values, paper_ids)
+        return enrich_store.facet_paper_rows(self.path.parent, values, paper_ids, keywords_in_text=keywords_in_text)
+
+    def facet_in_text_known(self) -> bool | None:
+        if self.path is None:
+            return None
+        from ..enrich import store as enrich_store
+        return enrich_store.facet_in_text_known(self.path.parent)
 
 
 # --- paper cards (PKG-20261127-178) ----------------------------------------------------------------
@@ -1226,6 +1214,7 @@ class SqliteStore:
 CARDS_DIR = "cards"
 CARD_DB = "cards.sqlite"
 CARD_SCHEMA = "paperparse-cards/1"
+CARD_FILE_FORMAT = "2"  # card_meta.format; = index.layout.CARDS_FORMAT (2: no keyword_in_text table)
 CARD_PROFILE_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 
 
@@ -1257,18 +1246,11 @@ def card_rows_digest(rows: Iterable[dict]) -> str:
     return h.hexdigest()
 
 
-def keywords_digest(pairs) -> str:
-    import hashlib
-    return hashlib.sha256("".join(f"{p}\t{n}\n" for p, n in sorted(set(pairs))).encode("utf-8")).hexdigest()
-
-
 def write_card_db(path: str | Path, profile: str, rows: Iterable[dict], *,
-                  tokenizer: str = DEFAULT_TOKENIZER, keywords=None) -> dict:
+                  tokenizer: str = DEFAULT_TOKENIZER) -> dict:
     """A fresh card file for one profile (``path`` must not exist): rows in paper-id order, the FTS
     index optimised, ``card_meta`` = schema, profile, tokenizer, n, digest. Equal rows give equal
-    bytes (no wall-clock value). ``keywords``: ``(paper_id, keyword norm)`` pairs found in the paper's
-    text, stored as ``keyword_in_text`` (``keywords_digest`` in ``card_meta``; the facet list's
-    ``facet_keywords = in_text`` reads it). Returns ``{n, digest}``."""
+    bytes (no wall-clock value). Returns ``{n, digest}``."""
     path = Path(path)
     if path.exists():
         raise ValueError(f"{path} exists; write_card_db makes a fresh file")
@@ -1286,15 +1268,9 @@ def write_card_db(path: str | Path, profile: str, rows: Iterable[dict], *,
                 con.execute("INSERT INTO card_fts(rowid, paper_id, profile, text) VALUES (?,?,?,?)",
                             (i, r["paper_id"], profile, r["text"]))
             con.execute("INSERT INTO card_fts(card_fts) VALUES ('optimize')")
-            meta = [("schema", CARD_SCHEMA), ("profile", profile), ("tokenizer", tokenizer),
-                    ("n", str(len(rows))), ("digest", digest)]
-            if keywords is not None:
-                kw = sorted(set(keywords))
-                con.execute("CREATE TABLE keyword_in_text(paper_id TEXT NOT NULL, norm TEXT NOT NULL, "
-                            "PRIMARY KEY(paper_id, norm)) WITHOUT ROWID")
-                con.executemany("INSERT INTO keyword_in_text VALUES (?, ?)", kw)
-                meta.append(("keywords_digest", keywords_digest(kw)))
-            con.executemany("INSERT INTO card_meta(key, value) VALUES (?, ?)", meta)
+            con.executemany("INSERT INTO card_meta(key, value) VALUES (?, ?)",
+                            [("schema", CARD_SCHEMA), ("format", CARD_FILE_FORMAT), ("profile", profile),
+                             ("tokenizer", tokenizer), ("n", str(len(rows))), ("digest", digest)])
         con.execute("VACUUM")
     finally:
         con.close()

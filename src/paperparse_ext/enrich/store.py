@@ -24,7 +24,8 @@ from .schema import lang_norm, norm_term, profile_id, validate
 __all__ = ["INDEX_SCHEMA", "DB_NAME", "StoreError", "enrich_dir", "db_path", "load_doc", "load_aliases",
            "alias", "query_norm", "current_profile", "record_path", "compute", "put", "get", "records",
            "rebuild", "use", "status", "facets", "papers", "facts", "FACET_KINDS", "facet_postings", "facet_rows", "facet_values",
-           "facet_paper_scores", "facet_paper_rows"]
+           "facet_paper_scores", "facet_paper_rows",
+           "facet_in_text_known"]
 
 INDEX_SCHEMA = "paperparse-enrich-index/1"
 DB_NAME = "enrich.sqlite"
@@ -454,9 +455,33 @@ def facet_postings(corpus: Path, pairs, limit: int | None = None) -> dict | None
         con.close()
 
 
-def facet_paper_scores(corpus: Path, weights: dict, paper_ids) -> dict | None:
+def _in_text_known(con: sqlite3.Connection) -> bool:
+    return "in_text" in {r[1] for r in con.execute("PRAGMA table_info(facet)")}
+
+
+def facet_in_text_known(corpus: Path) -> bool | None:
+    """Whether the facet table carries the keyword ``in_text`` flag (None: no ``enrich.sqlite``)."""
+    con = _open_ro(corpus)
+    if con is None:
+        return None
+    try:
+        return _in_text_known(con)
+    finally:
+        con.close()
+
+
+def _kw_cond(con: sqlite3.Connection, in_text: bool) -> str:
+    """``in_text``: keyword rows count only when found in the paper's text (``facet.in_text = 1``); a
+    table without the column keeps no keyword row."""
+    if not in_text:
+        return ""
+    return " AND (kind != 'keyword' OR in_text = 1)" if _in_text_known(con) else " AND kind != 'keyword'"
+
+
+def facet_paper_scores(corpus: Path, weights: dict, paper_ids, *, keywords_in_text: bool = False) -> dict | None:
     """``{paper_id: Σ weight}`` over the given ``{(kind, norm): weight}`` values each paper holds,
-    summed in SQL, for ``paper_ids`` only. None when there is no ``enrich.sqlite``. Read-only."""
+    summed in SQL, for ``paper_ids`` only; ``keywords_in_text``: keyword values count only where the
+    keyword is in the paper's text. None when there is no ``enrich.sqlite``. Read-only."""
     con = _open_ro(corpus)
     if con is None:
         return None
@@ -466,6 +491,7 @@ def facet_paper_scores(corpus: Path, weights: dict, paper_ids) -> dict | None:
         out: dict = {}
         if not keys or not ids:
             return out
+        kw = _kw_cond(con, keywords_in_text)
         for i in range(0, len(keys), 200):
             kpart = keys[i:i + 200]
             case = " ".join("WHEN kind = ? AND norm = ? THEN ?" for _ in kpart)
@@ -475,7 +501,7 @@ def facet_paper_scores(corpus: Path, weights: dict, paper_ids) -> dict | None:
             for j in range(0, len(ids), 500):
                 ipart = ids[j:j + 500]
                 for r in con.execute(f"SELECT paper_id, SUM(CASE {case} ELSE 0 END) FROM "
-                                     f"(SELECT DISTINCT paper_id, kind, norm FROM facet WHERE ({cond}) AND paper_id IN "
+                                     f"(SELECT DISTINCT paper_id, kind, norm FROM facet WHERE ({cond}){kw} AND paper_id IN "
                                      f"({','.join('?' * len(ipart))})) GROUP BY paper_id",
                                      [*cargs, *kargs, *ipart]):
                     out[r[0]] = out.get(r[0], 0.0) + float(r[1])
@@ -484,15 +510,16 @@ def facet_paper_scores(corpus: Path, weights: dict, paper_ids) -> dict | None:
         con.close()
 
 
-def facet_paper_rows(corpus: Path, values, paper_ids) -> list[tuple] | None:
-    """``(paper_id, kind, norm, name)`` of the given ``(kind, norm)`` values held by ``paper_ids``,
-    sorted. None when there is no ``enrich.sqlite``. Read-only."""
+def facet_paper_rows(corpus: Path, values, paper_ids, *, keywords_in_text: bool = False) -> list[tuple] | None:
+    """``(paper_id, kind, norm, name)`` of the given ``(kind, norm)`` values held by ``paper_ids``
+    (``keywords_in_text`` as ``facet_paper_scores``), sorted. None when there is no ``enrich.sqlite``."""
     con = _open_ro(corpus)
     if con is None:
         return None
     try:
         keys = sorted(set(values))
         ids = list(dict.fromkeys(paper_ids))
+        kw = _kw_cond(con, keywords_in_text)
         out: list = []
         for i in range(0, len(keys), 200):
             kpart = keys[i:i + 200]
@@ -500,7 +527,7 @@ def facet_paper_rows(corpus: Path, values, paper_ids) -> list[tuple] | None:
             for j in range(0, len(ids), 500):
                 ipart = ids[j:j + 500]
                 out += [tuple(r) for r in con.execute(
-                    f"SELECT DISTINCT paper_id, kind, norm, name FROM facet WHERE ({cond}) AND paper_id IN "
+                    f"SELECT DISTINCT paper_id, kind, norm, name FROM facet WHERE ({cond}){kw} AND paper_id IN "
                     f"({','.join('?' * len(ipart))})", [x for kn in kpart for x in kn] + ipart)]
         return sorted(out)
     finally:

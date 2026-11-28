@@ -445,7 +445,7 @@ def test_paper_lists_only_return_papers_of_this_file(tmp_path):
     corpus = build_corpus(tmp_path)
     ghost = "0" * 16
     con = sqlite3.connect(corpus / "enrich.sqlite")
-    con.execute("INSERT INTO facet VALUES(?,?,?,?)", (ghost, "task", "grammatical error correction", "GEC"))
+    con.execute("INSERT INTO facet VALUES(?,?,?,?,NULL)", (ghost, "task", "grammatical error correction", "GEC"))
     con.commit()
     con.close()
     st = open_db(corpus / "corpus.sqlite")

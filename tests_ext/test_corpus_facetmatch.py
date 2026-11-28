@@ -94,8 +94,22 @@ def test_only_candidates_are_scored(s):
     assert [p for p, _, _ in _rank(s, "GEC Italian", cands=[PID["A"]])[0]] == [PID["A"]]
 
 
-def test_without_keyword_flags_keywords_are_left_out_with_a_note(tmp_path):
+def test_in_text_keywords_come_from_the_facet_column_without_cards(tmp_path):
+    corpus = build_corpus(tmp_path, cards=False)  # no card files: the flag is in enrich.sqlite
+    st = open_db(corpus / "corpus.sqlite")
+    ranked, notes = _rank(st, "widgets")
+    assert [p for p, _, _ in ranked] == [PID["B"]] and notes == []
+    assert _rank(st, "ZEBRAFINCH")[0] == []
+    st.close()
+
+
+def test_a_facet_table_without_the_column_leaves_keywords_out_with_a_note(tmp_path):
+    import sqlite3
     corpus = build_corpus(tmp_path, cards=False)
+    con = sqlite3.connect(corpus / "enrich.sqlite")
+    con.execute("ALTER TABLE facet DROP COLUMN in_text")
+    con.commit()
+    con.close()
     st = open_db(corpus / "corpus.sqlite")
     ranked, notes = _rank(st, "widgets")
     assert ranked == [] and notes and "keywords left out" in notes[0]

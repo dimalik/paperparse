@@ -16,9 +16,8 @@ Score of a candidate (``params.facet_score``): ``idf`` (default) Σ over the mat
 value); ``count`` the number of matched values it holds; ``idf_kind`` the ``idf`` terms times a
 per-kind weight (``params.facet_kind_weights``; default task and dataset 2, others 1). Sums in SQL.
 Keywords (``params.facet_keywords``): ``in_text`` (default) counts a keyword only for papers whose text
-contains it — the flag comes from the ``card1`` file's ``keyword_in_text`` table, written by the cards
-stage from the enrich records until the facet table carries it; without that table keywords are left
-out with a note; ``all`` counts every model-written keyword. Ties by paper id (the fusion gives tied
+contains it (``facet.in_text = 1``, a condition in SQL; a facet table from before the column keeps no
+keyword, with a note); ``all`` counts every model-written keyword. Ties by paper id (the fusion gives tied
 scores one shared rank). No SQL here (``corpus/db.py`` → ``enrich/store.py``).
 """
 
@@ -111,25 +110,12 @@ def rank(store, m: dict, candidates, *, score: str = "idf", kind_weights: dict |
     notes: list[str] = []
     if not w or not cands:
         return [], notes
-    kw_vals = {k: v for k, v in w.items() if k[0] == "keyword"} if keywords == "in_text" else {}
-    plain = {k: v for k, v in w.items() if k not in kw_vals}
-    acc = dict(store.facet_scores(plain, cands) or {}) if plain else {}
-    held = store.facet_holdings(list(w), cands) or []
-    keep_kw: set = set()
-    if kw_vals:
-        kw_rows = [(p, n) for p, k, n, _ in held if k == "keyword"]
-        flags = store.keywords_in_text(kw_rows) if hasattr(store, "keywords_in_text") else None
-        if flags is None:
-            notes.append("facet keywords: no in-text flags (no card1 keyword table); keywords left out")
-        else:
-            keep_kw = flags
-            for p, n in kw_rows:
-                if (p, n) in flags:
-                    acc[p] = acc.get(p, 0.0) + kw_vals[("keyword", n)]
+    in_text = keywords == "in_text"
+    if in_text and any(k[0] == "keyword" for k in w) and store.facet_in_text_known() is False:
+        notes.append("facet keywords: the facet table has no in_text column; keywords left out")
+    acc = dict(store.facet_scores(w, cands, keywords_in_text=in_text) or {})
     why: dict[str, list[dict]] = {}
-    for p, k, n, name in held:
-        if k == "keyword" and kw_vals and (p, n) not in keep_kw:
-            continue
+    for p, k, n, name in store.facet_holdings(list(w), cands, keywords_in_text=in_text) or []:
         why.setdefault(p, []).append({"kind": k, "value": n, "name": name})
     ranked = [(p, s, why.get(p, [])) for p, s in acc.items() if s > 0]
     return sorted(ranked, key=lambda x: (-x[1], x[0])), notes

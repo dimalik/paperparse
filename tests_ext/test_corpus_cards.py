@@ -113,6 +113,7 @@ def test_card_file_search_digest_and_bytes(tmp_path):
     got = read_card_db(a)
     assert got["fts_rows"] == 2 and [r["paper_id"] for r in got["rows"]] == ["p1", "p2"]
     assert got["meta"]["digest"] == ia["digest"] and got["meta"]["schema"] == "paperparse-cards/1"
+    assert got["meta"]["format"] == "2" and "keywords_digest" not in got["meta"]
     with pytest.raises(ValueError):
         write_card_db(a, "card0", rows)
 

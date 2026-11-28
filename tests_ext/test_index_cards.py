@@ -175,7 +175,7 @@ def test_without_a_model_no_vectors_and_registry(idx):
     from paperparse_ext.index.stages import get_stage, registry
     assert "cards" in [s.name for s in registry()]
     st = get_stage("cards")
-    assert st.needs == ["lex"] and st.format_versions() == {"CARDS_FORMAT": 1, "EMBED_FORMAT": 1, "VECTORS_FORMAT": 1}
+    assert st.needs == ["lex"] and st.format_versions() == {"CARDS_FORMAT": 2, "EMBED_FORMAT": 1, "VECTORS_FORMAT": 1}
 
 
 def test_no_banned_strings_in_new_files():
@@ -216,7 +216,7 @@ def test_an_edited_facet_table_is_detected(idx):
     import sqlite3
     _enriched(idx)
     con = sqlite3.connect(idx / "enrich.sqlite")
-    con.execute("INSERT INTO facet VALUES('0000000000000000', 'task', 'x', 'x')")
+    con.execute("INSERT INTO facet VALUES('0000000000000000', 'task', 'x', 'x', NULL)")
     con.commit()
     con.close()
     rc, out, _ = _cards(idx, FakeEndpoint())

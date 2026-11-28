@@ -9,8 +9,7 @@ paper's current enrich record — ``enrich.run.current_records``, the one defini
 keeps its card0 text, so every profile covers every paper). An enrich manifest that is unfinished or out
 of date stops the stage (exit 2: run enrich first); only an index where enrich never ran gets card0
 alone, and card1 sets left from an earlier enrich are then refused, never deleted implicitly. Each
-profile is one file ``cards/<profile>/cards.sqlite`` (``card``, ``card_fts``; card1 also
-``keyword_in_text``: the keywords found in their paper's text, read by the facet list) written by
+profile is one file ``cards/<profile>/cards.sqlite`` (``card``, ``card_fts``) written by
 ``corpus/db.py: write_card_db``; ``corpus.sqlite`` belongs to ``lex`` (its manifest records the file's
 sha256) and is never written here. A file is rewritten only when its content digests changed.
 
@@ -167,10 +166,8 @@ class CardsStage(Stage):
         return recs, {name: st._group_digest(rows, recs)[0] for name, rows in groups}
 
     def run(self, ctx: Context) -> StageResult:
-        from ..corpus.cards import ENRICHED, PROFILES, build_cards, keyword_flags, load_arxiv_meta
-        from ..corpus.db import (SqliteStore, card_db_path, card_rows_digest, keywords_digest, read_card_db,
-                                 write_card_db)
-        from ..enrich.store import load_aliases
+        from ..corpus.cards import ENRICHED, PROFILES, build_cards, load_arxiv_meta
+        from ..corpus.db import CARD_FILE_FORMAT, CARD_SCHEMA, SqliteStore, card_db_path, card_rows_digest, read_card_db, write_card_db
 
         L = ctx.layout
         root = L.root
@@ -199,7 +196,6 @@ class CardsStage(Stage):
         rows = list(build_cards(root, prof_id, papers=papers, meta=load_arxiv_meta(root / META_FILE),
                                 records={p: r for p, (r, _) in recs.items() if p in here} if prof_id else None,
                                 info=info))
-        kw = keyword_flags({p: r for p, (r, _) in recs.items() if p in here}, load_aliases(root)) if prof_id else None
         by: dict = {}
         for r in rows:
             by.setdefault(r["profile"], []).append(r)
@@ -212,20 +208,19 @@ class CardsStage(Stage):
             path = card_db_path(root, prof)
             rel = path.relative_to(root).as_posix()
             rs = by[prof]
-            pk = kw if prof == "card1" else None
-            want = {"digest": card_rows_digest(rs), "keywords_digest": keywords_digest(pk) if pk is not None else None}
+            want = {"digest": card_rows_digest(rs), "schema": CARD_SCHEMA, "format": CARD_FILE_FORMAT}
             cur = None
             if path.is_file():
                 try:
                     m = read_card_db(path)["meta"]
-                    cur = {"digest": m.get("digest"), "keywords_digest": m.get("keywords_digest")}
+                    cur = {"digest": m.get("digest"), "schema": m.get("schema"), "format": m.get("format")}
                 except Exception:  # noqa: BLE001 - an unreadable file is rewritten
                     cur = None
             if cur != want:
                 path.parent.mkdir(parents=True, exist_ok=True)
                 tmp = path.with_name(f".{path.name}.tmp-{os.getpid()}")
                 tmp.unlink(missing_ok=True)
-                write_card_db(tmp, prof, rs, keywords=pk)
+                write_card_db(tmp, prof, rs)
                 os.replace(tmp, path)
                 written.append(prof)
                 ctx.log(f"cards/{prof}: {len(rs)} cards written")
@@ -239,7 +234,6 @@ class CardsStage(Stage):
             "enrich": {"state": en["state"], "profile_id": en.get("profile_id")},
             "card1_enriched": len(enriched) if prof_id else None,
             "card1_enriched_share": round(len(enriched) / n, 4) if (prof_id and n) else None,
-            "keywords_in_text": len(kw) if kw is not None else None,
             "mean_chars": {p: round(sum(len(r["text"]) for r in v) / len(v), 1) if v else 0.0 for p, v in by.items()},
             "empty_cards": {p: sum(1 for r in v if not r["text"].strip()) for p, v in by.items()},
             "card0_arxiv_abstract_share": round(info["arxiv_abstract"] / n, 4) if n else None,

@@ -150,10 +150,8 @@ def current(corpus: Path, store) -> tuple[str | None, dict]:
 
 
 def write_cards(corpus: Path, store, *, vectors: bool = True) -> dict:
-    from paperparse_ext.corpus.cards import keyword_flags
     prof_id, recs = current(corpus, store)
     rows = list(build_cards(corpus, prof_id, papers=store.papers_for_cards(), records=recs if prof_id else None))
-    kw = keyword_flags(recs, enrich_store.load_aliases(corpus))
     by: dict = {}
     for r in rows:
         by.setdefault(r["profile"], []).append(r)
@@ -163,7 +161,7 @@ def write_cards(corpus: Path, store, *, vectors: bool = True) -> dict:
         if p.parent.exists():
             shutil.rmtree(p.parent)
         p.parent.mkdir(parents=True)
-        write_card_db(p, prof, rs, keywords=kw if prof == "card1" else None)
+        write_card_db(p, prof, rs)
         if vectors:
             ids = [r["paper_id"] for r in sorted(rs, key=lambda r: r["paper_id"])]
             texts = {r["paper_id"]: r["text"] for r in rs}
