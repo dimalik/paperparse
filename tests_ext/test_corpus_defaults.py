@@ -258,3 +258,15 @@ def test_find_results_honours_the_release_results_default(idx):
     assert res["release_defaults"]["applied"] == {"results": "rows"}
     rc, res = corpus_cli("find-results", "--task", "widgets", "--corpus", idx, "--results", "tuples")
     assert rc == 0 and res["results"] == "tuples" and res["release_defaults"]["applied"] == {}
+
+
+def test_db_option_inside_an_index_or_release_keeps_the_consent_rule(sample, tmp_path, no_servers_and_a_key):
+    idx = _fresh_4b_release(sample, tmp_path)
+    for corpus in (idx, tmp_path / "elsewhere"):  # --corpus the release itself, or somewhere else
+        rc, res = corpus_cli("search", "widgets", "--corpus", corpus, "--db", idx / "corpus.sqlite", "--model",
+                             "qwen3-embedding-4b")
+        assert rc == 0 and no_servers_and_a_key == [] and res["mode"] == "bm25", res
+        assert res["query_embedder"]["policy"] in ("local", "release") and NO_LOCAL_QE in res["degraded"]
+    rc, res = corpus_cli("search", "widgets", "--db", idx / "corpus.sqlite", "--model", "qwen3-embedding-4b",
+                         "--corpus", tmp_path / "elsewhere", "--query-embedder", "allow-hosted")
+    assert rc == 0 and res["query_embedder"]["source"] == "hosted_fallback"  # the per-call flag

@@ -254,3 +254,16 @@ def test_ssh_options_and_figure_trees_with_checksum(sample, tmp_path, rsync, mon
     assert e == "ssh -o BatchMode=yes -p 2222 -o 'ProxyJump=jump host'"
     assert "--checksum" in rsync.calls[-1] and "-r" in rsync.calls[-1]
     assert all(n.startswith("papers/") and n.endswith("/figures") for n in rsync.lists[-1])
+
+
+@pytest.mark.parametrize("entry", [
+    {"path": "release.json", "tier": "T1"}, {"path": "pulled.json", "tier": "T1"},
+    {"path": "papers/aaaa000000000000/paper.json", "tier": "T4"}, {"path": "run/x.pid", "tier": "X"},
+    {"path": "sessions/s1/find.json", "tier": "X"}, {"path": "release-files-sample.txt", "tier": "X"},
+    {"path": "state/.lock", "tier": "T1"}, {"path": "corpus.sqlite", "tier": "T1"},  # tier does not match the path
+    {"path": "papers/x/figures", "tier": "T5", "kind": "tree", "papers": []}])
+def test_reserved_names_are_refused_up_front(sample, tmp_path, rsync, entry):
+    src = copy(sample, tmp_path / "src")
+    _edit_release(src, lambda r: r["files"].append({"bytes": 1, "sha256": "0" * 64, **entry}))
+    rc, out, _ = run("pull", "--from", _src(src), "--to", tmp_path / "c")
+    assert rc == 2 and out["error"]["code"] == "bad_release" and len(rsync.calls) == 1

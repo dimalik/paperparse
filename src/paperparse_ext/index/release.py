@@ -135,8 +135,18 @@ def unsafe_entry(e) -> str | None:
         return f"unsafe path {str((e or {}).get('path') if isinstance(e, dict) else e)[:80]!r}"
     if not isinstance(e.get("bytes"), int) or e["bytes"] < 0 or not re.fullmatch(r"[0-9a-f]{64}", str(e.get("sha256"))):
         return "unsafe entry (bytes / sha256)"
-    if e.get("kind") == "tree" and not all(safe_paper_id(p) for p in e.get("papers") or []):
-        return "unsafe paper id in a figure tree"
+    if e.get("kind") == "tree":
+        if not re.fullmatch(r"figures/shard-[0-9]{4,}", e["path"]):
+            return f"reserved path {e['path'][:80]!r} for a figure tree"
+        if not all(safe_paper_id(p) for p in e.get("papers") or []):
+            return "unsafe paper id in a figure tree"
+        return None
+    # reserved names: release.json, pulled.json, papers/**, run/, sessions/, hidden files, ... (what no release lists)
+    t = tier_of(e["path"])
+    if t is None:
+        return f"reserved path {e['path'][:80]!r}"
+    if e.get("tier") != t[0] or (t[0] == "T3" and e.get("slug") != t[1]):
+        return f"tier {e.get('tier')!r} does not match the path {e['path'][:80]!r}"
     return None
 
 

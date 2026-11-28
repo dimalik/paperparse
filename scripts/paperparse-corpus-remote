@@ -125,7 +125,8 @@ set +f
 MARK="PP-REMOTE-STARTED-$$"
 errf=$(mktemp "${TMPDIR:-/tmp}/pp-remote-err.XXXXXX") || fail remote_unreachable "cannot create a temporary file" 5
 trap 'rm -f "$errf"' EXIT
-ssh -o BatchMode=yes "${ctl[@]}" "${opts[@]}" "$PAPERPARSE_REMOTE" -- "printf '%s\n' $MARK >&2; $remote" 2>"$errf"
+# ${a[@]+"${a[@]}"}: an empty array under set -u on bash 3.2 (macOS) too
+ssh -o BatchMode=yes ${ctl[@]+"${ctl[@]}"} ${opts[@]+"${opts[@]}"} "$PAPERPARSE_REMOTE" -- "printf '%s\n' $MARK >&2; $remote" 2>"$errf"
 rc=$?
 started=0
 grep -qx "$MARK" "$errf" && started=1

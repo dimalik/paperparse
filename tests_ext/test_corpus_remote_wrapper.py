@@ -174,3 +174,13 @@ def test_session_remote_through_the_wrapper_keeps_argv(env, tmp_path, monkeypatc
     monkeypatch.setenv(session_cli.ENV_WRAPPER, str(WRAPPER))
     obj = session_cli._backend(["search", HOSTILE, "-k", "3"], tmp_path, True)
     assert obj["argv"][2:] == ["search", HOSTILE, "-k", "3"]
+
+
+def test_empty_option_arrays_under_set_u(env):
+    """No PAPERPARSE_REMOTE_SSH_OPTS and no usable runtime directory: both arrays are empty; the
+    ``${a[@]+"${a[@]}"}`` form keeps ``set -u`` happy (also on bash 3.2)."""
+    r = _run(env, "search", "q", extra={"XDG_RUNTIME_DIR": "/proc/no-such-dir"})
+    assert r.returncode == 0, r.stderr
+    argv = json.loads(env["log"].read_text())
+    assert not any(a.startswith("Control") for a in argv) and argv[:2] == ["-o", "BatchMode=yes"]
+    assert argv[2] == "user@server"

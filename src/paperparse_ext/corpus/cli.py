@@ -637,13 +637,15 @@ def _search(a, corpus: Path) -> int:
         emb = why = reranker = None
         budget = Budget()
         mode, qe_echo, qe_note = a.mode, None, None
+        # the consent rule also holds for --db FILE inside an index directory or release (review nit)
+        index_like = _index_like(corpus) or (bool(a.db) and _index_like(Path(a.db).resolve().parent))
         if a.query_embedder:
             if a.mode != "bm25":
                 emb, why, mode, qe_note, qe_echo = _local_first_embedder(a, corpus, store, budget, model=d_model)
             else:
                 qe_echo = {"policy": a.query_embedder, "model": None, "source": None, "detail": "mode bm25",
                            "ran": False}
-        elif a.mode != "bm25" and not a.db and _index_like(corpus):
+        elif a.mode != "bm25" and index_like:
             # PKG-184: index directories and releases never pay a hosted query embedding silently: local first;
             # a release's own hosted fallback (defaults.hosted_fallback, checked by parity) is named in degraded
             # consent, deny by default: only a value a human set on this copy (defaults set) allows it; missing = deny
@@ -681,7 +683,7 @@ def _search(a, corpus: Path) -> int:
                                               (corpus / "release.json").is_file()) else None
                 # PKG-184 consent, deny by default on index directories and releases: the hosted fallback only with
                 # --rerank-fallback allow-hosted or a value a human set (defaults.rerank_hosted_fallback); missing = deny
-                if not a.db and _index_like(corpus):
+                if index_like:
                     human = ((rel or {}).get("defaults") or {}).get("rerank_hosted_fallback") if rel else None
                     no_fb = a.no_rerank_fallback or not (a.rerank_fallback == "allow-hosted" or human)
                 else:
