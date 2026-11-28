@@ -26,11 +26,13 @@ is not one JSON object → ``BadOutput`` (with the raw text and the usage).
 ``run_pool(endpoints, items, threads, fn, on_result, on_fail=…)``: ``threads`` workers per endpoint.
 ``LLMError`` from ``fn`` puts the item back; an item gets at most ``MAX_ITEM_ATTEMPTS`` (3)
 attempts across endpoints, then ``on_fail(item, "endpoint_error", message)``. When an endpoint has
-failed ``MAX_CONSECUTIVE_FAILURES`` (3) *distinct* items in a row it is probed first
+failed ``MAX_CONSECUTIVE_FAILURES`` (3) *distinct* items in a row, or an item has failed its last
+attempt on it, it is probed first
 (``ChatClient.probe``: ``GET /models`` and a one-token chat request; its other workers wait): when the
 probe answers, the endpoint stays and the failures stay counted against the items (poisoned items
 reach their 3 attempts and become ``endpoint_error``; they never stop the run); when it does not, the
-endpoint is dropped (failures of its in-flight items are then not counted) and probed again every
+endpoint is dropped (that last attempt and failures of its in-flight items are then not counted, so a
+dead endpoint never uses up an item, and dead endpoints always end in ``ServiceDown``) and probed again every
 ``REPROBE_SECONDS`` (60) while others keep working; every endpoint dropped at once → ``ServiceDown``.
 Every worker catches everything, records it and stops the pool; the main thread re-raises the first error.
 On any exit (also Ctrl-C) the pool sets ``stop`` in ``finally`` and joins its workers for at most
@@ -414,30 +416,40 @@ def run_pool(endpoints: list[Endpoint], items: list, threads: int, fn, on_result
                         if k not in ep.failed_items:
                             ep.failed_items.add(k)
                             ep.fails += 1
-                        if attempts[k] >= MAX_ITEM_ATTEMPTS:
-                            if on_fail is not None:
-                                on_fail(it, "endpoint_error", str(e)[:500])
-                            finish_one()
-                        else:
+                        # an item's last attempt is settled only after a probe: a dead endpoint never uses it up
+                        last = attempts[k] >= MAX_ITEM_ATTEMPTS
+                        threshold = ep.fails >= MAX_CONSECUTIVE_FAILURES
+                        if not last:
                             work.put(it)
-                        probe = ep.fails >= MAX_CONSECUTIVE_FAILURES
-                        if probe:
+                        if last or threshold:
                             ep.probing = True
-                    if probe:
-                        answers = ep.client.probe()  # outside the lock
-                        with lock:
-                            ep.probing = False
-                            if answers:  # the items are poisoned, not the endpoint: it stays
+                        else:
+                            continue
+                    answers = ep.client.probe()  # outside the lock
+                    msg = ""
+                    with lock:
+                        ep.probing = False
+                        if stop.is_set():
+                            return  # the pool is stopping: nothing more is booked
+                        if answers:  # the item is poisoned, not the endpoint: it stays
+                            if threshold:
                                 ep.fails, ep.failed_items = 0, set()
-                                ep.probes_kept += 1
                                 msg = (f"endpoint {ep.url}: {MAX_CONSECUTIVE_FAILURES} distinct failed requests in a "
                                        f"row, but it answers a probe; kept (the failures count against the items)")
-                            else:
-                                ep.dropped, ep.dropped_at = True, _now()
-                                msg = (f"endpoint {ep.url} dropped after {ep.fails} distinct failed requests in a row "
-                                       f"and a failed probe: {ep.last_error}; re-probed every {REPROBE_SECONDS:g} s")
-                        if log:
-                            log(msg)
+                            ep.probes_kept += 1
+                            if last:
+                                if on_fail is not None:
+                                    on_fail(it, "endpoint_error", str(e)[:500])
+                                finish_one()
+                        else:
+                            ep.dropped, ep.dropped_at = True, _now()
+                            msg = (f"endpoint {ep.url} dropped after {ep.fails} distinct failed requests in a row "
+                                   f"and a failed probe: {ep.last_error}; re-probed every {REPROBE_SECONDS:g} s")
+                            if last:  # the endpoint's fault: this attempt is not counted
+                                attempts[k] -= 1
+                                work.put(it)
+                    if log and msg:
+                        log(msg)
                     continue
                 with lock:
                     if stop.is_set():

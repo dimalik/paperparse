@@ -139,10 +139,18 @@ def test_pool_drops_a_failing_endpoint_and_finishes_on_the_other():
     assert eps[0].dropped and not eps[1].dropped and eps[1].items == 20
 
 
-def test_pool_every_endpoint_down_is_service_down():
-    eps = _eps(Spy([(503, {})]), Spy([(500, {})]))
-    with pytest.raises(llm.ServiceDown):
-        llm.run_pool(eps, [1, 2, 3], 2, lambda c, it: c.complete([], max_tokens=1, seed=it), lambda *a: None)
+@pytest.mark.parametrize("items,threads", [([1], 1), ([1, 2], 2), ([1, 2, 3], 2), (list(range(10)), 3)])
+def test_pool_every_endpoint_down_is_service_down(items, threads):
+    """Deterministic whatever the thread order: an item's last attempt is settled only after a probe of
+    the endpoint, so dead endpoints never use the items up (fewer than 3 items included); every
+    endpoint ends dropped."""
+    for _ in range(20):
+        eps = _eps(Spy([(503, {})]), Spy([(500, {})]))
+        fails = []
+        with pytest.raises(llm.ServiceDown):
+            llm.run_pool(eps, items, threads, lambda c, it: c.complete([], max_tokens=1, seed=it), lambda *a: None,
+                         on_fail=lambda *a: fails.append(a), key=lambda x: x)
+        assert fails == [] and all(ep.dropped for ep in eps)
 
 
 class Boom(BaseException):
@@ -298,8 +306,8 @@ def test_sampling_is_sent_as_given():
 # --- the pool: bounded attempts, re-probe, interrupts --------------------------------------------
 
 def test_pool_item_gets_at_most_three_attempts_then_fails():
-    fails = []
-    eps = _eps(Spy([(503, {})]))
+    fails, calls = [], []
+    eps = _eps(_poison_transport({1}, calls))  # the endpoint answers its probe: the item is poisoned
 
     def fn(c, it):
         if it == "poison":
@@ -310,7 +318,8 @@ def test_pool_item_gets_at_most_three_attempts_then_fails():
     llm.run_pool(eps, ["a", "poison", "b", "c", "d"], 1, fn, lambda it, r, ep: got.append(it),
                  on_fail=lambda it, code, msg: fails.append((it, code)), key=lambda x: x)
     assert sorted(got) == ["a", "b", "c", "d"] and fails == [("poison", "endpoint_error")]
-    assert eps[0].dropped is False and len(eps[0].client._transport.calls) == 3
+    poisoned = [b for b in calls if b is not None and b["seed"] == 1]
+    assert eps[0].dropped is False and len(poisoned) == 3 and eps[0].probes_kept == 1  # probed before the 3rd fails
 
 
 def test_pool_reprobes_a_dropped_endpoint(monkeypatch):
