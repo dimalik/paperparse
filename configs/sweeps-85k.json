@@ -195,7 +195,13 @@
    "min_gain": 2,
    "where": "Lg",
    "est_gpu_hours": 0.2,
-   "note": "per_target is not swept here: cached query vectors are keyed by text, not by target (one task per query text); the model card's template is the default arm."
+   "note": "per_target is not swept here: cached query vectors are keyed by text, not by target (one task per query text); the model card's template is the default arm.",
+   "not_swept": {
+    "query_template": [
+     "per_target"
+    ]
+   },
+   "not_swept_why": "cached query vectors are keyed by text, not by target: one task per query text"
   },
   {
    "joint": true,
@@ -320,7 +326,14 @@
    "min_gain": 3,
    "where": "S",
    "est_gpu_hours": 15.0,
-   "note": "the -20 % top-20-failure branch is the ladder's header gate (gates.header); this sweep decides on nDCG@10"
+   "note": "two pre-registered branches (C31): +3 nDCG@10 points, or the top-20 failure rate on QS-Q cut by ≥ 20 % (paired interval excluding 0, unit minimum)",
+   "alt_branch": {
+    "metric": "fail@20",
+    "sets": [
+     "qs-q"
+    ],
+    "min_relative_cut": 0.2
+   }
   },
   {
    "joint": false,
@@ -411,7 +424,115 @@
    "min_gain": 3,
    "where": "L",
    "est_gpu_hours": 0.0,
-   "note": "each switch toggled once around the current configuration (leave-one-out of what is on, add-one of what is off); equation_dense is an embedding setting (re-embed) and is not swept here"
+   "note": "each switch toggled once around the current configuration; an addition is judged by the metric of the corresponding ladder keep gate (param_metrics), a removal is adopted when the default does not beat it by that gate's gain; equation_dense is an embedding setting (re-embed), not swept",
+   "param_metrics": {
+    "kinds.section": {
+     "metric": "primary_ndcg@10",
+     "sets": [
+      "qs-g",
+      "qs-q",
+      "qs-s",
+      "qs-c",
+      "qs-l"
+     ],
+     "min_gain": 3,
+     "where": {
+      "types": [
+       "T5"
+      ],
+      "targets": [
+       "section"
+      ]
+     },
+     "gate": "keep-section"
+    },
+    "lists.row-bm25": {
+     "metric": "primary_hit@5",
+     "sets": [
+      "qs-r",
+      "qs-g",
+      "qs-q",
+      "qs-s"
+     ],
+     "min_gain": 5,
+     "where": {
+      "types": [
+       "T3"
+      ],
+      "targets": [
+       "result"
+      ]
+     },
+     "gate": "keep-row-bm25 (C28)"
+    },
+    "lists.row-dense": {
+     "metric": "primary_hit@5",
+     "sets": [
+      "qs-r",
+      "qs-g",
+      "qs-q",
+      "qs-s"
+     ],
+     "min_gain": 5,
+     "where": {
+      "types": [
+       "T3"
+      ],
+      "targets": [
+       "result"
+      ]
+     },
+     "gate": "keep-row-dense (C28)"
+    },
+    "lists.card-bm25": {
+     "metric": "paper_recall@20",
+     "sets": [
+      "qs-c",
+      "qs-l"
+     ],
+     "min_gain": 3,
+     "gate": "keep-card0"
+    },
+    "lists.card-dense": {
+     "metric": "paper_recall@20",
+     "sets": [
+      "qs-c",
+      "qs-l"
+     ],
+     "min_gain": 3,
+     "gate": "keep-card0"
+    },
+    "lists.cited-bm25": {
+     "metric": "paper_recall@20",
+     "sets": [
+      "qs-c",
+      "qs-l"
+     ],
+     "human": true,
+     "min_gain": 3,
+     "gate": "G-CC"
+    },
+    "lists.cited-dense": {
+     "metric": "paper_recall@20",
+     "sets": [
+      "qs-c",
+      "qs-l"
+     ],
+     "human": true,
+     "min_gain": 3,
+     "gate": "G-CC"
+    },
+    "lists.facet": {
+     "metric": "paper_recall@20",
+     "sets": [
+      "qs-c",
+      "qs-l"
+     ],
+     "human": true,
+     "min_gain": 3,
+     "gate": "G-KW2"
+    }
+   }
   },
   {
    "joint": false,
@@ -478,7 +599,16 @@
    "primary_metric": "primary_ndcg@10",
    "min_gain": 2,
    "human_sign": true,
-   "where": "L"
+   "where": "L",
+   "twin": {
+    "variant": {
+     "lists": [
+      "chunk-bm25"
+     ]
+    },
+    "points": 1
+   },
+   "note": "every arm also runs as the bm25-only variant (design: nDCG@10 of the bm25 variant and of hybrid)"
   },
   {
    "joint": true,
@@ -659,7 +789,8 @@
    "min_gain": 0,
    "max_loss": 1,
    "where": "L",
-   "resweep_on_full": true
+   "resweep_on_full": true,
+   "p95_stage": "fts"
   },
   {
    "joint": true,

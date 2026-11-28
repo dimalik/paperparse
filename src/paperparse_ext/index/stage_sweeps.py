@@ -45,7 +45,7 @@ class SweepsStage(Stage):
     def validate_options(self, options: dict, cfg: dict) -> None:
         if options.get("where", "S") not in ("L", "Lg", "S"):
             raise StageError("usage", "--where must be L, Lg or S", EXIT_USAGE)
-        if options.get("judge", "auto") not in ("auto", "require", "off"):
+        if options.get("judge") not in (None, "auto", "require", "off"):
             raise StageError("usage", "--judge must be auto, require or off", EXIT_USAGE)
         if options.get("allow_hosted"):
             from ..findbench.sweep import HOSTED_CEILING_USD
@@ -84,7 +84,8 @@ class SweepsStage(Stage):
             cfg = S.load(self._file(o))
         except S.SweepError as e:
             raise StageError("usage", str(e), EXIT_USAGE)
-        kw = dict(where=o.get("where") or "S", judge=o.get("judge") or "auto", judge_endpoints=o.get("endpoint"),
+        where = o.get("where") or "S"
+        kw = dict(where=where, judge=o.get("judge") or SR.default_judge(where), judge_endpoints=o.get("endpoint"),
                   allow_hosted=bool(o.get("allow_hosted")), max_usd=float(o.get("max_usd") or 0.0), log=ctx.log)
         services = SR.Services(ctx.root, **{**kw, **(SR.TEST_SERVICES or {})})  # tests: fakes override
         store = open_db(ctx.root / "corpus.sqlite")
@@ -93,6 +94,7 @@ class SweepsStage(Stage):
         finally:
             store.close()
         state = res["state"]
+        cfg = res["cfg"]  # with a full build's resweep grids (visit 2)
         R.write(ctx.root, cfg, state, res["split"])
         rep = R.build(cfg, state)
         md = R.render_md(rep, res["split"])

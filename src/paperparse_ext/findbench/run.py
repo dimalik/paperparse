@@ -824,6 +824,29 @@ def _keep_lines(path: Path, keep: dict[str, str]) -> set[str]:
     return seen
 
 
+def effective_variant(st, v: dict, *, k: int = SCORE_K, max_chars: int = 600) -> tuple[dict, dict, str]:
+    """``(params passed to search(), resolved params, variant fingerprint)`` of a v3 variant on store ``st``
+    (what ``run_variants`` plans with; PKG-186 keys its decisions on the same fingerprint). ValueError for a bad
+    knob value."""
+    from paperparse_ext.corpus.search import resolve_params
+    params = dict(v.get("params") or {})
+    if v.get("embedder"):
+        vs = vector_set_of(v)
+        if vs and vs != vector_set_of({"embedder": v["embedder"]}):
+            params["vector_set"] = vs
+    if v.get("first_stage") and v["first_stage"] != "exact":
+        params["first_stage"] = v["first_stage"]
+    elif v.get("first_stage") == "exact":
+        params["first_stage"] = "flat"
+    if v.get("agg"):
+        params["agg"] = "max" if v["agg"] == "best" else v["agg"]
+    params.setdefault("pool", int(v.get("pool") or 100))  # explicit, so the fingerprint sees one value
+    resolved = resolve_params(params or None)
+    vfp = variant_fingerprint(v, resolved, vector_set_of(v), _build_id(st), k=k, max_chars=max_chars,
+                              content=content_signature(st, v, vector_set_of(v)))
+    return params, resolved, vfp
+
+
 def run_variants(store, queries: Sequence[dict], variants: Sequence[dict], out: Path, *,
                  embedders: dict | None = None, rerankers: dict | None = None, stores: dict | None = None,
                  k: int = SCORE_K, max_chars: int = 600, order_seed: int = 20261125, log=None,
@@ -867,26 +890,12 @@ def run_variants(store, queries: Sequence[dict], variants: Sequence[dict], out: 
         if st is None:
             vm.update(status="skipped", reason=f"no store for {skey!r}")
             continue
-        params = dict(v.get("params") or {})
-        if v.get("embedder"):
-            vs = vector_set_of(v)
-            if vs and vs != vector_set_of({"embedder": v["embedder"]}):
-                params["vector_set"] = vs
-        if v.get("first_stage") and v["first_stage"] != "exact":
-            params["first_stage"] = v["first_stage"]
-        elif v.get("first_stage") == "exact":
-            params["first_stage"] = "flat"
-        if v.get("agg"):
-            params["agg"] = "max" if v["agg"] == "best" else v["agg"]
-        params.setdefault("pool", int(v.get("pool") or 100))  # explicit, so the fingerprint sees one value
         try:  # the variant's knobs, checked once (a bad value fails the variant before any query)
-            resolved = resolve_params(params or None)
+            params, resolved, vfp = effective_variant(st, v, k=k, max_chars=max_chars)
         except ValueError as e:
             vm.update(status="failed", reason=f"params: {e}")
             say(f"{name}: failed ({vm['reason']})")
             continue
-        vfp = variant_fingerprint(v, resolved, vector_set_of(v), _build_id(st), k=k, max_chars=max_chars,
-                                  content=content_signature(st, v, vector_set_of(v)))
         vm["fingerprint"] = vfp
         emb = None
         if v.get("embedder"):

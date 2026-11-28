@@ -207,7 +207,7 @@ def chunk_vectors(root: Path, model_id: str, name: str | None, *, endpoints=None
 
 # --- first-stage grids ------------------------------------------------------------------------------
 
-def ann_grid(root: Path, model_id: str, grid: dict, *, types=None, text_form: str = "hdr",
+def ann_grid(root: Path, model_id: str, grid: dict, *, types=None, text_form: str = "hdr", variant: str | None = None,
              run_stage: Callable | None = None) -> dict:
     """Write ``index.json: ann_grid = grid`` and run the ``ann`` stage of ``model_id`` (``--types``); returns
     ``{rows, vector_set}`` (``ann/<set>/recall.json``)."""
@@ -216,14 +216,14 @@ def ann_grid(root: Path, model_id: str, grid: dict, *, types=None, text_form: st
     root = Path(root)
     set_config_entry(root, "ann_grid", None, grid)
     opts = {"model": model_id, "types": ",".join(types) if types else None,
-            "text_form": None if text_form == "hdr" else text_form}
+            "text_form": None if text_form == "hdr" else text_form, "variant": variant}
     try:
         code, _ = (run_stage or _run_stage)(root, "ann", options=opts)
     except StageError as e:
         raise BuildRefused(f"run ann --model {model_id}: {e}") from None
     if code not in (0,):
         raise BuildRefused(f"run ann --model {model_id} ended with exit {code}")
-    vset = vector_dir_name(model_id, text_form)
+    vset = vector_dir_name(model_id, text_form, variant)
     return {"vector_set": vset, "rows": ann_table(root, vset)}
 
 

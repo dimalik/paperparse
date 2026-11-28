@@ -110,7 +110,7 @@ def test_first_stage_grid_calls_the_ann_stage_with_the_grid(tmp_path):
         return 0, {}
     grid = {"hnsw": {"M": [16, 32], "efConstruction": [100], "efSearch": [64, 128]}}
     out = SI.ann_grid(tmp_path, M, grid, types=["hnsw"], run_stage=spy)
-    assert calls == [("ann", {"model": M, "types": "hnsw", "text_form": None}, grid)]
+    assert calls == [("ann", {"model": M, "types": "hnsw", "text_form": None, "variant": None}, grid)]
     assert out["rows"] == [{"type": "hnsw", "key": "M16-efc100"}] and out["vector_set"] == M
 
 

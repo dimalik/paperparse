@@ -2,32 +2,44 @@
 ``drive`` (the one command: evaluation rounds + the builds between them) and ``plan`` (order, needs,
 estimates, preflight).
 
-**Evaluate** walks the sweeps of the file in order (coordinate-wise: each uses what the earlier ones adopted).
-A sweep is skipped when it is final and its currency key (sweep definition, the base configuration it starts
-from, the split, the judging mode, ``where``) is unchanged — so a killed run resumes where it stopped; run
-lines are reused per (variant, query) by fingerprint. Per sweep: unknown knob → ``blocked``; a dependency not
-final → ``pending``; then every arm's prerequisites are checked: CPU artefacts that need no other stage are built
-in place (derived vector forms, binary codes, a chunk variant's database, the split), query vectors are embedded
-when the model's local server is up, artefacts of another stage (``lex`` / ``chunk`` / ``embed`` / ``ann``
-variants) are returned as **build requests**; a selectable arm whose prerequisite is missing leaves the sweep
-``pending: needs <what>`` (with the server to start and the command). Hosted comparison arms run only with
-``allow_hosted`` (vectors and query vectors under ``max_usd`` ≤ ``HOSTED_CEILING_USD``), else they are listed as
-not run. Then every arm runs through ``findbench.run.run_variants`` on all queries (``bench/sweeps/runs``), the
-new pools are judged (top 5; top 20 for G150) when a judge endpoint answers (``judge = require``: else pending;
-``auto``: else gold-only, labelled ``judged: false``), and ``sweep.select`` / ``sweep.confirm`` decide. A failed
-arm is never scored; a failed default arm makes the sweep ``failed`` (retried by the next run).
+**State (C-rules PKG-186).** The sweeps are walked in file order with an accumulator of adoptions: a sweep's
+base variant, reference values and currency key come from the ladder's published base plus the adoptions of the
+sweeps **before** it (never its own or a later outcome). The starting accumulator is empty, or — on a full build
+whose ``index.json`` holds what ``sweep emit-config`` wrote — the emitted ``sweeps_adopted`` values, with the
+grids of ``index.json: resweep`` replacing those sweeps' grids (visit 2). The currency key holds the sweep
+definition, base, reference, split, the query set's digest, the effective judging mode, every arm's variant
+fingerprint (``run.effective_variant``: definition, resolved params, vector set, content signature) and the digest
+of the judgments; a final record whose key is unchanged is kept, so a killed run resumes where it stopped (run
+lines are reused per (variant, query) by fingerprint).
 
-After the last sweep the sweeps marked ``recheck`` (S-E at the adopted dimension and precision, S-F1) are scored
-again under the final state; a different winner is reported (``interaction: winner changed``) and the sweep is
-re-run once.
+**Per sweep.** Unknown knob → ``blocked``; a dependency not final → ``pending``. Every arm's prerequisites are
+checked: CPU artefacts needing no other stage are built in place (derived vector forms, binary codes, a chunk
+variant's database, the split), local query vectors are embedded when the model's server is up, artefacts of
+another stage (``lex`` / ``chunk`` / ``ctx`` / ``embed`` / ``ann``) are returned as **build requests**; a
+selectable arm missing a prerequisite leaves the sweep ``pending: needs <what>`` (the server to start, or the
+exact command when it already runs). Arms whose lists or kinds the index does not have are ``not applicable``
+(named). Hosted comparison arms are never embedded here: they read vectors and query vectors made beforehand by
+the embed stage's hosted path and the bake-off (own $ cap), and run only with ``allow_hosted``. Every arm runs
+through ``_execute`` (stores, embedders, rerankers: one helper for every sweep, S-X included). Any selectable arm
+that failed, stopped part-way or was skipped makes the sweep ``failed`` (exit 1; its lines kept, retried on the
+next run). New pools are judged (top 5; top 20 for G150) when a judge answers; ``--where S`` requires one; without
+one the existing judgments are used and coverage below 100 % makes the sweep ``pending`` (a "not decided" caused
+by a missing judge or judge errors is never final).
+
+**Re-check (rule 6).** Once every sweep is final, the sweeps marked ``recheck`` (S-E at the adopted width and
+precision, S-F1) are scored under the final state; the record is keyed by the hash of the final adopted state and
+is done only when every re-check ran. A flip (an adopted winner with values) replaces the sweep's record and the
+later sweeps are re-evaluated once in the same run; an adoption is never replaced by a record without values.
 
 **Drive**: rounds of (evaluate as ``run_stage("sweeps")`` → perform the build requests whose server is up, each
 through ``run_stage`` of its own stage) until nothing more can be built. Exit 0: every sweep in scope is final;
-5: something waits for a server (the plan names it); 1: an arm, a build or a sweep failed; 2: usage / preflight.
+5: something waits for a server (``next`` names it); 1: an arm, a build or a sweep failed; 2: usage / preflight;
+3: no index.
 """
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import os
@@ -38,11 +50,18 @@ from typing import Callable, Sequence
 
 from . import sweep as S
 
-__all__ = ["Services", "evaluate", "drive", "plan", "preflight", "hosted_estimate", "bundle"]
+__all__ = ["Services", "evaluate", "drive", "plan", "preflight", "hosted_estimate", "bundle", "base_variant",
+           "starting_state"]
 
 WHERE_RANK = {"L": 0, "Lg": 1, "S": 2}
 BYTES_MARGIN = 1 << 30
+EXIT_NOT_FOUND = 3
 TEST_SERVICES: dict | None = None   # tests: keyword overrides for ``Services`` inside the stage
+
+
+def default_judge(where: str) -> str:
+    """C-rules PKG-186: a server run requires the judge; the laptop judges when one answers."""
+    return "require" if where == "S" else "auto"
 
 
 # --- services -------------------------------------------------------------------------------------
@@ -51,7 +70,8 @@ TEST_SERVICES: dict | None = None   # tests: keyword overrides for ``Services`` 
 class Services:
     """What the run may call. ``where`` L: no model at all (cached query vectors, stored vectors); Lg: also a
     small local model; S: every local server that is up. Endpoints given here win over ``serve-model.sh
-    status``; ``status_fn(profile)`` replaces that call (tests)."""
+    status``; ``status_fn(profile)`` replaces that call (tests). ``allow_hosted``: hosted comparison arms take
+    part (their vectors and query vectors must exist; nothing hosted is embedded here)."""
     root: Path
     where: str = "S"
     judge: str = "auto"                        # auto | require | off
@@ -64,11 +84,9 @@ class Services:
     status_fn: Callable | None = None
     allow_hosted: bool = False
     max_usd: float = 0.0
-    hosted_transport: Callable | None = None
-    ledger: Path | None = None
     log: Callable | None = None
-    _budget: object = None
     _status_cache: dict = field(default_factory=dict)
+    _judge_cache: list | None = None
 
     def say(self, msg: str) -> None:
         if self.log:
@@ -79,7 +97,7 @@ class Services:
         return self.where != "L"
 
     def _status(self, profile: str) -> list[dict]:
-        """``serve-model.sh <profile> status`` (cached for this run's evaluation round)."""
+        """``serve-model.sh <profile> status`` (cached for this evaluation round)."""
         if profile not in self._status_cache:
             if self.status_fn is not None:
                 self._status_cache[profile] = self.status_fn(profile)
@@ -87,6 +105,9 @@ class Services:
                 from paperparse_ext.corpus.embed import serve_status
                 self._status_cache[profile] = serve_status(profile, index=str(self.root))
         return self._status_cache[profile]
+
+    def up(self, profile: str | None) -> bool:
+        return bool(profile) and self.models and any(r.get("up") for r in self._status(profile))
 
     def embed_urls(self, model_id: str) -> list[str]:
         if not self.models:
@@ -106,68 +127,106 @@ class Services:
         return query_reranker(model_id, allow_fallback=False, endpoints=self.rerank_endpoints, index=str(self.root),
                               transport=self.rerank_transport, status_fn=self._status)
 
+    def llm_profile(self) -> str | None:
+        try:
+            from paperparse_ext.index.layout import read_config
+            from paperparse_ext.index.stage_enrich import llm_params
+            return llm_params(read_config(self.root)).get("serve_profile")
+        except Exception:  # noqa: BLE001 - no llm settings: no profile
+            return None
+
+    def llm_urls(self) -> list[str]:
+        """Base URLs of the llm profile's running servers (ctx, judge)."""
+        if not self.models:
+            return []
+        if self.judge_endpoints:
+            return [u.rstrip("/").removesuffix("/chat/completions") for u in self.judge_endpoints]
+        prof = self.llm_profile()
+        return [r["url"] for r in self._status(prof) if r.get("up") and r.get("url")] if prof else []
+
     def judge_urls(self) -> list[str]:
+        """Judge endpoints that answer a ping (cached for the round)."""
         if self.judge == "off" or not self.models:
             return []
+        if self._judge_cache is not None:
+            return list(self._judge_cache)
         from .judge import QWEN_URL, http_transport
-        urls = list(self.judge_endpoints or [])
-        if not urls:
-            try:
-                from paperparse_ext.index.layout import read_config
-                from paperparse_ext.index.stage_enrich import llm_params
-                prof = llm_params(read_config(self.root)).get("serve_profile")
-                urls = [r["url"] for r in self._status(prof) if r.get("up") and r.get("url")] if prof else []
-            except Exception:  # noqa: BLE001 - no llm profile configured: the laptop's default
-                urls = []
-            urls = urls or [QWEN_URL]
+        urls = self.llm_urls() or ([] if self.where == "S" else [QWEN_URL])
         urls = [u.rstrip("/") + ("" if u.rstrip("/").endswith("/chat/completions") else "/chat/completions")
                 for u in urls]
-        send = self.judge_transport
         up = []
         for u in urls:
             try:
-                if send is not None:
-                    send({"messages": [{"role": "user", "content": "ping"}], "max_tokens": 1})
+                body = {"messages": [{"role": "user", "content": "ping"}], "max_tokens": 1}
+                if self.judge_transport is not None:
+                    self.judge_transport(body)
                 else:
-                    http_transport({"messages": [{"role": "user", "content": "ping"}], "max_tokens": 1}, u,
-                                   timeout=30)
+                    http_transport(body, u, timeout=30)
                 up.append(u)
             except OSError:
                 continue
-        return up
-
-    def budget(self):
-        if self._budget is None:
-            from paperparse_ext.corpus.spend import Budget
-            self._budget = Budget(self.ledger, scope="bulk", command_cap=float(self.max_usd or 0.0))
-        return self._budget
+        self._judge_cache = up
+        return list(up)
 
 
 # --- the base configuration ------------------------------------------------------------------------
 
-def base_variant(root: Path, store, state: dict) -> tuple[dict, dict]:
-    """``(variant, inventory)``: the ladder's published choices (``bench/ladder.json``) with every value the
-    sweeps adopted so far applied."""
+def apply_values(v: dict, values: dict, params: dict | None, inv: dict | None) -> dict:
+    """``v`` with adopted knob ``values`` (and extra search ``params``, e.g. the tuned first stage) applied."""
+    out = v
+    if values:
+        pseudo = {"id": S.BASE_ID, "params": {p: [x] for p, x in values.items()}, "default": dict(values), "base": {}}
+        nv, _ = S.make_variant(pseudo, {"name": v.get("name", "base"), "values": dict(values)}, v,
+                               _native(inv or {}))
+        if nv is not None:
+            out = nv
+    if params:
+        out = dict(out)
+        out["params"] = {**(out.get("params") or {}), **params}
+    return out
+
+
+def base_variant(root: Path, store, acc: dict | None = None) -> tuple[dict, dict]:
+    """``(variant, inventory)``: the ladder's published choices (``bench/ladder.json``) with the accumulated
+    adoptions ``acc`` (``{values, params}``: the sweeps before this one) applied."""
     from . import ladder
     inv = ladder.inventory(root, store)
-    inv["sweeps"] = None  # the adopted values are applied below, knob by knob
+    inv["sweeps"] = None  # adoptions come from ``acc`` only (C-rules PKG-186: preceding sweeps)
     lstate = ladder.load_state(root)
     b = ladder._base({"chosen": lstate.get("chosen") or {}}, inv)
     v = ladder._from_base(b, "base", None)
-    vals = ((state.get("adopted") or {}).get("values") or {})
-    if vals:
-        pseudo = {"id": "S-BASE", "params": {p: [x] for p, x in vals.items()}, "default": dict(vals), "base": {}}
-        nv, why = S.make_variant(pseudo, {"name": "base", "values": dict(vals)}, v, _native(inv))
-        if nv is not None:
-            v = nv
-    extra = (state.get("adopted") or {}).get("params") or {}
-    if extra:
-        v["params"] = {**(v.get("params") or {}), **{k: x for k, x in extra.items() if k not in (v.get("params") or {})}}
-    return v, inv
+    acc = acc or {}
+    return apply_values(v, acc.get("values") or {}, acc.get("params") or {}, inv), inv
 
 
 def _native(inv: dict) -> dict:
     return {mid: (a.get("dim") or a.get("native_dim")) for mid, a in (inv.get("arms") or {}).items()}
+
+
+def starting_state(root: Path, cfg: dict) -> tuple[dict, dict]:
+    """``(accumulator, cfg)``: the emitted adoptions and resweep grids of ``index.json`` (visit 2), else empty and
+    ``cfg`` unchanged. A resweep grid replaces its sweep's grid, with the emitted value as the default."""
+    try:
+        from paperparse_ext.index.layout import read_config
+        ic = read_config(root)
+    except (OSError, ValueError):
+        return {"values": {}, "params": {}}, cfg
+    sa = ic.get("sweeps_adopted") or {}
+    acc = {"values": dict(sa.get("values") or {}), "params": dict(sa.get("params") or {})}
+    res = ic.get("resweep") or {}
+    if not res:
+        return acc, cfg
+    cfg = copy.deepcopy(cfg)
+    for s in cfg["sweeps"]:
+        grid = res.get(s["id"])
+        if not grid:
+            continue
+        s["params"] = {p: list(vals) for p, vals in grid.items()}
+        s["default"] = {p: (acc["values"][p] if p in acc["values"] and S._canon(acc["values"][p]) in
+                            {S._canon(x) for x in vals} else vals[len(vals) // 2]) for p, vals in grid.items()}
+        s["resweep"] = True
+        s.pop("constraints", None)
+    return acc, cfg
 
 
 # --- prerequisites ---------------------------------------------------------------------------------
@@ -177,7 +236,7 @@ class Need:
     what: str                     # human-readable
     server: str | None = None     # a serve profile to start
     command: str | None = None    # the command that builds it (operator text)
-    build: dict | None = None     # a build request for ``drive``
+    build: list | None = None     # build requests for ``drive`` (in order)
     hosted: bool = False
     fatal: bool = False           # a configuration problem (blocked)
 
@@ -195,6 +254,33 @@ def _qvec_missing(root: Path, model_id: str, template: str | None, texts: Sequen
     return sum(1 for t in texts if cache.key_for(model_id, t, template) not in idx)
 
 
+def applicable(v: dict, inv: dict) -> str | None:
+    """Why ``v`` cannot run on this index (a list or kind it does not have), or None."""
+    lists = set(v.get("lists") or [])
+    prof = v.get("card_profile")
+    if lists & {"card-bm25", "card-dense"} and (not prof or prof not in (inv.get("cards") or [])):
+        return f"no {prof or 'card'} cards in this index (run cards)"
+    if "card-dense" in lists and v.get("embedder") not in ((inv.get("card_vectors") or {}).get(prof) or []):
+        return f"no {prof} card vectors for {v.get('embedder')}"
+    if "facet" in lists and not inv.get("facets"):
+        return "no facet table (run enrich)"
+    kinds = inv.get("kinds") or {}
+    if lists & {"cited-bm25", "cited-dense"} and not kinds.get("cite_context"):
+        return "no citation contexts"
+    if lists & {"row-bm25", "row-dense"} and not kinds.get("table_row"):
+        return "no table rows"
+    if "section" in (v.get("add_kinds") or []) and not kinds.get("section"):
+        return "no section records"
+    dk = (((inv.get("arms") or {}).get(v.get("embedder")) or {}).get("dense_kinds") or {})
+    if "row-dense" in lists and not dk.get("table_row"):
+        return f"no table_row vectors for {v.get('embedder')}"
+    if "cited-dense" in lists and not dk.get("cite_context"):
+        return f"no cite_context vectors for {v.get('embedder')}"
+    if prof == "card1" and "card1" not in (inv.get("cards") or []):
+        return "no card1 cards (enrich + cards)"
+    return None
+
+
 def prerequisites(root: Path, v: dict, services: Services, texts: Sequence[str], *, sweep_where: str,
                   build_now: bool = True) -> list[Need]:
     """What ``v`` lacks; CPU artefacts that need no other stage are built here (``build_now``)."""
@@ -207,14 +293,14 @@ def prerequisites(root: Path, v: dict, services: Services, texts: Sequence[str],
     if v.get("db") and (not (root / f"corpus.{v['db']}.sqlite").is_file() or not _lex_current(root, v["db"])):
         needs.append(Need(f"lexical variant corpus.{v['db']}.sqlite", None,
                           f"paperparse-index run lex --variant {v['db']} --index {idx}",
-                          {"kind": "lex", "name": v["db"], "tokenizer": _tokenizer_of(v["db"]), "where": sweep_where}))
+                          [{"kind": "lex", "name": v["db"], "tokenizer": _tokenizer_of(v["db"]), "where": sweep_where}]))
     cv = v.get("chunk_variant")
     if cv:
         if SI._chunk_key(root, cv) is None:
             mt, ov = _chunk_params(cv)
             needs.append(Need(f"chunk variant chunks.{cv}/", None,
                               f"paperparse-index run chunk --variant {cv} --index {idx}",
-                              {"kind": "chunk", "name": cv, "max_tokens": mt, "overlap": ov, "where": sweep_where}))
+                              [{"kind": "chunk", "name": cv, "max_tokens": mt, "overlap": ov, "where": sweep_where}]))
         elif build_now:
             SI.ensure_chunk_db(root, cv, log=services.log)
     if v.get("embedder"):
@@ -222,22 +308,23 @@ def prerequisites(root: Path, v: dict, services: Services, texts: Sequence[str],
         sp = models.spec(mid)
         base_set = _set_name(v)
         if not (root / "vectors" / base_set / "meta.json").is_file():
-            if sp.local:
-                prof = sp.serve_profile
-                cmd = (f"paperparse-index run embed --model {mid}" + (f" --variant {cv}" if cv else "")
-                       + (f" --text-form {v.get('text_form')}" if (v.get("text_form") or "hdr") != "hdr" else "")
-                       + f" --index {idx}")
-                up = bool(services.embed_urls(mid))
-                form = v.get("text_form") or "hdr"
-                if form == "hdr_llm":  # needs the ctx stage's sentences first (embed would fall back to hdr)
-                    cmd = f"paperparse-index run ctx --index {idx}; " + cmd
-                needs.append(Need(f"vector set vectors/{base_set}/", prof, cmd,
-                                  {"kind": "embed", "model": mid, "variant": cv, "text_form": form,
-                                   "server": prof, "up": up, "where": sweep_where} if form != "hdr_llm" else None))
-            else:
-                needs.append(Need(f"hosted vector set vectors/{base_set}/ (paid)", None,
-                                  f"paperparse-index run embed --model {mid} --max-usd X --index {idx}",
-                                  {"kind": "embed_hosted", "model": mid, "where": "S"}, hosted=True))
+            if not sp.local:  # never embedded here (C-rules PKG-186): the embed stage's hosted path, own cap
+                needs.append(Need(f"hosted vector set vectors/{base_set}/ (made beforehand)", None,
+                                  f"paperparse-index run embed --model {mid} --max-usd X --index {idx}", hosted=True))
+                return needs
+            prof = sp.serve_profile
+            form = v.get("text_form") or "hdr"
+            emb_opts = (f" --text-form {form}" if form != "hdr" else "") + (f" --variant {cv}" if cv else "")
+            cmd = f"paperparse-index run embed --model {mid}{emb_opts} --index {idx}"
+            builds = []
+            if form == "hdr_llm" and not _stage_current(root, "ctx"):
+                builds.append({"kind": "ctx", "where": sweep_where, "server": services.llm_profile()})
+                cmd = f"paperparse-index run ctx --index {idx} && " + cmd
+            builds.append({"kind": "embed", "model": mid, "variant": cv, "text_form": form, "server": prof,
+                           "where": sweep_where})
+            servers = [prof] + ([services.llm_profile() or "llm"] if form == "hdr_llm" else [])
+            needs.append(Need(f"vector set vectors/{base_set}/", servers[-1] if len(servers) > 1 and
+                              not services.up(servers[-1]) else prof, cmd, builds))
             return needs
         vf = v.get("vector_form") or {}
         if (vf.get("dims") or vf.get("dtype") == "int8") and build_now:
@@ -247,13 +334,14 @@ def prerequisites(root: Path, v: dict, services: Services, texts: Sequence[str],
             SI.ensure_binary(root, vector_set_of(v), log=services.log)
         miss = _qvec_missing(root, mid, v.get("query_template"), texts)
         if miss:
-            from paperparse_ext.corpus.spend import CapExceeded
-
-            from .ladder import embed_qvecs
-            if sp.local:
+            if not sp.local:
+                needs.append(Need(f"{miss} hosted query vectors of {mid} (made beforehand)", None,
+                                  f"paperparse-findbench bakeoff --index {idx} --max-usd X", hosted=True))
+            else:
                 urls = services.embed_urls(mid)
                 err = None
                 if urls and build_now:
+                    from .ladder import embed_qvecs
                     try:
                         embed_qvecs(root, mid, [{"query": t} for t in texts], endpoints=urls, index=str(root),
                                     transport=services.embed_transport, log=services.log,
@@ -263,33 +351,27 @@ def prerequisites(root: Path, v: dict, services: Services, texts: Sequence[str],
                 if not (urls and build_now) or err:
                     needs.append(Need(f"{miss} query vectors of {mid} (template {v.get('query_template') or 'default'})"
                                       + (f" — {err}" if err else ""), sp.serve_profile,
-                                      f"scripts/serve-model.sh {sp.serve_profile} start"))
-            elif services.allow_hosted and build_now:
-                try:
-                    embed_qvecs(root, mid, [{"query": t} for t in texts], allow_hosted=True,
-                                budget=services.budget(), transport=services.hosted_transport, log=services.log)
-                except (CapExceeded, OSError, LookupError, ValueError) as e:
-                    needs.append(Need(f"hosted query vectors of {mid} stopped ({type(e).__name__}: {e})", None, None,
-                                      hosted=True))
-            else:
-                needs.append(Need(f"{miss} hosted query vectors of {mid} (paid: --allow-hosted --max-usd)", None,
-                                  None, hosted=True))
+                                      f"paperparse-index run sweeps --index {idx}"))
     rr = v.get("rerank")
     if rr:
         r, src, why = services.reranker(rr["model"])
         if r is None or src != "local":
             needs.append(Need(f"local reranker {rr['model']} ({why})", rr.get("endpoint_profile"),
-                              f"scripts/serve-model.sh {rr.get('endpoint_profile')} start"))
-    return needs  # a missing card profile fails the arm in the runner (named in its reason), never scored
+                              f"paperparse-index run sweeps --index {idx}"))
+    return needs
 
 
-def _lex_current(root: Path, name: str) -> bool:
+def _stage_current(root: Path, name: str) -> bool:
     try:
         from paperparse_ext.index.layout import Layout, read_config
         from paperparse_ext.index.stages import stage_current
-        return stage_current(Layout(root), read_config(root), f"lex.{name}")[0]
+        return stage_current(Layout(root), read_config(root), name)[0]
     except Exception:  # noqa: BLE001 - no manifest / config: not current
         return False
+
+
+def _lex_current(root: Path, name: str) -> bool:
+    return _stage_current(root, f"lex.{name}")
 
 
 def _tokenizer_of(name: str) -> str:
@@ -310,74 +392,143 @@ def shlex_index(root: Path) -> str:
     return shlex.quote(str(root))
 
 
-# --- one sweep ------------------------------------------------------------------------------------
+# --- digests --------------------------------------------------------------------------------------
 
-def _currency(sweep: dict, base: dict, ref: dict, split_sha, judge: str, extra=None) -> str:
-    return hashlib.sha256(S._canon({"sweep": S.sweep_sha256(sweep), "base": base, "ref": ref, "split": split_sha,
-                                    "judge": judge, "extra": extra}).encode()).hexdigest()
+def _file_digest(*paths: Path):
+    out = []
+    for p in paths:
+        try:
+            out.append(hashlib.sha256(Path(p).read_bytes()).hexdigest())
+        except OSError:
+            out.append(None)
+    return out
 
+
+def _queries_digest(queries) -> str:
+    rows = [(q["qid"], q.get("query"), q.get("target"), q.get("type"), q.get("gold"), q.get("exclude"),
+             q.get("_sets")) for q in sorted(queries, key=lambda q: q["qid"])]
+    return hashlib.sha256(S._canon(rows).encode()).hexdigest()
+
+
+def _key(**parts) -> str:
+    return hashlib.sha256(S._canon(parts).encode()).hexdigest()
+
+
+# --- evaluation context ---------------------------------------------------------------------------
 
 def _status(state: dict, sid: str) -> str | None:
     return ((state.get("sweeps") or {}).get(sid) or {}).get("status")
 
 
-def _rebuild_adopted(cfg: dict, state: dict) -> None:
-    """The adopted values, rebuilt in sweep order from every sweep's own adoption (never only appended)."""
-    vals: dict = {}
-    params: dict = {}
+def _acc_add(acc: dict, rec: dict) -> dict:
+    if rec.get("status") != "adopted" or not rec.get("adopted_values"):
+        return acc
+    return {"values": {**acc.get("values", {}), **rec["adopted_values"]},
+            "params": {**acc.get("params", {}), **(rec.get("adopted_params") or {})}}
+
+
+def _publish(cfg: dict, state: dict, acc0: dict) -> None:
+    """The adopted state, rebuilt in sweep order from every sweep's own adoption over the starting state."""
+    acc = {"values": dict(acc0.get("values") or {}), "params": dict(acc0.get("params") or {})}
     for s in cfg["sweeps"]:
-        st = (state["sweeps"].get(s["id"]) or {})
-        if st.get("status") == "adopted":
-            vals.update(st.get("adopted_values") or {})
-            params.update(st.get("adopted_params") or {})
-    state["adopted"] = {"values": vals, "params": {**S.adopted_params(vals), **params},
-                        "variant": S.adopted_variant(vals)}
+        acc = _acc_add(acc, state["sweeps"].get(s["id"]) or {})
+    state["adopted"] = {"values": acc["values"], "params": {**S.adopted_params(acc["values"]), **acc["params"]},
+                        "variant": S.adopted_variant(acc["values"])}
 
 
 class _Ctx:
-    def __init__(self, root, store, queries, info, links, services, state, cfg, split_doc):
+    def __init__(self, root, store, queries, info, links, services, state, cfg, split_doc, acc0):
         self.root, self.store, self.queries, self.info, self.links = Path(root), store, queries, info, links
-        self.services, self.state, self.cfg, self.split = services, state, cfg, split_doc
+        self.services, self.state, self.cfg, self.split, self.acc0 = services, state, cfg, split_doc, acc0
         self.texts = sorted({q["query"] for q in queries if q.get("query")})
+        self.qmap = {q["qid"]: q for q in queries}
         self.builds: list[dict] = []
         self.runs_dir = self.root / S.RUNS_DIR
+        self.qdigest = _queries_digest(queries)
+        self.jdigest = _file_digest(self.root / "bench" / "judgments.jsonl",
+                                    self.root / "bench" / "judgments.human.jsonl")
 
 
-def _embedders(ctx: _Ctx, variants):
+def _space(v: dict) -> str | None:
+    return v["db"] if v.get("db") else (f"chunk:{v['chunk_variant']}" if v.get("chunk_variant") else None)
+
+
+class _Stores:
+    """The variant stores (``run.space_db``) of a set of variants, opened once."""
+
+    def __init__(self, ctx: _Ctx, variants):
+        from .run import open_space_stores
+        self.ctx = ctx
+        self.stores = open_space_stores(ctx.root, {_space(v) for v in variants if _space(v)})
+
+    def of(self, v):
+        sp = _space(v)
+        return self.stores.get(sp) if sp else self.ctx.store
+
+    def close(self):
+        for s in self.stores.values():
+            s.close()
+
+
+def _fingerprints(ctx: _Ctx, variants) -> dict:
+    from .run import effective_variant
+    st = _Stores(ctx, variants)
+    try:
+        out = {}
+        for v in variants:
+            store = st.of(v)
+            try:
+                out[v["name"]] = None if store is None else effective_variant(store, v)[2]
+            except ValueError as e:
+                out[v["name"]] = f"invalid: {e}"
+        return out
+    finally:
+        st.close()
+
+
+def _execute(ctx: _Ctx, variants) -> dict:
+    """Every evaluation's runner (one helper: stores, cached query embedders, local rerankers)."""
     from .ladder import QVECS_DIR
-    from .run import CachedEmbedder, QvecCache
+    from .run import CachedEmbedder, QvecCache, run_variants
     cache = QvecCache(ctx.root / QVECS_DIR)
-    return {v["name"]: (CachedEmbedder(cache, v["embedder"], dims=(v.get("vector_form") or {}).get("dims"),
+    embs = {v["name"]: (CachedEmbedder(cache, v["embedder"], dims=(v.get("vector_form") or {}).get("dims"),
                                        template=v.get("query_template")), "")
             for v in variants if v.get("embedder")}
-
-
-def _rerankers(ctx: _Ctx, variants):
-    out, made = {}, {}
+    rrs, made = {}, {}
     for v in variants:
         rr = v.get("rerank")
         if rr:
             if rr["model"] not in made:
                 made[rr["model"]] = ctx.services.reranker(rr["model"])
-            out[v["name"]] = made[rr["model"]]
-    return out
+            rrs[v["name"]] = made[rr["model"]]
+    st = _Stores(ctx, variants)
+    try:
+        return run_variants(ctx.store, ctx.queries, variants, ctx.runs_dir, embedders=embs, rerankers=rrs,
+                            stores={k: x for k, x in st.stores.items()}, log=ctx.services.log)
+    finally:
+        st.close()
 
 
-def _judge(ctx: _Ctx, names: Sequence[str]) -> tuple[str, dict | None]:
-    """``(mode, note)``: ``judged`` (pools of ``names`` graded), ``gold`` (no endpoint, auto), ``pending``."""
+def _judge_mode(ctx: _Ctx) -> str:
+    """The effective judging mode: ``judged`` (a judge answers), ``gold`` (none, allowed: existing judgments
+    only) or ``pending`` (``require`` and none answers)."""
     if ctx.services.judge == "off":
-        return "gold", None
-    urls = ctx.services.judge_urls()
-    if not urls:
-        return ("pending", None) if ctx.services.judge == "require" else ("gold", None)
+        return "gold"
+    if ctx.services.judge_urls():
+        return "judged"
+    return "pending" if ctx.services.judge == "require" else "gold"
+
+
+def _judge(ctx: _Ctx, names: Sequence[str]) -> dict:
+    """Grade the unjudged pairs of the pools of ``names`` (top 5; top 20 for G150)."""
     from paperparse_ext.index.stage_bench import refresh_manifest
 
     from .judge import build_pool, judge_pool
     from .run import open_space_stores
+    urls = ctx.services.judge_urls()
     tmp = ctx.runs_dir / ".pool"
+    shutil.rmtree(tmp, ignore_errors=True)
     tmp.mkdir(parents=True, exist_ok=True)
-    for f in tmp.glob("*.jsonl"):
-        f.unlink()
     for n in names:  # only this sweep's arms
         src = ctx.runs_dir / f"{n}.jsonl"
         if src.is_file():
@@ -393,18 +544,18 @@ def _judge(ctx: _Ctx, names: Sequence[str]) -> tuple[str, dict | None]:
         for st in stores.values():
             st.close()
     refresh_manifest(ctx.root)
-    return "judged", {"pool": len(pool), **{k: res.get(k) for k in ("judged", "errors")}}
+    ctx.jdigest = _file_digest(ctx.root / "bench" / "judgments.jsonl", ctx.root / "bench" / "judgments.human.jsonl")
+    return {"pool": len(pool), **{k: res.get(k) for k in ("judged", "errors")}}
 
 
-def _evidence(ctx: _Ctx, names: Sequence[str], judged_mode: str):
+def _evidence(ctx: _Ctx, names: Sequence[str]):
+    """Scores of ``names`` with every judgment there is; coverage is always enforced (an unjudged pair is
+    never grade 0)."""
     from .gates import Evidence
     from .judge import load_all_judgments, load_runs
     runs = {k: v for k, v in load_runs(ctx.runs_dir).items() if k in set(names)}
-    judged = load_all_judgments(ctx.root / "bench") if judged_mode == "judged" else {}
-    ev = Evidence.load(ctx.root, ctx.queries, judged=judged, links=ctx.links, store=ctx.store, runs=runs,
-                       info=ctx.info, meta_path=ctx.runs_dir / "run-meta.json")
-    if judged_mode != "judged":
-        ev.coverage = None  # gold-only metrics (labelled judged: false); no judged pool is assumed
+    ev = Evidence.load(ctx.root, ctx.queries, judged=load_all_judgments(ctx.root / "bench"), links=ctx.links,
+                       store=ctx.store, runs=runs, info=ctx.info, meta_path=ctx.runs_dir / "run-meta.json")
     return ev, runs
 
 
@@ -420,8 +571,18 @@ def _ref_agree(ev, runs: dict, ref: str, arms: Sequence[str], k: int = 50) -> No
             ev.scored[a][qid]["ref_agree@50"] = recall_at(line.get("pool") or [], truth, k) if truth else None
 
 
-def _finish(ctx, sweep, rec: dict, sel: dict | None, adoption: dict | None, arms, judged_mode) -> dict:
-    rec.update(selection=sel, adoption=adoption, judged=judged_mode == "judged")
+def _pending(rec: dict, needs: list[Need], ctx: _Ctx, sid: str) -> dict:
+    for n in needs:
+        for b in n.build or []:
+            ctx.builds.append({**b, "sweep": sid})
+    servers = list(dict.fromkeys(n.server for n in needs if n.server))
+    return {**rec, "status": "pending", "why": "needs " + "; ".join(dict.fromkeys(n.what for n in needs)),
+            "servers": servers, "servers_up": [s for s in servers if ctx.services.up(s)],
+            "commands": list(dict.fromkeys(n.command for n in needs if n.command))}
+
+
+def _finish(rec: dict, sel: dict | None, adoption: dict | None, arms, judged_mode: str, sweep: dict) -> dict:
+    rec.update(selection=sel, adoption=adoption, judged=judged_mode == "judged", judge_mode=judged_mode)
     if adoption is None:
         return rec
     rec["status"] = adoption["status"]
@@ -429,121 +590,266 @@ def _finish(ctx, sweep, rec: dict, sel: dict | None, adoption: dict | None, arms
     if adoption["status"] == "adopted":
         w = next(a for a in arms if a["name"] == sel["winner"])
         rec["adopted_values"] = {p: w["values"][p] for p in sweep["params"]}
+        if w.get("variant") is not None and "rerank_model" in sweep["params"] and w["values"].get("rerank_model") \
+                not in (None, "none"):
+            rec["adopted_values"]["pool"] = int(w["variant"]["pool"])  # the shared first stage it was measured on
         rec["adopted_arm"] = w["name"]
-    else:
-        rec.pop("adopted_values", None)
-        rec.pop("adopted_arm", None)
     return rec
 
 
-def _eval_search(ctx: _Ctx, sweep: dict, base: dict, inv: dict, *, fix=None) -> dict:
-    """One search / index sweep (see the module notes)."""
-    from .run import run_variants
-    rec: dict = {"arms": [], "not_applicable": {}, "not_run": {}}
-    if (sweep.get("requires") or {}).get("rerank") and not base.get("rerank"):
-        return {**rec, "status": "default kept", "why": "no reranker is adopted (S-R): nothing to tune here"}
-    arms = S.expand(sweep, ctx.state, fix=fix, base=base)
-    if fix:
-        arms = [a for a in arms if not a.get("comparison")]
-    variants, kept = [], []
-    pend: list[Need] = []
-    same: dict = {}
+def _not_final_judge(rec: dict, sel: dict, jm: str, note: dict | None) -> dict:
+    """C-rules PKG-186: a "not decided" caused by a missing judge or judge errors is never final."""
+    if sel.get("status") != "not decided":
+        return rec
+    errs = (note or {}).get("errors") or 0
+    if ("judged coverage" in (sel.get("why") or "") and jm != "judged") or errs:
+        return {**rec, "status": "pending", "servers": ["llm"],
+                "why": ("needs the judge: " if not errs else f"{errs} judge error(s): ") + (sel.get("why") or "")}
+    return rec
+
+
+# --- search sweeps ----------------------------------------------------------------------------------
+
+def _variants_of(ctx: _Ctx, sweep: dict, base: dict, inv: dict, arms) -> tuple[list, list, dict]:
+    """``(arms kept, variants, notes)``: each arm's variant (twins included); not applicable / duplicates named."""
+    notes = {"not_applicable": {}}
+    kept, variants, same = [], [], {}
     for a in arms:
         v, why = S.make_variant(sweep, a, base, _native(inv))
-        if v is None:
+        if v is None and "cannot be composed" in (why or ""):
+            notes["blocked"] = why
+        if v is not None:
+            why = applicable(v, inv)
+            if why and a.get("default"):
+                notes["blocked"] = f"default arm: {why}"
+        if v is None or why:
             if a.get("default"):
-                return {**rec, "status": "blocked", "why": f"default arm: {why}"}
-            rec["not_applicable"][a["name"]] = why
+                notes.setdefault("blocked", f"default arm: {why}")
+                return [], [], notes
+            notes["not_applicable"][a["name"]] = why
             continue
         vk = S._canon({k: x for k, x in v.items() if k != "name"})
         if vk in same:  # e.g. 1 024 dimensions of a 1 024-wide arm = its native width
-            rec["not_applicable"][a["name"]] = f"the same variant as {same[vk]}"
+            notes["not_applicable"][a["name"]] = f"the same variant as {same[vk]}"
             continue
         same[vk] = a["name"]
         a["variant"] = v
+        kept.append(a)
+        variants.append(v)
+        if sweep.get("twin") and a.get("selectable"):
+            tw = {**copy.deepcopy(v), **copy.deepcopy(sweep["twin"].get("variant") or {}), "name": a["name"] + S.TWIN_SUFFIX}
+            tw["mode"] = S._mode(tw["lists"])
+            if tw["mode"] == "bm25":
+                tw.update(embedder=None, vector_form=None, first_stage=None)
+            variants.append(tw)
+    return kept, variants, notes
+
+
+def _search_key(ctx: _Ctx, sweep: dict, base: dict, ref: dict, variants, jm: str) -> str:
+    return _key(kind="search", sweep=S.sweep_sha256(sweep), base=base, ref=ref, split=ctx.split["sha256"],
+                queries=ctx.qdigest, judge=jm, judgments=ctx.jdigest, arms=_fingerprints(ctx, variants))
+
+
+def _eval_search(ctx: _Ctx, sweep: dict, base: dict, inv: dict, acc: dict, *, fix=None, old: dict | None = None,
+                 pass_ref: dict | None = None) -> dict:
+    """One search / index sweep (see the module notes)."""
+    rec: dict = {"arms": [], "not_applicable": {}, "not_run": {}}
+    if (sweep.get("requires") or {}).get("rerank") and not base.get("rerank"):
+        return {**rec, "status": "default kept", "why": "no reranker is adopted (S-R): nothing to tune here",
+                "key": _key(kind="requires", sweep=S.sweep_sha256(sweep), base=base)}
+    state_like = {"adopted": {"values": pass_ref if pass_ref is not None else acc.get("values") or {}}}
+    ref = S.reference_values(sweep, state_like, base)
+    arms = S.expand(sweep, state_like, fix=fix, base=base)
+    if fix:
+        arms = [a for a in arms if not a.get("comparison")]
+    if not ctx.services.allow_hosted:
+        for a in [a for a in arms if a.get("comparison")]:
+            rec["not_run"][a["name"]] = "hosted comparison arm: run with --allow-hosted (vectors made beforehand)"
+        arms = [a for a in arms if not a.get("comparison")]
+    kept, variants, notes = _variants_of(ctx, sweep, base, inv, arms)
+    rec["not_applicable"] = notes["not_applicable"]
+    if notes.get("blocked"):
+        return {**rec, "status": "blocked", "why": notes["blocked"],
+                "key": _key(kind="blocked", sweep=S.sweep_sha256(sweep), base=base, why=notes["blocked"])}
+    jm = _judge_mode(ctx)
+    key = _search_key(ctx, sweep, base, ref, variants, jm)
+    if old is not None and old.get("status") in S.FINAL and old.get("key") in (
+            key, _search_key(ctx, sweep, base, ref, variants, "judged")):  # a judged decision outlives a down judge
+        return {**old, "_current": True}
+    if jm == "pending":
+        return {**rec, "status": "pending", "why": "needs the judge (llm server): --judge require", "servers": ["llm"],
+                "servers_up": [], "commands": [f"scripts/serve-model.sh {ctx.services.llm_profile() or 'llm-qwen3.8-27b'} "
+                                               f"start"]}
+    pend: list[Need] = []
+    run_v, run_a = [], []
+    for a, v in zip(kept, [x for x in variants if not x["name"].endswith(S.TWIN_SUFFIX)]):
         needs = prerequisites(ctx.root, v, ctx.services, ctx.texts, sweep_where=sweep["where"])
-        hosted_only = all(n.hosted for n in needs)
-        if needs and (not a["selectable"] and hosted_only):
+        if needs and not a["selectable"]:
             rec["not_run"][a["name"]] = "; ".join(n.what for n in needs)
             continue
         if needs:
             pend += needs
             continue
-        variants.append(v)
-        kept.append(a)
+        run_a.append(a)
     if pend:
-        for n in pend:
-            if n.build:
-                ctx.builds.append({**n.build, "sweep": sweep["id"]})
-        servers = sorted({n.server for n in pend if n.server})
-        return {**rec, "status": "pending", "why": "needs " + "; ".join(dict.fromkeys(n.what for n in pend)),
-                "servers": servers, "commands": list(dict.fromkeys(n.command for n in pend if n.command))}
-    rec["arms"] = [a["name"] for a in kept]
-    from .run import open_space_stores
-    spaces = {v["db"] if v.get("db") else f"chunk:{v['chunk_variant']}" for v in variants
-              if v.get("db") or v.get("chunk_variant")}
-    stores = open_space_stores(ctx.root, spaces)
-    try:
-        meta = run_variants(ctx.store, ctx.queries, variants, ctx.runs_dir, embedders=_embedders(ctx, variants),
-                            rerankers=_rerankers(ctx, variants), stores=stores, log=ctx.services.log)
-    finally:
-        for st in stores.values():
-            st.close()
+        return _pending(rec, pend, ctx, sweep["id"])
+    names = {a["name"] for a in run_a}
+    run_v = [v for v in variants if v["name"] in names or v["name"].removesuffix(S.TWIN_SUFFIX) in names]
+    rec["arms"] = [a["name"] for a in run_a]
+    meta = _execute(ctx, run_v)
     rec["arm_status"] = {k: {"status": m.get("status"), "reason": m.get("reason")} for k, m in meta.items()}
-    dflt = next(a for a in kept if a.get("default"))
-    if (meta.get(dflt["name"]) or {}).get("status") != "ok":
-        return {**rec, "status": "failed", "why": f"default arm {dflt['name']}: {(meta.get(dflt['name']) or {}).get('reason')}"}
-    jm, jn = _judge(ctx, [a["name"] for a in kept])
-    if jm == "pending":
-        return {**rec, "status": "pending", "why": "needs the judge (llm server) for the added arms' pools",
-                "servers": ["llm"]}
-    rec["judge"] = jn
-    ev, runs = _evidence(ctx, [a["name"] for a in kept], jm)
+    bad = {k: m for k, m in rec["arm_status"].items() if m["status"] != "ok" and
+           (k.endswith(S.TWIN_SUFFIX) or any(a["name"] == k and (a["selectable"] or a.get("reference"))
+                                            for a in run_a))}
+    if bad:
+        return {**rec, "status": "failed", "why": "arm(s) did not run to the end (lines kept; retried by the next run): "
+                + "; ".join(f"{k} {m['status']}: {m['reason']}" for k, m in bad.items())}
+    note = _judge(ctx, sorted(n for n in meta)) if jm == "judged" else None
+    rec["judge"] = note
+    ev, runs = _evidence(ctx, list(meta))
     if sweep.get("reference"):
-        ref = next((a["name"] for a in kept if a.get("reference")), None)
-        if ref:
-            _ref_agree(ev, runs, ref, [a["name"] for a in kept])
-    sel = S.select(sweep, ev, kept)
+        refn = next((a["name"] for a in run_a if a.get("reference")), None)
+        if refn:
+            _ref_agree(ev, runs, refn, [a["name"] for a in run_a])
+    for a in [a for a in run_a if not a["selectable"]]:
+        if not ev.has(a["name"]):
+            rec["not_run"][a["name"]] = (meta.get(a["name"]) or {}).get("reason") or "did not run"
+    twins = [{"name": n, "values": {}, "selectable": False} for n in meta if n.endswith(S.TWIN_SUFFIX)]
+    sel = S.select(sweep, ev, run_a + twins)
     adoption = S.confirm(sweep, sel, ev)
-    for a in kept:
+    rec = _finish(rec, sel, adoption, run_a, jm, sweep)
+    rec = _not_final_judge(rec, sel, jm, note)
+    for a in run_a:
         a.pop("variant", None)
-    return _finish(ctx, sweep, rec, sel, adoption, kept, jm)
+    # the key after the run (artefacts and judgments may have been made by it)
+    rec["key"] = _search_key(ctx, sweep, base, ref, variants, jm)
+    return rec
 
 
-def _eval_first_stage(ctx: _Ctx, sweep: dict, base: dict, inv: dict) -> dict:
-    """S-N: the ``ann`` recall table over the sweep's grid on the adopted arm's vector set."""
+# --- S-N ------------------------------------------------------------------------------------------
+
+def _clamp_nlist(nl: int, n: int) -> int:
+    """An IVF list count for ``n`` rows: at most ≈ 4 √n (a power of two; ``vindex.resolve_nlist``) below 2 M rows."""
+    from paperparse_ext.corpus import vindex
+    if n and n < 2_000_000:
+        return int(min(nl, vindex.resolve_nlist(n)))
+    return int(nl)
+
+
+def _ann_grid(sweep: dict, n_rows: int) -> tuple[dict, dict]:
+    """``(index.json ann_grid, clamped)`` for the sweep's grid."""
+    p = sweep["params"]
+    g: dict = {}
+    clamped = {}
+    for k, vals in p.items():
+        parts = k.split(".")
+        if len(parts) == 3:
+            vals = list(vals)
+            if parts[1:] == ["ivfpq", "nlist"]:
+                new = list(dict.fromkeys(_clamp_nlist(int(x), n_rows) for x in vals))
+                if new != vals:
+                    clamped["ann.ivfpq.nlist"] = {"grid": vals, "used": new, "rows": n_rows}
+                vals = new
+            g.setdefault(parts[1], {})[parts[2]] = vals
+        elif k == "ann.rescore":
+            g["rescore"] = list(vals)
+    return g, clamped
+
+
+def _combos(grid: dict, types) -> list[dict]:
+    """Every (build, search) combination of the grid: ``{type, key, ef_search, nprobe, rescore}``."""
+    out = []
+    rescore = grid.get("rescore") or [None]
+    for t in types:
+        g = grid.get(t) or {}
+        if t == "hnsw":
+            for m in g.get("M", [32]):
+                for efc in g.get("efConstruction", [200]):
+                    for efs in g.get("efSearch", [64]):
+                        for r in rescore:
+                            out.append({"type": t, "key": f"M{m}-efc{efc}", "ef_search": efs, "nprobe": None,
+                                        "rescore": r, "M": m, "efConstruction": efc})
+        elif t == "ivfpq":
+            for nl in g.get("nlist", [None]):
+                for m in g.get("m", [None]):
+                    for npb in g.get("nprobe", [64]):
+                        for r in rescore:
+                            out.append({"type": t, "key": None if nl is None or m is None else f"nlist{nl}-m{m}",
+                                        "ef_search": None, "nprobe": npb, "rescore": r, "nlist": nl, "m": m})
+        elif t == "binary":
+            for r in g.get("rescore", [1000]):
+                out.append({"type": t, "key": "sign", "ef_search": None, "nprobe": None, "rescore": r})
+    return out
+
+
+def _row_of(rows, c):
+    for r in rows:
+        if r.get("type") == c["type"] and (c["key"] is None or r.get("key") == c["key"]) and \
+                r.get("ef_search") == c["ef_search"] and r.get("nprobe") == c["nprobe"] and \
+                r.get("rescore") == c["rescore"]:
+            return r
+    return None
+
+
+def _eval_first_stage(ctx: _Ctx, sweep: dict, base: dict, inv: dict, acc: dict, old=None) -> dict:
+    """S-N: the ``ann`` recall table of every (build, search) combination of the grid on the adopted
+    configuration's own vector set; selection among exactly those rows."""
+    from paperparse_ext.corpus.vecstore import VecStore
+
     from . import sweep_index as SI
-    arm = base.get("embedder") or (((ctx.state.get("adopted") or {}).get("values") or {}).get("embedder"))
-    if not arm:
-        return {"status": "pending", "why": "needs an adopted dense arm (S-E) for its vector set"}
-    vset = _set_name({"embedder": arm, "text_form": base.get("text_form")})
-    grid = _ann_grid(sweep)
+    from .run import vector_content_signature, vector_set_of
+    if not base.get("embedder"):
+        return {"status": "pending", "why": "needs an adopted dense arm (S-E / ladder step 2) for its vector set"}
+    vset = vector_set_of(base)
+    if "@" in vset or vset.endswith(".i8"):
+        return {"status": "blocked", "why": f"the adopted vector set vectors/{vset} is derived (width / int8); the "
+                                            f"ann stage builds first stages only for embedded sets",
+                "key": _key(kind="ann-blocked", vset=vset)}
+    meta = VecStore(ctx.root / "vectors" / vset).meta() if (ctx.root / "vectors" / vset).is_dir() else {}
+    if not meta.get("shards"):
+        return {"status": "pending", "why": f"needs the vector set vectors/{vset}"}
+    n_rows = int(meta.get("n") or 0)
+    grid, clamped = _ann_grid(sweep, n_rows)
     types = list(sweep["params"].get("ann.type") or ["hnsw"])
+    combos = _combos(grid, types)
     rows = SI.ann_table(ctx.root, vset)
-    want = _grid_rows_present(rows, grid, types)
-    if not want:
-        ctx.builds.append({"kind": "ann", "model": arm, "grid": grid, "types": types,
-                           "text_form": base.get("text_form") or "hdr", "where": sweep["where"], "sweep": sweep["id"]})
-        return {"status": "pending", "why": f"needs the ann recall table of vectors/{vset} over the sweep's grid",
-                "commands": [f"paperparse-index run ann --model {arm} --types {','.join(types)} --index "
-                             f"{shlex_index(ctx.root)} (index.json ann_grid = the sweep's grid)"]}
+    found = [(_row_of(rows, c), c) for c in combos]
+    inst = f"ann.{vset}"
+    current = _stage_current(ctx.root, inst)
+    key = _key(kind="ann", sweep=S.sweep_sha256(sweep), vset=vset, grid=grid,
+               table=_file_digest(ctx.root / "ann" / vset / "recall.json"), current=current,
+               vectors=vector_content_signature(ctx.root / "vectors" / vset))
+    if old is not None and old.get("key") == key and old.get("status") in S.FINAL:
+        return {**old, "_current": True}
+    missing = [c for r, c in found if r is None]
+    if missing or not current:
+        ctx.builds.append({"kind": "ann", "model": base["embedder"], "grid": grid, "types": types,
+                           "text_form": base.get("text_form") or "hdr", "variant": base.get("chunk_variant"),
+                           "where": sweep["where"], "sweep": sweep["id"]})
+        return {"status": "pending", "clamped": clamped,
+                "why": f"needs the ann recall table of vectors/{vset} over every combination of the sweep's grid "
+                       f"({len(missing)} of {len(combos)} missing" + ("" if current else f"; {inst} not current") + ")",
+                "commands": [f"paperparse-index run ann --model {base['embedder']} --types {','.join(types)}"
+                             + (f" --variant {base['chunk_variant']}" if base.get("chunk_variant") else "")
+                             + f" --index {shlex_index(ctx.root)} (index.json ann_grid = the sweep's grid)"]}
     floors = sweep.get("floors") or {"recall_at_100": 0.95, "recall_at_10": 0.97}
     order = {t: i for i, t in enumerate(types)}
     table = []
-    for i, r in enumerate(rows):
-        if r.get("type") not in types:
-            continue
+    for i, (r, c) in enumerate(found):
         ok = all((r.get(k) or 0) >= v for k, v in floors.items())
         table.append({**{k: r.get(k) for k in ("type", "key", "ef_search", "nprobe", "rescore", "recall_at_10",
                                                "recall_at_100", "p95_ms", "rank_ms", "open_ms")},
-                      "meets_floor": ok, "_i": i})
-    passing = [r for r in table if r["meets_floor"]]
-    dflt = sweep["default"]
+                      "meets_floor": ok, "_i": i, "_c": c})
     rec = {"arms": [f"{r['type']}/{r['key']}/ef{r.get('ef_search')}/np{r.get('nprobe')}/rs{r.get('rescore')}"
-                    for r in table], "table": table, "vector_set": vset}
+                    for r in table], "vector_set": vset, "clamped": clamped, "key": key}
+    passing = [r for r in table if r["meets_floor"]]
+
+    def clean(t):
+        return [{k: x for k, x in r.items() if not k.startswith("_")} for r in t]
     if not passing:
-        return {**rec, "status": "default kept", "why": f"no first-stage combination meets the floors {floors}",
-                "selection": {"rule": "first_stage", "status": "default"}, "adoption": None}
+        return {**rec, "table": clean(table), "status": "default kept",
+                "why": f"no first-stage combination meets the floors {floors}",
+                "selection": {"rule": "first_stage", "status": "default", "table": clean(table)}, "adoption": None}
 
     def cost(r):
         return r.get("rank_ms") if r.get("rank_ms") is not None else r.get("p95_ms") or 0.0
@@ -551,71 +857,66 @@ def _eval_first_stage(ctx: _Ctx, sweep: dict, base: dict, inv: dict) -> dict:
     tied = sorted((r for r in passing if cost(r) <= low * S.P95_TIE + 1e-9), key=lambda r: (order.get(r["type"], 99),
                                                                                          r["_i"]))
     w = tied[0]
-    for r in table:
-        r.pop("_i", None)
-    vals = {"ann.type": w["type"]}
-    params = {"first_stage": w["type"], "ann_key": w["key"]}
-    if w.get("ef_search") is not None:
-        params["ef_search"] = w["ef_search"]
-    if w.get("nprobe") is not None:
-        params["nprobe"] = w["nprobe"]
-    if w.get("rescore") is not None:
-        params["rescore"] = w["rescore"]
-    is_default = w["type"] == dflt.get("ann.type", "hnsw") and all(
-        str(dflt.get(f"ann.{w['type']}.{k}")) in w["key"] for k in ("M", "efConstruction", "nlist", "m")
-        if f"ann.{w['type']}.{k}" in dflt)
+    c = w["_c"]
+    ref = S.reference_values(sweep, {"adopted": {"values": acc.get("values") or {}}}, base)
+    vals = dict(ref)
+    vals["ann.type"] = c["type"]
+    if c["type"] == "hnsw":
+        vals.update({"ann.hnsw.M": c["M"], "ann.hnsw.efConstruction": c["efConstruction"],
+                     "ann.hnsw.efSearch": c["ef_search"]})
+    elif c["type"] == "ivfpq":
+        vals.update({"ann.ivfpq.nlist": c["nlist"], "ann.ivfpq.m": c["m"], "ann.ivfpq.nprobe": c["nprobe"]})
+    elif c["type"] == "binary":
+        vals["ann.binary.rescore"] = c["rescore"]
+    if "ann.rescore" in sweep["params"] and c["type"] != "binary":
+        vals["ann.rescore"] = c["rescore"]
+    params = {"ann_key": w["key"]}
+    for k in ("ef_search", "nprobe", "rescore"):
+        if w.get(k) is not None:
+            params[k] = w[k]
+    is_default = all(S._canon(vals.get(p)) == S._canon(ref.get(p)) for p in sweep["params"])
     sel = {"rule": "first_stage", "status": "selected", "winner": f"{w['type']}/{w['key']}", "metric": "recall",
+           "table": clean(table),
            "why": f"meets {floors} with the lowest p95 (+ open cost unless resident): {cost(w):.2f} ms"}
-    rec.update(status="adopted", why=sel["why"] + ("; equals the default build" if is_default else ""),
+    vals["first_stage"] = c["type"]
+    rec.update(table=clean(table), status="adopted", why=sel["why"] + ("; equals the default" if is_default else ""),
                selection=sel, adoption={"status": "adopted", "confirmation": "advisory (non-inferiority choice: "
                                                                             "recall against exact search)"},
                adopted_values=vals, adopted_params=params, adopted_arm=sel["winner"])
     return rec
 
 
-def _ann_grid(sweep: dict) -> dict:
-    p = sweep["params"]
-    g: dict = {}
-    for k, vals in p.items():
-        parts = k.split(".")
-        if len(parts) == 3:
-            g.setdefault(parts[1], {})[parts[2]] = list(vals)
-        elif k == "ann.rescore":
-            g["rescore"] = list(vals)
-    return g
+# --- S-X, S-J -------------------------------------------------------------------------------------
 
-
-def _grid_rows_present(rows, grid, types) -> bool:
-    if not rows:
-        return False
-    have = {r.get("type") for r in rows}
-    return all(t in have for t in types)
-
-
-def _eval_graph(ctx: _Ctx, sweep: dict, base: dict, inv: dict) -> dict:
+def _eval_graph(ctx: _Ctx, sweep: dict, base: dict, inv: dict, acc: dict, old=None) -> dict:
     """S-X: candidates = the base arm's ranked papers (top ``graph.seeds`` as seeds) + their expansion, cut at
     100; Recall@100 of the relevant papers (gold + judged 2) and precision@20 per query."""
     from . import sweep_index as SI
     from .gates import Evidence
-    from .metrics import recall_at
-    from .run import run_variants
+    from .judge import load_all_judgments, load_runs
+    from .metrics import recall_at, unit_components
+    from .report import _split
+    bv = dict(base, name=f"{sweep['id']}:base", target_from_query=True)
+    jm = "gold"
+    key = _key(kind="graph", sweep=S.sweep_sha256(sweep), base=base, split=ctx.split["sha256"], queries=ctx.qdigest,
+               judgments=ctx.jdigest, arms=_fingerprints(ctx, [bv]),
+               graph=_file_digest(ctx.root / "refs" / "graph.npz"))
+    if old is not None and old.get("key") == key and old.get("status") in S.FINAL:
+        return {**old, "_current": True}
     try:
         g = SI.GraphAdapter(ctx.root)
     except Exception as e:  # noqa: BLE001 - no catalog / graph: the sweep waits for refs
         return {"status": "pending", "why": f"needs the citation graph ({type(e).__name__}: {e})"}
     try:
-        bv = dict(base, name=f"{sweep['id']}:base", target_from_query=True)
         needs = prerequisites(ctx.root, bv, ctx.services, ctx.texts, sweep_where=sweep["where"])
         if needs:
-            return {"status": "pending", "why": "needs " + "; ".join(n.what for n in needs)}
-        meta = run_variants(ctx.store, ctx.queries, [bv], ctx.runs_dir, embedders=_embedders(ctx, [bv]),
-                            log=ctx.services.log)
+            return _pending({}, needs, ctx, sweep["id"])
+        meta = _execute(ctx, [bv])
         if (meta.get(bv["name"]) or {}).get("status") != "ok":
             return {"status": "failed", "why": f"base arm: {(meta.get(bv['name']) or {}).get('reason')}"}
-        from .judge import load_all_judgments, load_runs
         lines = load_runs(ctx.runs_dir).get(bv["name"]) or {}
         judged = load_all_judgments(ctx.root / "bench")
-        arms = S.expand(sweep, ctx.state, base=base)
+        arms = S.expand(sweep, {"adopted": {"values": acc.get("values") or {}}}, base=base)
         scored: dict = {}
         for a in arms:
             val = a["values"]
@@ -623,21 +924,21 @@ def _eval_graph(ctx: _Ctx, sweep: dict, base: dict, inv: dict) -> dict:
             for qid, line in lines.items():
                 if line.get("target") != "paper":
                     continue
-                q = next((x for x in ctx.queries if x["qid"] == qid), None)
+                q = ctx.qmap.get(qid)
                 if q is None:
                     continue
-                ranked = [u for u in line.get("pool") or []]
+                ranked = list(line.get("pool") or [])
                 rel = set((q.get("gold") or {}).get("paper_ids") or [])
+                hits = {h.get("chunk_id"): h for h in line["hits"]}
                 for cid, gr in (judged.get(qid) or {}).items():
-                    if int(gr) >= 2:
-                        hit = next((h for h in line["hits"] if h.get("chunk_id") == cid), None)
-                        if hit:
-                            rel.add(hit.get("paper_id"))
+                    if int(gr) >= 2 and cid in hits:
+                        rel.add(hits[cid].get("paper_id"))
                 ex = set(((q.get("exclude") or {}).get("paper_ids") or [])) | set(
                     ((q.get("exclude") or {}).get("citing_paper_ids") or []))
                 if val.get("graph.enabled", True):
                     seeds = ranked[: int(val.get("graph.seeds", 10))]
-                    more = g.expand(seeds, hops=int(val.get("graph.hops", 1)), per_seed=int(val.get("graph.per_seed", 50)),
+                    more = g.expand(seeds, hops=int(val.get("graph.hops", 1)),
+                                    per_seed=int(val.get("graph.per_seed", 50)),
                                     damping=float(val.get("graph.damping", 1.0)),
                                     hub_percentile=float(val.get("graph.hub_percentile", 99.9)), k=100)
                     cand = list(dict.fromkeys(seeds + [p for p in more if p not in ex] + ranked))[:100]
@@ -649,21 +950,21 @@ def _eval_graph(ctx: _Ctx, sweep: dict, base: dict, inv: dict) -> dict:
                            "graph_precision@20": sum(1 for p in cand[:20] if p in rel) / 20.0}
     finally:
         g.close()
-    from .metrics import unit_components
     units = unit_components(ctx.queries, ctx.links)
-    from .report import _split
     split, su = _split(ctx.root)
     if su:
         units.update({k: u for k, u in su.items() if k in units})
-    ev = Evidence(scored=scored, qmap={q["qid"]: q for q in ctx.queries}, units=units,
+    ev = Evidence(scored=scored, qmap=ctx.qmap, units=units,
                   counts={k: v["counts"] for k, v in ctx.info["sets"].items()}, ops={}, split=split,
                   held_only={k for k, v in (ctx.info.get("sets") or {}).items() if v.get("held_out_only")} | {"qs-u"})
     sel = S.select(sweep, ev, arms)
     adoption = S.confirm(sweep, sel, ev)
-    return _finish(ctx, sweep, {"arms": [a["name"] for a in arms]}, sel, adoption, arms, "gold")
+    rec = _finish({"arms": [a["name"] for a in arms]}, sel, adoption, arms, jm, sweep)
+    rec["key"] = key
+    return rec
 
 
-def _eval_check(ctx: _Ctx, sweep: dict) -> dict:
+def _eval_check(ctx: _Ctx, sweep: dict, old=None) -> dict:
     """S-J: the judge's agreement with the human sheet (``bench/audit.json``: kappa ≥ ``threshold``)."""
     p = ctx.root / "bench" / "audit.json"
     if not p.is_file():
@@ -672,12 +973,129 @@ def _eval_check(ctx: _Ctx, sweep: dict) -> dict:
     k = a.get("kappa")
     thr = float(sweep.get("threshold", 0.6))
     ok = k is not None and float(k) >= thr
-    return {"status": "checked", "why": f"kappa {k} {'≥' if ok else '<'} {thr}", "kappa": k, "passed": ok}
+    return {"status": "checked", "why": f"kappa {k} {'≥' if ok else '<'} {thr}", "kappa": k, "passed": ok,
+            "key": _key(kind="check", audit=_file_digest(p))}
+
+
+# --- the walk -------------------------------------------------------------------------------------
+
+def _run_one(ctx: _Ctx, sweep: dict, base: dict, inv: dict, acc: dict, old: dict | None) -> dict:
+    kind, rule = sweep["kind"], sweep.get("rule", "gain")
+    if kind == "check":
+        return _eval_check(ctx, sweep, old)
+    if rule == "first_stage":
+        return _eval_first_stage(ctx, sweep, base, inv, acc, old)
+    if rule == "graph":
+        return _eval_graph(ctx, sweep, base, inv, acc, old)
+    rec = _eval_search(ctx, sweep, base, inv, acc, old=old if int(sweep.get("passes", 1)) == 1 else None)
+    passes = int(sweep.get("passes", 1))
+    if passes > 1:
+        if old is not None and old.get("key") == rec.get("key") and old.get("status") in S.FINAL:
+            return {**old, "_current": True}
+        if rec.get("status") not in S.FINAL:
+            return rec
+        first = rec
+        if rec.get("status") == "adopted":  # pass 2 around pass 1's winner
+            base2 = apply_values(base, rec["adopted_values"], None, inv)
+            rec2 = _eval_search(ctx, sweep, base2, inv, acc, pass_ref=rec["adopted_values"])
+            if rec2.get("status") not in S.FINAL:
+                return rec2  # pass 2 cannot finish now: the sweep stays pending / failed
+            if rec2.get("status") != "adopted":  # pass 2 keeps pass 1's winner
+                rec2.update(status="adopted", adopted_values=rec["adopted_values"], adopted_arm=rec["adopted_arm"],
+                            adoption=rec["adoption"], why=f"pass 1: {rec.get('why')}; pass 2: {rec2.get('why')}")
+            rec2["passes"] = [{k: first.get(k) for k in ("status", "adopted_arm", "why")},
+                              {k: rec2.get(k) for k in ("status", "adopted_arm", "why")}]
+            rec2["key"] = first["key"]
+            return rec2
+        rec["passes"] = [{k: rec.get(k) for k in ("status", "adopted_arm", "why")}]
+    return rec
+
+
+def _walk(ctx: _Ctx, scope: set, services: Services) -> None:
+    """One pass over the sweeps in order (module notes)."""
+    wr = WHERE_RANK[services.where]
+    st = ctx.state
+    acc = {"values": dict(ctx.acc0.get("values") or {}), "params": dict(ctx.acc0.get("params") or {})}
+    for sweep in ctx.cfg["sweeps"]:
+        sid = sweep["id"]
+        old = st["sweeps"].get(sid)
+        if sid not in scope:
+            acc = _acc_add(acc, old or {})
+            continue
+        old = old or {}
+        if WHERE_RANK[sweep["where"]] > wr:
+            if old.get("status") not in S.FINAL:
+                st["sweeps"][sid] = {**old, "status": "pending", "servers": [],
+                                     "why": f"runs where {sweep['where']} (this run: --where {services.where})"}
+            acc = _acc_add(acc, st["sweeps"][sid])
+            continue
+        bad = S.unknown_knobs(sweep)
+        if bad:
+            st["sweeps"][sid] = {"status": "blocked", "why": f"knob missing {', '.join(bad)}", "title": sweep["title"]}
+            S.save_state(ctx.root, st)
+            continue
+        deps = [d for d in sweep["depends_on"] if _status(st, d) not in S.FINAL]
+        if deps:
+            st["sweeps"][sid] = {**old, "status": "pending", "why": f"needs {', '.join(deps)} first"}
+            acc = _acc_add(acc, st["sweeps"][sid])
+            continue
+        base, inv = base_variant(ctx.root, ctx.store, acc)
+        services.say(f"{sid}: {sweep['title']}")
+        rec = _run_one(ctx, sweep, base, inv, acc, old)
+        if rec.pop("_current", False):
+            services.say(f"{sid}: {rec['status']} (current; not re-run)")
+        else:
+            rec.update(title=sweep["title"], sweep_sha256=S.sweep_sha256(sweep))
+            rec.setdefault("judged", False)
+            st["sweeps"][sid] = rec
+            S.save_state(ctx.root, st)
+            services.say(f"{sid}: {rec['status']} — {rec.get('why')}")
+        acc = _acc_add(acc, st["sweeps"][sid])
+    _publish(ctx.cfg, st, ctx.acc0)
+
+
+def _recheck(ctx: _Ctx, services: Services) -> bool:
+    """Rule 6 (module notes). Returns whether an adoption flipped (the walk is then repeated once)."""
+    st = ctx.state
+    if any(_status(st, s["id"]) not in S.FINAL for s in ctx.cfg["sweeps"]):
+        return False
+    _publish(ctx.cfg, st, ctx.acc0)
+    final = {"values": st["adopted"]["values"], "params": st["adopted"]["params"]}
+    rkey = _key(kind="recheck", state=final, sweeps=ctx.cfg.get("sha256"))
+    if (st.get("recheck") or {}).get("key") == rkey and (st.get("recheck") or {}).get("done"):
+        return False
+    out, done, flipped = {}, True, False
+    for sweep in [s for s in ctx.cfg["sweeps"] if s.get("recheck")]:
+        sid = sweep["id"]
+        prev = st["sweeps"].get(sid) or {}
+        fix = {p: final["values"].get(p, sweep["default"][p]) for p in (sweep.get("recheck_fix") or [])}
+        base, inv = base_variant(ctx.root, ctx.store, final)
+        rec = _eval_search(ctx, sweep, base, inv, final, fix=fix or None)
+        if rec.get("status") not in S.FINAL:
+            out[sid] = {"status": "not run", "why": rec.get("why")}
+            done = False
+            continue
+        before = prev.get("adopted_values") if prev.get("status") == "adopted" else None
+        after = rec.get("adopted_values") if rec.get("status") == "adopted" else None
+        changed = after is not None and S._canon(after) != S._canon(before)
+        out[sid] = {"winner_before": before, "winner_after": after,
+                    "interaction": "winner changed" if changed else
+                    ("same winner" if after is not None or before is None else
+                     "default kept under the final state (the adoption stands: never replaced without values)")}
+        if changed:  # the re-run's winner replaces the record; later sweeps follow in the same run
+            rec.update(interaction="winner changed (re-run under the final state)", key=prev.get("key"),
+                       title=sweep["title"], sweep_sha256=S.sweep_sha256(sweep))
+            st["sweeps"][sid] = rec
+            flipped = True
+    _publish(ctx.cfg, st, ctx.acc0)
+    st["recheck"] = {"key": rkey if done and not flipped else None, "done": done and not flipped, "sweeps": out}
+    S.save_state(ctx.root, st)
+    return flipped
 
 
 def evaluate(root: Path, store, cfg: dict, services: Services, *, only: Sequence[str] | None = None,
              queries=None, info=None, links=None, recheck: bool = True) -> dict:
-    """Evaluate the sweeps (module notes); returns ``{sweeps: {id: record}, builds: [...], state}``."""
+    """Evaluate the sweeps (module notes); returns ``{sweeps: {id: record}, builds: [...], state, split}``."""
     from . import split as SP
     from .ladder import load_bench
     root = Path(root)
@@ -690,112 +1108,27 @@ def evaluate(root: Path, store, cfg: dict, services: Services, *, only: Sequence
         links, w = _links(root)
         if w:
             services.say(f"warning: {w}")
+    acc0, cfg = starting_state(root, cfg)
     split_doc = SP.build(root, links=links, queries=queries, info=info)
     state = S.load_state(root)
     state["sweeps_sha256"] = cfg.get("sha256")
     state["split_sha256"] = split_doc["sha256"]
-    ctx = _Ctx(root, store, queries, info, links, services, state, cfg, split_doc)
-    wr = WHERE_RANK[services.where]
-    scope = [s for s in cfg["sweeps"] if (not only or s["id"] in only)]
-    for sweep in cfg["sweeps"]:
-        sid = sweep["id"]
-        if sweep not in scope:
-            continue
-        old = state["sweeps"].get(sid) or {}
-        if WHERE_RANK[sweep["where"]] > wr:
-            if old.get("status") not in S.FINAL:
-                state["sweeps"][sid] = {**old, "status": "pending",
-                                        "why": f"runs where {sweep['where']} (this run: --where {services.where})",
-                                        "servers": []}
-            continue
-        bad = S.unknown_knobs(sweep)
-        if bad:
-            state["sweeps"][sid] = {"status": "blocked", "why": f"knob missing {', '.join(bad)}"}
-            S.save_state(root, state)
-            continue
-        deps = [d for d in sweep["depends_on"] if _status(state, d) not in S.FINAL]
-        if deps:
-            state["sweeps"][sid] = {**old, "status": "pending", "why": f"needs {', '.join(deps)} first"}
-            continue
-        base, inv = base_variant(root, store, state)
-        key = _currency(sweep, base, S.reference_values(sweep, state, base), split_doc["sha256"], services.judge)
-        if old.get("key") == key and old.get("status") in S.FINAL:
-            services.say(f"{sid}: {old['status']} (current; not re-run)")
-            continue
-        services.say(f"{sid}: {sweep['title']}")
-        rec = _run_one(ctx, sweep, base, inv)
-        rec["key"] = key
-        rec["title"] = sweep["title"]
-        rec["sweep_sha256"] = S.sweep_sha256(sweep)
-        rec.setdefault("judged", False)
-        state["sweeps"][sid] = rec
-        _rebuild_adopted(cfg, state)
-        S.save_state(root, state)
-        services.say(f"{sid}: {rec['status']} — {rec.get('why')}")
-    if recheck and not only:
-        _recheck(ctx)
-    _rebuild_adopted(cfg, state)
+    state["start"] = acc0
+    ctx = _Ctx(root, store, queries, info, links, services, state, cfg, split_doc, acc0)
+    scope = {s["id"] for s in cfg["sweeps"] if not only or s["id"] in only}
+    _walk(ctx, scope, services)
+    if recheck and not only and _recheck(ctx, services):
+        _walk(ctx, scope, services)  # dependents of a flipped sweep, once in this run
+        st = ctx.state
+        if all(_status(st, s["id"]) in S.FINAL for s in cfg["sweeps"]):
+            _publish(cfg, st, acc0)
+            st["recheck"] = {**(st.get("recheck") or {}), "key": _key(kind="recheck", state={
+                "values": st["adopted"]["values"], "params": st["adopted"]["params"]}, sweeps=cfg.get("sha256")),
+                "done": True}
+    _publish(cfg, state, acc0)
     S.save_state(root, state)
-    return {"sweeps": state["sweeps"], "builds": ctx.builds, "state": state, "split": {
+    return {"sweeps": state["sweeps"], "builds": ctx.builds, "state": state, "cfg": cfg, "split": {
         k: split_doc.get(k) for k in ("sha256", "counts", "components", "largest_component_share")}}
-
-
-def _run_one(ctx: _Ctx, sweep: dict, base: dict, inv: dict) -> dict:
-    kind, rule = sweep["kind"], sweep.get("rule", "gain")
-    if kind == "check":
-        return _eval_check(ctx, sweep)
-    if rule == "first_stage":
-        return _eval_first_stage(ctx, sweep, base, inv)
-    if rule == "graph":
-        return _eval_graph(ctx, sweep, base, inv)
-    rec = _eval_search(ctx, sweep, base, inv)
-    passes = int(sweep.get("passes", 1))
-    if passes > 1 and rec.get("status") in S.FINAL:
-        ctx.state["sweeps"][sweep["id"]] = rec
-        _rebuild_adopted(ctx.cfg, ctx.state)
-        base2, inv2 = base_variant(ctx.root, ctx.store, ctx.state)
-        rec2 = _eval_search(ctx, sweep, base2, inv2)
-        rec2["passes"] = [{k: rec.get(k) for k in ("status", "adopted_arm", "why")}]
-        if rec2.get("status") not in S.FINAL:  # the second pass cannot run now: keep the first
-            rec["second_pass"] = rec2.get("why")
-            return rec
-        if rec.get("status") == "adopted" and rec2.get("status") != "adopted":
-            rec2.update(status="adopted", adopted_values=rec.get("adopted_values"), adopted_arm=rec.get("adopted_arm"),
-                        why=f"pass 1: {rec.get('why')}; pass 2: {rec2.get('why')}")
-        return rec2
-    return rec
-
-
-def _recheck(ctx: _Ctx) -> None:
-    """Rule 6: the ``recheck`` sweeps scored again under the final state once every sweep is final."""
-    st = ctx.state
-    if st.get("recheck_done") or any(_status(st, s["id"]) not in S.FINAL for s in ctx.cfg["sweeps"]):
-        return
-    out = {}
-    for sweep in [s for s in ctx.cfg["sweeps"] if s.get("recheck")]:
-        sid = sweep["id"]
-        prev = st["sweeps"].get(sid) or {}
-        fix = {p: ((st.get("adopted") or {}).get("values") or {}).get(p, sweep["default"][p])
-               for p in (sweep.get("recheck_fix") or [])}
-        base, inv = base_variant(ctx.root, ctx.store, st)
-        rec = _eval_search(ctx, sweep, base, inv, fix=fix or None)
-        if rec.get("status") not in S.FINAL:
-            out[sid] = {"status": "not run", "why": rec.get("why")}
-            continue
-        before = (prev.get("adopted_values") or S.reference_values(sweep, {"adopted": {"values": {}}}, base))
-        after = rec.get("adopted_values") or S.reference_values(sweep, st, base)
-        changed = S._canon(before) != S._canon(after) and rec.get("status") == "adopted"
-        out[sid] = {"winner_before": before, "winner_after": after, "interaction": "winner changed" if changed
-                    else "same winner"}
-        if changed:
-            rerun = _eval_search(ctx, sweep, base, inv)
-            rerun["interaction"] = "winner changed (re-run once under the final state)"
-            rerun["key"] = prev.get("key")
-            rerun["title"] = sweep["title"]
-            st["sweeps"][sid] = rerun
-            _rebuild_adopted(ctx.cfg, st)
-    st["recheck"] = out
-    st["recheck_done"] = True
 
 
 # --- builds (drive) --------------------------------------------------------------------------------
@@ -808,34 +1141,40 @@ def perform_build(root: Path, b: dict, services: Services) -> str:
         r = SI.lex_variant(root, b["name"], b["tokenizer"])
     elif k == "chunk":
         r = SI.chunk_variant(root, b["name"], b["max_tokens"], b["overlap"])
+    elif k == "ctx":
+        from paperparse_ext.index.layout import Layout
+        from paperparse_ext.index.stages import run_stage
+        code, _ = run_stage(Layout(root), "ctx", options={"endpoint": services.llm_urls() or None})
+        if code != 0:
+            raise SI.BuildRefused(f"run ctx ended with exit {code}")
+        r = {"built": True}
     elif k == "embed":
         r = SI.chunk_vectors(root, b["model"], b.get("variant"), endpoints=services.embed_urls(b["model"]) or None,
                              text_form=b.get("text_form") or "hdr")
     elif k == "ann":
-        r = SI.ann_grid(root, b["model"], b["grid"], types=b.get("types"), text_form=b.get("text_form") or "hdr")
+        r = SI.ann_grid(root, b["model"], b["grid"], types=b.get("types"), text_form=b.get("text_form") or "hdr",
+                        variant=b.get("variant"))
         r = {"vector_set": r["vector_set"], "rows": len(r["rows"])}
-    elif k == "embed_hosted":
-        from paperparse_ext.index.layout import Layout
-        from paperparse_ext.index.stages import run_stage
-        code, _ = run_stage(Layout(root), "embed", options={"model": b["model"], "max_usd": services.max_usd})
-        r = {"exit": code}
     else:
         raise ValueError(f"unknown build {k!r}")
-    return f"{k} {b.get('name') or b.get('model')}: {r}"
+    return f"{k} {b.get('name') or b.get('model') or ''}: {r}"
 
 
-def _build_runnable(b: dict, services: Services) -> tuple[bool, str]:
+def _build_runnable(b: dict, services: Services, root: Path) -> tuple[bool, str]:
     if WHERE_RANK[b.get("where") or "S"] > WHERE_RANK[services.where]:
         return False, f"runs where {b.get('where')}"
-    if b["kind"] == "embed" and not services.embed_urls(b["model"]):
+    if b["kind"] == "ctx" and not services.llm_urls():
+        return False, f"needs scripts/serve-model.sh {services.llm_profile() or 'llm-qwen3.8-27b'} start"
+    if b["kind"] == "embed":
         from paperparse_ext.corpus import models
-        return False, f"needs scripts/serve-model.sh {models.spec(b['model']).serve_profile} start"
-    if b["kind"] == "embed_hosted" and not services.allow_hosted:
-        return False, "hosted (paid): --allow-hosted --max-usd X"
+        if not services.embed_urls(b["model"]):
+            return False, f"needs scripts/serve-model.sh {models.spec(b['model']).serve_profile} start"
+        if b.get("text_form") == "hdr_llm" and not _stage_current(root, "ctx"):
+            return False, "needs run ctx first (its sentences)"
     return True, ""
 
 
-def drive(root: Path, *, sweeps_file: Path | None = None, only=None, where: str = "S", judge: str = "auto",
+def drive(root: Path, *, sweeps_file: Path | None = None, only=None, where: str = "S", judge: str | None = None,
           judge_endpoints=None, allow_hosted: bool = False, max_usd: float = 0.0, rounds: int = 8,
           log: Callable | None = None, check_preflight: bool = True) -> tuple[int, dict]:
     """The one command (module notes). Returns ``(exit code, summary)``."""
@@ -843,6 +1182,9 @@ def drive(root: Path, *, sweeps_file: Path | None = None, only=None, where: str 
     from paperparse_ext.index.stages import StageError, run_stage
     root = Path(root)
     say = log or (lambda m: None)
+    if not (root / "index.json").is_file():
+        return EXIT_NOT_FOUND, {"error": {"code": "not_found", "message": f"no index.json in {root}"}}
+    judge = judge or default_judge(where)
     sweeps_file = Path(sweeps_file or (repo_root() / S.DEFAULT_FILE))
     try:
         cfg = S.load(sweeps_file)
@@ -860,11 +1202,11 @@ def drive(root: Path, *, sweeps_file: Path | None = None, only=None, where: str 
     opts = {"file": str(sweeps_file), "only": list(only) if only else None, "where": where, "judge": judge,
             "endpoint": list(judge_endpoints) if judge_endpoints else None, "allow_hosted": bool(allow_hosted),
             "max_usd": float(max_usd) if allow_hosted else None}
-    services = Services(root, **{**dict(where=where, allow_hosted=allow_hosted, max_usd=max_usd, log=say),
-                                 **(TEST_SERVICES or {})})
     built, refused, failed_builds = [], [], []
-    rep: dict = {}
     for _ in range(max(1, rounds)):
+        services = Services(root, **{**dict(where=where, judge=judge, judge_endpoints=judge_endpoints,
+                                            allow_hosted=allow_hosted, max_usd=max_usd, log=say),
+                                     **(TEST_SERVICES or {})})
         try:
             code, rep = run_stage(Layout(root), "sweeps", redo=True, options=opts)
         except StageError as e:
@@ -872,12 +1214,13 @@ def drive(root: Path, *, sweeps_file: Path | None = None, only=None, where: str 
         builds = ((rep.get("numbers") or {}).get("builds") or [])
         did = False
         seen = set()
+        refused = []
         for b in builds:
             bk = S._canon({k: v for k, v in b.items() if k != "sweep"})
             if bk in seen:
                 continue
             seen.add(bk)
-            ok, why = _build_runnable(b, services)
+            ok, why = _build_runnable(b, services, root)
             if not ok:
                 refused.append({"build": b, "why": why})
                 continue
@@ -896,9 +1239,8 @@ def drive(root: Path, *, sweeps_file: Path | None = None, only=None, where: str 
     statuses = {sid: (state["sweeps"].get(sid) or {}).get("status", "pending") for sid in scope}
     pending = [sid for sid, st in statuses.items() if st == "pending"]
     failed = [sid for sid, st in statuses.items() if st == "failed"]
-    nxt = next_server(state, scope)
     summary = {"statuses": statuses, "built": built, "builds_waiting": refused, "builds_failed": failed_builds,
-               "next": nxt, "report": "reports/sweeps.md"}
+               "next": next_server(state, scope), "report": "reports/sweeps.md"}
     if failed or failed_builds:
         return S.EXIT_FAILED, summary
     if pending:
@@ -907,24 +1249,29 @@ def drive(root: Path, *, sweeps_file: Path | None = None, only=None, where: str 
 
 
 def next_server(state: dict, scope: Sequence[str]) -> str | None:
+    """The next action: start the first pending sweep's server, or — when that server already runs — the
+    exact command it waits for."""
     for sid in scope:
         st = state["sweeps"].get(sid) or {}
-        if st.get("status") == "pending" and st.get("servers"):
-            return f"{sid}: scripts/serve-model.sh {st['servers'][0]} start"
-        if st.get("status") == "pending" and st.get("commands"):
+        if st.get("status") != "pending":
+            continue
+        down = [s for s in st.get("servers") or [] if s not in (st.get("servers_up") or [])]
+        if down:
+            prof = down[0] if down[0] != "llm" else "llm-qwen3.8-27b"
+            return f"{sid}: scripts/serve-model.sh {prof} start"
+        if st.get("commands"):
             return f"{sid}: {st['commands'][0]}"
     return None
 
 
 # --- plan, preflight, estimates ---------------------------------------------------------------------
 
-def hosted_estimate(root: Path, cfg: dict, *, only=None) -> dict:
-    """Dollars to embed the hosted comparison arms that lack vectors or query vectors (corpus characters / 4
-    tokens × the registry price × 1.25), per arm."""
+def hosted_estimate(root: Path, cfg: dict, *, only=None, strict: bool = False) -> dict:
+    """Dollars to embed the hosted comparison arms that lack vectors (corpus characters / 4 tokens × the registry
+    price × 1.25), per arm. ``strict``: an unreadable corpus raises (never a silent $0)."""
     from paperparse_ext.corpus import models
     from paperparse_ext.corpus.vectors import slug
     root = Path(root)
-    chars = 0
     try:
         import sqlite3
         con = sqlite3.connect(f"file:{root / 'corpus.sqlite'}?mode=ro", uri=True)
@@ -934,7 +1281,9 @@ def hosted_estimate(root: Path, cfg: dict, *, only=None) -> dict:
             chars = int(row[0] or 0)
         finally:
             con.close()
-    except Exception:  # noqa: BLE001 - no database: no estimate
+    except Exception as e:  # noqa: BLE001 - no database: no estimate
+        if strict:
+            raise ValueError(f"hosted estimate: corpus.sqlite unreadable ({type(e).__name__}: {e})")
         chars = 0
     out = {}
     for s in cfg["sweeps"]:
@@ -947,16 +1296,19 @@ def hosted_estimate(root: Path, cfg: dict, *, only=None) -> dict:
             have = (root / "vectors" / slug(mid) / "meta.json").is_file()
             price = models.spec(mid).price_per_token
             usd = 0.0 if have else chars / 4.0 * price * 1.25
-            out[mid] = {"vectors_present": have, "usd": round(usd, 4), "price_per_token": price}
+            out[mid] = {"vectors_present": have, "usd": round(usd, 4), "price_per_token": price,
+                        "command": None if have else f"paperparse-index run embed --model {mid} --max-usd X --index "
+                                                     f"{shlex_index(root)}"}
     return {"arms": out, "total_usd": round(sum(x["usd"] for x in out.values()), 4), "corpus_chars": chars,
             "ceiling_usd": S.HOSTED_CEILING_USD}
 
 
 def preflight(root: Path, cfg: dict, *, where: str = "S", allow_hosted: bool = False, max_usd: float = 0.0,
               only=None) -> dict:
-    """Checks before a run: benchsets passed (the split's input), the ladder's first pass (C-rules PKG-181 run
-    order; a warning on the laptop), ``serve/vllm.lock``, the reference vectors of every local embedder a sweep
-    may embed with, the rerank smoke references, free disk, the hosted spend estimate and flag."""
+    """Checks before a run: benchsets passed, the ladder's first pass (C-rules PKG-181 run order; a warning on
+    the laptop), ``serve/vllm.lock``, the reference vectors of every local embedder a sweep may embed with, the
+    rerank smoke references, free disk, the hosted estimate (``--allow-hosted``: hosted arms read vectors made
+    beforehand by the embed stage under its own cap)."""
     from paperparse_ext.corpus import models
     from paperparse_ext.index.layout import Layout, repo_root
     from paperparse_ext.index.stages import load_manifest
@@ -1006,14 +1358,12 @@ def preflight(root: Path, cfg: dict, *, where: str = "S", allow_hosted: bool = F
         for m in miss:
             errors.append(f"no reference vectors for {m}: paperparse-index refvec make --model {m} --weights <dir>")
         rr_models = sorted({m for s in scope for m in (s["params"].get("rerank_model") or []) if m not in (None, "none")})
+        from paperparse_ext.index.rerank_smoke import load_smoke, reference_supported
         try:
-            from paperparse_ext.index.rerank_smoke import load_smoke, reference_supported
-            smoke = load_smoke()
-            refs = smoke.get("reference") or {}
+            refs = load_smoke().get("reference") or {}
         except Exception as e:  # noqa: BLE001 - no smoke file: every rerank model lacks its reference
-            refs, smoke = {}, None
+            refs = {}
             warnings.append(f"rerank smoke file unreadable ({e})")
-        from paperparse_ext.index.rerank_smoke import reference_supported
         nref = [m for m in rr_models if reference_supported(m) and m not in refs]
         checks["rerank_reference_missing"] = nref
         for m in nref:
@@ -1024,38 +1374,91 @@ def preflight(root: Path, cfg: dict, *, where: str = "S", allow_hosted: bool = F
     checks["disk"] = {"free_bytes": free, "needed_bytes": need_bytes}
     if free < need_bytes + BYTES_MARGIN:
         errors.append(f"free disk {free / 1e9:.1f} GB < estimated {need_bytes / 1e9:.1f} GB + 1 GB margin")
-    est = hosted_estimate(root, cfg, only=only)
+    try:
+        est = hosted_estimate(root, cfg, only=only, strict=allow_hosted)
+    except ValueError as e:
+        errors.append(str(e))
+        est = {"arms": {}, "total_usd": None}
     checks["hosted"] = est
-    if est["total_usd"] > 0:
+    if est.get("total_usd"):
+        missing = [m for m, x in est["arms"].items() if not x["vectors_present"]]
         if not allow_hosted:
-            warnings.append(f"hosted comparison arms need ${est['total_usd']:.2f} [est.]; they are not run without "
-                            f"--allow-hosted --max-usd X (≤ ${S.HOSTED_CEILING_USD:g})")
-        elif est["total_usd"] > max_usd:
-            errors.append(f"hosted estimate ${est['total_usd']:.2f} > --max-usd {max_usd:g}")
+            warnings.append(f"hosted comparison arms are not run without --allow-hosted; their vectors would cost "
+                            f"${est['total_usd']:.2f} [est.] through the embed stage's hosted path")
+        else:
+            errors.append(f"hosted comparison arms {missing} have no vectors: make them first with the embed stage's "
+                          f"hosted path (paperparse-index run embed --model <id> --max-usd X; estimate "
+                          f"${est['total_usd']:.2f}), or drop --allow-hosted if that exceeds the cap")
+            if est["total_usd"] > max_usd:
+                errors.append(f"hosted estimate ${est['total_usd']:.2f} > --max-usd {max_usd:g}: drop --allow-hosted")
     return {"errors": errors, "warnings": warnings, "checks": checks}
 
 
 def _disk_estimate(root: Path, scope) -> int:
-    """Bytes the derived artefacts may add: vector forms (rows × dims × 2 per derived width / precision), a
-    database copy per lexical or chunk variant (the size of ``corpus.sqlite``)."""
+    """Bytes the sweeps' artefacts may add, without those that exist: derived vector forms per expanded
+    (embedder, width, precision), binary codes, chunk-variant databases and vectors, lexical variant databases,
+    ann builds."""
+    from paperparse_ext.corpus import models
+    from paperparse_ext.corpus.vectors import slug
     root = Path(root)
     db = (root / "corpus.sqlite").stat().st_size if (root / "corpus.sqlite").is_file() else 0
-    rows = 0
+    rows: dict = {}
     vdir = root / "vectors"
     for d in vdir.iterdir() if vdir.is_dir() else []:
         try:
-            rows = max(rows, int(json.loads((d / "meta.json").read_text()).get("n") or 0))
+            m = json.loads((d / "meta.json").read_text())
+            rows[d.name] = int(m.get("n") or 0)
         except (OSError, ValueError):
             continue
+    n_any = max(rows.values()) if rows else 0
     total = 0
     for s in scope:
         p = s["params"]
-        for d in p.get("dims") or []:
-            if isinstance(d, int):
-                total += rows * d * 2 * (1 + ("int8" in (p.get("precision") or [])))
-        total += db * (len(p.get("tokenizer") or []) - 1 if p.get("tokenizer") else 0)
+        if "embedder" in p or "dims" in p or "precision" in p:
+            for a in S.expand(s, {}):
+                v = a["values"]
+                mid = v.get("embedder")
+                if not mid or not models.spec(mid).local:
+                    continue
+                n = rows.get(slug(mid), n_any)
+                width = models.spec(mid).native_dim or 1024
+                dims = v.get("dims")
+                dims = width if dims in (None, "native") or int(dims) >= width else int(dims)
+                prec = v.get("precision", "float16")
+                name = slug(mid) + (f"@{dims}" if dims != width else "") + (".i8" if prec == "int8" else "")
+                if prec == "binary":
+                    total += 0 if (root / "ann" / name / "binary" / "sign").is_dir() else n * dims // 8
+                elif name != slug(mid) and not (vdir / name).is_dir():
+                    total += n * dims * 2
+        if p.get("tokenizer"):
+            for t in p["tokenizer"]:
+                nm = S.lex_variant_name(t)
+                if nm and not (root / f"corpus.{nm}.sqlite").is_file():
+                    total += db
         if "chunk.max_tokens" in p:
-            total += db * 2 * len(p["chunk.max_tokens"]) * len(p.get("chunk.overlap") or [0])
+            for mt in p["chunk.max_tokens"]:
+                for ov in p.get("chunk.overlap") or [0.0]:
+                    nm = S.chunk_variant_name(mt, ov)
+                    if nm == "c400-o0":
+                        continue
+                    if not (root / f"corpus.chunks.{nm}.sqlite").is_file():
+                        total += 2 * db  # chunk shards + its database
+                    for mid in models.LOCAL_ARMS[:1]:
+                        if not (vdir / f"{slug(mid)}+{nm}").is_dir():
+                            total += n_any * (models.spec(mid).native_dim or 1024) * 2
+        if s.get("rule") == "first_stage":
+            dim = 1024
+            for t in p.get("ann.type") or []:
+                nb = 1
+                if t == "hnsw":
+                    nb = len(p.get("ann.hnsw.M") or [1]) * len(p.get("ann.hnsw.efConstruction") or [1])
+                    per = dim + 2 * 32 * 4
+                elif t == "ivfpq":
+                    nb = len(p.get("ann.ivfpq.nlist") or [1]) * len(p.get("ann.ivfpq.m") or [1])
+                    per = 128
+                else:
+                    per = dim // 8
+                total += n_any * per * nb
     return int(total)
 
 
@@ -1063,10 +1466,10 @@ def plan(root: Path, cfg: dict, *, where: str = "S", allow_hosted: bool = False,
          only=None) -> dict:
     """The ordered list: sweep, status, arms, what it needs, estimated CPU seconds (measured ladder latency ×
     arms × queries) and GPU-hours (the design's estimate), plus the preflight."""
-    from . import sweep as _S
     from .judge import load_runs
     root = Path(root)
-    state = _S.load_state(root)
+    state = S.load_state(root)
+    _, cfg = starting_state(root, cfg)
     lat = []
     for lines in load_runs(root / "bench" / "runs").values() if (root / "bench" / "runs").is_dir() else []:
         lat += [float(x.get("latency_ms") or 0.0) for x in lines.values() if x.get("latency_ms") is not None]
@@ -1082,7 +1485,7 @@ def plan(root: Path, cfg: dict, *, where: str = "S", allow_hosted: bool = False,
     for s in cfg["sweeps"]:
         if only and s["id"] not in only:
             continue
-        arms = _S.expand(s, state)
+        arms = S.expand(s, state)
         st = state["sweeps"].get(s["id"]) or {}
         cpu = (len(arms) * nq * p50 / 1000.0) if p50 is not None else None
         gpu = float(s.get("est_gpu_hours") or 0.0)
@@ -1093,7 +1496,7 @@ def plan(root: Path, cfg: dict, *, where: str = "S", allow_hosted: bool = False,
                      "needs": s["needs"], "servers": st.get("servers") or [], "commands": st.get("commands") or [],
                      "est_cpu_seconds": None if cpu is None else round(cpu, 1), "est_gpu_hours": gpu,
                      "runs_here": WHERE_RANK[s["where"]] <= WHERE_RANK[where],
-                     "unknown_knobs": _S.unknown_knobs(s)})
+                     "unknown_knobs": S.unknown_knobs(s)})
     pf = preflight(root, cfg, where=where, allow_hosted=allow_hosted, max_usd=max_usd, only=only)
     return {"sweeps_sha256": cfg.get("sha256"), "where": where, "queries": nq, "measured_p50_ms": p50,
             "est_gpu_hours_total": round(gpu_total, 2), "est_cpu_hours_total": round(cpu_total / 3600.0, 3),
@@ -1103,12 +1506,15 @@ def plan(root: Path, cfg: dict, *, where: str = "S", allow_hosted: bool = False,
 
 
 def bundle(root: Path, out: Path) -> dict:
-    """The results to copy back (no vectors, no run lines): the sweep reports, the state, the split, the
-    sweep runs' meta and the stage manifest — a tar.gz."""
+    """The results to copy back (no vectors, no run lines): the sweep reports, the state, the split, the sweep
+    runs' meta, the stage manifest and log — a tar.gz. ValueError when there is no sweep state to bundle."""
     import tarfile
     root = Path(root)
+    if not (root / S.STATE_FILE).is_file():
+        raise ValueError(f"nothing to bundle: no {S.STATE_FILE} in {root} (run sweeps first)")
     rels = ["reports/sweeps.md", "reports/sweeps.json", "reports/sweeps-detail.json", S.STATE_FILE,
-            "bench/sets/split.json", f"{S.RUNS_DIR}/run-meta.json", "state/sweeps.json", "reports/bench.md"]
+            "bench/sets/split.json", f"{S.RUNS_DIR}/run-meta.json", "state/sweeps.json", "reports/bench.md",
+            "logs/sweeps.log"]
     have = [r for r in rels if (root / r).is_file()]
     out = Path(out)
     out.parent.mkdir(parents=True, exist_ok=True)

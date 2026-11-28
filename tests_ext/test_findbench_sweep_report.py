@@ -59,7 +59,8 @@ def test_summary_holds_held_out_numbers_only():
         if inside and ln.strip() and not ln.startswith("|"):
             inside = False
         if R.TUNING_LABEL in ln:
-            assert inside or ln.startswith(("- selected", "- skipped candidates")) or ln.startswith("### Selection"), ln
+            assert inside or ln.startswith(("- selected", "- skipped candidates", "- branch", "- keep rule",
+                                             "- must-not-lose sets")) or ln.startswith("### Selection"), ln
     assert R.TUNING_LABEL not in summary and R.TUNING_LABEL not in "\n".join(lines[:6])
 
 

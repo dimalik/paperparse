@@ -235,12 +235,15 @@ def cmd_sweep(a) -> int:
                              log=_err)
         print(json.dumps(out, ensure_ascii=False, indent=1))
         return code
+    root = Path(a.index)
+    if not (root / "index.json").is_file():
+        print(json.dumps({"error": {"code": "not_found", "message": f"no index.json in {root}"}}))
+        return SR.EXIT_NOT_FOUND
     try:
         cfg = _sweep_cfg(a)
     except S.SweepError as e:
         print(json.dumps({"error": {"code": "usage", "message": str(e)}}))
         return S.EXIT_USAGE
-    root = Path(a.index)
     if a.sweep_cmd == "status":
         st = S.load_state(root)
         rows = [{"id": s["id"], "status": (st["sweeps"].get(s["id"]) or {}).get("status", "not run"),
@@ -262,8 +265,15 @@ def cmd_sweep(a) -> int:
         return S.EXIT_USAGE if out["preflight"]["errors"] else 0
     if a.sweep_cmd == "emit-config":
         tpl = json.loads(Path(a.template).read_text(encoding="utf-8"))
+        state = S.load_state(root)
         try:
-            out = R.emit_config(cfg, S.load_state(root), tpl)
+            from paperparse_ext.corpus.db import open_db
+            store = open_db(root / "corpus.sqlite")
+            try:  # @base defaults resolve on the configuration the sweeps started from
+                base, _ = SR.base_variant(root, store, state.get("start") or {})
+            finally:
+                store.close()
+            out = R.emit_config(cfg, state, tpl, base=base, allow_incomplete=a.allow_incomplete)
         except ValueError as e:
             print(json.dumps({"error": {"code": "usage", "message": str(e)}}))
             return S.EXIT_USAGE
@@ -272,7 +282,11 @@ def cmd_sweep(a) -> int:
         print(json.dumps({"out": a.out, "sweeps_sha256": out["sweeps_sha256"], "resweep": out["resweep"]}))
         return 0
     if a.sweep_cmd == "bundle":
-        print(json.dumps(SR.bundle(root, Path(a.out)), ensure_ascii=False, indent=1))
+        try:
+            print(json.dumps(SR.bundle(root, Path(a.out)), ensure_ascii=False, indent=1))
+        except ValueError as e:
+            print(json.dumps({"error": {"code": "usage", "message": str(e)}}))
+            return S.EXIT_USAGE
         return 0
     return S.EXIT_USAGE
 
@@ -367,10 +381,12 @@ def build_parser() -> argparse.ArgumentParser:
             x.add_argument("--allow-hosted", action="store_true")
             x.add_argument("--max-usd", type=float, default=None)
         if name == "run":
-            x.add_argument("--judge", choices=["auto", "require", "off"], default="auto")
+            x.add_argument("--judge", choices=["auto", "require", "off"], default=None,
+                           help="default: require with --where S, else auto")
             x.add_argument("--endpoint", action="append", default=None, help="judge chat endpoint(s)")
         if name == "emit-config":
             x.add_argument("--template", required=True)
+            x.add_argument("--allow-incomplete", action="store_true", help="emit although a sweep is not final")
             x.add_argument("--out", required=True)
         if name == "bundle":
             x.add_argument("--out", required=True)

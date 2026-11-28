@@ -143,13 +143,13 @@ def test_tied_arms_go_to_the_tiebreak_order():
     # the default among the tied arms always wins
     ev = _ev(_table({"D": 0.0, "A": 0.003, "B": 0.0}, noise={"A": 0.05}))
     sel = S.select(sw, ev, ARMS)
-    assert sel["status"] == "default" and "D" in sel["candidates"]
+    assert sel["status"] == "default" and all(s["arm"] != "D" for s in sel["skipped"])
 
 
 def test_a_gain_below_the_minimum_keeps_the_default():
     ev = _ev(_table({"D": 0.0, "A": 0.01, "B": 0.0}, noise={"A": 0.001}))
     sel = S.select(SW, ev, ARMS)  # min gain 2 points
-    assert sel["status"] == "default" and sel["winner"] == "D" and "< 0.0200" in sel["why"]
+    assert sel["status"] == "default" and sel["winner"] == "D" and "< 0.0200" in sel["skipped"][0]["why"]
     assert S.confirm(SW, sel, ev)["status"] == "default kept"
 
 
@@ -171,10 +171,10 @@ def test_confirmation_same_sign_and_half_else_not_confirmed_and_the_state_keeps_
     assert S.confirm(SW, S.select(SW, _ev(opposite), ARMS), _ev(opposite))["status"] == "not confirmed"
     cfg = {"sweeps": [SW]}
     state = {"sweeps": {"S-Z": {"status": "not confirmed", "adopted_values": {"x": "a"}}}}
-    SR._rebuild_adopted(cfg, state)
+    SR._publish(cfg, state, {})
     assert state["adopted"]["values"] == {}  # the default stays
     state["sweeps"]["S-Z"]["status"] = "adopted"
-    SR._rebuild_adopted(cfg, state)
+    SR._publish(cfg, state, {})
     assert state["adopted"]["values"] == {"x": "a"}
 
 

@@ -408,7 +408,7 @@ def _run_sweeps(a) -> int:
     if a.redo or a.force or a.variant:
         return _fail("usage", "run sweeps takes no --redo / --force / --variant (it resumes by itself)", EXIT_USAGE)
     code, out = drive(Path(a.index), sweeps_file=a.sweeps_file, only=a.only, where=a.where or "S",
-                      judge=a.judge or "auto", judge_endpoints=a.endpoint, allow_hosted=a.allow_hosted,
+                      judge=a.judge, judge_endpoints=a.endpoint, allow_hosted=a.allow_hosted,
                       max_usd=a.max_usd or 0.0, log=_say)
     _print(out)
     if out.get("next"):

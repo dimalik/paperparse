@@ -56,6 +56,8 @@ FINAL = ("adopted", "not confirmed", "default kept", "blocked", "checked")  # ch
 STATUSES = FINAL + ("pending", "failed")
 POINT = 0.01
 BASE_DEFAULT = "@base"   # a default read from the current configuration (e.g. which lists it has)
+BASE_ID = "S-BASE"       # the pseudo sweep that applies adopted values to the ladder base
+ANN_TUNED = ("ann_key", "ef_search", "nprobe")
 MUST_NOT_LOSE_POINTS = 1.0
 P95_TIE = 1.05          # noninferior / first-stage rules: p95 within 5 % of the lowest is a tie (tiebreak decides)
 HOSTED_CEILING_USD = 56.0
@@ -191,6 +193,13 @@ def _check_sweep(s: dict, ids_before: set) -> list[str]:
     for d in s["depends_on"]:
         if d not in ids_before:
             errs.append(f"{sid}: depends_on {d} is not an earlier sweep")
+    for k in (s.get("param_metrics") or {}):
+        if k not in s["params"]:
+            errs.append(f"{sid}: param_metrics.{k} is not a parameter of the sweep")
+        elif s["param_metrics"][k].get("metric", s["primary_metric"]) not in METRICS:
+            errs.append(f"{sid}: param_metrics.{k}.metric is not one of {METRICS}")
+    if s.get("alt_branch") and s["alt_branch"].get("metric") not in METRICS:
+        errs.append(f"{sid}: alt_branch.metric is not one of {METRICS}")
     for c in s.get("comparison") or []:
         if not isinstance(c, dict) or set(c) - set(s["params"]):
             errs.append(f"{sid}: a comparison arm sets only the sweep's parameters")
@@ -495,8 +504,11 @@ def make_variant(sweep: dict, arm: dict, base: dict, native: dict | None = None)
                 return None, f"unknown rerank model {rr['model']!r}"
             rr["endpoint_profile"] = spec.serve_profile
     v["rerank"] = rr
-    if "rerank_pool" in sweep["params"]:  # C-rules PKG-179: every arm (R-0 included) shares one first stage
-        v["pool"] = max(int(x) for x in sweep["params"]["rerank_pool"])
+    if "rerank_pool" in sweep["params"]:
+        if sweep.get("id") == BASE_ID:  # an adopted rerank pool never shrinks the first stage (S-P's pool)
+            v["pool"] = max(int(v.get("pool") or 100), int(vals["rerank_pool"]))
+        else:  # C-rules PKG-179: every arm (R-0 included) shares one first stage, never below the base's pool
+            v["pool"] = max([int(base.get("pool") or 100)] + [int(x) for x in sweep["params"]["rerank_pool"]])
     if any(x not in _LEX for x in lists) and not v.get("embedder"):
         return None, "dense lists need an embedder (no local arm adopted)"
     if v.get("embedder") and ("dims" in vals or "precision" in vals):
@@ -524,6 +536,14 @@ def make_variant(sweep: dict, arm: dict, base: dict, native: dict | None = None)
     v["lists"] = lists
     v["add_kinds"] = add_kinds
     v["mode"] = _mode(lists)
+    if v.get("db") and v.get("chunk_variant"):
+        return None, (f"tokenizer variant {v['db']} over chunk variant {v['chunk_variant']}: run lex --variant reads "
+                      f"the default chunks, so the two cannot be composed (blocked)")
+    from .run import vector_set_of
+    if sweep.get("id") != BASE_ID and ((v.get("first_stage") or None) != (base.get("first_stage") or None)
+                                       or vector_set_of(v) != vector_set_of(base)):
+        for k in ANN_TUNED:  # tuned for another first stage / vector set (S-N): not carried over
+            params.pop(k, None)
     if not any(x not in _LEX for x in lists):
         v["embedder"] = None
         v["vector_form"] = None
@@ -538,8 +558,35 @@ def make_variant(sweep: dict, arm: dict, base: dict, native: dict | None = None)
 
 # --- selection ------------------------------------------------------------------------------------
 
-def _sets_qids(ev, sets, role, *, human=False):
-    return ev.qids(tuple(sets), role=role, human=human)
+def _sets_qids(ev, sets, role, *, human=False, pred=None):
+    return ev.qids(tuple(sets), role=role, human=human, pred=pred)
+
+
+def _pred_of(where: dict | None):
+    """A query filter ``{types: [...], targets: [...]}`` (either matches), or None."""
+    if not where:
+        return None
+    types, targets = set(where.get("types") or []), set(where.get("targets") or [])
+    return lambda q: q.get("type") in types or q.get("target") in targets
+
+
+def arm_spec(sweep: dict, arm: dict) -> dict:
+    """The test an arm is judged by: the sweep's primary metric, sets and minimum gain, or — when the arm changes
+    one parameter listed in ``param_metrics`` — that parameter's (the ladder keep gate's metric for S-T)."""
+    spec = {"metric": sweep["primary_metric"], "sets": list(sweep["sets"]["primary"]),
+            "confirm": list(sweep["sets"].get("confirm") or sweep["sets"]["primary"]),
+            "human": bool(sweep["sets"].get("human_only")), "where": None, "min_gain": min_gain_of(sweep, arm),
+            "keep_rule": False, "param": None}
+    pm = sweep.get("param_metrics") or {}
+    ch = arm.get("changed") or []
+    if len(ch) == 1 and ch[0] in pm:
+        e = pm[ch[0]]
+        spec.update(metric=e.get("metric", spec["metric"]), sets=list(e.get("sets") or spec["sets"]),
+                    confirm=list(e.get("confirm") or e.get("sets") or spec["confirm"]), human=bool(e.get("human")),
+                    where=e.get("where"), min_gain=float(e.get("min_gain", sweep["min_gain"] if not
+                                                        isinstance(sweep["min_gain"], dict) else 0)) * POINT,
+                    keep_rule=bool(e.get("keep_rule", True)), param=ch[0])
+    return spec
 
 
 def _primary_qids(sweep, ev):
@@ -560,6 +607,8 @@ def _row(ev, sweep, arm, default_name, metric, qids) -> dict:
             sec[s] = _p95(ev, arm["name"], stage)
         elif s in METRICS:
             sec[s] = (ev.mean(arm["name"], s, qids) if ev.has(arm["name"]) else {}).get("mean")
+    if sweep.get("twin") and ev.has(arm["name"] + TWIN_SUFFIX):
+        sec[f"{metric} ({TWIN_SUFFIX[1:]})"] = ev.mean(arm["name"] + TWIN_SUFFIX, metric, qids).get("mean")
     return {"arm": arm["name"], "values": arm["values"], "default": bool(arm.get("default")),
             "selectable": bool(arm.get("selectable")), "comparison": bool(arm.get("comparison")),
             "status": (ev.ops.get(arm["name"]) or {}).get("status", "absent") if not ev.has(arm["name"]) else "ok",
@@ -575,89 +624,45 @@ def _better(metric: str, d: float) -> float:
     return -d if metric in LOWER_IS_BETTER else d
 
 
-def select(sweep: dict, ev, arms: Sequence[dict]) -> dict:
-    """Selection on the tuning split (see the module notes). Returns ``{status: selected | default | not
-    decided, winner, default, metric, gain, interval, n, n_units, why, tiebreak_step, table}``."""
-    rule = sweep.get("rule", "gain")
-    if rule == "noninferior":
-        return _select_noninferior(sweep, ev, arms)
-    metric = sweep["primary_metric"]
-    default = next(a for a in arms if a.get("default"))
-    dn = default["name"]
-    qids = _primary_qids(sweep, ev)
-    table = [_row(ev, sweep, a, dn, metric, qids) for a in arms]
-    out = {"rule": rule, "metric": metric, "default": dn, "winner": dn, "table": table, "gain": None,
-           "interval": None, "n": None, "n_units": None, "tiebreak_step": None, "skipped": []}
-    if not ev.has(dn):
-        st = (ev.ops.get(dn) or {}).get("status")
-        return {**out, "status": "not decided", "why": f"the default arm did not run to the end ({st or 'absent'})"}
-    pos = {a["name"]: i for i, a in enumerate(arms)}
-    ok = [a for a in arms if a.get("selectable") and ev.has(a["name"])]
-    means = {a["name"]: ev.mean(a["name"], metric, qids)["mean"] for a in ok}
-    ok = [a for a in ok if means.get(a["name"]) is not None]
-    if not ok:
-        return {**out, "status": "not decided", "why": "not decided: no counting selection query in "
-                                                      f"{sweep['sets']['primary']} (sets below their minimum, or no "
-                                                      "selection side of the split)"}
-    best = max(ok, key=lambda a: (_better(metric, means[a["name"]]), -tiebreak_index(sweep, a, pos[a["name"]])[0]))
-    cands = []
-    for a in ok:
-        if a is best:
-            cands.append(a)
-            continue
-        c = ev.cmp(a["name"], best["name"], metric, qids)
-        if c.get("lo") is not None and c["lo"] <= 0 <= c["hi"]:
-            cands.append(a)
-    cands.sort(key=lambda a: tiebreak_index(sweep, a, pos[a["name"]]))
-    out["best"] = best["name"]
-    out["candidates"] = [a["name"] for a in cands]
-    gb = ev.cmp(best["name"], dn, metric, qids)
-    prob = ev.problem([best["name"], dn], metric, gb, qids) if best["name"] != dn else \
-        ev.problem([dn], metric, {"n": gb.get("n") or ev.mean(dn, metric, qids)["n"],
-                                  "n_units": ev.mean(dn, metric, qids)["n_units"]}, qids)
-    if prob:
-        return {**out, "status": "not decided", "why": f"not decided: {prob}", "n": gb.get("n"),
-                "n_units": gb.get("n_units")}
-    for step, a in enumerate(cands):
-        if a["name"] == dn:
-            return {**out, "status": "default", "tiebreak_step": step, "n": gb.get("n"), "n_units": gb.get("n_units"),
-                    "why": "the default arm is among the arms tied with the best (tie-break: default first)"
-                    if best["name"] != dn else "the default arm is the best"}
-        c = ev.cmp(a["name"], dn, metric, qids)
-        gain = _better(metric, c["diff"])
-        lo = _better(metric, c["hi"] if metric in LOWER_IS_BETTER else c["lo"])
-        mg = min_gain_of(sweep, a)
-        if not (gain >= mg - 1e-12 and c["excludes_zero"] and lo > 0):
-            return {**out, "status": "default", "tiebreak_step": step, "gain": gain,
-                    "interval": [c["lo"], c["hi"]], "n": c["n"], "n_units": c["n_units"],
-                    "why": f"{a['name']} (first in the tie-break order) gains {gain:+.4f} < {mg:.4f} or its interval "
-                           f"includes 0: default kept"}
-        cap = sweep.get("max_added_p95_ms")
-        if cap is not None:
-            pa, pd = _p95(ev, a["name"], sweep.get("p95_stage", "total")), _p95(ev, dn, sweep.get("p95_stage", "total"))
-            if pa is None or pd is None or pa - pd > float(cap):
-                out["skipped"].append({"arm": a["name"], "why": f"added p95 {None if pa is None or pd is None else round(pa - pd, 1)} ms > {cap} ms"})
-                continue
-        losers = _must_not_lose(sweep, ev, a["name"], dn)
-        if losers:
-            out["skipped"].append({"arm": a["name"], "why": f"must not lose: {losers}"})
-            continue
-        if sweep.get("human_sign"):
-            from .gates import _human_sign
-            hs = _human_sign(ev, a["name"], dn)
-            if hs["agrees"] is not True:
-                out["skipped"].append({"arm": a["name"], "why": "human-origin sign does not agree" if hs["agrees"]
-                                       is False else "no human-origin query to check the sign"})
-                continue
-        return {**out, "status": "selected", "winner": a["name"], "tiebreak_step": step, "gain": gain,
-                "interval": [c["lo"], c["hi"]], "n": c["n"], "n_units": c["n_units"],
-                "why": f"gain {gain:+.4f} ≥ {mg:.4f} on {metric}, interval excludes 0; tie-break step {step}"}
-    return {**out, "status": "default", "why": "every candidate was skipped (must-not-lose / human-origin sign)",
-            "n": gb.get("n"), "n_units": gb.get("n_units")}
+def _gain_test(ev, a: str, d: str, metric: str, qids: set, mg: float) -> dict:
+    """``{ok, gain, interval, n, n_units, problem}``: ``a`` beats ``d`` by ≥ ``mg`` with an interval excluding 0
+    (paired, split units), with the unit minimum and full judged coverage (``Evidence.problem``)."""
+    c = ev.cmp(a, d, metric, qids)
+    out = {"gain": None if c.get("diff") is None else _better(metric, c["diff"]),
+           "interval": [c.get("lo"), c.get("hi")] if c.get("lo") is not None else None, "n": c.get("n"),
+           "n_units": c.get("n_units"), "problem": ev.problem([a, d], metric, c, qids), "ok": False}
+    if out["problem"]:
+        return out
+    lo = _better(metric, c["hi"] if metric in LOWER_IS_BETTER else c["lo"])
+    out["ok"] = out["gain"] >= mg - 1e-12 and bool(c["excludes_zero"]) and lo > 0
+    return out
 
 
-def _must_not_lose(sweep, ev, a: str, d: str) -> dict:
-    out = {}
+def _alt_test(sweep, ev, a: str, d: str) -> dict | None:
+    """The second pre-registered branch (S-H): a relative cut of ``metric`` (lower is better, e.g. fail@20) by
+    ≥ ``min_relative_cut`` on ``sets``, paired interval excluding 0, unit minimum and coverage."""
+    alt = sweep.get("alt_branch")
+    if not alt:
+        return None
+    qids = _sets_qids(ev, alt["sets"], "select")
+    m = alt["metric"]
+    c = ev.cmp(a, d, m, qids)
+    base = ev.mean(d, m, qids)
+    out = {"metric": m, "sets": alt["sets"], "diff": c.get("diff"), "n_units": c.get("n_units"),
+           "interval": [c.get("lo"), c.get("hi")] if c.get("lo") is not None else None,
+           "problem": ev.problem([a, d], m, c, qids), "ok": False, "cut": None}
+    if out["problem"] or not base.get("mean"):
+        return out
+    out["cut"] = -c["diff"] / base["mean"]
+    out["ok"] = out["cut"] >= float(alt.get("min_relative_cut", 0.2)) - 1e-12 and bool(c["excludes_zero"]) \
+        and c["hi"] < 0
+    return out
+
+
+def _must_not_lose(sweep, ev, a: str, d: str) -> tuple[dict, list]:
+    """``(losses, empty sets)``: the sets of ``must_not_lose`` losing more than their points (default 1), and the
+    entries with no counting selection query (reported, never a silent pass)."""
+    out, empty = {}, []
     for item in sweep["sets"].get("must_not_lose") or []:
         if isinstance(item, dict):
             sets, metric = item.get("sets") or [item.get("set")], item.get("metric") or sweep["primary_metric"]
@@ -665,72 +670,212 @@ def _must_not_lose(sweep, ev, a: str, d: str) -> dict:
             sets, metric = [item], sweep["primary_metric"]
         qids = _sets_qids(ev, sets, "select")
         if not qids:
+            empty.append(f"{'+'.join(sets)}/{metric}")
             continue
         c = ev.cmp(a, d, metric, qids)
         pts = float(item.get("points", MUST_NOT_LOSE_POINTS)) if isinstance(item, dict) else MUST_NOT_LOSE_POINTS
         if c.get("n") and _better(metric, c["diff"]) < -pts * POINT - 1e-12:
             out[f"{'+'.join(sets)}/{metric}"] = round(c["diff"], 4)
-    return out
+    return out, empty
+
+
+TWIN_SUFFIX = "@bm25"
+
+
+def test_candidate(sweep: dict, ev, arm: dict, default: dict) -> dict:
+    """Every test a candidate must pass (C-rules PKG-186): its own gain test (or, for a keep-rule removal, that
+    the default does not beat it), the second branch when declared, units and judged coverage, must-not-lose,
+    the latency cap, the human-origin sign and the bm25-only twin."""
+    a, d = arm["name"], default["name"]
+    spec = arm_spec(sweep, arm)
+    qids = _sets_qids(ev, spec["sets"], "select", human=spec["human"], pred=_pred_of(spec["where"]))
+    removal = spec["keep_rule"] and all(arm["values"][p] in (False, 0, None) for p in arm.get("changed") or [])
+    res: dict = {"arm": a, "metric": spec["metric"], "branch": "gain", "removal": removal}
+    if removal:  # the list / kind stays only if it adds ≥ the keep rule's gain; else the smaller set wins
+        keep = _gain_test(ev, d, a, spec["metric"], qids, spec["min_gain"])
+        res.update(gain=None if keep["gain"] is None else -keep["gain"], interval=keep["interval"], n=keep["n"],
+                   n_units=keep["n_units"], problem=keep["problem"])
+        ok = not keep["problem"] and not keep["ok"]
+        res["why"] = (keep["problem"] or (f"the default does not beat it by {spec['min_gain']:.3f} on {spec['metric']}"
+                                          if ok else f"the default keeps {spec['min_gain']:.3f}+ on {spec['metric']}"))
+    else:
+        g = _gain_test(ev, a, d, spec["metric"], qids, spec["min_gain"])
+        res.update(gain=g["gain"], interval=g["interval"], n=g["n"], n_units=g["n_units"], problem=g["problem"])
+        ok = g["ok"]
+        res["why"] = g["problem"] or (f"gain {g['gain']:+.4f} {'≥' if ok else '<'} {spec['min_gain']:.4f} on "
+                                      f"{spec['metric']}" + ("" if ok else " or its interval includes 0"))
+        if not ok:
+            alt = _alt_test(sweep, ev, a, d)
+            if alt is not None:
+                res["alt"] = alt
+                if alt["ok"]:
+                    ok, res["branch"], res["problem"] = True, "alt", None
+                    res["why"] = f"{alt['metric']} cut by {alt['cut']:.0%} on {alt['sets']} (interval {alt['interval']})"
+    res["min_gain"] = spec["min_gain"]
+    if not ok:
+        return {**res, "ok": False}
+    cap = sweep.get("max_added_p95_ms")
+    if cap is not None:
+        stage = sweep.get("p95_stage", "total")
+        pa, pd = _p95(ev, a, stage), _p95(ev, d, stage)
+        if pa is None or pd is None or pa - pd > float(cap):
+            return {**res, "ok": False, "why": f"added p95 ({stage}) "
+                                               f"{None if pa is None or pd is None else round(pa - pd, 1)} ms > {cap} ms"}
+    losers, empty = _must_not_lose(sweep, ev, a, d)
+    res["must_not_lose_empty"] = empty
+    if losers:
+        return {**res, "ok": False, "why": f"must not lose: {losers}"}
+    if sweep.get("twin"):
+        ta, td = a + TWIN_SUFFIX, d + TWIN_SUFFIX
+        pts = float((sweep["twin"] or {}).get("points", MUST_NOT_LOSE_POINTS))
+        if not (ev.has(ta) and ev.has(td)):
+            return {**res, "ok": False, "why": "the bm25-only twin did not run"}
+        c = ev.cmp(ta, td, spec["metric"], qids)
+        res["twin"] = {"diff": c.get("diff"), "interval": [c.get("lo"), c.get("hi")]}
+        if c.get("n") and c["diff"] < -pts * POINT - 1e-12:
+            return {**res, "ok": False, "why": f"the bm25-only variant loses {c['diff']:+.4f}"}
+    if sweep.get("human_sign"):
+        from .gates import _human_sign
+        hs = _human_sign(ev, a, d)
+        if hs["agrees"] is not True:
+            return {**res, "ok": False, "why": "human-origin sign does not agree" if hs["agrees"] is False
+                    else "no human-origin query to check the sign"}
+    return {**res, "ok": True}
+
+
+def select(sweep: dict, ev, arms: Sequence[dict]) -> dict:
+    """Selection on the tuning split (module notes; C-rules PKG-186: walk the candidates in tie-break order and
+    take the first that passes every test; the default only if none passes). Returns ``{status: selected |
+    default | not decided, winner, default, metric, gain, interval, n, n_units, why, tiebreak_step, branch,
+    candidates, skipped, table}``."""
+    rule = sweep.get("rule", "gain")
+    if rule == "noninferior":
+        return _select_noninferior(sweep, ev, arms)
+    metric = sweep["primary_metric"]
+    default = next(a for a in arms if a.get("default"))
+    dn = default["name"]
+    qids = _primary_qids(sweep, ev)
+    table = [_row(ev, sweep, a, dn, metric, qids) for a in arms if not a["name"].endswith(TWIN_SUFFIX)]
+    out = {"rule": rule, "metric": metric, "default": dn, "winner": dn, "table": table, "gain": None,
+           "interval": None, "n": None, "n_units": None, "tiebreak_step": None, "skipped": [], "branch": None}
+    if not ev.has(dn):
+        st = (ev.ops.get(dn) or {}).get("status")
+        return {**out, "status": "not decided", "why": f"the default arm did not run to the end ({st or 'absent'})"}
+    pos = {a["name"]: i for i, a in enumerate(arms)}
+    ok = [a for a in arms if a.get("selectable") and ev.has(a["name"]) and not a["name"].endswith(TWIN_SUFFIX)]
+    if sweep.get("param_metrics"):  # several metrics: every arm is a candidate, judged by its own test
+        cands = [a for a in ok if not a.get("default")]
+        out["best"] = None
+    else:
+        means = {a["name"]: ev.mean(a["name"], metric, qids)["mean"] for a in ok}
+        ok = [a for a in ok if means.get(a["name"]) is not None]
+        if not ok:
+            m0 = ev.mean(dn, metric, qids)
+            return {**out, "status": "not decided", "n": m0.get("n"), "n_units": m0.get("n_units"),
+                    "why": f"not decided: no counting selection query in {sweep['sets']['primary']} (sets below their "
+                           f"minimum, or no selection side of the split)"}
+        best = max(ok, key=lambda a: (_better(metric, means[a["name"]]), -tiebreak_index(sweep, a, pos[a["name"]])[0]))
+        cands = []
+        for a in ok:
+            if a.get("default"):
+                continue
+            if a is best:
+                cands.append(a)
+                continue
+            c = ev.cmp(a["name"], best["name"], metric, qids)
+            if c.get("lo") is not None and c["lo"] <= 0 <= c["hi"]:
+                cands.append(a)
+        out["best"] = best["name"]
+    cands.sort(key=lambda a: tiebreak_index(sweep, a, pos[a["name"]]))
+    out["candidates"] = [a["name"] for a in cands]
+    problems = []
+    for step, a in enumerate(cands):
+        t = test_candidate(sweep, ev, a, default)
+        if t.get("must_not_lose_empty"):
+            out["must_not_lose_empty"] = t["must_not_lose_empty"]
+        if t["ok"]:
+            return {**out, "status": "selected", "winner": a["name"], "tiebreak_step": step, "gain": t.get("gain"),
+                    "interval": t.get("interval"), "n": t.get("n"), "n_units": t.get("n_units"), "metric": t["metric"],
+                    "branch": t["branch"], "removal": t.get("removal"), "alt": t.get("alt"),
+                    "confirm_sets": arm_spec(sweep, a)["confirm"], "why": f"{t['why']}; tie-break step {step}"}
+        out["skipped"].append({"arm": a["name"], "why": t["why"]})
+        if t.get("problem"):
+            problems.append(t["problem"])
+    m0 = ev.mean(dn, metric, qids)
+    out.update(n=m0.get("n"), n_units=m0.get("n_units"))
+    if problems and len(problems) == len(cands):
+        return {**out, "status": "not decided", "why": f"not decided: {problems[0]}"}
+    if not cands:
+        return {**out, "status": "default", "why": "the default arm is the best (no other candidate)"}
+    return {**out, "status": "default", "why": "no candidate passes every test: default kept"}
 
 
 def _select_noninferior(sweep: dict, ev, arms: Sequence[dict]) -> dict:
     """S-B4: among selectable arms whose mean ``primary_metric`` (agreement with the reference arm) is ≥
-    1 − ``max_loss`` points, the lowest p95; p95 within ``P95_TIE`` of the lowest is a tie (tiebreak)."""
+    1 − ``max_loss`` points with ≥ ``gates.MIN_UNITS`` units, the lowest p95 of ``p95_stage``; p95 within
+    ``P95_TIE`` of the lowest is a tie (tie-break order)."""
+    from .gates import MIN_UNITS
     metric = sweep["primary_metric"]
+    stage = sweep.get("p95_stage", "total")
     default = next(a for a in arms if a.get("default"))
     dn = default["name"]
     qids = _primary_qids(sweep, ev)
     table = [_row(ev, sweep, a, dn, metric, qids) for a in arms]
     out = {"rule": "noninferior", "metric": metric, "default": dn, "winner": dn, "table": table, "gain": None,
-           "interval": None, "tiebreak_step": None, "skipped": []}
+           "interval": None, "tiebreak_step": None, "skipped": [], "p95_stage": stage}
     floor = 1.0 - float(sweep.get("max_loss", 1.0)) * POINT
     pos = {a["name"]: i for i, a in enumerate(arms)}
+    if not ev.has(dn):
+        return {**out, "status": "not decided", "why": "the default arm did not run to the end"}
     ok = []
     for a in arms:
         if not (a.get("selectable") and ev.has(a["name"])):
             continue
         m = ev.mean(a["name"], metric, qids)
-        if m["mean"] is not None and m["mean"] >= floor - 1e-12 and _p95(ev, a["name"]) is not None:
+        if not m["n"] or (m["n_units"] or 0) < MIN_UNITS:
+            out["skipped"].append({"arm": a["name"], "why": f"only {m['n_units']} split unit(s) ({MIN_UNITS} needed)"})
+            continue
+        if m["mean"] is not None and m["mean"] >= floor - 1e-12 and _p95(ev, a["name"], stage) is not None:
             ok.append(a)
-    if not ev.has(dn):
-        return {**out, "status": "not decided", "why": "the default arm did not run to the end"}
     m0 = ev.mean(dn, metric, qids)
-    from .gates import MIN_UNITS
-    if not m0["n"] or m0["n_units"] < MIN_UNITS:
+    if not m0["n"] or (m0["n_units"] or 0) < MIN_UNITS:
         return {**out, "status": "not decided", "why": f"not decided: only {m0['n_units']} split unit(s) "
                                                         f"({MIN_UNITS} needed)", "n": m0["n"], "n_units": m0["n_units"]}
     if not ok:
         return {**out, "status": "default", "why": f"no arm meets the floor {floor:.3f} on {metric}",
                 "n": m0["n"], "n_units": m0["n_units"]}
-    low = min(_p95(ev, a["name"]) for a in ok)
-    tied = sorted((a for a in ok if _p95(ev, a["name"]) <= low * P95_TIE + 1e-9),
+    low = min(_p95(ev, a["name"], stage) for a in ok)
+    tied = sorted((a for a in ok if _p95(ev, a["name"], stage) <= low * P95_TIE + 1e-9),
                   key=lambda a: tiebreak_index(sweep, a, pos[a["name"]]))
     w = tied[0]
     return {**out, "status": "default" if w["name"] == dn else "selected", "winner": w["name"],
             "n": m0["n"], "n_units": m0["n_units"], "tiebreak_step": 0,
-            "why": f"meets the floor {floor:.3f} with the lowest p95 ({_p95(ev, w['name']):.1f} ms; ties within "
-                   f"{int((P95_TIE - 1) * 100)} % go to the tie-break order)"}
+            "why": f"meets the floor {floor:.3f} with the lowest p95 of {stage} ({_p95(ev, w['name'], stage):.1f} ms; "
+                   f"ties within {int((P95_TIE - 1) * 100)} % go to the tie-break order)"}
 
 
 def confirm(sweep: dict, sel: dict, ev) -> dict:
     """``{status: adopted | not confirmed | default kept, confirmation, held_out}`` (module notes)."""
     if sel["status"] != "selected":
-        why = sel.get("why") or ""
-        return {"status": "default kept", "confirmation": None, "held_out": None, "why": why}
-    if sweep.get("rule") in ("noninferior", "first_stage"):
+        return {"status": "default kept", "confirmation": None, "held_out": None, "why": sel.get("why") or ""}
+    if sweep.get("rule") in ("noninferior", "first_stage") or sel.get("removal"):
         from .gates import _noninferiority
-        chk = _noninferiority(ev, sel["winner"], sel["default"], tuple(sweep["sets"].get("confirm")
-                                                                         or sweep["sets"]["primary"]),
-                              float(sweep.get("max_loss", 1.0)) * POINT) if ev.split is not None else None
+        sets = tuple(sel.get("confirm_sets") or sweep["sets"].get("confirm") or sweep["sets"]["primary"])
+        chk = _noninferiority(ev, sel["winner"], sel["default"], sets, float(sweep.get("max_loss", 1.0)) * POINT) \
+            if ev.split is not None else None
         return {"status": "adopted", "confirmation": "advisory (non-inferiority choice)", "held_out": chk,
                 "why": sel["why"]}
     from .gates import _confirm
-    sets = tuple(sweep["sets"].get("confirm") or sweep["sets"]["primary"])
-    rejected, det = _confirm(ev, sel["winner"], sel["default"], sel["metric"], sets, sel["gain"],
-                             human=bool(sweep["sets"].get("human_only")))
     if ev.split is None:
         return {"status": "adopted", "confirmation": "not confirmed (no split.json)", "held_out": None,
                 "why": sel["why"]}
+    if sel.get("branch") == "alt":  # its own branch: the cut of the lower-is-better metric, default minus arm
+        alt = sel["alt"]
+        rejected, det = _confirm(ev, sel["default"], sel["winner"], alt["metric"], tuple(alt["sets"]), -alt["diff"])
+    else:
+        sets = tuple(sel.get("confirm_sets") or sweep["sets"].get("confirm") or sweep["sets"]["primary"])
+        rejected, det = _confirm(ev, sel["winner"], sel["default"], sel["metric"], sets, sel["gain"],
+                                 human=bool(sweep["sets"].get("human_only")))
     if rejected:
         return {"status": "not confirmed", "confirmation": "rejected", "held_out": det.get("held_out"),
                 "why": sel["why"] + "; rejected on the held-out split (default kept)"}

@@ -61,7 +61,8 @@ def build(cfg: dict, state: dict) -> dict:
                      "confirmation": conf, "judged": r.get("judged"),
                      "held_out": {"metric": h.get("metric"), "diff": h.get("diff"), "interval": h.get("interval"),
                                   "n": h.get("n"), "n_units": h.get("n_units"), "status": h.get("status")} if h else None,
-                     "interaction": (state.get("recheck") or {}).get(s["id"], {}).get("interaction")})
+                     "interaction": (((state.get("recheck") or {}).get("sweeps") or {}).get(s["id"]) or {}).get(
+                         "interaction")})
     decided = sum(counts[k] for k in ("adopted", "not confirmed", "default kept"))
     return {"schema": "paperparse-sweeps-report/1", "sweeps_sha256": cfg.get("sha256"),
             "split_sha256": state.get("split_sha256"), "counts": counts, "decided": decided,
@@ -94,9 +95,11 @@ def render_md(rep: dict, split: dict | None = None) -> str:
         L.append(f"| {r['id']} {r['title']} | {r['status']} | {json.dumps(r['adopted']) if r['adopted'] else '–'} | "
                  f"{h.get('metric') or '–'} | {_n(h.get('diff'))} | {_iv(h.get('interval'))} | {_n(h.get('n_units'))} | "
                  f"{r.get('confirmation') or '–'} | {'yes' if r.get('judged') else 'no'} |")
-    if rep.get("recheck"):
-        L += ["", "Re-check under the final state: " + "; ".join(
-            f"{k}: {v.get('interaction') or v.get('status')}" for k, v in rep["recheck"].items())]
+    rc = (rep.get("recheck") or {}).get("sweeps") or {}
+    if rc:
+        L += ["", "Re-check under the final state" + ("" if (rep.get("recheck") or {}).get("done") else
+                                                       " (not complete)") + ": " + "; ".join(
+            f"{k}: {v.get('interaction') or v.get('status')}" for k, v in rc.items())]
     for sid, s in rep["sweeps"].items():
         d = s["definition"]
         L += ["", f"## {sid} — {d['title']}", "",
@@ -105,6 +108,13 @@ def render_md(rep: dict, split: dict | None = None) -> str:
               f"- default: {json.dumps(d['default'])}; primary {d['primary_metric']} on {', '.join(d['sets']['primary'])};"
               f" min gain {json.dumps(d['min_gain'])} points; rule {d.get('rule', 'gain')}",
               f"- outcome: **{s.get('status', 'pending')}** — {s.get('why') or ''}"]
+        if d.get("not_swept"):
+            L.append("- not swept: " + "; ".join(f"{p} = {json.dumps(v)}" for p, v in d["not_swept"].items())
+                     + (f" ({d['not_swept_why']})" if d.get("not_swept_why") else ""))
+        if d.get("resweep"):
+            L.append("- reduced full-build grid (index.json resweep; visit 2)")
+        if s.get("clamped"):
+            L.append(f"- clamped to the index size: {json.dumps(s['clamped'])}")
         if s.get("not_applicable"):
             L.append(f"- not applicable: {len(s['not_applicable'])} arm(s) (e.g. "
                      f"{next(iter(s['not_applicable'].items()))[1]})")
@@ -137,6 +147,15 @@ def render_md(rep: dict, split: dict | None = None) -> str:
             L += ["", f"- selected {TUNING_LABEL}: {sel.get('winner')} ({sel.get('status')}; gain "
                       f"{_n(sel.get('gain'))} {_iv(sel.get('interval'))}; tie-break step {sel.get('tiebreak_step')}; "
                       f"{sel.get('why')})"]
+            if sel.get("branch") == "alt" and sel.get("alt"):
+                al = sel["alt"]
+                L.append(f"- branch {TUNING_LABEL}: second pre-registered branch, {al['metric']} cut by "
+                         f"{al['cut']:.0%} {_iv(al.get('interval'))}")
+            if sel.get("removal"):
+                L.append(f"- keep rule {TUNING_LABEL}: removed (the default does not beat it by the keep rule's gain)")
+            if sel.get("must_not_lose_empty"):
+                L.append(f"- must-not-lose sets without a counting query {TUNING_LABEL}: "
+                         + ", ".join(sel["must_not_lose_empty"]))
             if sel.get("skipped"):
                 L.append(f"- skipped candidates {TUNING_LABEL}: " + "; ".join(f"{x['arm']} ({x['why']})"
                                                                               for x in sel["skipped"]))
@@ -213,13 +232,60 @@ def _neighbours(grid: list, value) -> list:
     return [grid[j] for j in range(max(0, i - 1), min(len(grid), i + 2))]
 
 
-def emit_config(cfg: dict, state: dict, template: dict) -> dict:
-    """The template with every ``"{{sweep:<knob>}}"`` replaced by the adopted value (else the sweep's default),
-    ``"{{sweeps:params}}"`` by the adopted ``search()`` params, plus ``sweeps_sha256`` and ``resweep`` (for the
-    sweeps flagged ``resweep_on_full``: the neighbours of the adopted value in the original grid). Raises
-    ValueError for a placeholder of an unknown knob."""
+SN_RESCORE = [200, 500, 1000]  # the exact-rescore depths of [D85] S-N, crossed on the full build (visit 2)
+
+
+def _resweep_first_stage(s: dict, cur: dict) -> dict:
+    """S-N's reduced full-build grid: the adopted type only; its first build parameter and its search parameter
+    at the neighbours of the adopted value, the other build parameter fixed, crossed with the rescore depth
+    (≤ 27 combinations, within the ann stage's 64)."""
+    t = cur.get("ann.type") or s["default"].get("ann.type")
+    p = s["params"]
+    out = {"ann.type": [t]}
+    if t == "hnsw":
+        out["ann.hnsw.M"] = _neighbours(p["ann.hnsw.M"], cur["ann.hnsw.M"])
+        out["ann.hnsw.efConstruction"] = [cur["ann.hnsw.efConstruction"]]
+        out["ann.hnsw.efSearch"] = _neighbours(p["ann.hnsw.efSearch"], cur["ann.hnsw.efSearch"])
+    elif t == "ivfpq":
+        out["ann.ivfpq.nlist"] = _neighbours(p["ann.ivfpq.nlist"], cur["ann.ivfpq.nlist"])
+        out["ann.ivfpq.m"] = [cur["ann.ivfpq.m"]]
+        out["ann.ivfpq.nprobe"] = _neighbours(p["ann.ivfpq.nprobe"], cur["ann.ivfpq.nprobe"])
+    else:
+        out["ann.binary.rescore"] = _neighbours(p["ann.binary.rescore"], cur["ann.binary.rescore"])
+    if t != "binary":
+        depth = cur.get("ann.rescore") if cur.get("ann.rescore") in SN_RESCORE else 500
+        out["ann.rescore"] = _neighbours(SN_RESCORE, depth)
+    return out
+
+
+def emit_config(cfg: dict, state: dict, template: dict, *, base: dict | None = None,
+                allow_incomplete: bool = False) -> dict:
+    """The template with every ``"{{sweep:<knob>}}"`` replaced by the adopted value (else the sweep's default;
+    an ``@base`` default resolved on ``base``, the configuration the sweeps started from), ``"{{sweeps:params}}"``
+    by the adopted ``search()`` params, plus ``sweeps_sha256``, ``sweeps_adopted`` (the starting state of the
+    full build's sweeps) and ``resweep`` (for the sweeps flagged ``resweep_on_full``: the neighbours of the
+    adopted value in the original grid; S-N: ``_resweep_first_stage``). Raises ValueError while a sweep is not
+    final (unless ``allow_incomplete``), for a placeholder of an unknown knob, or an ``@base`` without ``base``."""
+    sw = state.get("sweeps") or {}
+    open_ = [s["id"] for s in cfg["sweeps"] if (sw.get(s["id"]) or {}).get("status") not in S.FINAL]
+    if open_ and not allow_incomplete:
+        raise ValueError(f"sweeps not final: {open_} (finish them, or --allow-incomplete)")
     adopted = (state.get("adopted") or {}).get("values") or {}
-    defaults = {p: v for s in cfg["sweeps"] for p, v in s["default"].items()}
+    defaults, grids = {}, {}
+    for s in cfg["sweeps"]:
+        for p, v in s["default"].items():
+            defaults[p], grids[p] = v, s["params"][p]
+
+    def value(name):
+        if name in adopted:
+            return copy.deepcopy(adopted[name])
+        if name not in defaults:
+            raise ValueError(f"placeholder {{{{sweep:{name}}}}}: no sweep has the knob {name!r}")
+        if defaults[name] == S.BASE_DEFAULT:
+            if base is None:
+                raise ValueError(f"{name} defaults to @base: give the base configuration to resolve it")
+            return S.base_value(name, base, grids[name])
+        return copy.deepcopy(defaults[name])
 
     def fill(x):
         if isinstance(x, dict):
@@ -234,20 +300,21 @@ def emit_config(cfg: dict, state: dict, template: dict) -> dict:
                     if name == "params":
                         return copy.deepcopy((state.get("adopted") or {}).get("params") or {})
                     raise ValueError(f"unknown placeholder {x!r}")
-                if name in adopted:
-                    return copy.deepcopy(adopted[name])
-                if name in defaults:
-                    return copy.deepcopy(defaults[name])
-                raise ValueError(f"placeholder {x!r}: no sweep has the knob {name!r}")
+                return value(name)
         return x
     out = fill(copy.deepcopy(template))
     out["sweeps_sha256"] = cfg.get("sha256")
+    out["sweeps_adopted"] = {"values": copy.deepcopy(adopted),
+                             "params": copy.deepcopy((state.get("adopted") or {}).get("params") or {})}
     res = {}
     for s in cfg["sweeps"]:
         if not s.get("resweep_on_full"):
             continue
-        cur = S.reference_values(s, state)
-        res[s["id"]] = {p: _neighbours(vals, cur[p]) for p, vals in s["params"].items()}
+        cur = S.reference_values(s, state, base)
+        if s.get("rule") == "first_stage":
+            res[s["id"]] = _resweep_first_stage(s, {**cur, **{k: v for k, v in adopted.items() if k.startswith("ann.")}})
+        else:
+            res[s["id"]] = {p: _neighbours(vals, cur[p]) for p, vals in s["params"].items()}
     out["resweep"] = res
     left = [m for m in re.findall(r"\{\{sweeps?:[^{}]+\}\}", json.dumps(out))]
     if left:
