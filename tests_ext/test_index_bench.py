@@ -108,13 +108,10 @@ def test_split_json_gives_held_out_numbers_in_the_summary(idx):
     assert "No `bench/sets/split.json`" in (idx / "reports" / "bench.md").read_text()
     preview = json.loads((idx / "bench" / "sets" / "split-preview.json").read_text())
     (idx / "bench" / "sets" / "split.json").write_text(json.dumps(preview))  # what PKG-186 writes
-    # the split is an input of benchsets (its prior), and the sets are an input of bench: both rerun
-    assert run("run", "bench", "--index", idx, "--steps", "report")[0] == 2
-    assert run_stage_offline(idx, "benchsets", "--redo")[0] in (0, 1)
-    rc, out, _ = run("run", "bench", "--index", idx, "--steps", "report")
-    assert rc == 2 and out["error"]["code"] == "inputs_changed"
+    # split.json is information for benchsets (ruling 2026-11-28: findbench.split is its only writer and the
+    # only consumer of its prior): writing it leaves benchsets and bench current; the report reads it
     before = (idx / "bench" / "runs" / "bm25.jsonl").read_bytes()
-    assert run("run", "bench", "--index", idx, "--steps", "1,report", "--redo")[0] == 0
+    assert run("run", "bench", "--index", idx, "--steps", "1,report")[0] == 0
     assert (idx / "bench" / "runs" / "bm25.jsonl").read_bytes() == before  # same sets: every line reused
     md = (idx / "reports" / "bench.md").read_text()
     assert "## Summary: held-out numbers (unreviewed)" in md and "| bm25 |" in md.split("## Summary", 1)[1]

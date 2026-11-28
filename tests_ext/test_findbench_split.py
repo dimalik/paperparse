@@ -80,3 +80,25 @@ def test_split_is_incremental_and_written_once(tmp_path):
     d2 = SP.build(tmp_path, queries=new, info=INFO, links=[])
     assert _side(d2, "qs-g-new1") == "tuning" and _side(d2, "qs-g-new2") == "excluded"
     assert all(_side(d2, q["qid"]) == _side(doc, q["qid"]) for q in qs)  # nobody re-sided
+
+
+def test_writing_split_json_leaves_benchsets_current_and_an_unchanged_split_is_a_no_op(tmp_path_factory, tmp_path):
+    """Orchestrator ruling 2026-11-28: split.json has one writer (findbench.split); benchsets reads it as
+    information only, never as an input."""
+    from bench_helpers import bench_index, copy
+
+    from paperparse_ext.index.layout import Layout, read_config
+    from paperparse_ext.index.stages import stage_current
+    idx = copy(bench_index(tmp_path_factory), tmp_path / "idx")
+
+    def current():
+        return stage_current(Layout(idx), read_config(idx), "benchsets")
+
+    assert current() == (True, "")
+    doc = SP.build(idx)
+    p = idx / SP.SPLIT_FILE
+    assert p.is_file() and current() == (True, "")
+    before = (p.stat().st_mtime_ns, p.read_bytes())
+    again = SP.build(idx)
+    assert again["sha256"] == doc["sha256"] and (p.stat().st_mtime_ns, p.read_bytes()) == before
+    assert current() == (True, "")

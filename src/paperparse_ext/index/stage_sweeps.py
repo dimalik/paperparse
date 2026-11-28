@@ -10,9 +10,9 @@ same command (finished sweeps are kept while current; run lines are reused by fi
 This stage (one evaluation round) reads ``configs/sweeps-85k.json`` (or ``--sweeps-file``), writes
 ``bench/sets/split.json``, ``bench/sweeps/state.json``, ``bench/sweeps/runs/``, ``reports/sweeps-detail.json``
 and the tunables table of ``reports/bench.md``; its own report ``reports/sweeps.{json,md}`` carries the sweep
-summary (the sweep-file sha256 and the counts line first). ``bench/sets/split.json`` is also an input of
-``benchsets`` (its prior split): the first time it is written, benchsets reports out of date — rerun benchsets
-before the next ``bench`` run (finished decisions are cached; no model call). Gate role ``optional``: a pending or failed sweep is
+summary (the sweep-file sha256 and the counts line first). ``bench/sets/split.json`` has one writer,
+``findbench.split`` (the only consumer of its prior); ``benchsets`` reads it as information only, so writing it
+leaves benchsets current. Gate role ``optional``: a pending or failed sweep is
 a warning, never a NO-GO of ``gate pilot``. Blocking check: every sweep in scope has a recorded status.
 
 Exit codes of the command (``drive``): 0 every sweep in scope final; 5 a sweep waits for a server (the summary
@@ -30,7 +30,7 @@ __all__ = ["STAGE"]
 
 NAME = "sweeps"
 ORDER = 96
-NEEDS = []  # benchsets must have run (preflight), not be current: split.json is benchsets' prior-split input
+NEEDS = ["benchsets"]  # passed and current (split.json is not one of its inputs: findbench.split owns it)
 
 
 class SweepsStage(Stage):

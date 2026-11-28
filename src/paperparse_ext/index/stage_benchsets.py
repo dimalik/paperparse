@@ -9,7 +9,9 @@ downloaded only by ``paperparse-findbench sets fetch``; never by this stage):
   ``bench/sets/user.tsv`` when it exists; else empty), each canonical JSON lines;
 - ``bench/sets/litsearch-corpus/shard-NNNN.jsonl.gz`` (LitSearch's own corpus; the directory is exact);
 - ``bench/sets/split-preview.json``: the tuning / held-out split by component
-  (``sets_common.split_queries``; a ``bench/sets/split.json`` written by PKG-186 is honoured as prior);
+  (``sets_common.split_queries``, never seeded by a prior). ``bench/sets/split.json`` has a single writer,
+  ``findbench.split`` (PKG-186), which alone consumes its prior; this stage reads it as information only
+  (reported, never hashed, never an input), so writing it never makes benchsets out of date;
 - ``bench/sets/manifest.json``: per set ``n, size, minimum, counts, sha256, qids_sha256, origins,
   ease, sources, errors`` (no wall clock), the probes (M3SciQA, CiteME), the split summary and the
   effective parameters;
@@ -64,7 +66,7 @@ CACHE_DIR = "bench/sets/cache"
 DECISIONS = "bench/sets/work/decisions.jsonl"
 LS_EXPORT = "bench/sets/litsearch-corpus"
 SPLIT_PREVIEW = "bench/sets/split-preview.json"
-SPLIT_PRIOR = "bench/sets/split.json"
+SPLIT_JSON = "bench/sets/split.json"  # findbench.split's file: information only here
 CACHE_MEMO = "bench/sets/work/cache-digest.json"
 MAX_LARGEST_COMPONENT = 0.25
 SET_ORDER = ("qs-k", "qs-c", "qs-l", "qs-l-any", "qs-l-prime", "qs-g", "qs-q", "qs-s", "qs-r", "qs-u")
@@ -169,7 +171,7 @@ class BenchsetsStage(Stage):
         except StageError as e:
             ins["profile"] = {"invalid": str(e)}
         ins["cache"] = dir_digest(ctx.root / CACHE_DIR, suffixes=LOAD_EXT, memo=ctx.root / CACHE_MEMO)
-        for k, rel in (("user", f"{SETS_DIR}/user.tsv"), ("prior_split", SPLIT_PRIOR)):
+        for k, rel in (("user", f"{SETS_DIR}/user.tsv"),):
             p = ctx.root / rel
             ins[k] = file_sha256(p) if p.is_file() else None
         em = load_manifest(ctx.layout, "enrich") or {}
@@ -258,9 +260,10 @@ class BenchsetsStage(Stage):
         for name in ("qs-k", "qs-c", "qs-r", "qs-u"):
             sets[name] = sets[name][: kn["sizes"][name]]
         core, cinfo = gold_core.assemble(sets, seed, kn["core"])
-        # split preview: components over source ∪ gold ∪ citing papers ∪ links; a PKG-186 split.json is prior
+        # split preview: components over source ∪ gold ∪ citing papers ∪ links (no prior: findbench.split owns
+        # split.json and its prior)
         links = corpus.links()
-        prior = json.loads(read_text(root / SPLIT_PRIOR)) if (root / SPLIT_PRIOR).is_file() else None
+        prior = None
         split_in = {k: v for k, v in sets.items() if k not in ("qs-l-prime", "qs-l-any")}
         split_in["core"] = core
         split = split_queries(split_in, seed, links=links, prior=prior)
@@ -328,6 +331,7 @@ class BenchsetsStage(Stage):
                 "split": {k: sp[k] for k in ("per_set", "components", "largest_component_share", "excluded",
                                              "components_on_both_sides", "papers_on_both_sides",
                                              "held_out_only_in_tuning", "unassigned")},
+                "split_json": _split_json_info(root),  # information only (findbench.split owns the file)
                 "stats": stats, "probes": probes, "source_errors": errors, "sheets": sheets, "notes": warnings,
                 "llm": {"asked_now": pool.stats, "decisions_logged": len(dlog), "model": prof["model"],
                         "provenance": pool.provenance}}
@@ -455,3 +459,15 @@ def _summary(man_sets: dict, cinfo: dict, sp: dict, errors: dict, notes: list) -
 
 
 STAGE = BenchsetsStage()
+
+
+def _split_json_info(root: Path) -> dict:
+    """``bench/sets/split.json`` as information (present, sha256, counts); never an input of this stage."""
+    p = Path(root) / SPLIT_JSON
+    if not p.is_file():
+        return {"present": False}
+    try:
+        d = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"present": True, "readable": False}
+    return {"present": True, "sha256": d.get("sha256"), "counts": d.get("counts")}
