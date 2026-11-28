@@ -1,0 +1,20 @@
+{
+ "_comment": "The fast laptop rehearsal (scripts/index-rehearsal.sh, the default --fast): configs/index-rehearsal.json with the LLM role on serve profile llm-small (Qwen/Qwen3.5-4B on the pinned vLLM, started by the script beside the 0.6B embedder and reranker: no GPU switches), 10 papers in shards of 2 (parallel CPU stages), 16 LLM threads, halved query sets and judge pools. A plumbing rehearsal: every runbook command end to end, not a quality measurement. Never used on the server.",
+ "seed": 20261127,
+ "shard_papers": 2,
+ "rich": true,
+ "equation_dense": "all",
+ "embedders": ["qwen3-embedding-0.6b"],
+ "text_forms": ["hdr", "hdr_llm"],
+ "dense_kinds": ["paper", "passage", "table", "equation", "figure", "section", "cite_context", "table_row"],
+ "ann": {"types": ["hnsw", "binary", "ivfpq"]},
+ "enrich": {"serve_profile": "llm-small", "model": "Qwen/Qwen3.5-4B", "threads": 16},
+ "results": {"mode": "tuples", "tables_per_paper": 2, "threads": 16, "max_tokens": 8192},
+ "benchsets": {"sizes": {"qs-k": 15, "qs-c": 10, "qs-g": 21, "qs-r": 5, "qs-u": 0},
+               "core": {"G-a": 2, "G-b": 2, "G-c": 2, "G-d": 2},
+               "gen_types": {"T1": 3, "T2": 4, "T3": 3, "T4": 3, "T5": 3, "T6": 3, "T7": 2},
+               "pool_max": 200},
+ "reranker": "qwen3-reranker-0.6b",
+ "rerank_profiles": ["rerank-qwen3-0.6b"],
+ "gpu_layout": {"embed": "0", "rerank": "0", "query": "0", "llm": "0"}
+}

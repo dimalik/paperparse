@@ -18,6 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PILOT = ROOT / "configs" / "index-85k-pilot.json"
 TEMPLATE = ROOT / "configs" / "index-85k-full.template.json"
 REHEARSAL = ROOT / "configs" / "index-rehearsal.json"
+REHEARSAL_FAST = ROOT / "configs" / "index-rehearsal-fast.json"
 SWEEPS = ROOT / "configs" / "sweeps-85k.json"
 REVIEW = {"rich": True, "dense_kinds": ["paper", "passage", "table", "equation", "figure", "section"],
           "results": "rows"}
@@ -109,6 +110,26 @@ def test_rehearsal_config_is_accepted(tmp_path, parsed):
     assert rc == 0, (out, err)
     cfg = json.loads((tmp_path / "r" / "index.json").read_text())
     assert cfg["embedders"] == ["qwen3-embedding-0.6b"] and "hdr_llm" in cfg["text_forms"]
+
+
+def test_fast_rehearsal_config_runs_the_llm_on_llm_small(tmp_path, parsed):
+    """The fast rehearsal's LLM is the filled llm-small profile (a vLLM profile the script starts), and its
+    LLM settings pass the stages' own check (served model = the profile's)."""
+    from paperparse_ext.index.stage_enrich import llm_settings
+    from paperparse_ext.index.stage_results import results_params
+    rc, out, err = main("init", "--index", tmp_path / "r", "--config", REHEARSAL_FAST, "--parsed", parsed)
+    assert rc == 0, (out, err)
+    cfg = json.loads((tmp_path / "r" / "index.json").read_text())
+    s = llm_settings(cfg)
+    assert s["serve_profile"] == "llm-small" and s["backend"] == "vllm" and s["weights_revision"]
+    assert results_params(cfg)["mode"] == "tuples"
+    prof = json.loads((ROOT / "serve" / "profiles.json").read_text())["profiles"]["llm-small"]
+    assert not prof.get("placeholder") and prof["hf_id"].startswith("Qwen/") and len(prof["revision"]) == 40
+    lock = json.loads((ROOT / "serve" / "vllm.lock").read_text())
+    assert lock["verified"]["llm-small"]["args"] == prof["args"]
+    full = json.loads(REHEARSAL.read_text())
+    for k in ("embedders", "text_forms", "dense_kinds", "ann", "reranker", "rerank_profiles", "rich", "seed"):
+        assert cfg[k] == full[k], k  # the same build as the full rehearsal; only size, LLM and parallelism differ
 
 
 @pytest.mark.parametrize("bad,needle", [

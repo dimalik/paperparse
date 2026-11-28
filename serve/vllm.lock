@@ -39,6 +39,23 @@
    "where": "laptop RTX 5090 Laptop 24 GB, PP_MEM_FRACTION 0.15 and 0.35, revision e61197ed45024b0ed8a2d74b80b4d909f1255473",
    "checks": "resolved architecture Qwen3ForSequenceClassification (from_2_way_softmax, token ids no=2152 yes=9693 = the checkpoint's 1_LogitScore); /v1/rerank and /v1/score both answer; rerank-smoke 6/6 with every score within 0.001 (probability) and 0.07 (logit) of serve/rerank-smoke.json reference (the model card's transformers code, CPU float32)",
    "measured": "EndpointReranker, 2 000-character documents, a distinct query per call (no prefix-cache hits), p50 of 7: pool 20 = 0.36 s, 50 = 0.81 s, 100 = 1.43 s, 200 = 2.70 s (≈ 13.5 ms per document, compute-bound: the same at 0.15 and 0.35)"
+  },
+  "llm-small": {
+   "args": [
+    "--max-model-len",
+    "16384",
+    "--dtype",
+    "auto",
+    "--language-model-only",
+    "--max-num-seqs",
+    "32",
+    "--structured-outputs-config",
+    "{\"backend\": \"xgrammar\", \"disable_any_whitespace\": true}"
+   ],
+   "date": "2026-11-28",
+   "where": "laptop RTX 5090 Laptop 24 GB, PP_MEM_FRACTION 0.55 beside embed-qwen3-0.6b (0.12) and rerank-qwen3-0.6b (0.15), revision 851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a",
+   "checks": "resolved architecture Qwen3_5ForConditionalGeneration (--language-model-only: multimodal inputs disabled); /version 0.34.0; /models lists Qwen/Qwen3.5-4B with max_model_len 16384; chat_template_kwargs {enable_thinking: false} gives a direct answer (the checkpoint's chat_template.jinja, sha256 a4aee8af…, writes an empty think block); response_format json_schema answered with a valid object; the judge body of findbench.judge (extra keys cache_prompt / reasoning_format / top_k, no model field) answered {\"grade\":2}",
+   "measured": "12 822 MiB process; KV cache 95 717 tokens; decode 52 tokens/s (1 request), 735 tokens/s (16 parallel)"
   }
  },
  "unverified": [

@@ -57,9 +57,18 @@
   },
   "llm-small": {
    "role": "llm",
-   "placeholder": true,
-   "backend": "vllm",
-   "note": "K2 of design 85k section 6: an 8B-class second profile if llm-qwen3.8-27b is too slow; not chosen, not required. Fill hf_id, revision, dir, served_model_name, port_base and args before use (index.json enrich.serve_profile = llm-small)."
+   "model_id": "qwen3.5-4b",
+   "hf_id": "Qwen/Qwen3.5-4B",
+   "revision": "851bf6e806efd8d0a36b00ddf55e13ccb7b8cd0a",
+   "dir": "Qwen3.5-4B",
+   "served_model_name": "Qwen/Qwen3.5-4B",
+   "port_base": 8900,
+   "mem_fraction": 0.9,
+   "args": ["--max-model-len", "16384", "--dtype", "auto", "--language-model-only", "--max-num-seqs", "32", "--structured-outputs-config", "{\"backend\": \"xgrammar\", \"disable_any_whitespace\": true}"],
+   "health": "/health",
+   "request": "as llm-qwen3.8-27b (same family Qwen3_5ForConditionalGeneration, same chat template switch): non-thinking mode as on the model card, chat_template_kwargs {enable_thinking: false} (the template then writes an empty <think></think>); response_format json_schema; temperature 0, seed 20261127",
+   "use": "the laptop rehearsal's LLM (scripts/index-rehearsal.sh --fast, configs/index-rehearsal-fast.json enrich.serve_profile = llm-small), co-resident with embed-qwen3-0.6b + rerank-qwen3-0.6b on one 24 GB GPU; also K2 of design 85k section 6 (a smaller second profile), not chosen for the server",
+   "laptop": "measured 2026-11-28 on the laptop (RTX 5090 Laptop 24 GB, nothing else on the GPU), started in this order with serve-model.sh: embed-qwen3-0.6b at PP_MEM_FRACTION 0.12 (3 148 MiB), rerank-qwen3-0.6b at 0.15 (3 826 MiB), llm-small at 0.55 (12 822 MiB: weights 7.94 GiB, KV cache 95 717 tokens = 5.8 requests of 16 384); 19.8 GB together, ≈ 4.6 GB left. Start 29 s + 23 s + 114 s. Decode 52 tokens/s for one request, 735 tokens/s for 16 in parallel. Smoke: llm_preflight (GET /version 0.34.0, /models with max_model_len 16384), one json_schema answer through enrich.llm.ChatClient.complete_json (valid, no think tag), the judge's exact body (findbench.judge._body: grade 2), one embedding, one rerank"
   },
   "llm-laptop-gguf": {
    "role": "llm",

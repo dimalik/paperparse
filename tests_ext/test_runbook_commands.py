@@ -55,6 +55,7 @@ def test_the_rehearsal_script_is_valid_bash_and_has_help():
     assert r.returncode == 0, r.stderr
     r = subprocess.run(["bash", str(ROOT / "scripts" / "index-rehearsal.sh"), "--help"], capture_output=True, text=True)
     assert r.returncode == 0 and "PP_REHEARSAL_PARSES" in r.stdout
+    assert "--fast (default)" in r.stdout and "--full" in r.stdout
 
 
 def _one(cmd: str, section: str = "3"):
@@ -329,3 +330,27 @@ def test_rehearsal_steps_treat_a_crash_as_unexpected_and_skip_done_steps(tmp_pat
     rows = [ln.split("\t") for ln in r.stdout.strip().splitlines()]
     assert ["st-1", "1", "expected"] in rows and ["st-2", "1", "UNEXPECTED"] in rows
     assert sum(1 for x in rows if x[0] == "st-1") == 1  # the done step was not run again
+
+
+def test_rehearsal_keeps_the_mode_a_dir_was_started_in(tmp_path):
+    (tmp_path / "r").mkdir()
+    (tmp_path / "r" / "mode").write_text("full\n")
+    r = _rehearsal(tmp_path, "--fast")
+    assert r.returncode == 2 and "started with --full" in r.stderr
+    r = _rehearsal(tmp_path, "--bogus")
+    assert r.returncode == 2 and "unknown argument" in r.stderr
+
+
+def test_the_fast_rehearsal_is_unattended_and_the_full_one_kept():
+    text = REHEARSAL.read_text()
+    assert 'MODE=${MODE_ARG:-${MODE_WAS:-fast}}' in text  # --fast is the default
+    fast = text.split('if [ "$MODE" = fast ]; then', 1)[1].split("\nelse\n", 1)[0]
+    assert "configs/index-rehearsal-fast.json" in fast and "LLMP=llm-small" in fast
+    assert 'need_phase() {' in text and '[ "$MODE" = fast ] && { fast_servers; return; }' in text
+    assert "trap 'vllm_stop_all' EXIT" in text  # its own servers are stopped however it exits
+    # --full: the laptop's llama-server Qwen and the earlier config, unchanged
+    full = text.split('if [ "$MODE" = fast ]; then', 1)[1].split("\nelse\n", 1)[1].split("\nfi\n", 1)[0]
+    assert "configs/index-rehearsal.json" in full and "LLMP=llm-laptop-gguf" in full
+    # the same runbook stages in both modes: no step is conditional on the mode
+    steps = re.findall(r"^step (\S+) ", text, flags=re.M)
+    assert len(steps) == len(set(steps)) and "79-export" in steps and "80-pull" in steps
