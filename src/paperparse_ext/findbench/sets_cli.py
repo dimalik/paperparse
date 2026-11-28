@@ -12,7 +12,8 @@
   ``bench/gold/core.jsonl`` (exit 2 naming the row on an invalid verdict).
 - ``agent-score (--sessions DIR | --run FILE) --queries FILE --judgments FILE [--baseline-run FILE]``:
   recall@50 / precision@20 of find sessions (or a run file) against gold ∪ pooled judgments; with a
-  baseline run, gate G-AG (exit 1 when it fails). PKG-20261127-183, ``findbench.agentbench``.
+  baseline run, gate G-AG (exit 1 when it fails; exit 4 ``gate_invalid`` when an arm misses a query or,
+  with ``--judged``, the pool is incomplete). PKG-20261127-183, ``findbench.agentbench``.
 
 One JSON object on stdout; messages on stderr. Exit codes: 0 ok, 1 gate failed, 2 usage / bad sheet,
 3 not found, 5 service down.
@@ -58,6 +59,8 @@ def _parser() -> argparse.ArgumentParser:
     ag.add_argument("--queries", required=True, type=Path, metavar="FILE", help="query lines {qid, gold.paper_ids}")
     ag.add_argument("--judgments", required=True, type=Path, metavar="FILE",
                     help="pooled judgment lines {qid, paper_id, grade | relevant}")
+    ag.add_argument("--judged", type=Path, metavar="FILE",
+                    help="every pooled pair {qid, paper_id} sent to the judges: the gate refuses an incomplete pool")
     ag.add_argument("--baseline-run", type=Path, metavar="FILE", help="arm A run lines: adds the G-AG gate")
     ag.add_argument("--min-grade", type=int, default=2, choices=[1, 2], help="a judged grade >= this is relevant")
     return ap
@@ -143,18 +146,24 @@ def _agent_score(a) -> int:
     from .sets_common import BlindPath
     try:
         res = agent_score(queries_path=a.queries, judgments_path=a.judgments, sessions_dir=a.sessions,
-                          run_path=a.run, baseline_path=a.baseline_run, min_grade=a.min_grade)
+                          run_path=a.run, baseline_path=a.baseline_run, min_grade=a.min_grade,
+                          judged_path=a.judged)
     except FileNotFoundError as e:
         _print({"error": {"code": "not_found", "message": str(e)}})
         return 3
     except BlindPath as e:
         _print({"error": {"code": "blind_path", "message": str(e)}})
         return 2
-    except (OSError, ValueError, KeyError, TypeError) as e:
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
         _print({"error": {"code": "usage", "message": f"{type(e).__name__}: {e}"}})
         return 2
+    gate = res.get("gate")
+    if gate and gate["invalid"]:
+        res["error"] = {"code": "gate_invalid", "message": f"G-AG cannot be decided: {gate['invalid']}"}
+        _print(res)
+        return 4
     _print(res)
-    return 1 if res.get("gate") and not res["gate"]["pass"] else 0
+    return 1 if gate and not gate["pass"] else 0
 
 
 if __name__ == "__main__":  # pragma: no cover

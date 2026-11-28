@@ -68,24 +68,100 @@ def test_hand_computed_scores(bench):
     assert r["precision@20"] == pytest.approx(0.05, abs=1e-6)
 
 
-def test_run_arm_and_gate(bench):
+def _run(*args):
+    out = io.StringIO()
+    with redirect_stdout(out), redirect_stderr(io.StringIO()):
+        rc = main(list(map(str, args)))
+    return rc, json.loads(out.getvalue())
+
+
+def test_run_arm_scores(bench):
     res = AB.agent_score(queries_path=bench["q"], judgments_path=bench["j"], run_path=bench["base"])
     r = res["result"]
     # q1 run in rank order, deduped: x1, g1, g2 -> recall 2/3, P@20 2/20; q2: h1 -> recall 1, P@20 1/20.
     assert r["recall@50"] == pytest.approx((2 / 3 + 1) / 2, abs=1e-6)
     assert r["precision@20"] == pytest.approx((0.1 + 0.05) / 2, abs=1e-6) and r["missing"] == []
-    out, err = io.StringIO(), io.StringIO()
-    with redirect_stdout(out), redirect_stderr(err):
-        rc = main(["agent-score", "--sessions", str(bench["sessions"]), "--queries", str(bench["q"]),
-                   "--judgments", str(bench["j"]), "--baseline-run", str(bench["base"])])
-    o = json.loads(out.getvalue())
-    assert rc == 1 and o["gate"]["pass"] is False
-    assert o["gate"]["recall_delta"] == pytest.approx(1 / 3 - 5 / 6, abs=1e-6)
-    assert o["gate"]["precision_delta"] == pytest.approx(0.05 - 0.075, abs=1e-6)
-    with redirect_stdout(io.StringIO()) as out2:
-        rc = main(["agent-score", "--run", str(bench["base"]), "--queries", str(bench["q"]),
-                   "--judgments", str(bench["j"]), "--baseline-run", str(bench["base"])])
-    assert rc == 1 and json.loads(out2.getvalue())["gate"]["recall_delta"] == 0  # equal arms: +0 < +10 points
+    # judged pool = gold ∪ judgment pairs: x1 (q1) was never judged
+    assert [x["unjudged@20"] for x in r["per_query"]] == [1, 0] and r["unjudged@50"] == 0.5
+
+
+def test_gate_invalid_when_an_arm_misses_queries(bench):
+    # arm B (sessions) has no session for q2: the gate cannot be decided
+    rc, o = _run("agent-score", "--sessions", bench["sessions"], "--queries", bench["q"], "--judgments", bench["j"],
+                 "--baseline-run", bench["base"])
+    assert rc == 4 and o["error"]["code"] == "gate_invalid"
+    assert o["gate"]["pass"] is False and o["gate"]["invalid"] == "missing: A 0, B 1"
+    empty = bench["tmp"] / "empty.jsonl"
+    empty.write_text("")
+    rc, o = _run("agent-score", "--run", bench["base"], "--queries", bench["q"], "--judgments", bench["j"],
+                 "--baseline-run", empty)
+    assert rc == 4 and o["gate"]["invalid"] == "missing: A 2, B 0" and o["gate"]["pass"] is False
+    partial = bench["tmp"] / "partial.jsonl"
+    partial.write_text(json.dumps({"qid": "q1", "hits": [{"paper_id": "g1"}]}) + "\n")
+    rc, o = _run("agent-score", "--run", bench["base"], "--queries", bench["q"], "--judgments", bench["j"],
+                 "--baseline-run", partial)
+    assert rc == 4 and o["gate"]["invalid"] == "missing: A 1, B 0"
+
+
+def _complete_bench(bench):
+    corpus = bench["sessions"].parent
+    S.start(corpus, "need", CRIT, "q2")
+    S.add_candidates(corpus, "q2", [{"paper_id": "h1"}, {"paper_id": "h3"}], source="search", queries=["y"])
+    S.judge(corpus, "q2", [{"paper_id": "h1", "judgments": {"a": 2, "b": 2}},
+                           {"paper_id": "h3", "judgments": {"a": 0, "b": 0}}])
+    weak = bench["tmp"] / "weak.jsonl"
+    weak.write_text(json.dumps({"qid": "q1", "hits": [{"paper_id": "x1"}]}) + "\n"
+                    + json.dumps({"qid": "q2", "hits": [{"paper_id": "h9"}]}) + "\n")
+    return weak
+
+
+def test_gate_passes_and_judged_pool_is_enforced(bench):
+    weak = _complete_bench(bench)
+    # B: q1 recall 2/3, q2 recall 1 -> 5/6; A (weak): 0, 0. P@20: B (0.1 + 0.05)/2, A 0.
+    rc, o = _run("agent-score", "--sessions", bench["sessions"], "--queries", bench["q"], "--judgments", bench["j"],
+                 "--baseline-run", weak)
+    assert rc == 0 and o["gate"]["pass"] is True and o["gate"]["invalid"] is None
+    assert o["gate"]["recall_delta"] == pytest.approx(5 / 6, abs=1e-6)
+    assert o["gate"]["precision_delta"] == pytest.approx(0.075, abs=1e-6)
+    pool = bench["tmp"] / "pool.jsonl"
+    pool.write_text("".join(json.dumps(x) + "\n" for x in [{"qid": "q1", "paper_id": "x1"},
+                                                              {"qid": "q2", "paper_id": "h9"}]))
+    rc, o = _run("agent-score", "--sessions", bench["sessions"], "--queries", bench["q"], "--judgments", bench["j"],
+                 "--judged", pool, "--baseline-run", weak)
+    assert rc == 0 and o["gate"]["pass"] is True and o["judged_pool"] is True
+    pool.write_text(json.dumps({"qid": "q1", "paper_id": "x1"}) + "\n")  # h9 (arm A, q2) never judged
+    rc, o = _run("agent-score", "--sessions", bench["sessions"], "--queries", bench["q"], "--judgments", bench["j"],
+                 "--judged", pool, "--baseline-run", weak)
+    assert rc == 4 and o["gate"]["invalid"] == "unjudged: A 1, B 0" and o["error"]["code"] == "gate_invalid"
+
+
+def test_truth_input_is_strict(bench, tmp_path):
+    with pytest.raises(ValueError, match="relevant must be true or false"):
+        AB.load_truth([{"qid": "q", "gold": {"paper_ids": []}}], [{"qid": "q", "paper_id": "a", "relevant": "false"}])
+    with pytest.raises(ValueError, match="grade must be 0, 1 or 2"):
+        AB.load_truth([{"qid": "q", "gold": {"paper_ids": []}}], [{"qid": "q", "paper_id": "a", "grade": True}])
+    with pytest.raises(ValueError, match="grade must be 0, 1 or 2"):
+        AB.load_truth([{"qid": "q", "gold": {"paper_ids": []}}], [{"qid": "q", "paper_id": "a", "grade": "2"}])
+    with pytest.raises(ValueError, match="twice"):
+        AB.load_truth([{"qid": "q", "gold": {"paper_ids": ["g"]}}] * 2, [])
+    dup = tmp_path / "dup.jsonl"
+    dup.write_text("".join(json.dumps({"qid": "q0", "gold": {"paper_ids": ["g"]}}) + "\n" for _ in range(3)))
+    rc, o = _run("agent-score", "--sessions", bench["sessions"], "--queries", dup, "--judgments", bench["j"])
+    assert rc == 2 and "twice" in o["error"]["message"]
+    torn = tmp_path / "torn.jsonl"
+    torn.write_text(bench["j"].read_text() + '{"qid": "q1", "paper_id"')
+    rc, o = _run("agent-score", "--sessions", bench["sessions"], "--queries", bench["q"], "--judgments", torn)
+    assert rc == 2  # a torn judgment line is an error, never skipped
+    junk = tmp_path / "junk.jsonl"
+    junk.write_text('["not an object"]\n')
+    rc, o = _run("agent-score", "--sessions", bench["sessions"], "--queries", bench["q"], "--judgments", junk)
+    assert rc == 2
+    bad = bench["sessions"] / "q1" / "find.json"
+    s = json.loads(bad.read_text())
+    s["candidates"]["g1"]["verdict"] = "out"
+    bad.write_text(json.dumps(s))
+    rc, o = _run("agent-score", "--sessions", bench["sessions"], "--queries", bench["q"], "--judgments", bench["j"])
+    assert rc == 2 and "candidates.g1.verdict" in o["error"]["message"]
 
 
 def test_min_grade_and_perfect_system():
@@ -107,6 +183,8 @@ def test_cli_errors_and_blind_guard(bench):
     assert rc == 3 and o["error"]["code"] == "not_found"
     blind = bench["tmp"] / "gold_gen"
     blind.mkdir()
+    rc, o = run("agent-score", "--sessions", blind, "--queries", bench["q"], "--judgments", bench["j"])
+    assert rc == 2 and o["error"]["code"] == "blind_path"  # the sessions directory is guarded too
     bq = blind / "queries.jsonl"
     bq.write_text(bench["q"].read_text())
     rc, o = run("agent-score", "--sessions", bench["sessions"], "--queries", bq, "--judgments", bench["j"])

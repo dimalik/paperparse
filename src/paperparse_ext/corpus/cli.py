@@ -504,6 +504,12 @@ def _qe_model(a, corpus: Path, store) -> str | None:
     return have[0] if len(have) == 1 else None
 
 
+def _no_paths(text):
+    """``text`` without parenthesised notes that name environment variables or key files (never echoed)."""
+    import re
+    return re.sub(r"\s*\([^()]*(?:\.env|\.config|_KEY)[^()]*\)", "", text) if isinstance(text, str) else text
+
+
 def _local_first_embedder(a, corpus: Path, store, budget):
     """``(embedder, why, mode, degraded note, echo)`` under ``--query-embedder`` (PKG-183): the local-first
     ``query_embedder``; a hosted one only with ``allow-hosted``; none → bm25 with ``NO_LOCAL_QE``."""
@@ -521,7 +527,7 @@ def _local_first_embedder(a, corpus: Path, store, budget):
     except ValueError as e:
         echo["detail"] = f"{type(e).__name__}: {e}"
         return None, None, "bm25", NO_LOCAL_QE, echo
-    echo["source"], echo["detail"] = qe.source, qe.detail
+    echo["source"], echo["detail"] = qe.source, _no_paths(qe.detail)
     if qe.embedder is None or (qe.source != "local" and a.query_embedder != "allow-hosted"):
         echo["source"] = None if qe.embedder is None else f"{qe.source} (refused: --query-embedder local)"
         return None, None, "bm25", NO_LOCAL_QE, echo

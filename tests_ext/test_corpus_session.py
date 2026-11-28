@@ -34,18 +34,20 @@ def test_round_trip_and_exact_field_set(tmp_path):
     rec = S.add_candidates(tmp_path, "s1", _items("p1", "p2"), source="search", queries=["q one", "q two"])
     assert rec == {"round": 1, "new": ["p1", "p2"], "returned": ["p1", "p2"]}
     s = S.load(tmp_path, "s1")
-    assert s["rounds"] == [{"n": 1, "queries": ["q one", "q two"], "new_candidates": ["p1", "p2"]}]
+    assert s["rounds"] == [{"n": 1, "queries": ["q one", "q two"], "new_candidates": ["p1", "p2"], "seeds": []}]
     c = s["candidates"]["p1"]
     assert set(c) == {"first_round", "sources", "rrf", "judgments", "verdict", "title"}
     assert c["first_round"] == 1 and c["sources"] == ["search"] and c["judgments"] == {} and c["verdict"] is None
     S.add_candidates(tmp_path, "s1", [{"paper_id": "p3", "linked_by": [{"seed": "p1", "direction": "cites"}]},
                                       {"paper_id": "p2", "linked_by": [{"seed": "p1", "direction": "cited-by"}]}],
-                     source="expand", queries=[])
+                     source="expand", queries=[], seeds=["p1"])
     s = S.load(tmp_path, "s1")
     assert s["candidates"]["p3"]["sources"] == ["expand"] and s["candidates"]["p3"]["rrf"] is None
     assert s["candidates"]["p3"]["linked_by"] == [{"seed": "p1", "direction": "cites"}]
     assert s["candidates"]["p2"]["sources"] == ["search", "expand"] and s["candidates"]["p2"]["first_round"] == 1
-    assert s["rounds"][1] == {"n": 2, "queries": [], "new_candidates": ["p3"]}
+    assert s["rounds"][1] == {"n": 2, "queries": [], "new_candidates": ["p3"], "seeds": ["p1"]}
+    rec = S.add_candidates(tmp_path, "s1", [], source="expand", queries=[], seeds=["p1"], record_empty=False)
+    assert rec == {"round": None, "new": [], "returned": []} and len(S.load(tmp_path, "s1")["rounds"]) == 2
     assert json.loads((tmp_path / "sessions" / "s1" / "find.json").read_text()) == s
     assert not [p for p in (tmp_path / "sessions" / "s1").iterdir() if ".tmp-" in p.name]
 
@@ -66,8 +68,12 @@ def test_start_validation(tmp_path):
     with pytest.raises(S.BadInput) as e:
         S.start(tmp_path, "", CRIT, "a")
     assert e.value.extra["field"] == "need"
-    with pytest.raises(S.BadInput):
-        S.start(tmp_path, "x", CRIT, "../evil")
+    for bad in ("../evil", "ok\n", "-x", ".hidden", ""):
+        with pytest.raises(S.BadInput):
+            S.start(tmp_path, "x", CRIT, bad)
+    with pytest.raises(S.BadInput) as e:
+        S.start(tmp_path, "x", [{"id": "c1\n", "text": "a", "must": True}], "a")
+    assert e.value.extra["field"] == "criteria[0].id"
     _start(tmp_path, "dup")
     with pytest.raises(S.SessionError) as e:
         _start(tmp_path, "dup")
@@ -155,14 +161,90 @@ def test_suggest_stop_last_round_without_relevant(tmp_path):
     _judge_all(tmp_path, "s1", ["a"], REL)
     _judge_all(tmp_path, "s1", ["b"], OUT)
     assert S.stop_state(S.load(tmp_path, "s1"))["suggest_stop"] is False  # round 1 found a relevant paper
-    S.add_candidates(tmp_path, "s1", _items("c", "d"), source="expand", queries=[])
+    S.add_candidates(tmp_path, "s1", _items("c", "d"), source="expand", queries=[], seeds=["a"])
     _judge_all(tmp_path, "s1", ["c"], OUT)
     assert S.stop_state(S.load(tmp_path, "s1"))["suggest_stop"] is False  # d pending
     _judge_all(tmp_path, "s1", ["d"], {"topic": 1, "lang": 0, "data": 0})
     st = S.stop_state(S.load(tmp_path, "s1"))
     assert st == {"suggest_stop": True, "stop_reasons": ["last_round_no_relevant"], "last_round_complete": True}
-    S.add_candidates(tmp_path, "s1", [], source="search", queries=["nothing new"])  # an empty round adds nothing
-    assert S.stop_state(S.load(tmp_path, "s1"))["stop_reasons"] == ["last_round_no_relevant"]
+
+
+def test_stop_rule_uses_the_last_round_with_new_candidates_and_waits_for_pending(tmp_path):
+    _start(tmp_path)
+    S.add_candidates(tmp_path, "s1", _items("a", "b"), source="search", queries=["q"])
+    _judge_all(tmp_path, "s1", ["a"], REL)
+    _judge_all(tmp_path, "s1", ["b"], OUT)
+    # a search round that only re-shows nothing new does not decide: the last round with new candidates
+    # (round 1) found a relevant paper
+    S.add_candidates(tmp_path, "s1", [], source="search", queries=["nothing new"])
+    st = S.stop_state(S.load(tmp_path, "s1"))
+    assert st["suggest_stop"] is False and st["stop_reasons"] == []
+    # anything pending (even from an older round) suppresses last_round_no_relevant
+    S.add_candidates(tmp_path, "s1", _items("c"), source="search", queries=["q3"])
+    S.add_candidates(tmp_path, "s1", _items("d"), source="search", queries=["q4"])
+    _judge_all(tmp_path, "s1", ["d"], OUT)
+    assert S.stop_state(S.load(tmp_path, "s1"))["stop_reasons"] == []  # c (round 3) pending
+    _judge_all(tmp_path, "s1", ["c"], REL)
+    assert S.stop_state(S.load(tmp_path, "s1"))["stop_reasons"] == ["last_round_no_relevant"]  # round 4: d out
+
+
+def test_seeds_prefer_unexpanded_and_pending_view(tmp_path):
+    _start(tmp_path)
+    S.add_candidates(tmp_path, "s1", _items("a", "b", "c"), source="search", queries=["q"])
+    _judge_all(tmp_path, "s1", ["a"], REL)
+    _judge_all(tmp_path, "s1", ["b"], {"topic": 2, "lang": 2, "data": 2})
+    s = S.load(tmp_path, "s1")
+    assert S.choose_seeds(s) == ["b", "a"]
+    S.add_candidates(tmp_path, "s1", [{"paper_id": "d", "title": "D", "linked_by": [{"seed": "b", "direction": "cites"}]}],
+                     source="expand", queries=[], seeds=["b"])
+    _judge_all(tmp_path, "s1", ["c"], REL)
+    s = S.load(tmp_path, "s1")
+    assert S.choose_seeds(s) == ["a", "c", "b"] and S.choose_seeds(s, 2) == ["a", "c"]  # b already expanded
+    assert S.pending_view(s) == [{"paper_id": "d", "title": "D", "round": 2, "sources": ["expand"],
+                                  "linked_by": [{"seed": "b", "direction": "cites"}]}]
+
+
+def _broken(tmp_path, mutate):
+    _start(tmp_path, "v")
+    S.add_candidates(tmp_path, "v", _items("a", "b"), source="search", queries=["q"])
+    _judge_all(tmp_path, "v", ["a"], REL)
+    p = S.session_path(tmp_path, "v")
+    s = json.loads(p.read_text())
+    mutate(s)
+    p.write_text(json.dumps(s))
+    with pytest.raises(S.BadSession) as e:
+        S.load(tmp_path, "v")
+    assert e.value.exit_code == 2
+    return e.value.extra["field"]
+
+
+@pytest.mark.parametrize("mutate, field", [
+    (lambda s: s.pop("need"), "need"),
+    (lambda s: s.update(extra=1), "extra"),
+    (lambda s: s.update(schema="x/1"), "schema"),
+    (lambda s: s.update(criteria=[]), "criteria"),
+    (lambda s: s["criteria"][0].update(must="yes"), "criteria[0].must"),
+    (lambda s: s["rounds"][0].update(n=2), "rounds[0].n"),
+    (lambda s: s["rounds"][0].pop("seeds"), "rounds[0]"),
+    (lambda s: s["rounds"][0]["new_candidates"].append("zz"), "rounds[0].new_candidates"),
+    (lambda s: s["candidates"]["a"].update(first_round=3), "candidates.a.first_round"),
+    (lambda s: s["candidates"]["a"].update(verdict="maybe"), "candidates.a.verdict"),
+    (lambda s: s["candidates"]["a"].update(verdict="out"), "candidates.a.verdict"),
+    (lambda s: s["candidates"]["a"]["judgments"].update(topic=7), "candidates.a.judgments"),
+    (lambda s: s["candidates"]["b"].update(sources=["web"]), "candidates.b.sources"),
+    (lambda s: s["candidates"]["b"].update(rrf="x"), "candidates.b.rrf"),
+    (lambda s: s.update(rounds={}), "rounds"),
+])
+def test_validate_names_the_broken_field(tmp_path, mutate, field):
+    assert _broken(tmp_path, mutate) == field
+
+
+def test_non_utf8_session_file(tmp_path):
+    _start(tmp_path, "u")
+    S.session_path(tmp_path, "u").write_bytes(b"\xff\xfe{")
+    with pytest.raises(S.BadSession) as e:
+        S.load(tmp_path, "u")
+    assert e.value.extra["field"] == "file"
 
 
 def test_suggest_stop_after_five_rounds(tmp_path):
@@ -201,7 +283,7 @@ def test_summary_and_report(tmp_path):
     _judge_all(tmp_path, "s1", ["b"], {"topic": 2, "lang": 1, "data": 0})
     _judge_all(tmp_path, "s1", ["c"], {"topic": 1, "lang": 0, "data": 0})
     S.add_candidates(tmp_path, "s1", [{"paper_id": "d", "linked_by": [{"seed": "a", "direction": "cites"}]}],
-                     source="expand", queries=[])
+                     source="expand", queries=[], seeds=["a"])
     _judge_all(tmp_path, "s1", ["d"], REL)
     s = S.load(tmp_path, "s1")
     sm = S.summary(s, "s1")
@@ -214,8 +296,10 @@ def test_summary_and_report(tmp_path):
                                               "linked_by": [{"seed": "a", "direction": "cites"}]}
     assert rep["relevant"][0]["found_by"]["queries"] == ["q"] and rep["relevant"][0]["grades"] == REL
     assert [r["paper_id"] for r in rep["partial"]] == ["c"]
-    assert rep["rounds"] == [{"n": 1, "kind": "search", "queries": ["q"], "new_candidates": 3, "relevant": 2},
-                             {"n": 2, "kind": "expand", "queries": [], "new_candidates": 1, "relevant": 1}]
+    assert rep["rounds"] == [{"n": 1, "kind": "search", "queries": ["q"], "seeds": [], "new_candidates": 3,
+                              "relevant": 2},
+                             {"n": 2, "kind": "expand", "queries": [], "seeds": ["a"], "new_candidates": 1,
+                              "relevant": 1}]
     assert rep["stopped"] == {"reasons": ["agent"], "round": 2, "judged": 4}
     S.add_candidates(tmp_path, "s1", _items("e"), source="search", queries=["again"])
     assert S.load(tmp_path, "s1")["stopped"] is None  # a new round re-opens the session

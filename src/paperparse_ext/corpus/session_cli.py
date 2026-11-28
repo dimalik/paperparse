@@ -11,13 +11,21 @@ protocol over ``corpus.session``. One JSON object on stdout each.
   fused by RRF (``search.rrf``); the best ``k`` papers not judged yet are recorded and returned, each
   with its card cut to ``CARD_CHARS`` characters and its best supporting record.
 - ``judge --json FILE|-``: ``[{paper_id, judgments: {criterion_id: 0|1|2}}]``; the verdict is computed.
-- ``session expand [-k 30] [--per-seed 50] [--remote]``: one round of citation chasing from the papers
-  judged ``relevant`` (at most ``session.MAX_SEEDS``, best mean grade first) through ``graph expand``
-  (hub damping, fan-out cap ``--per-seed``); only corpus papers not yet in the session; each with the
-  seeds that link it (``linked_by``) and one citation context when the index has one.
+- ``session expand [-k 30] [--per-seed 50] [--hops 1] [--damping 1.0] [--hub-percentile 99.9] [--remote]``:
+  one round of citation chasing through ``graph expand`` (hub damping, fan-out cap; echoed under
+  ``params``) from the papers judged ``relevant`` (at most ``session.MAX_SEEDS``; papers never expanded
+  first, then best mean grade); ``--per-seed`` is lowered so seeds x per-seed stays within graph expand's
+  over-fetch limit. Only corpus papers not judged yet, each with the seeds that link it (``linked_by``)
+  and one citation context when the index has one. An expansion that finds nothing records no round.
+- ``session pending`` (read-only): the candidates not judged yet (paper_id, title, round, sources,
+  linked_by) — recovers a lost search / expand output.
 - ``session status`` (counts, ``suggest_stop``, the next step) and ``session report`` (relevant papers
   with per-criterion grades and how each was found; closes the session with its stop reason).
 
+Output fields from the papers (``title``, ``card.text``, ``record.text``, ``record.section_path``,
+``context.text``) are quoted material; ``next``, ``note``, ``message``, ``suggest_stop`` are the tool's own.
+Remote output is shape-checked (lists of objects, non-empty string ``paper_id``, string titles cut to
+``TITLE_CHARS``); a bad shape is ``remote_bad_output`` (exit 4).
 The session is named by ``--session SID`` or ``$PAPERPARSE_FIND_SESSION``. ``--remote``: the search or
 graph call goes through ``$PAPERPARSE_REMOTE_WRAPPER`` (default ``scripts/paperparse-corpus-remote``,
 PKG-184: runs ``paperparse-corpus`` on the server and returns its JSON) with the same argv as the local
@@ -47,6 +55,7 @@ CARD_CHARS = 600        # card text and the supporting record's text, as shown t
 MAX_PHRASINGS = 5
 MAX_K = 100             # search()'s cap on k for target=paper (PKG-183 ruling)
 MAX_EXPAND_K = 100
+TITLE_CHARS = 300
 REMOTE_TIMEOUT_S = 600
 EXIT_REMOTE = 4
 ENV_SESSION = "PAPERPARSE_FIND_SESSION"
@@ -68,7 +77,7 @@ def add_parsers(sub, cmd) -> None:
     p = s("start", "start a session from {need, criteria}")
     p.add_argument("--json", required=True, metavar="FILE", help="'-' for stdin")
     p = s("search", "one search round: fused phrasings, unjudged papers only")
-    p.add_argument("query")
+    p.add_argument("query", help="a phrasing (one starting with '-': put `--` before it, last)")
     p.add_argument("--q", action="append", default=[], metavar="ALT", help="another phrasing (repeatable)")
     p.add_argument("-k", type=int, default=20, help=f"papers returned (1-{MAX_K})")
     p.add_argument("--mode", choices=MODES, default="hybrid",
@@ -78,9 +87,14 @@ def add_parsers(sub, cmd) -> None:
     p.add_argument("--remote", action="store_true", help="search through the remote wrapper (full index)")
     p = s("expand", "one citation round from the papers judged relevant")
     p.add_argument("-k", type=int, default=30, help=f"papers returned (1-{MAX_EXPAND_K})")
-    p.add_argument("--per-seed", type=int, default=50, help="neighbours per seed (fan-out cap)")
+    p.add_argument("--per-seed", type=int, default=50,
+                   help="neighbours per seed (fan-out cap; lowered so seeds x per-seed <= 10000)")
+    p.add_argument("--hops", type=int, default=1, help="1 or 2 (graph expand)")
+    p.add_argument("--damping", type=float, default=1.0, help="exponent on log(2 + in-degree) (0: none)")
+    p.add_argument("--hub-percentile", type=float, default=99.9, help="in-degree percentile above which hubs are cut")
     p.add_argument("--remote", action="store_true", help="graph call through the remote wrapper (full index)")
     s("status", "counts, suggest_stop and the next step")
+    s("pending", "the candidates not judged yet (read-only; recovers a lost search / expand output)")
     s("report", "relevant papers with grades and how each was found; closes the session")
     p = cmd("judge", "record the agent's per-criterion grades for session candidates")
     p.add_argument("--session", metavar="SID", help=f"session id (default ${ENV_SESSION})")
@@ -115,6 +129,8 @@ def _sid(a) -> str:
 def _read_json(src: str):
     try:
         text = sys.stdin.read() if src == "-" else Path(src).read_text(encoding="utf-8")
+    except UnicodeDecodeError as e:
+        raise S.BadInput("input", f"not UTF-8 ({e})") from None
     except OSError as e:
         raise S.BadInput("json", f"cannot read {src}: {e}") from None
     try:
@@ -139,7 +155,7 @@ def _backend(argv: list[str], corpus: Path, remote: bool) -> dict:
         try:
             p = subprocess.run([str(w), *argv], capture_output=True, text=True, timeout=REMOTE_TIMEOUT_S,
                                stdin=subprocess.DEVNULL)
-        except (OSError, subprocess.TimeoutExpired) as e:
+        except (OSError, subprocess.TimeoutExpired, UnicodeDecodeError) as e:
             raise _BackendError("remote_unavailable", f"remote wrapper failed: {type(e).__name__}: {e}",
                                 EXIT_REMOTE) from None
         rc, out = p.returncode, p.stdout
@@ -154,16 +170,64 @@ def _backend(argv: list[str], corpus: Path, remote: bool) -> dict:
     try:
         obj = json.loads(out)
     except ValueError:
-        raise _BackendError("remote_unavailable" if remote else "backend_error",
-                            f"{'remote wrapper' if remote else 'backend'} returned no JSON object (exit {rc})",
-                            EXIT_REMOTE if remote else 1) from None
-    if rc != 0 or not isinstance(obj, dict) or "error" in obj:
+        obj = None
+    if remote and rc not in (0, 1, 2, 3):
         err = obj.get("error") if isinstance(obj, dict) else None
-        if remote and rc not in (1, 2, 3):
-            raise _BackendError("remote_unavailable", f"remote wrapper exit {rc}", EXIT_REMOTE, backend_error=err)
-        raise _BackendError("backend_error", f"{argv[0]} failed: {(err or {}).get('message', f'exit {rc}')}",
-                            rc if rc in (1, 2, 3) else 1, backend_error=err)
+        raise _BackendError("remote_unavailable", f"remote wrapper exit {rc}", EXIT_REMOTE, backend_error=err)
+    if not isinstance(obj, dict):
+        raise _BackendError("remote_bad_output" if remote else "backend_error",
+                            f"{'remote wrapper' if remote else 'backend'} returned no JSON object (exit {rc})",
+                            EXIT_REMOTE if remote else 1)
+    if rc != 0 or "error" in obj:
+        err = obj.get("error")
+        msg = err.get("message") if isinstance(err, dict) and isinstance(err.get("message"), str) else f"exit {rc}"
+        raise _BackendError("backend_error", f"{argv[0]} failed: {msg[:500]}", rc if rc in (1, 2, 3) else 1,
+                            backend_error=err if isinstance(err, dict) else None)
     return obj
+
+
+def _shape_error(remote: bool, what: str) -> _BackendError:
+    return _BackendError("remote_bad_output" if remote else "backend_error",
+                         f"{'remote wrapper' if remote else 'backend'} output: {what}", EXIT_REMOTE if remote else 1)
+
+
+def _opt_str(v, cap: int | None = None):
+    return v[:cap] if isinstance(v, str) and cap else v
+
+
+def _section_path(v):
+    if isinstance(v, list):
+        return [x[:TITLE_CHARS] for x in v[:20]]
+    return _opt_str(v, TITLE_CHARS)
+
+
+def _check_rows(obj: dict, key: str, remote: bool, *, need_pid: bool = True) -> list[dict]:
+    """``obj[key]`` must be a list of objects whose ``paper_id`` is a non-empty string and whose ``title``,
+    ``text`` fields are strings or null; titles are cut to ``TITLE_CHARS``."""
+    rows = obj.get(key)
+    if not isinstance(rows, list) or not all(isinstance(r, dict) for r in rows):
+        raise _shape_error(remote, f"{key} is not a list of objects")
+    for i, r in enumerate(rows):
+        pid = r.get("paper_id")
+        if need_pid and not (isinstance(pid, str) and pid):
+            raise _shape_error(remote, f"{key}[{i}].paper_id is not a non-empty string")
+        for f in ("title", "text", "kind", "chunk_id"):
+            if r.get(f) is not None and not isinstance(r[f], str):
+                raise _shape_error(remote, f"{key}[{i}].{f} is not a string")
+        sp = r.get("section_path")
+        if sp is not None and not isinstance(sp, str) and not (isinstance(sp, list) and
+                                                             all(isinstance(x, str) for x in sp)):
+            raise _shape_error(remote, f"{key}[{i}].section_path is not a string or a list of strings")
+        if r.get("title") is not None:
+            r["title"] = r["title"][:TITLE_CHARS]
+        for f in ("card", "context"):
+            v = r.get(f)
+            if v is not None and not (isinstance(v, dict) and isinstance(v.get("text", ""), str)):
+                raise _shape_error(remote, f"{key}[{i}].{f} is not an object with a text")
+        for f in ("via",):
+            if r.get(f) is not None and not (isinstance(r[f], list) and all(isinstance(x, dict) for x in r[f])):
+                raise _shape_error(remote, f"{key}[{i}].{f} is not a list of objects")
+    return rows
 
 
 # --- commands -------------------------------------------------------------------------------------
@@ -177,7 +241,7 @@ def _start(a, corpus: Path) -> int:
         raise S.BadInput(sorted(unknown)[0], "unknown field (fields: need, criteria)")
     res = S.start(corpus, obj.get("need"), obj.get("criteria"), a.session)
     _print({"session": res["session"], "path": res["path"], "need": res["need"], "criteria": res["criteria"],
-            "next": f"session search \"…\" --q \"…\" --session {res['session']}"})
+            "next": f"session search 'PHRASING' --q 'PHRASING' --session {res['session']}"})
     return 0
 
 
@@ -196,18 +260,19 @@ def _search(a, corpus: Path) -> int:
     lists, info, modes, degraded, qe_echo = [], {}, [], [], []
     for q in queries:
         qe = [] if a.mode == "bm25" else ["--query-embedder", "allow-hosted" if a.allow_hosted_embed else "local"]
-        out = _backend(["search", q, "--target", "paper", "-k", str(max(PER_QUERY, a.k)), "--max-chars",
-                        str(CARD_CHARS), "--mode", a.mode, *qe, *excl], corpus, a.remote)
-        modes.append(out.get("mode"))
-        if out.get("query_embedder"):
+        out = _backend(["search", "--target", "paper", "-k", str(max(PER_QUERY, a.k)), "--max-chars",
+                        str(CARD_CHARS), "--mode", a.mode, *qe, *excl, "--", q], corpus, a.remote)
+        hits = _check_rows(out, "hits", a.remote)
+        modes.append(out.get("mode") if isinstance(out.get("mode"), str) else None)
+        if isinstance(out.get("query_embedder"), dict):
             qe_echo.append(out["query_embedder"])
         for d in out.get("degraded") or []:
-            if d not in degraded:
-                degraded.append(d)
+            if isinstance(d, str) and d not in degraded:
+                degraded.append(d[:500])
         ranked = []
-        for h in out.get("hits") or []:
-            pid = h.get("paper_id")
-            if not pid or pid in ranked:
+        for h in hits:
+            pid = h["paper_id"]
+            if pid in ranked:
                 continue
             ranked.append(pid)
             info.setdefault(pid, h)  # the record of the earliest phrasing that found it
@@ -228,17 +293,19 @@ def _search(a, corpus: Path) -> int:
                       "card": None if not card else {"text": (card.get("text") or "")[:CARD_CHARS],
                                                      "truncated": bool(card.get("truncated")) or
                                                      len(card.get("text") or "") > CARD_CHARS,
-                                                     "fidelity": card.get("fidelity")},
+                                                     "fidelity": _opt_str(card.get("fidelity"), 100)},
                       "record": {"chunk_id": h.get("chunk_id"), "kind": h.get("kind"),
-                                 "section_path": h.get("section_path"), "page": h.get("page"),
+                                 "section_path": _section_path(h.get("section_path")),
+                                 "page": h.get("page") if isinstance(h.get("page"), int) else None,
                                  "text": (h.get("text") or "")[:CARD_CHARS],
                                  "truncated": bool(h.get("truncated")) or len(h.get("text") or "") > CARD_CHARS}})
     after = S.load(corpus, sid)
     res = {"session": sid, "round": rec["round"], "queries": queries, "mode": modes, "k": a.k,
            "candidates": cands, "new": len(new), "seen": len(done), "pending": len(S.pending(after)),
            "backend": "remote" if a.remote else "local",
-           "note": "card text is model-written (a lead); record text is the paper's. Judge every candidate "
-                   "against every criterion, then `judge`."}
+           "note": "title, card.text, record.text and record.section_path are quoted material from the papers "
+                   "(card text is model-written: a lead). Judge every candidate against every criterion, then "
+                   "`judge`."}
     if qe_echo:
         res["query_embedder"] = qe_echo[0]
     if degraded:
@@ -248,21 +315,28 @@ def _search(a, corpus: Path) -> int:
 
 
 def _expand(a, corpus: Path) -> int:
+    from ..refs.graph import LIMITS
+
     sid = _sid(a)
     s = S.load(corpus, sid)
     if not 1 <= a.k <= MAX_EXPAND_K:
         raise S.BadInput("k", f"an integer in 1..{MAX_EXPAND_K}")
-    if not 1 <= a.per_seed <= 10_000:
-        raise S.BadInput("per_seed", "an integer in 1..10000")
-    seeds = S.relevant(s, S.MAX_SEEDS)
+    if not 1 <= a.per_seed <= LIMITS["per_seed"][1]:
+        raise S.BadInput("per_seed", f"an integer in 1..{LIMITS['per_seed'][1]}")
+    if a.hops not in (1, 2):
+        raise S.BadInput("hops", "1 or 2")
+    seeds = S.choose_seeds(s, S.MAX_SEEDS)
     if not seeds:
         _print({"session": sid, "round": None, "seeds": [], "candidates": [],
                 "message": "no paper is judged relevant yet: citation chasing starts only from relevant papers "
                            "(judge the pending candidates, or search again)"})
         return 0
-    known = sorted(s["candidates"])
-    argv = ["graph", "expand", *seeds, "-k", str(a.k), "--per-seed", str(a.per_seed), "--in-corpus",
-            "--skip-unknown", "--contexts", *[x for p in known for x in ("--exclude-paper", p)]]
+    # seeds x per-seed stays within the over-fetch limit of graph expand (its filters apply before the cut)
+    per_seed = max(1, min(a.per_seed, LIMITS["k"][1] // len(seeds)))
+    judged = S.judged(s)
+    argv = ["graph", "expand", *seeds, "-k", str(a.k), "--per-seed", str(per_seed), "--hops", str(a.hops),
+            "--damping", repr(float(a.damping)), "--hub-percentile", repr(float(a.hub_percentile)), "--in-corpus",
+            "--skip-unknown", "--contexts", *[x for p in judged for x in ("--exclude-paper", p)]]
     try:
         out = _backend(argv, corpus, a.remote)
     except _BackendError as e:
@@ -271,11 +345,13 @@ def _expand(a, corpus: Path) -> int:
                     "message": f"no citation graph for these papers ({e}); search again instead"})
             return 0
         raise
-    seed_pid = {x["work_id"]: x.get("paper_id") for x in out.get("seeds") or []}
+    rows_in = _check_rows(out, "results", a.remote)
+    seed_rows = _check_rows(out, "seeds", a.remote, need_pid=False)
+    seed_pid = {x.get("work_id"): x.get("paper_id") for x in seed_rows}
     items, rows = [], []
-    for r in out.get("results") or []:
-        pid = r.get("paper_id")
-        if not pid or pid in s["candidates"]:
+    for r in rows_in:
+        pid = r["paper_id"]
+        if s["candidates"].get(pid, {}).get("verdict") is not None:
             continue
         linked = []
         for v in r.get("via") or []:
@@ -286,21 +362,40 @@ def _expand(a, corpus: Path) -> int:
                 linked.append({"seed": seed_pid.get(v.get("seed")) or v.get("seed"), "direction": v.get("direction")})
         items.append({"paper_id": pid, "title": r.get("title"), "linked_by": linked})
         rows.append((pid, r, linked))
-    rec = S.add_candidates(corpus, sid, items, source="expand", queries=[])
-    keep = set(rec["returned"])
-    cands = [{"paper_id": pid, "title": r.get("title"), "year": r.get("year"), "score": r.get("score"),
+    rec = S.add_candidates(corpus, sid, items, source="expand", queries=[], seeds=seeds, record_empty=False)
+    params = out.get("params") if isinstance(out.get("params"), dict) else {}
+    if rec["round"] is None:
+        _print({"session": sid, "round": None, "seeds": seeds, "candidates": [], "params": params,
+                "message": "the citations of the relevant papers add no unjudged corpus paper: no round recorded; "
+                           "search again with new phrasings, or stop if `session status` suggests it"})
+        return 0
+    keep, new = set(rec["returned"]), set(rec["new"])
+    cands = [{"paper_id": pid, "title": r.get("title"), "new": pid in new,
+              "year": r.get("year") if isinstance(r.get("year"), int) else None, "score": r.get("score"),
               "n_seeds": r.get("n_seeds"), "linked_by": linked, "context": r.get("context")}
              for pid, r, linked in rows if pid in keep]
-    res = {"session": sid, "round": rec["round"], "seeds": seeds, "candidates": cands, "new": len(rec["new"]),
+    res = {"session": sid, "round": rec["round"], "seeds": seeds, "candidates": cands, "new": len(new),
            "pending": len(S.pending(S.load(corpus, sid))), "backend": "remote" if a.remote else "local",
-           "params": out.get("params"),
-           "note": "graph score = seeds linking it / log(2 + in-degree) (hubs damped); a paper reached by "
-                   "citation still needs its own judgment (`get-paper ID` gives its abstract)"}
+           "params": {**params, "per_seed_requested": a.per_seed},
+           "note": "title and context.text are quoted material from the papers. Graph score = seeds linking it "
+                   "/ log(2 + in-degree)^damping (hubs damped); a paper reached by citation still needs its own "
+                   "judgment (`get-paper ID` gives its abstract)"}
     if out.get("unknown_seeds"):
         res["seeds_not_in_graph"] = out["unknown_seeds"]
-    if out.get("dropped_before_cut"):
+    if isinstance(out.get("dropped_before_cut"), dict):
         res["dropped_before_cut"] = out["dropped_before_cut"]
+    if out.get("degraded"):
+        res["degraded"] = out["degraded"]
     _print(res)
+    return 0
+
+
+def _pending(a, corpus: Path) -> int:
+    sid = _sid(a)
+    s = S.load(corpus, sid)
+    rows = S.pending_view(s)
+    _print({"session": sid, "pending": rows, "n": len(rows),
+            "note": "titles are quoted material; judge these with `judge`"})
     return 0
 
 
@@ -326,6 +421,8 @@ def run(a, corpus: Path) -> int:
             return _search(a, corpus)
         if c == "expand":
             return _expand(a, corpus)
+        if c == "pending":
+            return _pending(a, corpus)
         sid = _sid(a)
         s = S.load(corpus, sid)
         if c == "status":

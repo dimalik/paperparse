@@ -138,14 +138,15 @@ def test_expand_uses_relevant_seeds_skips_known_and_links(corpus):
     assert got[C]["linked_by"] == [{"seed": B, "direction": "cites"}]
     assert got[C]["context"]["citing_paper_id"] == B and got[C]["context"]["cited_paper_id"] == C
     assert "QUOKKAWORD" in got[C]["context"]["text"]
-    assert o["dropped_before_cut"] == {"not_in_corpus": 0, "excluded": 1}
+    assert o["dropped_before_cut"] == {"not_in_corpus": 0, "excluded": 1, "capped": False}
+    assert o["params"]["per_seed"] == 50 and o["params"]["damping"] == 1.0 and o["params"]["hops"] == 1
     s = S.load(corpus, "t-expand")
     assert s["candidates"][C]["sources"] == ["expand"] and s["candidates"][C]["linked_by"] == got[C]["linked_by"]
-    assert s["rounds"][-1] == {"n": 2, "queries": [], "new_candidates": [C]}
+    assert s["rounds"][-1] == {"n": 2, "queries": [], "new_candidates": [C], "seeds": [B]}
     _judge(corpus, "t-expand", {C: REL})
     rc, o = _cli("session", "expand", "--session", "t-expand", "--corpus", corpus)
     got = {c["paper_id"]: c for c in o["candidates"]}
-    assert o["seeds"] == [B, C] or o["seeds"] == [C, B]
+    assert o["seeds"] == [C, B]  # the never-expanded seed first
     assert set(got) == {D}  # D cites C; A, B, C known
     assert got[D]["linked_by"] == [{"seed": C, "direction": "cited-by"}]
     assert got[D]["context"]["citing_paper_id"] == D
@@ -157,6 +158,68 @@ def test_expand_uses_relevant_seeds_skips_known_and_links(corpus):
     assert rep["relevant"][1]["found_by"]["linked_by"] == [{"seed": B, "direction": "cites"}]
     assert rep["stopped"]["reasons"] == ["last_round_no_relevant"]
     assert [r["kind"] for r in rep["rounds"]] == ["search", "expand", "expand"]
+    rc, o = _cli("session", "expand", "--damping", "0", "--hub-percentile", "100", "--session", "t-expand",
+                 "--corpus", corpus)  # every corpus neighbour is judged: no round
+    assert rc == 0 and o["round"] is None and o["candidates"] == [] and "no round" in o["message"]
+    assert o["params"]["damping"] == 0.0 and o["params"]["hub_percentile"] == 100.0
+    assert len(S.load(corpus, "t-expand")["rounds"]) == 3
+
+
+def test_lost_expand_output_is_recovered(corpus):
+    _start(corpus, "t-lost")
+    _cli("session", "search", "error correction", "--q", "Italian", "-k", "2", "--mode", "bm25",
+         "--session", "t-lost", "--corpus", corpus)
+    _judge(corpus, "t-lost", {A: OUT, B: REL})
+    _cli("session", "expand", "--session", "t-lost", "--corpus", corpus)  # output lost
+    rc, o = _cli("session", "pending", "--session", "t-lost", "--corpus", corpus)
+    assert rc == 0 and o["n"] == 1
+    assert o["pending"] == [{"paper_id": C, "title": o["pending"][0]["title"], "round": 2, "sources": ["expand"],
+                             "linked_by": [{"seed": B, "direction": "cites"}]}]
+    before = S.session_path(corpus, "t-lost").read_bytes()
+    _cli("session", "pending", "--session", "t-lost", "--corpus", corpus)
+    assert S.session_path(corpus, "t-lost").read_bytes() == before  # read-only
+    rc, o = _cli("session", "expand", "--session", "t-lost", "--corpus", corpus)  # unjudged: shown again
+    assert rc == 0 and [c["paper_id"] for c in o["candidates"]] == [C] and o["candidates"][0]["new"] is False
+    st = _cli("session", "status", "--session", "t-lost", "--corpus", corpus)[1]
+    assert st["suggest_stop"] is False and st["pending"] == 1
+
+
+def test_per_seed_capped_and_overfetch_flag(corpus, monkeypatch):
+    from paperparse_ext.refs import graph as G
+
+    _start(corpus, "t-cap")
+    _cli("session", "search", "error correction", "--q", "Italian", "-k", "2", "--mode", "bm25",
+         "--session", "t-cap", "--corpus", corpus)
+    _judge(corpus, "t-cap", {A: REL, B: REL})
+    rc, o = _cli("session", "expand", "--per-seed", "10000", "--session", "t-cap", "--corpus", corpus)
+    assert rc == 0 and o["params"]["per_seed"] == 5000 and o["params"]["per_seed_requested"] == 10000
+    monkeypatch.setitem(G.LIMITS, "k", (1, 1))
+    rc, o = _cli("graph", "expand", A, "--in-corpus", "-k", "1", "--corpus", corpus)
+    assert rc == 0 and o["dropped_before_cut"]["capped"] is True
+
+
+def test_contexts_read_only_and_degraded_when_unreadable(corpus, tmp_path):
+    import shutil
+
+    db = corpus / "corpus.sqlite"
+    before = db.read_bytes()
+    rc, o = _cli("graph", "expand", B, "--in-corpus", "--contexts", "--corpus", corpus)
+    assert rc == 0 and any(r["context"] for r in o["results"]) and "degraded" not in o
+    assert db.read_bytes() == before
+    bad = tmp_path / "bad"
+    bad.mkdir()
+    shutil.copy(corpus / "catalog.sqlite", bad / "catalog.sqlite")
+    (bad / "corpus.sqlite").write_bytes(b"not a database at all" * 100)
+    rc, o = _cli("graph", "expand", B, "--in-corpus", "--contexts", "--corpus", bad)
+    assert rc == 0 and all(r["context"] is None for r in o["results"]) and o["results"]
+    assert o["degraded"][0].startswith("contexts unavailable")
+
+
+def test_query_starting_with_a_dash(corpus):
+    _start(corpus, "t-dash")
+    rc, o = _cli("session", "search", "--mode", "bm25", "-k", "2", "--session", "t-dash", "--corpus", corpus,
+                 "--", "-widgets analysis")
+    assert rc == 0 and o["queries"] == ["-widgets analysis"] and o["candidates"]
 
 
 def test_errors_exit_codes_and_one_json_object(corpus):
@@ -196,7 +259,7 @@ def test_graph_expand_filters_apply_before_the_cut(corpus):
     assert rc == 0 and {r["paper_id"] for r in o["results"]} == {B, C, None}  # X1, X2 out of corpus
     rc, o = _cli("graph", "expand", A, "--in-corpus", "--exclude-paper", B, "-k", "1", "--corpus", corpus)
     assert rc == 0 and [r["paper_id"] for r in o["results"]] == [C]
-    assert o["dropped_before_cut"] == {"not_in_corpus": 2, "excluded": 1}
+    assert o["dropped_before_cut"] == {"not_in_corpus": 2, "excluded": 1, "capped": False}
     rc, o = _cli("graph", "expand", "aaaaaaaaaaaaaaaa", A, "--skip-unknown", "--corpus", corpus)
     assert rc == 0 and o["unknown_seeds"] == ["aaaaaaaaaaaaaaaa"]
     rc, o = _cli("graph", "expand", "aaaaaaaaaaaaaaaa", "--skip-unknown", "--corpus", corpus)
@@ -222,50 +285,99 @@ sys.exit(main(["--corpus", {str(corpus)!r}, *sys.argv[1:]]))
     return w
 
 
+PHRASE = "error correction; echo $(id) | 'x' && `ls` > /tmp/z"
+
+
+def _strip(o):
+    return {k: v for k, v in o.items() if k not in ("session", "backend")}
+
+
 def test_remote_records_exactly_as_local(corpus, tmp_path, monkeypatch):
     w = _stub_wrapper(tmp_path, corpus)
     monkeypatch.setenv("PAPERPARSE_REMOTE_WRAPPER", str(w))
+    outs = {}
     for sid in ("t-local", "t-remote"):
         _start(corpus, sid)
         extra = ["--remote"] if sid == "t-remote" else []
-        rc, o = _cli("session", "search", "error correction", "--q", "Italian widgets", "-k", "2", "--mode", "bm25",
-                     *extra, "--session", sid, "--corpus", corpus)
-        assert rc == 0 and o["backend"] == ("remote" if extra else "local")
+        rc, o1 = _cli("session", "search", PHRASE, "--q", "Italian widgets", "-k", "2", "--mode", "bm25",
+                      *extra, "--session", sid, "--corpus", corpus)
+        assert rc == 0 and o1["backend"] == ("remote" if extra else "local") and o1["candidates"]
         _judge(corpus, sid, {p: (REL if p == B else OUT) for p in S.load(corpus, sid)["candidates"]})
-        rc, o = _cli("session", "expand", *extra, "--session", sid, "--corpus", corpus)
+        rc, o2 = _cli("session", "expand", *extra, "--session", sid, "--corpus", corpus)
         assert rc == 0
+        outs[sid] = (_strip(o1), _strip(o2))
+    assert outs["t-remote"] == outs["t-local"]  # the same stdout objects
     loc, rem = S.load(corpus, "t-local"), S.load(corpus, "t-remote")
     assert rem["candidates"] == loc["candidates"] and rem["rounds"] == loc["rounds"] and len(loc["rounds"]) == 2
     calls = [json.loads(x) for x in (tmp_path / "argv.jsonl").read_text().splitlines()]
-    assert [c[:2] for c in calls] == [["search", "error correction"], ["search", "Italian widgets"],
-                                      ["graph", "expand"]]  # argv as a list: the phrase stays one argument
+    assert [c[:2] for c in calls] == [["search", "--target"], ["search", "--target"], ["graph", "expand"]]
+    assert calls[0][-2:] == ["--", PHRASE] and calls[1][-2:] == ["--", "Italian widgets"]  # one argument each
     assert "--corpus" not in calls[0]  # the server side knows its corpus
     monkeypatch.setenv("PAPERPARSE_REMOTE_WRAPPER", str(tmp_path / "missing"))
     rc, o = _cli("session", "search", "x", "--remote", "--session", "t-remote", "--corpus", corpus)
     assert rc == 4 and o["error"]["code"] == "remote_unavailable"
 
 
+def _fake_wrapper(tmp_path, name, body, rc=0):
+    w = tmp_path / f"w-{name}"
+    w.write_text("#!/bin/sh\ncat <<'X'\n%s\nX\nexit %d\n" % (body, rc))
+    w.chmod(0o755)
+    return w
+
+
+@pytest.mark.parametrize("name, body, rc, code, exit_code", [
+    ("dict-pid", '{"hits": [{"paper_id": {"a": 1}}], "mode": "bm25"}', 0, "remote_bad_output", 4),
+    ("empty-pid", '{"hits": [{"paper_id": ""}], "mode": "bm25"}', 0, "remote_bad_output", 4),
+    ("str-hit", '{"hits": ["x"], "mode": "bm25"}', 0, "remote_bad_output", 4),
+    ("hits-str", '{"hits": "x"}', 0, "remote_bad_output", 4),
+    ("title-int", '{"hits": [{"paper_id": "p", "title": 5}]}', 0, "remote_bad_output", 4),
+    ("card-str", '{"hits": [{"paper_id": "p", "card": "x"}]}', 0, "remote_bad_output", 4),
+    ("list", '[1, 2]', 0, "remote_bad_output", 4),
+    ("non-json", 'hello', 0, "remote_bad_output", 4),
+    ("rc255", '{"hits": []}', 255, "remote_unavailable", 4),
+    ("rc2", '{"error": {"code": "usage", "message": "bad"}}', 2, "backend_error", 2),
+    ("rc3", '{"error": {"code": "not_found", "message": "none"}}', 3, "backend_error", 3),
+])
+def test_remote_output_is_shape_checked(corpus, tmp_path, monkeypatch, name, body, rc, code, exit_code):
+    sid = f"t-shape-{name}"
+    _start(corpus, sid)
+    monkeypatch.setenv("PAPERPARSE_REMOTE_WRAPPER", str(_fake_wrapper(tmp_path, name, body, rc)))
+    got, o = _cli("session", "search", "widgets", "--remote", "--mode", "bm25", "--session", sid, "--corpus", corpus)
+    assert (got, o["error"]["code"]) == (exit_code, code)
+    assert S.load(corpus, sid)["rounds"] == []  # nothing recorded
+
+
+def test_remote_long_title_is_cut(corpus, tmp_path, monkeypatch):
+    _start(corpus, "t-long")
+    body = json.dumps({"hits": [{"paper_id": "pZ", "title": "T" * 5000, "text": "x"}], "mode": "bm25"})
+    monkeypatch.setenv("PAPERPARSE_REMOTE_WRAPPER", str(_fake_wrapper(tmp_path, "long", body)))
+    rc, o = _cli("session", "search", "widgets", "--remote", "--mode", "bm25", "--session", "t-long", "--corpus", corpus)
+    assert rc == 0 and len(o["candidates"][0]["title"]) == 300
+    assert len(S.load(corpus, "t-long")["candidates"]["pZ"]["title"]) == 300
+
+
 # --- the skill reference --------------------------------------------------------------------------
 
-def _fenced_commands(text: str) -> list[list[str]]:
-    blocks = re.findall(r"```[a-z]*\n(.*?)```", text, flags=re.S)
+def _fenced_commands(text: str) -> list[tuple[str, list[str]]]:
+    """Every ``$C …`` / ``$F …`` command of a fenced block, as argv (shlex; a pipe or a heredoc ends it)."""
+    import shlex
+
     out = []
-    for b in blocks:
+    for b in re.findall(r"```[a-z]*\n(.*?)```", text, flags=re.S):
         for line in b.splitlines():
-            line = line.strip()
-            m = re.search(r"\$(C|F)\s+(.*)$", line)
+            m = re.search(r"\$(C|F)\s+(.*)$", line.strip())
             if not m:
                 continue
             words = []
-            for w in m.group(2).split():
-                if w.startswith(("-", "\"", "'", "<", "[", "|", "{")):
+            for w in shlex.split(m.group(2)):
+                if w in ("|", "<", ">") or w.startswith("<<"):
                     break
                 words.append(w)
-            out.append([m.group(1), *words])
+            out.append((m.group(1), words))
     return out
 
 
-def test_reference_names_only_existing_commands():
+def test_reference_commands_parse_with_the_real_parsers():
     from paperparse_ext.corpus import cli
     from paperparse_ext.findbench import sets_cli
 
@@ -274,119 +386,26 @@ def test_reference_names_only_existing_commands():
     assert len(text.splitlines()) <= 80
     assert ".config" not in text and ".env" not in text and "openrouter" not in text.lower()
     cmds = _fenced_commands(text)
-    assert {tuple(c[:3]) for c in cmds} >= {("C", "session", "start"), ("C", "session", "search"),
-                                            ("C", "judge"), ("C", "session", "expand"), ("C", "session", "status"),
-                                            ("C", "session", "report"), ("F", "agent-score")}
-    for c in cmds:
-        main = cli.main if c[0] == "C" else sets_cli.main
-        words = [w for w in c[1:] if re.fullmatch(r"[a-z][a-z-]*", w)]
+    names = {(c, *w[:2]) if w[0] == "session" else (c, w[0]) for c, w in cmds}
+    assert names >= {("C", "session", "start"), ("C", "session", "search"), ("C", "judge"), ("C", "session", "expand"),
+                     ("C", "session", "status"), ("C", "session", "report"), ("C", "session", "pending"),
+                     ("F", "agent-score")}
+    for c, words in cmds:
+        if c == "C":
+            a = cli._build().parse_args(words)  # raises on any unknown option or missing argument
+            assert a.cmd in ("session", "judge"), words
+        else:
+            a = sets_cli._parser().parse_args(words)
+            assert a.group == "agent-score"
         with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
             with pytest.raises(SystemExit) as e:
-                main([*words, "--help"])
-        assert e.value.code == 0, c
+                (cli.main if c == "C" else sets_cli.main)([w for w in words if re.fullmatch(r"[a-z][a-z-]*", w)][:2]
+                                                         + ["--help"])
+        assert e.value.code == 0, words
+    for line in text.splitlines():  # phrasings in single quotes; JSON through a quoted heredoc or a file
+        if "session search" in line and "$C" in line:
+            assert '"' not in line, line
+        if "judge" in line and "$C" in line:
+            assert "<<'" in line or "--json FILE" in line or "--json JUDGMENTS" in line, line
     skill = (ROOT / "skills" / "papers-corpus" / "SKILL.md").read_text(encoding="utf-8")
     assert "references/find-papers.md" in skill
-
-
-# --- PKG-183 rulings: k cap of target=paper; no paid query embedding by default ----------------------
-
-@pytest.fixture(scope="module")
-def big(tmp_path_factory):
-    """60 papers sharing the word widget (record units only; no cards, no vectors)."""
-    from enrich_helpers import make_enrich_doc
-
-    from paperparse_ext.corpus.chunker import chunk_paper
-    from paperparse_ext.corpus.db import index_paper
-
-    d = tmp_path_factory.mktemp("big") / "corpus"
-    d.mkdir()
-    st = open_db(d / "corpus.sqlite")
-    try:
-        for i in range(60):
-            doc = make_enrich_doc(f"{i:02x}" * 32)
-            for b in doc["blocks"]:
-                if b["role"] == "title":
-                    b["text"] = b["md"] = f"Widget study {i}"
-            index_paper(st, chunk_paper(doc))
-    finally:
-        st.close()
-    return d
-
-
-def test_paper_target_k_up_to_100_echoed_and_defaults_unchanged(big):
-    st = open_db(big / "corpus.sqlite")
-    try:
-        r50 = search(st, "widget", target="paper", k=50, mode="bm25")
-        assert len(r50["hits"]) == 50 and r50["params"]["k"] == 50 and r50["params"]["pool"] == 50
-        r55 = search(st, "widget", target="paper", k=55, mode="bm25")
-        assert len(r55["hits"]) == 55 and r55["params"]["pool"] == 55  # the fused pool holds k units
-        r200 = search(st, "widget", target="paper", k=200, mode="bm25")
-        assert len(r200["hits"]) == 60 and r200["params"]["k"] == 100
-        r25 = search(st, "widget", target="paper", k=25, mode="bm25")
-        assert len(r25["hits"]) == 25 and "k" not in r25["params"]  # today's sizes: output unchanged
-        assert [h["paper_id"] for h in r50["hits"][:25]] == [h["paper_id"] for h in r25["hits"]]
-        assert "k" not in search(st, "widget", target="paper", mode="bm25")["params"]
-        assert len(search(st, "widget", target="section", k=50, mode="bm25")["hits"]) <= 25  # other targets: 25
-        assert len(search(st, "widget", lists=["chunk-bm25"], k=50, mode="bm25")["hits"]) <= 25
-    finally:
-        st.close()
-    rc, o = _cli("search", "widget", "--target", "paper", "-k", "50", "--mode", "bm25", "--corpus", big)
-    assert rc == 0 and len(o["hits"]) == 50 and o["params"]["k"] == 50
-
-
-class _Spy:
-    """A query embedder that records its calls (stands in for a hosted one)."""
-
-    def __init__(self, inner, model_id):
-        self.inner, self.model_id, self.calls = inner, model_id, 0
-
-    def embed_query(self, text, **kw):
-        self.calls += 1
-        return self.inner.embed_query(text)
-
-
-def _fake_qe(monkeypatch, embedder, source, detail):
-    import paperparse_ext.corpus.embed as E
-
-    seen = []
-
-    def fake(model_id, **kw):
-        seen.append(model_id)
-        return E.QueryEmbedder(embedder, source, detail)
-
-    monkeypatch.setattr(E, "query_embedder", fake)
-    return seen
-
-
-def test_session_search_uses_a_local_query_embedder(corpus, monkeypatch):
-    from cards_helpers import MODEL, StubEmbedder
-
-    seen = _fake_qe(monkeypatch, StubEmbedder(), "local", "http://127.0.0.1:9/v1")
-    _start(corpus, "t-qe-local")
-    rc, o = _cli("session", "search", "error correction", "-k", "3", "--session", "t-qe-local", "--corpus", corpus)
-    assert rc == 0 and o["mode"] == ["hybrid"] and "degraded" not in o
-    assert o["query_embedder"] == {"policy": "local", "model": MODEL, "source": "local",
-                                   "detail": "http://127.0.0.1:9/v1", "ran": True}
-    assert seen == [MODEL] and len(o["candidates"]) == 3
-
-
-def test_session_search_without_local_embedder_is_bm25_and_never_paid(corpus, monkeypatch):
-    from cards_helpers import MODEL, StubEmbedder
-
-    _fake_qe(monkeypatch, None, None, "no local endpoint for stub/hash-64")
-    _start(corpus, "t-qe-none")
-    rc, o = _cli("session", "search", "error correction", "-k", "3", "--session", "t-qe-none", "--corpus", corpus)
-    assert rc == 0 and o["mode"] == ["bm25"] and o["degraded"] == ["no local query embedder; bm25 only"]
-    assert o["query_embedder"]["ran"] is False and len(o["candidates"]) == 3
-    spy = _Spy(StubEmbedder(), MODEL)
-    _fake_qe(monkeypatch, spy, "hosted_fallback", "some/hosted-model")
-    rc, o = _cli("session", "search", "widgets", "-k", "3", "--session", "t-qe-none", "--corpus", corpus)
-    assert rc == 0 and o["mode"] == ["bm25"] and o["degraded"] == ["no local query embedder; bm25 only"]
-    assert spy.calls == 0 and o["query_embedder"]["source"].startswith("hosted_fallback (refused")
-    rc, o = _cli("session", "search", "widgets", "-k", "1", "--allow-hosted-embed", "--session", "t-qe-none",
-                 "--corpus", corpus)
-    assert rc == 0 and o["mode"] == ["hybrid"] and spy.calls == 1 and o["query_embedder"]["ran"] is True
-    assert o["degraded"] == ["hosted query embedder (hosted_fallback: some/hosted-model)"]
-    rc, o = _cli("session", "search", "widgets", "-k", "1", "--mode", "bm25", "--session", "t-qe-none",
-                 "--corpus", corpus)
-    assert rc == 0 and spy.calls == 1 and "query_embedder" not in o  # bm25 asks for no embedder

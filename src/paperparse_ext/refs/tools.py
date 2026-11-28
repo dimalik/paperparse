@@ -9,7 +9,9 @@ null). ``expand`` options of the find protocol (PKG-183; filters applied before 
 ``--in-corpus`` (only works with a corpus paper), ``--exclude-paper ID`` (repeatable: skip those
 papers), ``--skip-unknown`` (seeds that resolve to no work are listed under ``unknown_seeds`` instead of
 exit 3, unless none is left) and ``--contexts`` (each row gains ``context``: one citation sentence
-between it and a linking seed from the corpus index, or null). Read-only: the catalog is opened with ``mode=ro`` (no schema script, no
+between it and a linking seed from the corpus index opened read-only, or null; an unreadable index gives
+``degraded``); ``dropped_before_cut`` counts the filtered rows and says ``capped`` when the over-fetch
+(10 000 rows) was exhausted. Read-only: the catalog is opened with ``mode=ro`` (no schema script, no
 ``meta`` write) and never created (no catalog → exit 3); only ``graph.npz`` is written beside it.
 """
 
@@ -64,19 +66,26 @@ def open_readonly(path: Path):
 CONTEXT_CHARS = 400
 
 
-def _attach_contexts(corpus_dir: Path, rows: list[dict], seed_papers: dict) -> None:
+def _attach_contexts(corpus_dir: Path, rows: list[dict], seed_papers: dict) -> str | None:
     """``row["context"]``: one citation context between the row's paper and a linking seed's paper
     (``cites``: the seed's sentence about the row; ``cited-by``: the row's sentence about the seed),
-    read from the corpus index (``cite_context`` records, PKG-176); null when there is none or no index."""
-    from ..corpus.bundle import db_path
-    from ..corpus.db import open_db
+    read from the corpus index opened read-only (``cite_context`` records, PKG-176); null when there is
+    none. Returns a degraded note when the index is absent or unreadable (every context null)."""
+    import sqlite3
 
+    from ..corpus.bundle import db_path
+    from ..corpus.db import CiteContextReader
+
+    for r in rows:
+        r["context"] = None
     db = db_path(corpus_dir)
-    store = open_db(db) if db.is_file() else None
+    if not db.is_file():
+        return "contexts unavailable: no corpus index"
+    reader = None
     try:
+        reader = CiteContextReader(db)
         for r in rows:
-            r["context"] = None
-            if store is None or not r.get("paper_id") or not hasattr(store, "cite_context_between"):
+            if not r.get("paper_id"):
                 continue
             for v in r.get("via") or []:
                 seed = seed_papers.get(v.get("seed"))
@@ -86,7 +95,7 @@ def _attach_contexts(corpus_dir: Path, rows: list[dict], seed_papers: dict) -> N
                 pairs = {"cites": [(seed, r["paper_id"])], "cited-by": [(r["paper_id"], seed)]}.get(
                     d, [(seed, r["paper_id"]), (r["paper_id"], seed)])
                 for citing, cited in pairs:
-                    c = store.cite_context_between(citing, cited)
+                    c = reader.between(citing, cited)
                     if c:
                         text = c["body"] or ""
                         r["context"] = {"chunk_id": c["chunk_id"], "citing_paper_id": citing, "cited_paper_id": cited,
@@ -94,9 +103,14 @@ def _attach_contexts(corpus_dir: Path, rows: list[dict], seed_papers: dict) -> N
                         break
                 if r["context"]:
                     break
+    except sqlite3.Error as e:
+        for r in rows:
+            r["context"] = None
+        return f"contexts unavailable: {type(e).__name__}: {e}"
     finally:
-        if store is not None:
-            store.close()
+        if reader is not None:
+            reader.close()
+    return None
 
 
 def run_graph(a, corpus: Path) -> dict:
@@ -183,9 +197,11 @@ def _run_graph(a, corpus: Path) -> dict:
             if len(exclude) > G.LIMITS["k"][1]:
                 raise ValueError(f"--exclude-paper: at most {G.LIMITS['k'][1]} papers")
             filtered = in_corpus or bool(exclude)
+            fetch = G.LIMITS["k"][1] if filtered else a.k
             rows_ = g.expand(works, hops=a.hops, per_seed=a.per_seed, damping=a.damping,
-                             hub_percentile=a.hub_percentile, k=G.LIMITS["k"][1] if filtered else a.k)
-            dropped = {"not_in_corpus": 0, "excluded": 0}
+                             hub_percentile=a.hub_percentile, k=fetch)
+            # capped: the over-fetch hit its limit, so candidates beyond it were never seen by the filters
+            dropped = {"not_in_corpus": 0, "excluded": 0, "capped": bool(filtered and len(rows_) >= fetch)}
             if filtered:  # before the cut (expand orders by score, then work id: filter + cut = cut of the filtered)
                 keep = []
                 for r in rows_:
@@ -199,8 +215,9 @@ def _run_graph(a, corpus: Path) -> dict:
                 rows_ = keep[:a.k]
             seeds = [describe_(w) for w in works]
             res = rows(rows_)
+            ctx_note = None
             if getattr(a, "contexts", False):
-                _attach_contexts(corpus_dir, res, {s["work_id"]: s.get("paper_id") for s in seeds})
+                ctx_note = _attach_contexts(corpus_dir, res, {s["work_id"]: s.get("paper_id") for s in seeds})
             out = {"seeds": seeds, "results": res,
                    "params": {"hops": a.hops, "per_seed": a.per_seed, "damping": a.damping,
                               "hub_percentile": a.hub_percentile, "k": a.k}}
@@ -210,6 +227,8 @@ def _run_graph(a, corpus: Path) -> dict:
                 out["dropped_before_cut"] = dropped
             if unknown:
                 out["unknown_seeds"] = unknown
+            if ctx_note:
+                out["degraded"] = [ctx_note]
             return out
         raise ValueError(f"unknown graph command {cmd}")
     finally:

@@ -815,17 +815,10 @@ class SqliteStore:
         return _row_to_chunk(r) if r else None
 
     def cite_context_between(self, citing_paper_id: str, cited_paper_id: str) -> dict | None:
-        """The first citation context (``cite_context`` record, document order) that ``citing_paper_id``
-        wrote about ``cited_paper_id``, or None (PKG-183; ``cite_src`` lookup by its primary key)."""
-        try:
-            r = self.conn.execute(
-                "SELECT k.* FROM cite_src s CROSS JOIN chunk k ON k.chunk_id = s.chunk_id "
-                "WHERE s.citing_paper_id = ? AND k.paper_id = ? AND k.kind = 'cite_context' "
-                "ORDER BY k.ordinal, k.chunk_id LIMIT 1", (citing_paper_id, cited_paper_id)).fetchone()
-        except sqlite3.OperationalError:  # an older file without cite_src
-            return None
-        return _row_to_chunk(r) if r else None
-
+        """The first citation context (``cite_context`` record; lowest ordinal, then chunk id) that
+        ``citing_paper_id`` wrote about ``cited_paper_id``, or None (PKG-183). ``cite_src`` rows of the
+        citing paper (its primary-key prefix) joined to ``chunk``."""
+        return _cite_context_between(self.conn, citing_paper_id, cited_paper_id)
 
     def list_papers(self, *, match: str | None, limit: int) -> list[dict]:
         sql = "SELECT paper_id, title, n_pages, added_at FROM paper"
@@ -1363,6 +1356,36 @@ class EmbedCache:
         with self.conn:
             self.conn.executemany("INSERT OR REPLACE INTO emb VALUES (?,?,?,?,?,?)",
                                   [(model_id, sha, dim, dtype, vec, now) for sha, dim, dtype, vec in items])
+
+    def close(self) -> None:
+        self.conn.close()
+
+
+_CITE_BETWEEN = ("SELECT k.* FROM cite_src s CROSS JOIN chunk k ON k.chunk_id = s.chunk_id "
+                 "WHERE s.citing_paper_id = ? AND k.paper_id = ? AND k.kind = 'cite_context' "
+                 "ORDER BY k.ordinal, k.chunk_id LIMIT 1")
+
+
+def _cite_context_between(conn, citing_paper_id: str, cited_paper_id: str) -> dict | None:
+    try:
+        r = conn.execute(_CITE_BETWEEN, (citing_paper_id, cited_paper_id)).fetchone()
+    except sqlite3.OperationalError as e:
+        if "no such table" in str(e):  # an older file without cite_src
+            return None
+        raise
+    return _row_to_chunk(r) if r else None
+
+
+class CiteContextReader:
+    """Read-only (``mode=ro``) citation-context lookups on an index file: no schema script, no write
+    (PKG-183, graph expand --contexts). ``sqlite3.Error`` on open or read reaches the caller."""
+
+    def __init__(self, path: str | Path):
+        self.conn = sqlite3.connect(f"{Path(path).resolve().as_uri()}?mode=ro", uri=True, timeout=30)
+        self.conn.row_factory = sqlite3.Row
+
+    def between(self, citing_paper_id: str, cited_paper_id: str) -> dict | None:
+        return _cite_context_between(self.conn, citing_paper_id, cited_paper_id)
 
     def close(self) -> None:
         self.conn.close()

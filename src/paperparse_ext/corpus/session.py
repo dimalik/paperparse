@@ -6,12 +6,14 @@ and how it judged each candidate, so the agent's context stays small and the run
 File ``<corpus>/sessions/<sid>/find.json`` (schema ``paperparse-find-session/1``)::
 
     {schema, need, criteria: [{id, text, must}],
-     rounds: [{n, queries, new_candidates}],
+     rounds: [{n, queries, new_candidates, seeds}],
      candidates: {paper_id: {first_round, sources, rrf, judgments, verdict, title?, linked_by?}},
      stopped}
 
 - ``rounds[].queries``: the phrasings of a search round; ``[]`` for an expansion round.
-  ``new_candidates``: the paper ids first recorded in that round.
+  ``new_candidates``: the paper ids first recorded in that round; ``seeds``: the relevant papers an
+  expansion round started from (``[]`` for a search round). An expansion that finds nothing records
+  no round.
 - ``candidates[].sources``: ``search`` and / or ``expand``; ``rrf``: the fused score of the round
   that showed the paper (the best one; ``None`` for a paper reached only by citation);
   ``judgments``: ``{criterion_id: 0 | 1 | 2}``; ``verdict``: ``relevant`` | ``partial`` | ``out`` |
@@ -23,13 +25,16 @@ File ``<corpus>/sessions/<sid>/find.json`` (schema ``paperparse-find-session/1``
 Verdict rule (computed, never asked): ``relevant`` when every ``must`` criterion is graded ≥ 1 and the
 mean over all criteria is ≥ 1.0; ``partial`` when some criterion is ≥ 1; else ``out``.
 
-Stop rule (``stop_state``; the agent decides): ``suggest_stop`` when the last round is complete (all its
-new candidates judged) and none of them was judged ``relevant``, or ``MAX_ROUNDS`` rounds were done, or
-``MAX_JUDGED`` candidates were judged.
+Stop rule (``stop_state``; the agent decides): ``suggest_stop`` when nothing is pending and the last
+round that had new candidates produced none judged ``relevant`` (``last_round_no_relevant``), or
+``MAX_ROUNDS`` rounds were done, or ``MAX_JUDGED`` candidates were judged.
+
+Every read validates the file (``validate``: key set, types, criteria, round / candidate references,
+verdicts); a broken file is a ``BadSession`` (exit 2) naming the field.
 
 Writes are atomic (temporary file, ``fsync``, ``os.replace``) and every read-modify-write holds an
 exclusive ``fcntl.flock`` on ``sessions/<sid>/.lock``, so two commands on one session never lose an
-update; a reader never sees a torn file.
+update; a reader never sees a torn file (the directory is fsynced after the rename).
 """
 
 from __future__ import annotations
@@ -46,7 +51,7 @@ from pathlib import Path
 __all__ = ["SCHEMA", "MAX_ROUNDS", "MAX_JUDGED", "MAX_CRITERIA", "MAX_SEEDS", "SessionError", "SessionNotFound",
            "BadInput", "session_path", "start", "load", "add_candidates", "judge", "verdict", "mean_grade",
            "relevant", "pending", "judged", "stop_state", "summary", "report", "mark_stopped", "check_sid",
-           "parse_judgments"]
+           "parse_judgments", "validate", "BadSession", "pending_view", "choose_seeds"]
 
 SCHEMA = "paperparse-find-session/1"
 MAX_ROUNDS = 5
@@ -56,8 +61,12 @@ MAX_SEEDS = 20
 MAX_TEXT = 2000  # a need or a criterion's text
 SOURCES = ("search", "expand")
 VERDICTS = ("relevant", "partial", "out")
-_SID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,79}$")
-_CID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,31}$")
+_SID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}")
+_CID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,31}")
+KEYS = frozenset({"schema", "need", "criteria", "rounds", "candidates", "stopped"})
+ROUND_KEYS = frozenset({"n", "queries", "new_candidates", "seeds"})
+CAND_KEYS = frozenset({"first_round", "sources", "rrf", "judgments", "verdict"})
+CAND_OPTIONAL = frozenset({"title", "linked_by"})
 
 
 class SessionError(Exception):
@@ -74,6 +83,16 @@ class SessionNotFound(SessionError):
     exit_code = 3
 
 
+class BadSession(SessionError):
+    """A session file that is not a valid ``SCHEMA`` file; ``extra["field"]`` names the field (exit 2)."""
+
+    code = "bad_session"
+    exit_code = 2
+
+    def __init__(self, field: str, message: str, **extra):
+        super().__init__(f"session file {field}: {message}", field=field, **extra)
+
+
 class BadInput(SessionError):
     """Malformed input; ``extra["field"]`` names the offending field (exit 2)."""
 
@@ -85,7 +104,7 @@ class BadInput(SessionError):
 
 
 def check_sid(sid) -> str:
-    if not isinstance(sid, str) or not _SID_RE.match(sid):
+    if not isinstance(sid, str) or not _SID_RE.fullmatch(sid):
         raise BadInput("session", f"a session id is 1-80 characters of letters, digits, '_', '.', '-' "
                                   f"(not starting with '.' or '-'): {sid!r}")
     return sid
@@ -105,6 +124,11 @@ def _write_atomic(path: Path, obj: dict) -> None:
         f.flush()
         os.fsync(f.fileno())
     os.replace(tmp, path)
+    fd = os.open(path.parent, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
 def _read(path: Path, sid: str) -> dict:
@@ -113,10 +137,89 @@ def _read(path: Path, sid: str) -> dict:
     except FileNotFoundError:
         raise SessionNotFound(f"no find session {sid!r} (expected {path}); start one with `session start`",
                               session=sid) from None
-    except ValueError as e:
-        raise SessionError(f"{path} is not valid JSON ({e})", session=sid) from None
-    if not isinstance(s, dict) or s.get("schema") != SCHEMA:
-        raise SessionError(f"{path} is not a {SCHEMA} file", session=sid)
+    except ValueError as e:  # UnicodeDecodeError included
+        raise BadSession("file", f"{path} is not UTF-8 JSON ({e})", session=sid) from None
+    validate(s, session=sid)
+    return s
+
+
+def _is_int(v) -> bool:
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def _str_list(v) -> bool:
+    return isinstance(v, list) and all(isinstance(x, str) and x for x in v)
+
+
+def validate(s, **extra) -> dict:
+    """Raise ``BadSession`` naming the first broken field: the key set, types, the criteria, rounds
+    numbered 1..n whose new candidates exist, candidates whose first round exists and lists them, grades
+    in {0, 1, 2} for known criteria, and verdicts equal to the verdict rule's."""
+    def bad(field, msg):
+        raise BadSession(field, msg, **extra)
+
+    if not isinstance(s, dict):
+        bad("file", "not a JSON object")
+    if s.get("schema") != SCHEMA:
+        bad("schema", f"expected {SCHEMA!r}")
+    for k in sorted(KEYS - set(s)):
+        bad(k, "missing")
+    for k in sorted(set(s) - KEYS):
+        bad(k, "unknown key")
+    if not isinstance(s["need"], str) or not s["need"].strip():
+        bad("need", "a non-empty string")
+    try:
+        crit = _check_criteria(s["criteria"])
+    except BadInput as e:
+        bad(e.extra["field"], str(e).split(": ", 1)[-1])
+    if crit != s["criteria"] or any(set(c) != {"id", "text", "must"} for c in s["criteria"]):
+        bad("criteria", "every criterion is {id, text, must} as written by `session start`")
+    ids = {c["id"] for c in crit}
+    if not isinstance(s["rounds"], list):
+        bad("rounds", "a list")
+    cands = s["candidates"]
+    if not isinstance(cands, dict):
+        bad("candidates", "an object {paper_id: candidate}")
+    first_in: dict = {}
+    for i, r in enumerate(s["rounds"]):
+        f = f"rounds[{i}]"
+        if not isinstance(r, dict) or set(r) != ROUND_KEYS:
+            bad(f, f"an object with exactly {sorted(ROUND_KEYS)}")
+        if r["n"] != i + 1 or not _is_int(r["n"]):
+            bad(f"{f}.n", f"must be {i + 1}")
+        for k in ("queries", "new_candidates", "seeds"):
+            if not (isinstance(r[k], list) and (not r[k] or _str_list(r[k]))):
+                bad(f"{f}.{k}", "a list of non-empty strings")
+        for p in r["new_candidates"]:
+            if p not in cands:
+                bad(f"{f}.new_candidates", f"{p!r} is not a candidate")
+            if p in first_in:
+                bad(f"{f}.new_candidates", f"{p!r} is new in two rounds")
+            first_in[p] = r["n"]
+    for p, c in cands.items():
+        f = f"candidates.{p}"
+        if not isinstance(p, str) or not p or not isinstance(c, dict):
+            bad(f, "an object under a non-empty paper id")
+        if CAND_KEYS - set(c) or set(c) - CAND_KEYS - CAND_OPTIONAL:
+            bad(f, f"keys {sorted(CAND_KEYS)} plus optional {sorted(CAND_OPTIONAL)}")
+        if first_in.get(p) != c["first_round"]:
+            bad(f"{f}.first_round", "does not match the round that lists it as new")
+        if not (_str_list(c["sources"]) and c["sources"] and set(c["sources"]) <= set(SOURCES)
+                and len(set(c["sources"])) == len(c["sources"])):
+            bad(f"{f}.sources", f"a non-empty list of distinct {SOURCES}")
+        if c["rrf"] is not None and (isinstance(c["rrf"], bool) or not isinstance(c["rrf"], (int, float))):
+            bad(f"{f}.rrf", "a number or null")
+        j = c["judgments"]
+        if not isinstance(j, dict) or any(k not in ids or not _is_int(v) or v not in (0, 1, 2) for k, v in j.items()):
+            bad(f"{f}.judgments", "{criterion_id: 0|1|2} for known criteria")
+        if c["verdict"] not in (*VERDICTS, None) or c["verdict"] != verdict(crit, j):
+            bad(f"{f}.verdict", "not the verdict rule's value for its judgments")
+        if "title" in c and not isinstance(c["title"], str):
+            bad(f"{f}.title", "a string")
+        if "linked_by" in c and not (isinstance(c["linked_by"], list) and all(isinstance(x, dict) for x in c["linked_by"])):
+            bad(f"{f}.linked_by", "a list of objects")
+    if s["stopped"] is not None and not isinstance(s["stopped"], dict):
+        bad("stopped", "null or an object")
     return s
 
 
@@ -166,7 +269,7 @@ def _check_criteria(criteria) -> list[dict]:
         if not isinstance(text, str) or not text.strip() or len(text) > MAX_TEXT:
             raise BadInput(f"{f}.text", f"a non-empty string of at most {MAX_TEXT} characters")
         cid = c.get("id", f"c{i + 1}")
-        if not isinstance(cid, str) or not _CID_RE.match(cid):
+        if not isinstance(cid, str) or not _CID_RE.fullmatch(cid):
             raise BadInput(f"{f}.id", "1-32 letters, digits, '_', '.', '-'")
         if cid in ids:
             raise BadInput(f"{f}.id", f"duplicate criterion id {cid!r}")
@@ -197,10 +300,13 @@ def start(corpus: Path, need: str, criteria, sid: str | None = None) -> dict:
 
 # --- candidates -----------------------------------------------------------------------------------
 
-def add_candidates(corpus: Path, sid: str, items: list[dict], *, source: str, queries: list[str]) -> dict:
+def add_candidates(corpus: Path, sid: str, items: list[dict], *, source: str, queries: list[str],
+                   seeds: list[str] | None = None, record_empty: bool = True) -> dict:
     """Record one round. ``items``: ``[{paper_id, rrf?, title?, linked_by?}]`` in the round's order.
     Papers judged in the meantime are dropped from the round's output (``returned``); papers already in
-    the session gain ``source`` and keep their first round. Returns ``{round, new, returned}``."""
+    the session gain ``source`` and keep their first round. ``seeds``: an expansion round's seeds. With
+    ``record_empty=False`` a round that returns nothing is not recorded (``round`` None).
+    Returns ``{round, new, returned}``."""
     if source not in SOURCES:
         raise ValueError(f"source must be one of {SOURCES}")
 
@@ -232,7 +338,9 @@ def add_candidates(corpus: Path, sid: str, items: list[dict], *, source: str, qu
                     if x not in have:
                         have.append(x)
             returned.append(pid)
-        s["rounds"].append({"n": n, "queries": list(queries), "new_candidates": new})
+        if not returned and not record_empty:
+            return {"round": None, "new": [], "returned": []}
+        s["rounds"].append({"n": n, "queries": list(queries), "new_candidates": new, "seeds": list(seeds or [])})
         s["stopped"] = None
         return {"round": n, "new": new, "returned": returned}
 
@@ -338,12 +446,34 @@ def pending(s: dict) -> list[str]:
                   key=lambda p: (s["candidates"][p]["first_round"], -(s["candidates"][p].get("rrf") or 0.0), p))
 
 
+def choose_seeds(s: dict, limit: int = MAX_SEEDS) -> list[str]:
+    """Relevant papers to expand from, best first; papers never used as seeds come before used ones."""
+    used = {p for r in s["rounds"] for p in r["seeds"]}
+    rel = relevant(s)
+    return ([p for p in rel if p not in used] + [p for p in rel if p in used])[:limit]
+
+
+def pending_view(s: dict) -> list[dict]:
+    """Every pending candidate with what the agent needs to judge it again after a lost output."""
+    out = []
+    for p in pending(s):
+        c = s["candidates"][p]
+        row = {"paper_id": p, "title": c.get("title"), "round": c["first_round"], "sources": c["sources"]}
+        if c.get("linked_by"):
+            row["linked_by"] = c["linked_by"]
+        out.append(row)
+    return out
+
+
 def stop_state(s: dict) -> dict:
     reasons = []
-    last = s["rounds"][-1] if s["rounds"] else None
     cands = s["candidates"]
+    with_new = [r for r in s["rounds"] if r["new_candidates"]]
+    last = with_new[-1] if with_new else None
+    nothing_pending = all(c["verdict"] is not None for c in cands.values())
     last_complete = last is not None and all(cands[p]["verdict"] is not None for p in last["new_candidates"])
-    if last_complete and not any(cands[p]["verdict"] == "relevant" for p in last["new_candidates"]):
+    if nothing_pending and last is not None and \
+            not any(cands[p]["verdict"] == "relevant" for p in last["new_candidates"]):
         reasons.append("last_round_no_relevant")
     if len(s["rounds"]) >= MAX_ROUNDS:
         reasons.append("max_rounds")
@@ -407,6 +537,7 @@ def report(s: dict, sid: str) -> dict:
     return {"session": sid, "need": s["need"], "criteria": s["criteria"],
             "relevant": [row(p) for p in relevant(s)], "partial": [row(p) for p in part],
             "rounds": [{"n": r["n"], "kind": "search" if r["queries"] else "expand", "queries": r["queries"],
+                        "seeds": r["seeds"],
                         "new_candidates": len(r["new_candidates"]),
                         "relevant": sum(1 for p in r["new_candidates"]
                                         if s["candidates"][p]["verdict"] == "relevant")} for r in s["rounds"]],
