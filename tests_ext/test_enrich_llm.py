@@ -315,10 +315,13 @@ def test_pool_item_gets_at_most_three_attempts_then_fails():
 
 def test_pool_reprobes_a_dropped_endpoint(monkeypatch):
     monkeypatch.setattr(llm, "REPROBE_SECONDS", 0.0)
-    state = {"down": True}
+    state = {"down": True, "models": 0}
 
     def flaky(url, body, key):
         if url.endswith("/models"):
+            state["models"] += 1
+            if state["models"] == 1:
+                return 503, {}  # the probe at the threshold fails: dropped
             state["down"] = False  # the re-probe finds it back
             return 200, {"data": [{"id": "m"}]}
         return (503, {}) if state["down"] else _ok("x")
@@ -373,3 +376,75 @@ def _ctrl_c_case(_thread, threading, time):
     assert len(calls) == n0 and n0 < 50  # no new item after the interrupt
     assert not any(t.name.startswith("llm-") and t.is_alive() for t in threading.enumerate())
     assert len(results) < n0 + 1  # a result that arrives after stop is dropped
+
+
+# --- poisoned items vs. a dead endpoint (PKG-177 delta review) ------------------------------------
+
+def _poison_transport(poison: set, calls: list | None = None):
+    """A healthy endpoint that answers 503 to the poisoned items (by seed) and to nothing else."""
+    def t(url, body, key):
+        if calls is not None:
+            calls.append(body)
+        if body is None:
+            return 200, {"data": [{"id": "m"}]}
+        return (503, {"error": {"message": "overloaded"}}) if body["seed"] in poison else _ok("x")
+    return t
+
+
+def _fn(c, it):
+    return c.complete([{"role": "system", "content": "s"}, {"role": "user", "content": "[b:1] x\n[b:2] y"}],
+                      max_tokens=1, seed=it)[0]
+
+
+@pytest.mark.parametrize("n_eps,threads", [(1, 1), (1, 4), (4, 4)])
+def test_pool_poisoned_items_are_endpoint_errors_not_service_down(n_eps, threads):
+    items = list(range(1, 201)) if n_eps > 1 else list(range(1, 41))
+    poison = set(items[3::13]) if n_eps > 1 else {3, 17, 29, 33}
+    eps = _eps(*[_poison_transport(poison) for _ in range(n_eps)])
+    got, fails = [], []
+    llm.run_pool(eps, items, threads, _fn, lambda it, r, ep: got.append(it),
+                 on_fail=lambda it, code, msg: fails.append((it, code)), key=lambda x: x)
+    assert sorted(got) == sorted(set(items) - poison)
+    assert sorted(fails) == sorted((p, "endpoint_error") for p in poison)
+    assert not any(ep.dropped for ep in eps) and sum(ep.probes_kept for ep in eps) >= 1
+
+
+def test_pool_probe_is_models_and_a_one_token_chat_request():
+    calls = []
+    c = llm.ChatClient("http://127.0.0.1:9000/v1", model="m", transport=_poison_transport(set(), calls))
+    assert c.probe() is True
+    assert calls[0] is None and calls[1]["max_tokens"] == 1 and calls[1]["model"] == "m"
+    assert calls[1]["chat_template_kwargs"] == {"enable_thinking": False}
+    assert llm.ChatClient("http://127.0.0.1:9000/v1", transport=FakeChat(status=503)).probe() is False
+    assert llm.ChatClient("http://127.0.0.1:9000/v1", transport=Spy([(503, {})])).probe() is False
+    assert llm.ChatClient("http://127.0.0.1:9000/v1", transport=FakeChat()).probe() is True
+
+
+def test_pool_a_dead_endpoint_is_still_service_down():
+    """/models answers but every chat request fails: the probe fails, the endpoint is dropped."""
+    eps = _eps(FakeChat(status=503))
+    fails = []
+    with pytest.raises(llm.ServiceDown):
+        llm.run_pool(eps, list(range(40)), 4, _fn, lambda *a: None,
+                     on_fail=lambda it, code, msg: fails.append(it), key=lambda x: x)
+    assert eps[0].dropped and fails == []
+
+
+def test_pool_failures_while_probing_are_not_counted():
+    """A dead endpoint's in-flight failures do not count against the items (they get their 3 attempts
+    on a live endpoint)."""
+    import threading
+    import time
+    gate = threading.Event()
+
+    def dead(url, body, key):
+        if body is None:
+            gate.wait(1.0)  # a slow probe: the other workers' failures arrive meanwhile
+            return 503, {}
+        time.sleep(0.01)
+        return 503, {}
+
+    eps = _eps(dead)
+    with pytest.raises(llm.ServiceDown):
+        llm.run_pool(eps, list(range(12)), 6, _fn, lambda *a: None,
+                     on_fail=lambda *a: pytest.fail("no item fails on a dead endpoint"), key=lambda x: x)

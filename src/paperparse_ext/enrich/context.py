@@ -19,15 +19,17 @@ Pilot only: refused (``ContextRefused``) unless ``index.json: sample`` is set or
 Resume by key: a sentence is reused when its ``(chunk_id, text_sha256)`` matches the record, its
 ``profile_sha256`` is the current profile's digest (``profile_digest``: prompt hash, model,
 parameters) and its run facts meet ``require`` (under a vLLM profile: the locked vLLM version);
-anything else is asked again. Answers are appended and flushed to
+anything else is asked again. The key leaves the abstract out: a changed abstract with an unchanged
+chunk text reuses the sentence. Answers are appended and flushed to
 ``chunks/.ctx-shard-NNNN.partial.jsonl`` as they arrive, so a stopped run loses nothing.
 
 A profile change does not delete anything at first: the old profile's files are moved to
 ``chunks/.ctx-profiles/<old digest>/`` (and the current profile's files are moved back from there when
 they exist, so switching back costs nothing). The set-aside copies are deleted only when a run of the
-new profile has finished every shard. A sentence is valid when, whitespace collapsed and surrounding
-quotes removed, it is non-empty, ≤ 40 words, holds no think tag and is encodable text. The first
-``CONFIG_K`` (20) answers all the same HTTP 400 → ``ConfigError``.
+new profile has finished every shard with a failed share within the gate (``MAX_FAILED_SHARE``, ≤ 1 %
+of the base records); a run with more failures keeps them. A sentence is valid when, whitespace
+collapsed and surrounding quotes removed, it is non-empty, ≤ 40 words, holds no think tag and is encodable text.
+The first ``CONFIG_K`` (20) answers all the same HTTP 400 → ``ConfigError``.
 """
 
 from __future__ import annotations
@@ -45,7 +47,8 @@ from .llm import THINK_TAGS, ChatClient, ConfigError, Endpoint, InputRejected, r
 
 __all__ = ["PROMPT_VERSION", "CTX_FORMAT", "SYSTEM", "USER_TEMPLATE", "PROMPT_SHA256", "MAX_WORDS", "BASE_KINDS",
            "ContextRefused", "profile", "profile_digest", "messages", "clean_sentence", "shard_records", "ctx_name",
-           "run_context", "read_ctx_shard", "read_ctx_lines", "META_FILE", "ASIDE_DIR", "chunk_shards", "pending"]
+           "run_context", "read_ctx_shard", "read_ctx_lines", "META_FILE", "ASIDE_DIR", "chunk_shards", "pending",
+           "MAX_FAILED_SHARE"]
 
 PROMPT_VERSION = "ctx/v1"
 CTX_FORMAT = 2  # 2: profile digest and run facts per line, set-aside on a profile change
@@ -57,6 +60,7 @@ SEED = 20261127
 TEMPERATURE = 0.0
 GZIP_LEVEL = 6
 CONFIG_K = 20
+MAX_FAILED_SHARE = 0.01  # the ctx stage's gate; set-aside sentences are deleted only by a run within it
 BASE_KINDS = ("paper", "passage", "table", "equation", "figure")
 META_FILE = "ctx-meta.json"
 ASIDE_DIR = ".ctx-profiles"
@@ -277,10 +281,13 @@ def pending(index, names, prof: dict, require: dict | None = None) -> int:
 
 def run_context(index, *, endpoints: list[str], model_name: str, workers: int = 24, allow_full: bool = False,
                 shards: list[str] | None = None, max_tokens: int = MAX_TOKENS, seed: int = SEED, transport=None,
-                provenance: dict | None = None, require: dict | None = None, log=None, on_shard=None) -> dict:
+                provenance: dict | None = None, require: dict | None = None, log=None, on_shard=None,
+                max_failed_share: float = MAX_FAILED_SHARE) -> dict:
     """Write the ``ctx-shard`` files (see the module notes). ``provenance``: the run facts written on each
     new line; ``require``: run facts a reused line must have. ``on_shard(result)`` is called after each
-    shard is written. Returns ``{profile, shards: [...], totals}``."""
+    shard is written. ``max_failed_share``: the set-aside sentences of other profiles are deleted only
+    when every shard is done and the failed share is at most this. Returns ``{profile, shards: [...],
+    totals}``."""
     index = Path(index)
     log = log or (lambda m: None)
     try:
@@ -318,7 +325,7 @@ def run_context(index, *, endpoints: list[str], model_name: str, workers: int = 
                 text, u, finish = client.complete(msgs, max_tokens=max_tokens, seed=seed, temperature=TEMPERATURE)
             except InputRejected as e:
                 code = "context_overflow" if _CONTEXT_MSG.search(str(e)) else "input_rejected"
-                return {"error": code, "why": str(e)[:300], "usage": usage}
+                return {"error": code, "why": str(e)[:300], "rejected": e.server_message, "usage": usage}
             for k in usage:
                 usage[k] += u.get(k) or 0
             if finish == "length":
@@ -364,9 +371,10 @@ def run_context(index, *, endpoints: list[str], model_name: str, workers: int = 
                     if len(first) < CONFIG_K:
                         first.append(res)
                         if len(first) == CONFIG_K and all(r.get("error") in ("input_rejected", "context_overflow")
-                                                          for r in first) and len({r.get("why") for r in first}) == 1:
+                                                          for r in first) \
+                                and len({r.get("rejected") for r in first}) == 1:  # same server message, any endpoint
                             raise ConfigError(f"the first {CONFIG_K} chunks were all refused with the same HTTP 400 "
-                                              f"({first[0].get('why')}): a configuration problem")
+                                              f"({first[0].get('rejected')}): a configuration problem")
 
                 def fail(rec, code, message):
                     k = (rec["chunk_id"], rec["text_sha256"])
@@ -405,9 +413,13 @@ def run_context(index, *, endpoints: list[str], model_name: str, workers: int = 
         complete = set(names) >= set(chunk_shards(index))
     except ValueError:
         complete = False
-    if aside.is_dir() and complete:
-        shutil.rmtree(aside, ignore_errors=True)  # every shard of this profile is written: the old ones can go
+    failed_share = tot["failed"] / tot["records"] if tot["records"] else 0.0
+    if aside.is_dir() and complete and failed_share <= max_failed_share:
+        shutil.rmtree(aside, ignore_errors=True)  # every shard of this profile is written, within the gate
         log(f"set-aside sentences of other profiles deleted (chunks/{ASIDE_DIR}/)")
+    elif aside.is_dir() and complete:
+        log(f"set-aside sentences of other profiles kept in chunks/{ASIDE_DIR}/: failed share "
+            f"{failed_share:.4f} > {max_failed_share:g}")
     tot["mean_words"] = round(tot["words"] / tot["sentences"], 3) if tot["sentences"] else None
     secs = time.monotonic() - t_start
     tot["seconds"] = round(secs, 3)

@@ -203,6 +203,24 @@ def test_context_overflow_and_config_error(tmp_path):
     assert len(failed) == run.CONFIG_K and {f["error"] for f in failed} == {"context_overflow"}
 
 
+def test_config_error_with_two_endpoints_interleaved(tmp_path):
+    """The same server message from two endpoints is the same refusal (the URL is not compared)."""
+    import time
+    c = make_corpus(tmp_path, [f"{i:02x}" * 32 for i in range(1, 61)])
+    fake = FakeChat(reject_if=lambda u: True, reject_message="json schema not supported")
+
+    def slow(url, body, key):
+        if body is not None:
+            time.sleep(0.02)
+        return fake(url, body, key)
+
+    with pytest.raises(llm.ConfigError, match="json schema not supported"):
+        run_meta(c, endpoints=[URL, "http://127.0.0.1:8401/v1"], model_name=SERVED, transport=slow, workers=4)
+    assert len({u.rsplit("/", 2)[0] for u, _, _ in fake.chat_calls}) == 2 and len(fake.chat_calls) < 60
+    failed = run.read_jsonl(failed_path(c, PROF_ID))
+    assert {f["error"] for f in failed} == {"input_rejected"} and "rejected" not in failed[0]
+
+
 def test_two_different_400s_are_input_errors_not_config(tmp_path):
     shas = [f"{i:02x}" * 32 for i in range(1, 22)]
     c = make_corpus(tmp_path, shas)

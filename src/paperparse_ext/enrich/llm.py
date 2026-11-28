@@ -15,7 +15,9 @@ Requests follow the model card of Qwen3.8-27B for the non-thinking mode (``chat_
 Sampling is the caller's: ``temperature`` and ``seed``, plus an optional ``sampling`` dict
 (``top_p``, ``top_k``, ``min_p``, ``presence_penalty``) sent as given.
 
-Errors: HTTP 400 → ``InputRejected`` (this input only; never an endpoint failure, never retried);
+Errors: HTTP 400 → ``InputRejected`` (this input only; never an endpoint failure, never retried; its
+``server_message`` is the server's own message, without the endpoint URL, so equal refusals compare
+equal across endpoints);
 HTTP 408 / 409 / 429 / 5xx / a broken connection / a refused redirect → retried ``retries`` times
 (``Retry-After`` honoured up to 600 s), then ``LLMError``; another 4xx → ``LLMError`` at once; a
 malformed body → ``LLMError``; an answer that is cut by ``max_tokens``, empty, holds a think tag, or
@@ -23,13 +25,17 @@ is not one JSON object → ``BadOutput`` (with the raw text and the usage).
 
 ``run_pool(endpoints, items, threads, fn, on_result, on_fail=…)``: ``threads`` workers per endpoint.
 ``LLMError`` from ``fn`` puts the item back; an item gets at most ``MAX_ITEM_ATTEMPTS`` (3)
-attempts across endpoints, then ``on_fail(item, "endpoint_error", message)``. An endpoint is dropped
-after failing ``MAX_CONSECUTIVE_FAILURES`` (3) *distinct* items in a row (one poisoned item cannot
-drop it) and re-probed (``GET /models``) every ``REPROBE_SECONDS`` (60) while others keep working;
-every endpoint dropped at once → ``ServiceDown``. Every worker catches everything, records it and
-stops the pool; the main thread re-raises the first error. On any exit (also Ctrl-C) the pool sets
-``stop`` in ``finally`` and joins its workers for at most ``JOIN_SECONDS``; a result that arrives
-after ``stop`` is dropped, so the caller's books are written after the workers end.
+attempts across endpoints, then ``on_fail(item, "endpoint_error", message)``. When an endpoint has
+failed ``MAX_CONSECUTIVE_FAILURES`` (3) *distinct* items in a row it is probed first
+(``ChatClient.probe``: ``GET /models`` and a one-token chat request; its other workers wait): when the
+probe answers, the endpoint stays and the failures stay counted against the items (poisoned items
+reach their 3 attempts and become ``endpoint_error``; they never stop the run); when it does not, the
+endpoint is dropped (failures of its in-flight items are then not counted) and probed again every
+``REPROBE_SECONDS`` (60) while others keep working; every endpoint dropped at once → ``ServiceDown``.
+Every worker catches everything, records it and stops the pool; the main thread re-raises the first error.
+On any exit (also Ctrl-C) the pool sets ``stop`` in ``finally`` and joins its workers for at most
+``JOIN_SECONDS``; a result that arrives after ``stop`` is dropped, so the caller's books are written
+after the workers end.
 """
 
 from __future__ import annotations
@@ -74,7 +80,13 @@ class LLMError(RuntimeError):
 
 
 class InputRejected(LLMError):
-    """HTTP 400 for this input: an input error, not an endpoint failure."""
+    """HTTP 400 for this input: an input error, not an endpoint failure. ``server_message``: the
+    server's message alone (no endpoint URL), for comparing refusals across endpoints."""
+
+    def __init__(self, message: str = "", status: int | None = None, retry_after: float | None = None,
+                 server_message: str = ""):
+        super().__init__(message, status, retry_after)
+        self.server_message = server_message
 
 
 class BadOutput(Exception):
@@ -238,6 +250,21 @@ class ChatClient:
             raise LLMError(f"GET {self.base}/models: HTTP {status} {_message(resp)}", status)
         return [m for m in resp.get("data") or [] if isinstance(m, dict)]
 
+    def probe(self) -> bool:
+        """Does the endpoint answer? ``GET /models`` and a one-token chat request (no retry); an HTTP 400
+        to the chat request still counts as an answer."""
+        body = {"messages": [{"role": "system", "content": "Answer with one word."},
+                             {"role": "user", "content": "ping"}],
+                "max_tokens": 1, "temperature": 0.0, "seed": 0, "chat_template_kwargs": {"enable_thinking": False}}
+        if self.model:
+            body["model"] = self.model
+        try:
+            self.models_info()
+            status, _ = self._do("chat/completions", body)
+        except LLMError:
+            return False
+        return status in (200, 400)
+
     def _post(self, body: dict) -> dict:
         last: LLMError | None = None
         for attempt in range(self.retries + 1):
@@ -249,7 +276,8 @@ class ChatClient:
                 if status == 200:
                     return resp
                 if status == 400:
-                    raise InputRejected(f"{self.base}: HTTP 400 {_message(resp)}", 400)
+                    m = _message(resp)
+                    raise InputRejected(f"{self.base}: HTTP 400 {m}", 400, server_message=f"HTTP 400 {m}")
                 last = LLMError(f"{self.base}: HTTP {status} {_message(resp)}", status, _retry_after(resp))
                 if status not in (408, 409, 429) and status < 500:
                     raise last  # another 4xx (or a 3xx): retrying the same request will not help
@@ -308,8 +336,10 @@ class Endpoint:
         self.fails = 0
         self.failed_items: set = set()  # distinct items failed in a row
         self.dropped = False
+        self.probing = False  # a worker is probing it; its other workers wait
         self.dropped_at = 0.0
         self.reprobes = 0
+        self.probes_kept = 0  # probes at the threshold that found it answering (poisoned items, not the endpoint)
         self.items = 0
         self.busy = 0.0
         self.last_error = ""
@@ -317,7 +347,7 @@ class Endpoint:
     def info(self, seconds: float) -> dict:
         return {"url": self.url, "items": self.items, "busy_seconds": round(self.busy, 3), "dropped": self.dropped,
                 "items_per_minute": round(self.items * 60.0 / seconds, 3) if seconds > 0 else None,
-                "reprobes": self.reprobes, "last_error": self.last_error or None}
+                "reprobes": self.reprobes, "probes_kept": self.probes_kept, "last_error": self.last_error or None}
 
 
 def run_pool(endpoints: list[Endpoint], items: list, threads: int, fn, on_result, log=None, on_fail=None,
@@ -346,9 +376,7 @@ def run_pool(endpoints: list[Endpoint], items: list, threads: int, fn, on_result
         if _now() - ep.dropped_at < REPROBE_SECONDS:
             stop.wait(0.2)
             return
-        try:
-            ep.client.models()
-        except LLMError:
+        if not ep.client.probe():
             ep.dropped_at = _now()
             return
         with lock:
@@ -363,6 +391,9 @@ def run_pool(endpoints: list[Endpoint], items: list, threads: int, fn, on_result
                 if ep.dropped:
                     reprobe(ep)
                     continue
+                if ep.probing:
+                    stop.wait(0.05)
+                    continue
                 try:
                     it = work.get(timeout=0.05)
                 except queue.Empty:
@@ -376,24 +407,37 @@ def run_pool(endpoints: list[Endpoint], items: list, threads: int, fn, on_result
                             return
                         k = key(it)
                         ep.last_error = str(e)[:300]
-                        if ep.dropped:  # the endpoint's fault, not the item's: not counted against the item
+                        if ep.dropped or ep.probing:  # possibly the endpoint's fault: not counted against the item
                             work.put(it)
                             continue
                         attempts[k] = attempts.get(k, 0) + 1
                         if k not in ep.failed_items:
                             ep.failed_items.add(k)
                             ep.fails += 1
-                        if ep.fails >= MAX_CONSECUTIVE_FAILURES:
-                            ep.dropped, ep.dropped_at = True, _now()
-                            if log:
-                                log(f"endpoint {ep.url} dropped after {ep.fails} distinct failed requests in a row: "
-                                    f"{ep.last_error}; re-probed every {REPROBE_SECONDS:g} s")
                         if attempts[k] >= MAX_ITEM_ATTEMPTS:
                             if on_fail is not None:
                                 on_fail(it, "endpoint_error", str(e)[:500])
                             finish_one()
                         else:
                             work.put(it)
+                        probe = ep.fails >= MAX_CONSECUTIVE_FAILURES
+                        if probe:
+                            ep.probing = True
+                    if probe:
+                        answers = ep.client.probe()  # outside the lock
+                        with lock:
+                            ep.probing = False
+                            if answers:  # the items are poisoned, not the endpoint: it stays
+                                ep.fails, ep.failed_items = 0, set()
+                                ep.probes_kept += 1
+                                msg = (f"endpoint {ep.url}: {MAX_CONSECUTIVE_FAILURES} distinct failed requests in a "
+                                       f"row, but it answers a probe; kept (the failures count against the items)")
+                            else:
+                                ep.dropped, ep.dropped_at = True, _now()
+                                msg = (f"endpoint {ep.url} dropped after {ep.fails} distinct failed requests in a row "
+                                       f"and a failed probe: {ep.last_error}; re-probed every {REPROBE_SECONDS:g} s")
+                        if log:
+                            log(msg)
                     continue
                 with lock:
                     if stop.is_set():
@@ -430,5 +474,6 @@ def run_pool(endpoints: list[Endpoint], items: list, threads: int, fn, on_result
     if errors:
         raise errors[0]
     if down or pending[0] > 0:
-        raise ServiceDown("every endpoint failed 3 distinct requests in a row; finished work is kept. Last errors: "
+        raise ServiceDown("every endpoint failed 3 distinct requests in a row and did not answer a probe; finished "
+                          "work is kept. Last errors: "
                           f"{[ep.last_error for ep in endpoints]}")

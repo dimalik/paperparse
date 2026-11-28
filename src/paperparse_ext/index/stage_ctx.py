@@ -20,8 +20,9 @@ is reused when its key ``(chunk_id, text_sha256)``, its profile digest and its r
 vLLM the locked version) match, also after ``--redo`` (which deletes only the manifest and reports);
 anything else is asked again. A profile change sets the old sentences aside in
 ``chunks/.ctx-profiles/<digest>/`` (restored when that profile is used again) and deletes them only
-after the new profile's run has finished every shard. Failures are bounded per record (codes in the
-failed files); 20 identical HTTP 400s first → ``config_error`` (exit 2); every endpoint down → exit 5.
+after the new profile's run has finished every shard with ``failed_share`` ≤ 0.01 (the gate below).
+Failures are bounded per record (codes in the failed files); 20 identical HTTP 400s first → ``config_error`` (exit 2);
+every endpoint down → exit 5.
 
 Input hash: the chunk paper shards and the profile (``ctx/v1`` + ``PROMPT_SHA256``, served model,
 temperature, seed, max tokens). Checks (blocking): ``coverage_id_mismatch`` = 0 (per shard, the base
@@ -118,7 +119,7 @@ class CtxStage(Stage):
             out = context.run_context(ctx.root, endpoints=urls, model_name=s["served_model"], workers=s["threads"],
                                       allow_full=bool(ctx.options.get("allow_full")), shards=names,
                                       max_tokens=s["ctx_max_tokens"], transport=llm.TRANSPORT, provenance=facts,
-                                      require=req, log=ctx.log, on_shard=on_shard)
+                                      require=req, log=ctx.log, on_shard=on_shard, max_failed_share=MAX_FAILED_SHARE)
         except llm.ServiceDown as e:
             raise StageError("service", f"{e}. Check the servers (scripts/serve-model.sh {s['serve_profile']} status) "
                                         f"and rerun the same command (finished sentences are kept; sentences of an "

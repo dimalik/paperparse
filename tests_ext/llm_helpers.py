@@ -91,6 +91,8 @@ class FakeChat:
         if "situates" in body["messages"][0]["content"]:
             sec = re.search(r"^Section: (.*)$", user, re.M).group(1)
             content = f"This chunk belongs to the part {sec} of the paper."
+        elif not input_lines(user):  # the pool's probe (``ChatClient.probe``)
+            content = "ok"
         elif self.garbage_if is not None and self.garbage_if(user):
             content = "Sure! Here are the keywords: widgets, gadgets"
         else:

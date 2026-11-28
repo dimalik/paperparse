@@ -303,19 +303,23 @@ class EnrichStage(Stage):
         L = Layout(root)
         pending = [p for p in pids if not (L.papers / p / "paper.json").is_file()
                    or current_record(root, p, prof, file_sha256(L.papers / p / "paper.json"), req) is None]
+        stale: list = []
+        n = 0
         if not pending:
-            n = reground(root, prof, pids, req)
+            n = reground(root, prof, pids, req, invalid=stale)
+        if not pending and not stale:  # (records that no longer validate are asked again by run_meta)
             log(f"all {len(pids)} papers have a current record for {self._profile_id(cfg)}; nothing to ask"
                 + (f"; {n} grounded again (GROUND_FORMAT changed)" if n else ""))
             return {"requested": 0, "regrounded": n} if n else None
         urls = llm_endpoints(options, s, root)
         pre = llm_preflight(urls, s, log)
         try:
-            return run_meta(root, endpoints=urls, model_name=s["served_model"], workers=s["threads"], paper_ids=pids,
-                            max_chars=s["max_chars"], max_tokens=s["max_tokens"], sampling=s["sampling"],
-                            transport=llm.TRANSPORT, provenance=run_facts(pre), require=req,
-                            max_model_len=pre["max_model_len"], universe=universe if universe is not None else pids,
-                            log=log) | {"provenance": pre}
+            out = run_meta(root, endpoints=urls, model_name=s["served_model"], workers=s["threads"], paper_ids=pids,
+                           max_chars=s["max_chars"], max_tokens=s["max_tokens"], sampling=s["sampling"],
+                           transport=llm.TRANSPORT, provenance=run_facts(pre), require=req,
+                           max_model_len=pre["max_model_len"], universe=universe if universe is not None else pids,
+                           log=log)
+            return out | {"provenance": pre, "regrounded": out.get("regrounded", 0) + n}
         except llm.ServiceDown as e:
             raise StageError("service", f"{e}. Check the servers (scripts/serve-model.sh {s['serve_profile']} status "
                                         f"and the last 50 lines of their logs), restart them and rerun the same "

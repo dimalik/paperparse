@@ -7,7 +7,8 @@ parameters; ``prompt_meta.base_profile``) and its run facts (``profile.params.ru
 ``require`` — under a vLLM serve profile: backend ``vllm`` and the vLLM version of
 ``serve/vllm.lock``. Anything else is asked again (a record made by another backend, by another vLLM
 version, from an older bundle). A current record whose ``ground_format`` is not ``GROUND_FORMAT`` is
-grounded again from its stored answer, without a model call (``regrounded``).
+grounded again from its stored answer, without a model call (``regrounded``); when it no longer
+validates, it is asked again instead.
 
 Per paper: ``render_meta_input`` → ``complete_json`` → ``to_record`` → ``schema.validate`` +
 ``string_errors`` → ``store.compute`` (grounding; outside the lock) → under one lock: the bundle is
@@ -241,16 +242,25 @@ def rebuild_exact(corpus, prof: dict, paper_ids, require: dict | None = None, re
 
 # --- the pass -----------------------------------------------------------------------------------
 
-def reground(corpus, prof: dict, paper_ids, require: dict | None = None) -> int:
+def reground(corpus, prof: dict, paper_ids, require: dict | None = None, invalid: list | None = None) -> int:
     """Ground again, from their stored answers and without a model call, the current records whose
-    ``ground_format`` is not ``GROUND_FORMAT``; returns how many."""
+    ``ground_format`` is not ``GROUND_FORMAT``; returns how many. A record that no longer validates is
+    not current: it is left as it is and its paper id is appended to ``invalid`` (to be asked again)."""
     corpus = Path(corpus)
     n = 0
     for p, (rec, _) in current_records(corpus, prof, paper_ids, require).items():
         run = rec["profile"]["params"].get(RUN) or {}
         if run.get("ground_format") != GROUND_FORMAT:
             rec["profile"]["params"][RUN] = {**run, "ground_format": GROUND_FORMAT}
-            _write_record(corpus, store.compute(corpus, rec))
+            try:
+                computed = store.compute(corpus, rec)
+            except store.StoreError as e:
+                if e.code != "invalid":
+                    raise
+                if invalid is not None:
+                    invalid.append(p)
+                continue
+            _write_record(corpus, computed)
             n += 1
     return n
 
@@ -297,7 +307,10 @@ def run_meta(corpus, *, endpoints: list[str], model_name: str, workers: int = 24
     facts["ground_format"] = GROUND_FORMAT
     shas = {p: file_sha256(papers_dir(corpus) / p / "paper.json") for p in sel}
     todo = [p for p in sel if current_record(corpus, p, prof, shas[p], require) is None]
-    regrounded = reground(corpus, prof, [p for p in sel if p not in set(todo)], require)
+    stale: list = []  # records that no longer validate: not current, asked again
+    regrounded = reground(corpus, prof, [p for p in sel if p not in set(todo)], require, invalid=stale)
+    if stale:
+        todo = [p for p in sel if p in set(todo) | set(stale)]
     log(f"meta pass {pid_prof}: {len(sel)} papers, {len(todo)} to ask, {regrounded} grounded again; "
         f"{len(clients)} endpoint(s) × {workers} threads")
     put_lock = threading.Lock()
@@ -308,10 +321,13 @@ def run_meta(corpus, *, endpoints: list[str], model_name: str, workers: int = 24
     runs_f = open(rp, "a", encoding="utf-8")
     first: list = []
 
-    def failure(paper_id, sha, attempts, code, errors, usage=None, t0=None, sampling_used=None):
-        return {"paper_id": paper_id, "bundle_sha256": sha, "ok": False, "attempts": attempts, "error": code,
-                "errors": [str(e)[:500] for e in errors][:20], "usage": usage or {}, "sampling": sampling_used,
-                "seconds": round(time.monotonic() - t0, 3) if t0 else None}
+    def failure(paper_id, sha, attempts, code, errors, usage=None, t0=None, sampling_used=None, rejected=None):
+        out = {"paper_id": paper_id, "bundle_sha256": sha, "ok": False, "attempts": attempts, "error": code,
+               "errors": [str(e)[:500] for e in errors][:20], "usage": usage or {}, "sampling": sampling_used,
+               "seconds": round(time.monotonic() - t0, 3) if t0 else None}
+        if rejected is not None:
+            out["rejected"] = rejected  # the server's HTTP 400 message, without the endpoint URL
+        return out
 
     def one(client: ChatClient, paper_id: str) -> dict:
         t0 = time.monotonic()
@@ -334,7 +350,7 @@ def run_meta(corpus, *, endpoints: list[str], model_name: str, workers: int = 24
                                               temperature=samp["temperature"], sampling=extra or None)
             except InputRejected as e:
                 c = "context_overflow" if _CONTEXT_MSG.search(str(e)) else "input_rejected"
-                return failure(paper_id, sha, attempt, c, [str(e)], usage, t0, used)
+                return failure(paper_id, sha, attempt, c, [str(e)], usage, t0, used, rejected=e.server_message)
             except BadOutput as e:
                 usage = _add_usage(usage, e.usage)
                 errs, code = [f"$: {e.reason}"], ("cut" if e.cut else "invalid")
@@ -394,10 +410,11 @@ def run_meta(corpus, *, endpoints: list[str], model_name: str, workers: int = 24
         results[paper_id] = res
         if len(first) < CONFIG_K:
             first.append(res)
+            # the same refusal = the same server message, whichever endpoint gave it
             if len(first) == CONFIG_K and all(r.get("error") in ("input_rejected", "context_overflow") for r in first) \
-                    and len({tuple(r.get("errors") or []) for r in first}) == 1:
+                    and len({r.get("rejected") for r in first}) == 1 and first[0].get("rejected") is not None:
                 raise ConfigError(f"the first {CONFIG_K} papers were all refused with the same HTTP 400 "
-                                  f"({(first[0].get('errors') or [''])[0][:200]}): a configuration problem "
+                                  f"({str(first[0].get('rejected'))[:200]}): a configuration problem "
                                   f"(model length, request shape), not the papers")
 
     def fail(paper_id, code, message):

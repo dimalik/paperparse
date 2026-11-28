@@ -475,3 +475,99 @@ def test_ctx_sentence_of_another_vllm_version_is_asked_again(tmp_path):
         rc, out, _ = run("run", "ctx", "--index", idx, "--endpoint", URL, "--redo")
     assert rc == 0 and len(fake.chat_calls) == 2
     assert {c["name"]: c["value"] for c in out["checks"]}["lines_not_required"] == 0
+
+
+# --- PKG-177 delta review: poisoned papers, set-aside sentences, stale records ------------------
+
+URL2 = "http://127.0.0.1:8401/v1"
+
+
+def test_poisoned_papers_end_as_endpoint_errors_and_a_dead_endpoint_exits_5(tmp_path):
+    idx = _index(tmp_path, 40)
+    poison = _numbered(3, 17, 29, 33)  # always 503, the endpoint itself is fine
+    for extra in ((), (), ("--redo",)):
+        rc, out, err = _enrich(idx, FakeChat(fail_if=poison), *extra)
+        assert rc == 1 and "error" not in out, err  # the gate (4 / 40 failed > 1 %), not the service
+        assert out["numbers"]["failed_by_code"] == {"endpoint_error": 4} and out["numbers"]["records"] == 36
+    # truly dead (GET /models answers, chat never does): the 4 failed papers are asked again, the probe fails
+    rc, out, _ = _enrich(idx, FakeChat(status=503))
+    assert rc == 5 and out["error"]["code"] == "service"
+    idx2 = _index(tmp_path, 40, name="idx2")
+    rc, out, _ = _enrich(idx2, FakeChat(status=503))
+    assert rc == 5 and out["error"]["code"] == "service"
+
+
+def test_poisoned_papers_on_four_endpoints_with_four_threads(tmp_path):
+    idx = _index(tmp_path, 200)
+    _set(idx, enrich={"threads": 4})
+    urls = [f"http://127.0.0.1:{8400 + i}/v1" for i in range(4)]
+    args = [x for u in urls for x in ("--endpoint", u)]
+    for _ in range(2):
+        with fake_llm(FakeChat(fail_if=_numbered(*range(3, 200, 13)))):  # 16 papers
+            rc, out, err = run("run", "enrich", "--index", idx, *args)
+        assert rc == 1 and "error" not in out, err
+        assert out["numbers"]["failed_by_code"] == {"endpoint_error": 16} and out["numbers"]["records"] == 184
+
+
+def test_config_error_with_two_endpoints_both_passes(tmp_path):
+    import time
+    fake = FakeChat(reject_if=lambda u: True, reject_message="json schema not supported")
+
+    def slow(url, body, key):
+        if body is not None:
+            time.sleep(0.01)
+        return fake(url, body, key)
+
+    idx = _index(tmp_path, 30, "--sample", "30", stages=("inventory", "bundle", "chunk"))
+    _set(idx, text_forms=["hdr", "hdr_llm"], enrich={"threads": 4})
+    for stage in ("enrich", "ctx"):
+        fake.calls.clear()
+        with fake_llm(slow):
+            rc, out, err = run("run", stage, "--index", idx, "--endpoint", URL, "--endpoint", URL2)
+        assert rc == 2 and out["error"]["code"] == "config_error", (stage, err)
+        assert {c[0].rsplit("/", 2)[0] for c in fake.chat_calls} == {URL, URL2}  # both endpoints answered
+
+
+def test_ctx_set_aside_sentences_survive_a_failed_redo(tmp_path):
+    idx = _index(tmp_path, 3, "--sample", "3", stages=("inventory", "bundle", "chunk"))
+    _set(idx, text_forms=["hdr", "hdr_llm"])
+    with fake_llm(FakeChat()):
+        assert run("run", "ctx", "--index", idx, "--endpoint", URL)[0] == 0
+    old = (idx / "chunks" / "ctx-shard-0000.jsonl.gz").read_bytes()
+    n = len(_ctx_lines(idx))
+    _set(idx, enrich={"ctx_max_tokens": 150})
+
+    class Leak(FakeChat):  # thinking mode leaks: every sentence is invalid
+        def __call__(self, url, body, key):
+            st, r = super().__call__(url, body, key)
+            if body is not None and st == 200:
+                r["choices"][0]["message"]["content"] = "<think> hmm"
+            return st, r
+
+    with fake_llm(Leak()):
+        rc, out, _ = run("run", "ctx", "--index", idx, "--endpoint", URL, "--redo")
+    assert rc == 1 and out["numbers"]["failed_by_code"] == {"invalid": n}
+    aside = list((idx / "chunks" / ".ctx-profiles").iterdir())
+    assert len(aside) == 1 and (aside[0] / "ctx-shard-0000.jsonl.gz").read_bytes() == old  # kept
+    _set(idx, enrich={})  # back: they come back without a request
+    fake = FakeChat()
+    with fake_llm(fake):
+        rc, out, err = run("run", "ctx", "--index", idx, "--endpoint", URL, "--redo")
+    assert rc == 0 and fake.calls == [] and out["numbers"]["sentences"] == n, err
+
+
+def test_reground_of_a_record_that_no_longer_validates_asks_again(tmp_path):
+    from paperparse_ext.enrich import run as runmod
+    idx = _index(tmp_path, 3)
+    assert _enrich(idx, FakeChat())[0] == 0
+    recs = sorted((idx / "enrich").glob("*/meta-v1__*.json"))
+    d = json.loads(recs[0].read_text())
+    d["bogus_key"] = 1
+    d["profile"]["params"]["run"]["ground_format"] = 0  # to be grounded again: no longer validates
+    recs[0].write_text(json.dumps(d))
+    fake = FakeChat()
+    rc, out, err = _enrich(idx, fake, "--redo")
+    assert rc == 0 and len(fake.chat_calls) == 1, err
+    d = json.loads(recs[0].read_text())
+    assert "bogus_key" not in d and d["profile"]["params"]["run"]["ground_format"] == runmod.GROUND_FORMAT
+    assert out["numbers"]["records"] == 3
