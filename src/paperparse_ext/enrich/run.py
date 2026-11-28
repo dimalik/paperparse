@@ -8,7 +8,8 @@ parameters; ``prompt_meta.base_profile``) and its run facts (``profile.params.ru
 ``serve/vllm.lock``. Anything else is asked again (a record made by another backend, by another vLLM
 version, from an older bundle). A current record whose ``ground_format`` is not ``GROUND_FORMAT`` is
 grounded again from its stored answer, without a model call (``regrounded``); when it no longer
-validates, it is asked again instead.
+validates, it is moved aside (``<record>.json.invalid``) and asked again; a failed re-ask leaves the
+paper failed, with no record.
 
 Per paper: ``render_meta_input`` → ``complete_json`` → ``to_record`` → ``schema.validate`` +
 ``string_errors`` → ``store.compute`` (grounding; outside the lock) → under one lock: the bundle is
@@ -245,7 +246,8 @@ def rebuild_exact(corpus, prof: dict, paper_ids, require: dict | None = None, re
 def reground(corpus, prof: dict, paper_ids, require: dict | None = None, invalid: list | None = None) -> int:
     """Ground again, from their stored answers and without a model call, the current records whose
     ``ground_format`` is not ``GROUND_FORMAT``; returns how many. A record that no longer validates is
-    not current: it is left as it is and its paper id is appended to ``invalid`` (to be asked again)."""
+    never current: it is moved aside to ``<record>.json.invalid`` (no longer read as a record, not
+    indexed, not measured) and its paper id is appended to ``invalid`` (to be asked again)."""
     corpus = Path(corpus)
     n = 0
     for p, (rec, _) in current_records(corpus, prof, paper_ids, require).items():
@@ -257,6 +259,8 @@ def reground(corpus, prof: dict, paper_ids, require: dict | None = None, invalid
             except store.StoreError as e:
                 if e.code != "invalid":
                     raise
+                path = store.record_path(corpus, p, profile_id(prof))
+                os.replace(path, path.with_name(path.name + ".invalid"))
                 if invalid is not None:
                     invalid.append(p)
                 continue

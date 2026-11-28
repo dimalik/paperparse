@@ -571,3 +571,30 @@ def test_reground_of_a_record_that_no_longer_validates_asks_again(tmp_path):
     d = json.loads(recs[0].read_text())
     assert "bogus_key" not in d and d["profile"]["params"]["run"]["ground_format"] == runmod.GROUND_FORMAT
     assert out["numbers"]["records"] == 3
+
+
+def test_an_invalid_record_with_a_failing_reask_is_a_failed_paper_without_a_record(tmp_path):
+    from paperparse_ext.enrich import run as runmod
+    idx = _index(tmp_path, 3)
+    assert _enrich(idx, FakeChat())[0] == 0
+    rec_path = sorted((idx / "enrich").glob("*/meta-v1__*.json"))[0]
+    d = json.loads(rec_path.read_text())
+    pid = d["paper_id"]
+    d["bogus_key"] = 1
+    d["profile"]["params"]["run"]["ground_format"] = 0
+    rec_path.write_text(json.dumps(d))
+    rc, out, err = _enrich(idx, FakeChat(reject_if=lambda u: True), "--redo")
+    assert rc == 1 and "error" not in out, err  # the gate: 1 / 3 failed
+    n = out["numbers"]
+    assert n["records"] == 2 and n["failed_by_code"] == {"input_rejected": 1} and n["both"] == []
+    assert not rec_path.exists() and rec_path.with_name(rec_path.name + ".invalid").is_file()
+    assert {c["name"]: c["value"] for c in out["checks"]}["facet_table_mismatch"] == 0
+    assert pid not in _facet_papers(idx)
+    import sqlite3
+    con = sqlite3.connect(idx / "enrich.sqlite")
+    try:
+        assert con.execute("SELECT COUNT(*) FROM facet WHERE paper_id = ?", (pid,)).fetchone()[0] == 0
+        assert con.execute("SELECT COUNT(*) FROM enrichment WHERE paper_id = ?", (pid,)).fetchone()[0] == 0
+    finally:
+        con.close()
+    assert runmod.GROUND_FORMAT == 1
