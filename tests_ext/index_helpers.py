@@ -96,7 +96,7 @@ def write_snapshot(index: Path, path: Path | None = None) -> Path:
     return path
 
 
-ALL_STAGES = ("inventory", "bundle", "meta", "identity", "refs", "chunk", "lex", "embed", "ann")
+ALL_STAGES = ("inventory", "bundle", "meta", "identity", "refs", "chunk", "lex", "embed", "ann", "enrich")
 FAKE_EMBED_URL = "http://fake-embed/v1"
 
 
@@ -114,6 +114,13 @@ def run_stage_offline(index: Path, stage: str, *extra) -> tuple[int, dict, str]:
             return run("run", stage, "--index", index, *extra)
     if stage == "ann" and "--model" not in extra:  # PKG-174: the 0.6B arm's vectors; small: exact, no FAISS
         extra = (*extra, "--model", "qwen3-embedding-0.6b")
+    if stage in ("enrich", "ctx"):  # PKG-177: a fake local chat endpoint (llm_helpers)
+        from llm_helpers import URL, FakeChat, fake_llm
+
+        if "--endpoint" not in extra:
+            extra = (*extra, "--endpoint", URL)
+        with fake_llm(FakeChat()):
+            return run("run", stage, "--index", index, *extra)
     return run("run", stage, "--index", index, *extra)
 
 

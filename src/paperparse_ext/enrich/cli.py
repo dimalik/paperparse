@@ -1,8 +1,11 @@
 """``paperparse-enrich`` / ``python -m paperparse_ext.enrich`` — one JSON object on stdout.
 
 render, validate, put, get, status, rebuild, use, facets, papers, facts,
-bench {tables, gold-init, gold-check, sample, score}. No model call.
-Exit codes: 0 ok, 1 invalid file (validate) / gold not ok / error, 2 usage or invalid record, 3 not found.
+bench {tables, gold-init, gold-check, sample, score}: no model call.
+run-meta, run-context (PKG-177): the meta pass and the context-sentence pass through a *local*
+OpenAI-compatible chat endpoint (``--endpoint``; any non-local URL is refused before a request).
+Exit codes: 0 ok, 1 invalid file (validate) / gold not ok / error, 2 usage or invalid record, 3 not found,
+5 the endpoint is not answering.
 Corpus directory: ``--corpus DIR``, else ``$PAPERPARSE_CORPUS``, else ``~/.local/share/paperparse/corpus``.
 """
 
@@ -93,6 +96,21 @@ def _build() -> argparse.ArgumentParser:
     g.add_argument("--pred")
     g.add_argument("--profile")
     p.add_argument("--out", required=True)
+    p = sub.add_parser("run-meta", help="meta pass (keywords, facets, summary) through a local chat endpoint")
+    p.add_argument("--endpoint", action="append", required=True, metavar="URL",
+                   help="a local OpenAI-compatible base URL, e.g. http://127.0.0.1:9931/v1 (repeatable)")
+    p.add_argument("--model", help="served model name (default: the first of GET /models)")
+    p.add_argument("--workers", type=int, default=24, help="threads per endpoint (default 24)")
+    p.add_argument("--paper", action="append", help="only this paper (id or unique prefix; repeatable)")
+    p.add_argument("--max-papers", type=int)
+    p.add_argument("--max-chars", type=int, default=None)
+    p.add_argument("--max-tokens", type=int, default=None)
+    p = sub.add_parser("run-context", help="pilot only: one context sentence per chunk record of an index")
+    p.add_argument("--index", required=True, help="the index directory (its chunks/)")
+    p.add_argument("--endpoint", action="append", required=True, metavar="URL")
+    p.add_argument("--model")
+    p.add_argument("--workers", type=int, default=24)
+    p.add_argument("--allow-full", action="store_true", help="run on an index without sample")
     return ap
 
 
@@ -189,6 +207,53 @@ def _bench(a, corpus: Path) -> int:
     return 0
 
 
+def _served_model(endpoint: str, given: str | None) -> str:
+    from . import llm
+    if given:
+        return given
+    ids = llm.ChatClient(endpoint, transport=llm.TRANSPORT).models()
+    if not ids:
+        raise llm.LLMError(f"{endpoint} lists no model under /models; give --model")
+    return ids[0]
+
+
+def _llm(a, corpus: Path) -> int:
+    from . import context, llm, prompt_meta
+    from .run import measure, run_meta
+    try:
+        for u in a.endpoint:
+            llm.check_local(u)
+        model = _served_model(a.endpoint[0], a.model)
+        if a.workers < 1:
+            return _fail("usage", "--workers must be ≥ 1", 2)
+        if a.cmd == "run-meta":
+            ids = sorted({resolve_paper(corpus, p) for p in a.paper}) if a.paper else None
+            kw = {k: v for k, v in (("max_chars", a.max_chars), ("max_tokens", a.max_tokens)) if v is not None}
+            res = run_meta(corpus, endpoints=a.endpoint, model_name=model, workers=a.workers, paper_ids=ids,
+                           max_papers=a.max_papers, transport=llm.TRANSPORT,
+                           provenance={"backend": "cli", "served_model": model}, log=lambda m: print(m, file=sys.stderr),
+                           **kw)
+            sel = ids if ids is not None else [b.name for b in bundle_dirs(corpus)]
+            if a.max_papers is not None:
+                sel = sel[:max(0, a.max_papers)]
+            prof = prompt_meta.profile(model, **kw)
+            m = measure(corpus, prof, sel)
+            res["measure"] = {k: v for k, v in m.items() if k != "facets_top"}
+        else:
+            res = context.run_context(Path(a.index), endpoints=a.endpoint, model_name=model, workers=a.workers,
+                                      allow_full=a.allow_full, transport=llm.TRANSPORT,
+                                      provenance={"backend": "cli", "served_model": model},
+                                      log=lambda m: print(m, file=sys.stderr))
+    except llm.NotLocal as e:
+        return _fail("not_local", str(e), 2)
+    except context.ContextRefused as e:
+        return _fail("usage", str(e), 2)
+    except (llm.ServiceDown, llm.LLMError) as e:
+        return _fail("service", str(e), 5)
+    _print(res)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     try:
         a = _build().parse_args(argv)
@@ -229,6 +294,8 @@ def main(argv: list[str] | None = None) -> int:
                     return _fail("usage", f"expected KIND=VALUE with KIND in {', '.join(FACET_KINDS)}, got {f!r}", 2)
                 filters.append((kind, value))
             res = {"filters": [f"{k}={v}" for k, v in filters], "papers": store.papers(corpus, filters, a.limit)}
+        elif a.cmd in ("run-meta", "run-context"):
+            return _llm(a, corpus)
         elif a.cmd == "facts":
             paper = resolve_paper(corpus, a.paper) if a.paper else None
             res = {"facts": store.facts(corpus, task=a.task, dataset=a.dataset, language=a.language,

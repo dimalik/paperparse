@@ -1,0 +1,31 @@
+[b:p000-b001] # Synthetic Paper on Widgets
+[b:p000-b003] We study ABSTRACTWORD widgets. They are small.
+[b:p000-b004] ## 1 Introduction
+[b:p000-b005] Widgets are everywhere. INTROWORD widgets matter a lot.
+[b:p000-b007] Second intro paragraph about gadgets.
+[b:p001-b000] ## 3 Method
+[b:p001-b001] The method has two parts.
+[b:p001-b002] ## 3.1 Details
+[b:p001-b003] First we compute things. The energy is defined as follows.
+[b:p001-b005] Here m is mass and c is LIGHTWORD speed. More text follows.
+[b:p001-b013] As Table 2 shows, Ours reaches 61.2 F0.5 on the Italian WidgetSet test set.
+[b:p001-b014] The score rose from 50.1 to 61.2 – a gain of 11.1 points on grammatical error correction.
+[b:p001-b015] Table 1 lists the widgets we measured.
+[b:p001-b016] Table 10 in the appendix lists more widgets.
+[b:p002-b000] ## 4 Long
+[b:p002-b001] Sentence 0 talks about LONGWORD in some detail here. Sentence 1 talks about LONGWORD in some detail here. Sentence 2 talks about LONGWORD in some detail here. Sentence 3 talks about LONGWORD in some detail here. Sentence 4 talks about LONGWORD in some detail here. Sentence 5 talks about LONGWORD in some detail here. Sentence 6 talks about LONGWORD in some detail here. Sentence 7 talks about LONGWORD in some detail here. Sentence 8 talks about LONGWORD in some detail here. Sentence 9 talks about LONGWORD in some detail here. Sentence 10 talks about LONGWORD in some detail here. Sentence 11 talks about LONGWORD in some detail here. Sentence 12 talks about LONGWORD in some detail here. Sentence 13 talks about LONGWORD in some detail here. Sentence 14 talks about LONGWORD in some detail here. Sentence 15 talks about LONGWORD in some detail here. Sentence 16 talks about LONGWORD in some detail here. Sentence 17 talks about LONGWORD in some detail here. Sentence 18 talks about LONGWORD in some detail here. Sentence 19 talks about LONGWORD in some detail here. Sentence 20 talks about LONGWORD in some detail here. Sentence 21 talks about LONGWORD in some detail here.
+[b:p002-b002] ## 5 Short
+[b:p002-b010] Sentence 0 talks about short0 in some detail here. Sentence 1 talks about short0 in some detail here.
+[b:p002-b011] Sentence 0 talks about short1 in some detail here. Sentence 1 talks about short1 in some detail here.
+[b:p002-b012] Sentence 0 talks about short2 in some detail here. Sentence 1 talks about short2 in some detail here.
+[b:p002-b013] Sentence 0 talks about short3 in some detail here. Sentence 1 talks about short3 in some detail here.
+[b:p002-b014] Sentence 0 talks about short4 in some detail here. Sentence 1 talks about short4 in some detail here.
+[b:p002-b015] Sentence 0 talks about short5 in some detail here. Sentence 1 talks about short5 in some detail here.
+[b:p002-b016] Sentence 0 talks about short6 in some detail here. Sentence 1 talks about short6 in some detail here.
+[b:p002-b017] Sentence 0 talks about short7 in some detail here. Sentence 1 talks about short7 in some detail here.
+[b:p002-b018] Sentence 0 talks about short8 in some detail here. Sentence 1 talks about short8 in some detail here.
+[b:p002-b019] Sentence 0 talks about short9 in some detail here. Sentence 1 talks about short9 in some detail here.
+[b:p002-b020] Sentence 0 talks about short10 in some detail here. Sentence 1 talks about short10 in some detail here.
+[b:p001-b007] Table 1: CAPTIONWORD results.
+[b:p001-b010] Figure 1: Widget FIGCAPWORD overview.
+[b:p001-b011] Table 2: Results on WidgetSet (Italian).

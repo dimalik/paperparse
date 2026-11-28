@@ -38,6 +38,29 @@
    "args": ["--runner", "pooling", "--max-model-len", "8192", "--dtype", "auto"],
    "health": "/health"
   },
+  "llm-qwen3.8-27b": {
+   "role": "llm",
+   "model_id": "qwen3.8-27b",
+   "hf_id": "Qwen/Qwen3.8-27B",
+   "revision": "37561816e66b5b9153b1b64c10968c18c1e6f4a0",
+   "revision_source": "base_model of the GGUF card unsloth/Qwen3.8-27B-GGUF; sha of Qwen/Qwen3.8-27B on the Hugging Face API (last modified 2026-11-07)",
+   "dir": "Qwen3.8-27B",
+   "served_model_name": "Qwen/Qwen3.8-27B",
+   "port_base": 8400,
+   "mem_fraction": 0.9,
+   "args": ["--tensor-parallel-size", "1", "--max-model-len", "16384", "--dtype", "auto", "--language-model-only",
+            "--structured-outputs-config", "{\"backend\": \"xgrammar\", \"disable_any_whitespace\": true}"],
+   "health": "/health",
+   "request": "non-thinking mode as on the model card: chat_template_kwargs {enable_thinking: false}; response_format json_schema; temperature 0, seed 20261127 (the card suggests temperature 0.7 / top-p 0.8 for non-thinking mode; the passes decode greedily for reproducible records)",
+   "verified": "not served on the laptop (bf16 weights about 55 GB > 24 GB); the pinned vLLM registers Qwen3_5ForConditionalGeneration (checked in the installed package). Fallback if the pinned vLLM cannot serve it: backend llama.cpp with the gguf below, --parallel 16, JSON schema through response_format",
+   "gguf": {"hf_id": "unsloth/Qwen3.8-27B-GGUF", "file": "Qwen3.8-27B-UD-Q4_K_XL.gguf", "revision": "4ca720788d1e01f1bff70c033e0d0028fd02e502"}
+  },
+  "llm-small": {
+   "role": "llm",
+   "placeholder": true,
+   "backend": "vllm",
+   "note": "K2 of design 85k section 6: an 8B-class second profile if llm-qwen3.8-27b is too slow; not chosen, not required. Fill hf_id, revision, dir, served_model_name, port_base and args before use (index.json enrich.serve_profile = llm-small)."
+  },
   "query": {
    "role": "composite",
    "note": "the query-time models of an index: the embedder named in $PP_INDEX/release.json defaults.embedder, else the first of $PP_INDEX/index.json embedders (PKG-179 adds the reranker)",

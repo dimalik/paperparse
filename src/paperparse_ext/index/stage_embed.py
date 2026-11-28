@@ -15,7 +15,11 @@ the text is ``text_embed`` (form ``hdr``) or ``text_forms.<form>``; kinds are ``
 dense_kinds`` (default every base kind; known kinds only, never empty) and, for equations,
 ``equation_dense`` (``all`` | ``numbered`` | ``none``). Form ``hdr_ctx`` (PKG-176): a record without a
 mention context falls back to ``text_embed`` (its ``hdr`` text), so an ``hdr_ctx`` vector set covers
-the same records as ``hdr`` and is directly comparable. The citation contexts in
+the same records as ``hdr`` and is directly comparable. Form ``hdr_llm`` (PKG-177, pilot): ``header + "\n" +
+sentence + "\n" + body`` with the model-written context sentence of ``chunks/ctx-shard-NNNN.jsonl.gz``
+(stage ``ctx``, which this instance then needs and whose shards it hashes) when its ``text_sha256``
+equals the record's; any other record falls back to its ``hdr`` text (never with a chunk variant).
+The citation contexts in
 ``chunks/cite-shard-NNNN.jsonl.gz`` are read (and hashed as inputs) only when ``cite_context`` is in
 ``dense_kinds``, and a context whose cited paper is not loadable (a chunk error) is skipped, as the
 lex loader does. Empty texts are skipped and counted. Within a
@@ -157,8 +161,27 @@ def profile(name: str | None) -> dict:
         return {}
 
 
-def _text(c: dict, form: str) -> str:
+FORM_LLM = "hdr_llm"  # header + model-written context sentence + body (stage ctx)
+
+
+def _with_sentence(c: dict, sentence: str) -> str:
+    """``text_embed`` with the sentence as its second line: ``header + "\n" + sentence + "\n" + body``."""
+    te = c.get("text_embed") or ""
+    body = (c.get("text_forms") or {}).get("nohdr")
+    if body is not None and te.endswith("\n" + body):
+        head = te[:len(te) - len(body) - 1]
+    else:
+        head, _, body = te.partition("\n")
+    return f"{head}\n{sentence}\n{body}"
+
+
+def _text(c: dict, form: str, ctx: dict | None = None) -> str:
     if form == "hdr":
+        return c.get("text_embed") or ""
+    if form == FORM_LLM:  # a record without a current sentence: its hdr text (a complete, comparable set)
+        got = (ctx or {}).get(c.get("chunk_id"))
+        if got and got[0] == c.get("text_sha256") and got[1]:
+            return _with_sentence(c, got[1])
         return c.get("text_embed") or ""
     t = (c.get("text_forms") or {}).get(form)
     if form == "hdr_ctx" and not t:  # no mention context: the record's hdr text (a complete, comparable set)
@@ -177,10 +200,26 @@ def chunk_shard_names(names, kinds) -> list[str]:
     return sorted(n for n in names if _PAPER_SHARD.match(n) or (cite and _CITE_SHARD.match(n)))
 
 
-def iter_records(path: Path, kinds, equation_dense: str, form: str, owners: set | None = None):
+def ctx_sentences(chunk_dir: Path, shard: str) -> dict:
+    """``{chunk_id: (text_sha256, sentence)}`` of ``ctx-<shard>.jsonl.gz`` (stage ``ctx``); empty when absent."""
+    p = Path(chunk_dir) / f"ctx-{shard}.jsonl.gz"
+    if not p.is_file():
+        return {}
+    out = {}
+    with gzip.open(p, "rt", encoding="utf-8") as f:
+        for line in f:
+            if line.strip():
+                r = json.loads(line)
+                out[r["chunk_id"]] = (r.get("text_sha256"), r.get("sentence"))
+    return out
+
+
+def iter_records(path: Path, kinds, equation_dense: str, form: str, owners: set | None = None,
+                 ctx: dict | None = None):
     """``(chunk_id, text_sha256, text)`` of every selected record of a chunk shard, in order
     (empty texts included: the caller counts and skips them). ``owners``: the loadable paper ids; a
-    ``cite_context`` record whose cited paper is not one of them is skipped."""
+    ``cite_context`` record whose cited paper is not one of them is skipped. ``ctx``: the context
+    sentences of the shard (form ``hdr_llm``)."""
     kinds = set(kinds)
     with gzip.open(path, "rt", encoding="utf-8") as f:
         for line in f:
@@ -195,7 +234,7 @@ def iter_records(path: Path, kinds, equation_dense: str, form: str, owners: set 
                     continue
                 if k == "cite_context" and owners is not None and c.get("paper_id") not in owners:
                     continue
-                t = _text(c, form)
+                t = _text(c, form, ctx)
                 sha = c.get("text_sha256") if t == c.get("text_embed") and c.get("text_sha256") else \
                     hashlib.sha256(t.encode("utf-8")).hexdigest()
                 yield c["chunk_id"], sha, t
@@ -400,6 +439,9 @@ class EmbedStage(Stage):
         var = options.get("variant")
         if var is not None and not _NAME_RE.match(var):
             raise StageError("usage", f"bad variant name {var!r} (lower case letters, digits, '-', '_')", EXIT_USAGE)
+        if form == FORM_LLM and var is not None:
+            raise StageError("usage", f"form {FORM_LLM} reads the context sentences of the base chunk set; it has no "
+                                      f"chunk variant", EXIT_USAGE)
         kinds = cfg.get("dense_kinds")
         if kinds is not None:
             if not isinstance(kinds, list) or not kinds or not all(isinstance(k, str) for k in kinds):
@@ -453,6 +495,12 @@ class EmbedStage(Stage):
         st.instance_options = {"model": st.model_id, "text_form": st.text_form, "variant": st.variant}
         return st
 
+    def config_needs(self, cfg: dict) -> list[str]:
+        return ["ctx"] if self.text_form == FORM_LLM else []
+
+    def _ctx(self, L: Layout, shard: str) -> dict | None:
+        return ctx_sentences(L.chunks, shard) if self.text_form == FORM_LLM else None
+
     def required_instances(self, cfg: dict) -> list[str]:
         from ..corpus import models
         out = []
@@ -480,6 +528,10 @@ class EmbedStage(Stage):
         shards = man.get("shards") or {}
         ins["needs"][self.chunk_stage] = {k: {"sha256": shards[k].get("sha256"), "n": shards[k].get("n")}
                                           for k in chunk_shard_names(shards, self._selection(ctx.cfg)[0])}
+        if self.text_form == FORM_LLM:  # the context sentences this form reads
+            cm = load_manifest(ctx.layout, "ctx") or {}
+            ins["needs"]["ctx"] = {k: {"sha256": v.get("sha256"), "n": v.get("n")}
+                                   for k, v in sorted((cm.get("shards") or {}).items())}
         if self.model_id:
             sp = self.spec
             ins["instance"] = {"model": {f: getattr(sp, f) for f in HASHED_SPEC_FIELDS},
@@ -670,7 +722,8 @@ class EmbedStage(Stage):
                 est_tok = 0
                 for n in todo:
                     seen = set()
-                    for _, sha, t in iter_records(cdir / f"{n}.jsonl.gz", kinds, eq, self.text_form, owners):
+                    for _, sha, t in iter_records(cdir / f"{n}.jsonl.gz", kinds, eq, self.text_form, owners,
+                                                  self._ctx(L, n)):
                         if t.strip() and sha not in seen:
                             seen.add(sha)
                             est_tok += _est_tokens(t[:sp.max_chars])
@@ -696,7 +749,7 @@ class EmbedStage(Stage):
                           "smoke_min_cosine": pre.get("smoke_min_cosine")} if sp.local else {}
             try:
                 for n in todo:
-                    recs = list(iter_records(cdir / f"{n}.jsonl.gz", kinds, eq, self.text_form, owners))
+                    recs = list(iter_records(cdir / f"{n}.jsonl.gz", kinds, eq, self.text_form, owners, self._ctx(L, n)))
                     keep = [(cid, sha, t) for cid, sha, t in recs if t.strip()]
                     uniq: dict = {}
                     for _, sha, t in keep:
@@ -787,7 +840,8 @@ class EmbedStage(Stage):
         meta_shards = {s["name"]: s for s in vs.meta().get("shards") or []}
         for n in self._shard_names(ctx):
             want = [(cid, sha) for cid, sha, t in
-                    iter_records(cdir / f"{n}.jsonl.gz", kinds, eq, self.text_form, owners) if t.strip()]
+                    iter_records(cdir / f"{n}.jsonl.gz", kinds, eq, self.text_form, owners, self._ctx(L, n))
+                    if t.strip()]
             if vs.shard(n) is None:
                 id_diff += len(want)
                 continue

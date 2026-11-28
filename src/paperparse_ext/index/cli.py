@@ -121,6 +121,9 @@ def _build() -> argparse.ArgumentParser:
     p.add_argument("--max-usd", type=float, metavar="X", help="embed: the cap for a hosted comparison arm (required)")
     p.add_argument("--variant", metavar="NAME", help="build a variant named in index.json (lex_variants, chunk_variants); embed: the chunk set chunks.<NAME>/")
     p.add_argument("--types", metavar="T,T", help="ann: first stages to build and measure (hnsw,binary,ivfpq)")
+    p.add_argument("--smoke", action="store_true",
+                   help="enrich: the first 5 papers only, no manifest (exit 0 when all give valid records)")
+    p.add_argument("--allow-full", action="store_true", help="ctx: run the pilot-only context pass on a full index")
     cmd("status", "every stage: status, gate, shard progress, seconds")
     p = cmd("compact", "fold the delta of a vector set into it and into its first-stage indexes (ann)")
     p.add_argument("--model", required=True, metavar="ID")
@@ -333,12 +336,34 @@ def _preflight(a) -> int:
 
 # --- run / status / gate / report / verify --------------------------------------------------------
 
+def _smoke(a) -> int:
+    """``run <stage> --smoke``: the stage's ``smoke`` under the lock, after the currency checks of its
+    upstream stages; no manifest is written."""
+    from .stages import Lock, _check_upstream, get_stage
+    L = Layout(a.index)
+    stage = get_stage(a.stage)
+    if not hasattr(stage, "smoke"):
+        raise StageError("usage", f"stage {a.stage} has no --smoke", EXIT_USAGE)
+    cfg = load_config(L)
+    opts = {"endpoint": a.endpoint} if a.endpoint else {}
+    stage.validate_options(opts, cfg)
+    with Lock(L, f"{stage.name}-smoke"):
+        if not a.force:
+            _check_upstream(L, cfg, stage)
+        code, out = stage.smoke(L, cfg, opts, _say)
+    _print(out)
+    _say(f"smoke {stage.name}: {'ok' if code == EXIT_OK else 'FAIL'}")
+    return code
+
+
 def _run(a) -> int:
+    if a.smoke:
+        return _smoke(a)
     code, report = run_stage(Layout(a.index), a.stage, redo=a.redo, force=a.force, workers=a.workers,
                              options={"snapshot": a.snapshot, "adopt": a.adopt,
                                       "refetch_missing": a.refetch_missing,
                                       "model": a.model, "text_form": a.text_form, "endpoint": a.endpoint,
-                                      "max_usd": a.max_usd, "types": a.types},
+                                      "max_usd": a.max_usd, "types": a.types, "allow_full": a.allow_full},
                              variant=a.variant)
     _print(report)
     for w in report.get("warnings") or []:
@@ -433,6 +458,29 @@ def _variant_current(L: Layout, cfg: dict, name: str) -> tuple[bool, str]:
         return False, f"{name} cannot be loaded: {type(e).__name__}: {e}"
 
 
+def _gate_role(name: str, cfg: dict) -> str:
+    try:
+        from .stages import get_stage
+        role = get_stage(name).gate_role(cfg)
+    except Exception:  # noqa: BLE001 - a stage that cannot be loaded is treated as required (NO-GO path)
+        return "required"
+    return role if role in ("required", "ran", "optional") else "required"
+
+
+def _current_or_why(L: Layout, cfg: dict, name: str, man: dict | None) -> tuple[bool, str]:
+    """For ``ran`` / ``optional`` stages: finished (any gate) and current?"""
+    if not man or man.get("status") != "done":
+        return False, f"{name} has not run to the end (status {(man or {}).get('status', 'not run')})"
+    try:
+        from .stages import load_stage, stage_hashes
+        ins, code = stage_hashes(L, cfg, load_stage(L, cfg, name))
+    except Exception as e:  # noqa: BLE001
+        return False, f"{name} cannot be loaded: {type(e).__name__}: {e}"
+    if man.get("code_sha256") != code or man.get("inputs_sha256") != ins:
+        return False, f"{name} is out of date; run {name} again (or --redo)"
+    return True, ""
+
+
 def _gate(a) -> int:
     L = Layout(a.index)
     cfg = load_config(L)
@@ -458,6 +506,18 @@ def _gate(a) -> int:
                                 "gate": None, "reason": why, "failed_checks": [], "instances": names})
             continue
         man = load_manifest(L, s.name)
+        role = _gate_role(s.name, cfg)  # required | ran | optional (Stage.gate_role)
+        if role == "optional" and man is None:
+            continue
+        if role != "required" and not manifest_passes(man):
+            ok, why = _current_or_why(L, cfg, s.name, man)
+            if ok:  # ran to the end and is current: a failed gate warns, never blocks (design §2.4)
+                warnings.append({"stage": s.name, "warnings": [f"gate {man.get('gate')} (ran to the end; does not "
+                                                               f"block the pilot gate)"]})
+                continue
+            if role == "optional":
+                warnings.append({"stage": s.name, "warnings": [f"optional stage not done: {why}"]})
+                continue
         if manifest_passes(man) and man.get("warnings"):
             warnings.append({"stage": s.name, "warnings": list(man["warnings"])})
         for v in variant_names(L, s.name):  # a variant never blocks the pilot gate; a stale one is reported
@@ -471,6 +531,9 @@ def _gate(a) -> int:
             except Exception as e:  # noqa: BLE001 - a stage that cannot even be imported is NO-GO
                 ok, why = False, f"{s.name} cannot be loaded: {type(e).__name__}: {e}"
             if ok:
+                continue
+            if role == "optional":
+                warnings.append({"stage": s.name, "warnings": [f"optional stage not current: {why}"]})
                 continue
             item.update(reason=why, failed_checks=[])
         else:

@@ -413,6 +413,12 @@ class Stage:
         """Instance names ``index.json`` requires (``INSTANCES`` stages; e.g. ``embedders``)."""
         return []
 
+    def gate_role(self, cfg: dict) -> str:
+        """How ``gate pilot`` treats this stage: ``required`` (must pass and be current), ``ran`` (must
+        have run to the end and be current; a failed gate is a warning — design §2.4, S10–S14) or
+        ``optional`` (not run: nothing; failed or stale: a warning)."""
+        return "required"
+
     def config_needs(self, cfg: dict) -> list[str]:
         """Stages needed only under some ``index.json`` settings, beyond the ``NEEDS`` literal (e.g.
         ``chunk`` needs ``refs`` when ``rich.cite_context`` is on). ``run_stage`` checks them and their
