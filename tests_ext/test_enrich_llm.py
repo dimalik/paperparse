@@ -340,8 +340,18 @@ def test_pool_reprobes_a_dropped_endpoint(monkeypatch):
 
 def test_pool_ctrl_c_stops_and_joins_workers():
     import _thread
+    import signal
     import threading
     import time
+    # an earlier test may have replaced SIGINT's handler; interrupt_main needs Python's own
+    old = signal.signal(signal.SIGINT, signal.default_int_handler)
+    try:
+        _ctrl_c_case(_thread, threading, time)
+    finally:
+        signal.signal(signal.SIGINT, old)
+
+
+def _ctrl_c_case(_thread, threading, time):
     started = threading.Event()
     calls, results = [], []
 

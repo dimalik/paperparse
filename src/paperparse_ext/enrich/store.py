@@ -38,7 +38,8 @@ CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE IF NOT EXISTS enrichment(
   paper_id TEXT PRIMARY KEY, profile_id TEXT NOT NULL, created TEXT, bundle_sha256 TEXT,
   n_facts INTEGER, n_grounded INTEGER);
-CREATE TABLE IF NOT EXISTS facet(paper_id TEXT NOT NULL, kind TEXT NOT NULL, norm TEXT NOT NULL, name TEXT);
+CREATE TABLE IF NOT EXISTS facet(paper_id TEXT NOT NULL, kind TEXT NOT NULL, norm TEXT NOT NULL, name TEXT,
+  in_text INTEGER);
 CREATE INDEX IF NOT EXISTS facet_kind_norm ON facet(kind, norm);
 CREATE INDEX IF NOT EXISTS facet_paper ON facet(paper_id);
 CREATE TABLE IF NOT EXISTS fact(
@@ -199,6 +200,8 @@ def _open(corpus: Path) -> sqlite3.Connection:
     con = sqlite3.connect(db_path(corpus))
     con.row_factory = sqlite3.Row
     con.executescript(_DDL)
+    if "in_text" not in {r[1] for r in con.execute("PRAGMA table_info(facet)")}:  # a file from before PKG-177
+        con.execute("ALTER TABLE facet ADD COLUMN in_text INTEGER")
     con.execute("INSERT OR REPLACE INTO meta(key, value) VALUES('schema', ?)", (INDEX_SCHEMA,))
     con.commit()
     return con
@@ -217,6 +220,7 @@ def _index(con: sqlite3.Connection, rec: dict, aliases: dict) -> None:
                 (pid, rec["profile_id"], rec.get("created"), rec.get("bundle_sha256"), st.get("facts"),
                  st.get("facts_grounded")))
     rows = set()
+    kw_in_text: dict = {}  # keyword norm -> 1 when any keyword with it is in the paper's text (in_text)
     meta = rec.get("meta") or {}
     for key, kind in _META_FACETS.items():
         for it in meta.get(key) or []:
@@ -224,7 +228,9 @@ def _index(con: sqlite3.Connection, rec: dict, aliases: dict) -> None:
                 rows.add((kind, alias(aliases, kind, it["norm"]), it["name"]))
     for kw in rec.get("keywords") or []:
         if kw.get("norm"):
-            rows.add(("keyword", alias(aliases, "keyword", kw["norm"]), kw["term"]))
+            n = alias(aliases, "keyword", kw["norm"])
+            rows.add(("keyword", n, kw["term"]))
+            kw_in_text[n] = max(kw_in_text.get(n, 0), int(bool(kw.get("in_text"))))
     if meta.get("paper_type"):
         rows.add(("paper_type", alias(aliases, "paper_type", norm_term(meta["paper_type"])), meta["paper_type"]))
     seen = set()
@@ -232,7 +238,8 @@ def _index(con: sqlite3.Connection, rec: dict, aliases: dict) -> None:
         if (kind, norm) in seen:  # one row per (paper, kind, norm); first display name wins
             continue
         seen.add((kind, norm))
-        con.execute("INSERT INTO facet VALUES(?,?,?,?)", (pid, kind, norm, name))
+        con.execute("INSERT INTO facet(paper_id, kind, norm, name, in_text) VALUES(?,?,?,?,?)",
+                    (pid, kind, norm, name, kw_in_text.get(norm) if kind == "keyword" else None))
     for f in rec.get("facts") or []:
         if not f.get("grounded"):
             continue

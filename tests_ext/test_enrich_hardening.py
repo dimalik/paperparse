@@ -149,7 +149,7 @@ def test_table_mismatch_and_digest_see_hand_edits(corpus):
     run.rebuild_exact(corpus, PROF, [PID_A, PID_B, PID_C])
     assert run.table_mismatch(corpus, loaded) == 0 and run.table_digest(corpus) == d0
     con = sqlite3.connect(corpus / "enrich.sqlite")
-    con.execute("INSERT INTO facet VALUES('ffffffffffffffff', 'task', 'rogue', 'Rogue')")
+    con.execute("INSERT INTO facet VALUES('ffffffffffffffff', 'task', 'rogue', 'Rogue', NULL)")
     con.commit()
     con.close()
     assert run.table_mismatch(corpus, loaded) == 1
@@ -290,3 +290,37 @@ def test_negative_probes_are_numbers(corpus):
     p = run.negative_probes(corpus, loaded)
     assert p["papers"] == 3 and p["short_quote_share"] > 0 and p["name_unsupported_share"] > 0
     assert 0 <= p["other_bundle_grounded_share"] <= 1
+
+
+def test_keyword_in_text_is_a_facet_column_in_the_digest(corpus):
+    def answer(user, attempt):
+        a = good_meta(user)
+        a["keywords"] = [{"term": "widgets"}, {"term": "Widget Analysis Toolkit Extra"}]  # in text / not in text
+        return a
+
+    _run(corpus, FakeChat(answer=answer))
+    con = sqlite3.connect(corpus / "enrich.sqlite")
+    rows = {(n, t) for n, t in con.execute("SELECT norm, in_text FROM facet WHERE kind='keyword' AND paper_id=?",
+                                           (PID_A,))}
+    others = {t for (t,) in con.execute("SELECT in_text FROM facet WHERE kind != 'keyword'")}
+    con.close()
+    assert rows == {("widgets", 1), ("widget analysis toolkit extra", 0)} and others == {None}
+    loaded = run.current_records(corpus, PROF, [PID_A, PID_B, PID_C])
+    d0 = run.table_digest(corpus)
+    con = sqlite3.connect(corpus / "enrich.sqlite")
+    con.execute("UPDATE facet SET in_text = 1 - in_text WHERE kind='keyword' AND paper_id=?", (PID_A,))
+    con.commit()
+    con.close()
+    assert run.table_digest(corpus) != d0 and run.table_mismatch(corpus, loaded) > 0  # the flag is checked
+    # readers that select the old columns keep working; a file from before gets the column on open
+    assert store.facets(corpus, "keyword")
+    old = corpus / "old"
+    old.mkdir()
+    con = sqlite3.connect(old / "enrich.sqlite")
+    con.execute("CREATE TABLE facet(paper_id TEXT NOT NULL, kind TEXT NOT NULL, norm TEXT NOT NULL, name TEXT)")
+    con.commit()
+    con.close()
+    store._open(old).close()
+    con = sqlite3.connect(old / "enrich.sqlite")
+    assert "in_text" in {r[1] for r in con.execute("PRAGMA table_info(facet)")}
+    con.close()

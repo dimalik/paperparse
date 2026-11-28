@@ -161,7 +161,7 @@ def _add_usage(a: dict, b: dict) -> dict:
 # --- the exact facet table ----------------------------------------------------------------------
 
 _TABLES = (("enrichment", "paper_id, profile_id, created, bundle_sha256, n_facts, n_grounded"),
-           ("facet", "paper_id, kind, norm, name"),
+           ("facet", "paper_id, kind, norm, name, in_text"),
            ("fact", "fact_id, paper_id, metric, value, quote"))
 
 
