@@ -246,6 +246,8 @@ def _build() -> argparse.ArgumentParser:
     p.add_argument("--out", metavar="DIR", help="prepare: the batch directory (default <index>/batch/<arm>)")
     p.add_argument("--results", metavar="DIR", help="ingest: the batch directory (its results/ holds the provider's "
                                                     "result files; default <index>/batch/<arm>)")
+    p.add_argument("--parity", action="store_true", help="ingest: also compare 100 texts through OpenRouter "
+                                                         "(advisory, <= $0.03; laptop only, needs the OpenRouter key)")
     p.add_argument("--wave-tokens", type=_positive, metavar="N", help="prepare: estimated tokens per request file")
     p.add_argument("--limit", type=_positive, metavar="N", help="prepare: a test batch of the first N record texts "
                                                                 "(its own --out; ingest runs no embed stage)")
@@ -522,7 +524,8 @@ def _embed_batch(a) -> int:
                                out=Path(a.out) if a.out else None, wave_tokens=a.wave_tokens, max_usd=a.max_usd,
                                limit=a.limit, log=_say)
     else:
-        code, out = EB.ingest(Path(a.index), a.model, results=Path(a.results) if a.results else None, log=_say)
+        code, out = EB.ingest(Path(a.index), a.model, results=Path(a.results) if a.results else None, log=_say,
+                              parity=a.parity)
     _print(out)
     return code
 

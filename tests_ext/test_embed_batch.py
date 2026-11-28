@@ -77,9 +77,9 @@ def _prepare(idx, model, usd="2", n=12):
     return run("embed-batch", "prepare", "--index", idx, "--model", model, "--papers", sub, "--max-usd", usd)
 
 
-def _ingest(idx, model, router=None):
+def _ingest(idx, model, router=None, *extra):
     with fake_embed_env(router or FakeEndpoint(1024), idx.parent / "refvec"):
-        return run("embed-batch", "ingest", "--index", idx, "--model", model)
+        return run("embed-batch", "ingest", "--index", idx, "--model", model, *extra)
 
 
 def harness(bdir: Path, *, pattern="requests-*.jsonl", src=None, bad=(), width=None, extra_id=False, usage=7,
@@ -155,7 +155,7 @@ def test_openai_happy_path(sidx, ledger):
     from paperparse_ext.findbench.ladder import QVECS_DIR
     from paperparse_ext.findbench.run import QvecCache
     assert len(QvecCache(sidx / QVECS_DIR).load(SMALL)[0]) == 3
-    assert out["parity"]["status"] == "not run: no OpenRouter key"
+    assert out["parity"]["status"] == "not run: off (--parity)"
     assert (sidx / "reports" / f"embed-batch.{slug(SMALL)}.json").is_file()
 
 
@@ -226,7 +226,7 @@ def test_gemini_task_types_width_and_renormalisation(sidx, ledger):
     assert q["request"]["task_type"] == "RETRIEVAL_QUERY"
     assert "RETRIEVAL_DOCUMENT" in (b / "README.md").read_text()
     harness(b, scale=5.0)
-    rc, out, err = _ingest(sidx, GEM)
+    rc, out, err = _ingest(sidx, GEM, None, "--parity")
     assert rc == 0, (out, err)
     assert out["parity"]["status"].startswith("not run: OpenRouter cannot send")
     vs = VecStore(sidx / "vectors" / slug(GEM))
@@ -262,7 +262,7 @@ def test_parity_sample_through_openrouter_is_advisory(sidx, ledger, monkeypatch)
     _prepare(sidx, SMALL)
     harness(_bdir(sidx, SMALL))
     router = FakeEndpoint(1024)
-    rc, out, err = _ingest(sidx, SMALL, router=router)
+    rc, out, err = _ingest(sidx, SMALL, router, "--parity")
     assert rc == 0, err
     p = out["parity"]
     assert p["advisory"] and p["status"] == "ran" and p["ok"] and p["n"] > 0 and p["cost_usd"] < 0.01
@@ -422,3 +422,18 @@ def test_tests_never_reach_the_home_cache(monkeypatch):
         default_cache_path()
     with pytest.raises(RuntimeError, match="under pytest"):
         default_ledger()
+
+
+def test_parity_off_by_default_makes_no_openrouter_call(sidx, ledger, monkeypatch):
+    """The server has no OpenRouter key: a plain ingest never calls OpenRouter, even when a key is present."""
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test-SECRET-router-2222")
+    _prepare(sidx, SMALL)
+    harness(_bdir(sidx, SMALL))
+    router = FakeEndpoint(1024)
+    rc, out, err = _ingest(sidx, SMALL, router)
+    assert rc == 0, err
+    assert out["parity"] == {"advisory": True, "status": "not run: off (--parity)"}
+    assert not router.embed_calls
+    rc, out, err = _ingest(sidx, SMALL, router, "--parity")   # opting in afterwards runs it once
+    assert rc == 0, err
+    assert out["parity"]["status"] == "ran" and router.embed_calls

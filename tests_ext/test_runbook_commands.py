@@ -151,7 +151,7 @@ def test_variables_are_defined_before_use_and_the_order_is_checked():
     assert any("order bench 1-9" in e for e in errs)
 
 
-def test_hosted_arms_in_3_16_after_the_key_check_and_l3_as_the_fallback(report):
+def test_hosted_arms_in_3_16_without_a_key_and_l3_as_the_fallback(report):
     """PKG-189: the server provides its keys; 3.16 checks presence without printing, then the capped lines;
     Appendix L.3 is the laptop fallback with the same caps; no key is typed, stored or printed anywhere.
     PKG-191: the hosted subset, embed-batch prepare per arm (--max-usd 2 / 10 / 11; the approved caps 4 / 22 / 26
@@ -159,8 +159,9 @@ def test_hosted_arms_in_3_16_after_the_key_check_and_l3_as_the_fallback(report):
     text = RUNBOOK.read_text()
     operator, appendix = text.split("## Appendix L", 1)
     s316 = operator.split("### 3.16 ", 1)[1].split("### 3.17", 1)[0]
-    check = 'test -n "${OPENROUTER_API_KEY:-}" && echo "hosted key: present" || echo "hosted key: absent'
-    assert check in s316 and s316.index(check) < s316.index("embed-batch prepare --index")
+    assert "OPENROUTER" not in operator and "API_KEY" not in operator   # the server names no key
+    cmds = [ln for ln in operator.splitlines() if ln.startswith("scripts/")]
+    assert not [ln for ln in cmds if "--parity" in ln or "--hosted-fallback" in ln]   # nothing there calls OpenRouter
     for where, sec in (("$PP_INDEX", s316), ("$PP_LOCAL", appendix)):
         assert sec.index(f"hosted-subset --index {where}") < sec.index("embed-batch prepare --index") < \
             sec.index("give each" if where == "$PP_INDEX" else "results are in") < \
@@ -171,6 +172,8 @@ def test_hosted_arms_in_3_16_after_the_key_check_and_l3_as_the_fallback(report):
             assert (f"embed-batch prepare --index {where} --model {m} --papers {where}/bench/hosted-subset.json "
                     f"--out {where}/batch/{d} --max-usd {usd}") in sec
             assert f"embed-batch ingest --index {where} --model {m} --results {where}/batch/{d}" in sec
+            if where == "$PP_INDEX":
+                assert f"--results {where}/batch/{d} --parity" not in sec
         assert f"bakeoff --index {where} --max-usd 1" in sec
         assert "batch-parity" not in sec
     assert "sweep plan --index $PP_INDEX --where S --allow-hosted --max-usd 56" in s316
@@ -178,7 +181,7 @@ def test_hosted_arms_in_3_16_after_the_key_check_and_l3_as_the_fallback(report):
     from paperparse_ext.index.stage_embed import HOSTED_CAPS
     assert HOSTED_CAPS == {"openai/text-embedding-3-small": 4.0, "openai/text-embedding-3-large": 22.0,
                            "google/gemini-embedding-001": 26.0}  # the approved caps are unchanged
-    assert report["hosted_key_check"] is True
+    assert report["hosted_key_check"] is False   # the server names no key (Appendix L has none either)
     assert report["hosted_usd"] + report["bakeoff_usd"] == pytest.approx(24.01)  # + the 20-text Gemini test batch
     assert "--out $PP_INDEX/batch/gemini-test --limit 20 --max-usd 0.01" in s316
     assert s316.index("--limit 20") < s316.index("--model openai/text-embedding-3-small@1024")
@@ -199,17 +202,24 @@ def test_a_key_is_never_typed_stored_or_printed(line):
     assert any("key" in e or "environment" in e for e in errs), (line, errs)
 
 
-def test_hosted_arms_only_after_the_key_check_in_3_16():
+def test_server_part_names_no_key_and_calls_no_openrouter():
     four = "**Takes:** s.\n**Writes:** n.\n**Check:** ok.\n**If it fails:** x.\n"
-    arm = "scripts/paperparse-index run embed --index $PP_INDEX --model openai/text-embedding-3-small@1024 --max-usd 4"
     key = 'test -n "${OPENROUTER_API_KEY:-}" && echo "present" || echo "absent"'
-    no_check = f"## 3. X\n### 3.16 H\n```bash\n{arm}\n```\n{four}"
-    assert any("before 3.16's key-present check" in e for e in RC.check_runbook_text(no_check)["errors"])
-    elsewhere = f"## 3. X\n### 3.16 H\n```bash\n{key}\n```\n{four}\n### 3.12 Q\n```bash\n{arm}\n```\n{four}"
+    arm = ("scripts/paperparse-index embed-batch prepare --index $PP_INDEX --model openai/text-embedding-3-small@1024 "
+           "--max-usd 2")
+    # the present / absent check is refused on the server, allowed in Appendix L
+    assert any("names no key" in e for e in RC.check_runbook_text(f"## 3. X\n### 3.16 H\n```bash\n{key}\n```\n{four}")["errors"])
+    assert not [e for e in RC.check_runbook_text(f"## Appendix L — x\n### L.3 H\n```bash\n{key}\n```\n{four}")["errors"]
+                if "key" in e]
+    for cmd in ("scripts/paperparse-index embed-batch ingest --index $PP_INDEX --model openai/text-embedding-3-small@1024 --parity",
+                "scripts/paperparse-index parity --index $PP_INDEX --hosted-fallback",
+                "scripts/paperparse-index run embed --index $PP_INDEX --model openai/text-embedding-3-small@1024 --max-usd 4"):
+        errs = RC.check_runbook_text(f"## 3. X\n### 3.16 H\n```bash\n{cmd}\n```\n{four}")["errors"]
+        assert any("calls OpenRouter" in e for e in errs), (cmd, errs)
+    elsewhere = f"## 3. X\n### 3.12 Q\n```bash\n{arm}\n```\n{four}"
     assert any("outside the optional server step" in e for e in RC.check_runbook_text(elsewhere)["errors"])
-    ok = f"## 3. X\n### 3.16 H\n```bash\n{key}\n```\n{four}\n```bash\n{arm}\n```\n{four}"
-    rep = RC.check_runbook_text(ok)
-    assert not [e for e in rep["errors"] if "hosted" in e or "key" in e] and rep["hosted_usd"] == 4.0
+    rep = RC.check_runbook_text(f"## 3. X\n### 3.16 H\n```bash\n{arm}\n```\n{four}")
+    assert not [e for e in rep["errors"] if "hosted" in e or "key" in e or "OpenRouter" in e]
 
 
 @pytest.mark.parametrize("cmd", [

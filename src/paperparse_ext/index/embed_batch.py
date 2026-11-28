@@ -31,7 +31,8 @@ amount ≥ 0, else the usage tokens of the result lines — the estimate where a
 one is recorded; a cost above the prepared ``--max-usd`` is a warning) — only while it is still pending in the ledger
 (``Budget.settle`` is a no-op for a settled id, so a lost ``ingest.json`` never settles twice), the embed stage runs with
 ``mode="external"`` (vectors from the cache; its checks: coverage by id set, norms, provenance mode
-``batch-external``) and, when the OpenRouter path exists for the arm (no task types, a key), a 100-text interactive
+``batch-external``) and, only with ``parity=True`` (``--parity``; laptop use, never on the server, which has no
+OpenRouter key) and when the OpenRouter path exists for the arm (no task types, a key), a 100-text interactive
 parity sample is compared (advisory, ≤ $0.03). Writes ``BDIR/ingest.json`` and ``reports/embed-batch.<arm>.json``.
 Re-running ingest is idempotent (no second settlement, the stage is current).
 
@@ -328,8 +329,8 @@ def _usage_cost(rdir: Path) -> tuple[float | None, str | None]:
     return c, None
 
 
-def ingest(root: Path, model_id: str, *, results: Path | None = None, ledger: Path | None = None, log=None
-           ) -> tuple[int, dict]:
+def ingest(root: Path, model_id: str, *, results: Path | None = None, ledger: Path | None = None, log=None,
+           parity: bool = False) -> tuple[int, dict]:
     import numpy as np
 
     from ..corpus import batch_embed as F
@@ -489,8 +490,12 @@ def ingest(root: Path, model_id: str, *, results: Path | None = None, ledger: Pa
             code, rep = run_stage(Layout(root), "embed", options=opts)
         except StageError as e:
             code, rep = e.exit_code, {"error": {"code": e.code, "message": str(e)}}
-    parity = prev.get("parity") if prev.get("parity") and prev.get("files_read") == state["files_read"] else \
-        _parity(sp, model_id, cur, valid, exp, ledger, say)
+    if not parity:  # opt-in: no OpenRouter call unless asked for (the server has no OpenRouter key)
+        parity = {"advisory": True, "status": "not run: off (--parity)"}
+    elif (prev.get("parity") or {}).get("status") == "ran" and prev.get("files_read") == state["files_read"]:
+        parity = prev["parity"]
+    else:
+        parity = _parity(sp, model_id, cur, valid, exp, ledger, say)
     out = {"model_id": model_id, "batch_dir": str(bdir), **state, "warnings": warnings,
            "stage": {"exit": code, "gate": rep.get("gate"), "error": rep.get("error"), "note": rep.get("note")},
            "parity": parity}

@@ -17,10 +17,11 @@
   hand): ``ssh`` / ``scp`` / ``sftp``, ``rsync`` to or from a ``host:`` path or over ``-e``, ``paperparse-index pull
   --from`` (the SSH form; the runbook uses ``export`` and ``pull --from-dir``), ``scripts/paperparse-corpus-remote``
   and ``session … --remote``;
-- keys come from the server's own environment: the only line naming one is the present / absent check
+- keys: the operator's part names none and calls nothing through OpenRouter (no ``embed-batch … --parity``, no
+  ``parity --hosted-fallback``, no interactive hosted ``run embed``); Appendix L may hold the present / absent check
   ``test -n "${OPENROUTER_API_KEY:-}" && echo "…" || echo "…"`` (never typed, stored or printed: no ``read`` /
   ``export`` / ``echo`` of a key, no ``printenv``, no bare ``env``); a hosted (paid) arm in the operator's part only
-  in 3.16 / 3.17 and only after 3.16's key check;
+  in 3.16 / 3.17;
 - requires the four lines **Takes / Writes / Check / If it fails** after every ``bash`` block, the ``preflight``
   step, and no conditional about the server's network, GPUs or disk in the operator's sections;
 - runs ``--help`` of every script the runbook names (and of each subcommand used) unless ``--no-help``.
@@ -458,11 +459,14 @@ def check_runbook_text(text: str, *, name: str = "runbook") -> dict:
         heads = [ln.split("**")[1] for ln in b["after"] if ln.startswith("**")]
         if [ln[:len(f)] for ln, f in zip(b["after"], FOUR)] != list(FOUR):
             errors.append(f"line {b['start']}: the block is not followed by {', '.join(FOUR)} (found {heads})")
-        for line in b["body"].splitlines():  # keys: the present / absent check only (rule 0)
+        for line in b["body"].splitlines():  # keys: the operator's part names none; L only a present / absent check
             code = line.split("  #", 1)[0].strip()
             if "API_KEY" in code or re.search(r"(^|[;&|]\s*)printenv\b", code):
-                if KEY_CHECK.match(code):
-                    key_checked = key_checked or b["sub"] == HOSTED_STEP
+                if KEY_CHECK.match(code) and b["section"] == "L":
+                    key_checked = True
+                elif KEY_CHECK.match(code):
+                    errors.append(f"line {b['start']}: {code[:100]}: the server part names no key (nothing there "
+                                  f"calls OpenRouter; the harness skill makes the paid calls)")
                 else:
                     errors.append(f"line {b['start']}: {code[:100]}: would type, store or print a key (the server "
                                   f"provides keys in its own environment; only the present / absent check names one)")
@@ -488,14 +492,15 @@ def check_runbook_text(text: str, *, name: str = "runbook") -> dict:
             if prog == "paperparse-index" and "preflight" in argv:
                 preflight = True
             operator_section = b["section"] not in ("L",)
+            if operator_section and _calls_openrouter(argv):
+                errors.append(f"line {b['start']}: {c['raw'][:100]}: calls OpenRouter, which the server has no "
+                              f"key for (hosted arms there go through embed-batch and the harness skill only)")
             if operator_section and ("--allow-hosted" in argv or _hosted_model(argv) or
                                      (len(argv) > 1 and argv[1] == "bakeoff")):
                 if b["sub"] not in HOSTED_STEPS:
                     errors.append(f"line {b['start']}: {c['raw'][:100]}: a hosted (paid) arm outside the optional "
                                   f"server step {HOSTED_STEP} (and the sweeps of 3.17 that read its vectors)")
-                elif not key_checked:
-                    errors.append(f"line {b['start']}: {c['raw'][:100]}: a hosted (paid) arm before {HOSTED_STEP}'s "
-                                  f"key-present check")
+
             if (operator_section and argv[:1] == ["scripts/serve-model.sh"] and len(argv) > 2 and argv[2] == "start"
                     and "PP_GPUS" not in c["env"] and "--gpus" not in argv):
                 errors.append(f"line {b['start']}: {c['raw'][:100]}: a server start without its PP_GPUS= prefix "
@@ -557,6 +562,16 @@ def ssh_error(cmd: dict) -> str | None:
     if head == "scripts/paperparse-corpus" and "session" in argv and "--remote" in argv:
         return f"`--remote` {NO_SSH}"
     return None
+
+
+def _calls_openrouter(argv: list[str]) -> bool:
+    """A command that would call OpenRouter: the opt-in ingest parity sample, the hosted-fallback parity, or an
+    interactive hosted embed run (the server's hosted arms go through ``embed-batch`` and its harness skill only)."""
+    if "embed-batch" in argv and "--parity" in argv:
+        return True
+    if "parity" in argv and "--hosted-fallback" in argv:
+        return True
+    return len(argv) > 2 and argv[1:3] == ["run", "embed"] and bool(_hosted_model(argv))
 
 
 def _hosted_model(argv: list[str]) -> bool:

@@ -18,10 +18,8 @@ Appendix L (owner's laptop, not for you).
 
 ## 0. Hard rules
 
-- Keys: this machine provides its API keys through its own environment (`OPENROUTER_API_KEY` for OpenRouter), and its
-  harness skill makes the provider batch calls with its own settings. Never type, store or print a key. The only step
-  that names one is the optional 3.16: it checks that the OpenRouter key is present (printing only "present" or
-  "absent"; it is used only for an advisory parity sample).
+- Keys: no step of this runbook reads a key. The only paid calls (the optional 3.16) are made by this machine's harness
+  skill with its own provider settings; nothing here calls OpenRouter. Never type, store or print a key.
 - No SSH either way: nothing here connects to the owner's laptop, and the owner does not connect here. Code and
   configuration arrive through GitHub (`git fetch`); what goes back is the directory that `paperparse-index export`
   writes (sections 4 and 6), which you hand to the owner on any medium (its parts are below 4 GB, so FAT / exFAT
@@ -64,11 +62,11 @@ every new shell; in visit 2 the variables file also gets the lines named in 5.3.
 ### 2.1 Code at the tag the owner named
 
 ```bash
-cd $PP_REPO && git fetch --tags && git checkout index-85k-r1 && git log -1 --format='%h %d'
+cd $PP_REPO && git fetch --tags && git checkout index-85k-r1.1 && git log -1 --format='%h %d'
 ```
 **Takes:** under a minute.
-**Writes:** the working tree at tag `index-85k-r1`.
-**Check:** the last line shows `tag: index-85k-r1`.
+**Writes:** the working tree at tag `index-85k-r1.1`.
+**Check:** the last line shows `tag: index-85k-r1.1`.
 **If it fails:** "pathspec did not match": the tag is not pushed yet; stop and tell the owner. Local changes block the
 checkout: stop and send `git status --short`.
 
@@ -416,16 +414,6 @@ only the record kinds the dense search reads, through the providers' batch APIs 
 made by this machine's harness skill: `embed-batch prepare` writes the request files, the skill submits them and writes
 the results back, `embed-batch ingest` checks and stores them. Paid, at most $24 here (the ceiling is $56). They are
 optional: without them the sweeps finish as usual, and the owner may run them on the sample copy (Appendix L.3).
-First check whether the OpenRouter key is in this machine's environment (only for an advisory parity sample during
-ingest); the line prints only whether it is there, never the key.
-
-```bash
-test -n "${OPENROUTER_API_KEY:-}" && echo "hosted key: present" || echo "hosted key: absent (ingest skips the parity sample)"
-```
-**Takes:** instant.
-**Writes:** nothing.
-**Check:** it prints `present` or `absent`; either way run the next block (absent: ingest notes the parity as not run).
-**If it fails:** nothing can fail here. Never type, export or print a key to make it pass.
 
 Only if 3.15 printed a hosted estimate of at most $56. The subset, then one tiny Gemini test batch (20 texts) that
 shows the harness accepts the Gemini request fields before the full files are submitted:
@@ -483,8 +471,8 @@ minutes.
 **Writes:** `vectors/<hosted arm>/` (the subset's records only: ≈ 0.4 GB, 0.4 GB and 0.6 GB), `batch/<arm>/ingest.json`,
 `reports/embed-batch.<arm>.json`, `reports/embed.<arm>.{json,md}`, the hosted arms' query vectors, the settled ledger
 lines, the bake-off table with its calibration (local arms on the full pilot and on the subset).
-**Check:** each ingest exits 0 with `missing` 0, `stage.gate` `pass` and its `cost_usd`; `parity` is advisory (`ok`
-true, or `not run`: note it); `bakeoff` exits 0 and its table names the calibration verdict (`comparable` or `not
+**Check:** each ingest exits 0 with `missing` 0, `stage.gate` `pass` and its `cost_usd`; `parity` reads `not run: off (--parity)`
+(expected: no OpenRouter call here); `bakeoff` exits 0 and its table names the calibration verdict (`comparable` or `not
 comparable at subset size`); the last line exits 0 with `preflight errors: 0`. Then run 3.17's second block (the one
 with `--allow-hosted`).
 **If it fails:** ingest exit 1 `partial`: some results are missing or refused; give the `batch/<arm>/retry/round-NN/`
@@ -1115,8 +1103,8 @@ scripts/paperparse-index embed-batch prepare --index $PP_LOCAL --model google/ge
 After the batch results are in each `batch/<arm>/results/`:
 
 ```bash
-scripts/paperparse-index embed-batch ingest --index $PP_LOCAL --model openai/text-embedding-3-small@1024 --results $PP_LOCAL/batch/openai--text-embedding-3-small@1024
-scripts/paperparse-index embed-batch ingest --index $PP_LOCAL --model openai/text-embedding-3-large@1024 --results $PP_LOCAL/batch/openai--text-embedding-3-large@1024
+scripts/paperparse-index embed-batch ingest --index $PP_LOCAL --model openai/text-embedding-3-small@1024 --results $PP_LOCAL/batch/openai--text-embedding-3-small@1024 --parity
+scripts/paperparse-index embed-batch ingest --index $PP_LOCAL --model openai/text-embedding-3-large@1024 --results $PP_LOCAL/batch/openai--text-embedding-3-large@1024 --parity
 scripts/paperparse-index embed-batch ingest --index $PP_LOCAL --model google/gemini-embedding-001@1536 --results $PP_LOCAL/batch/google--gemini-embedding-001@1536
 scripts/paperparse-findbench bakeoff --index $PP_LOCAL --max-usd 1
 scripts/paperparse-index parity --index $PP_LOCAL --hosted-fallback
