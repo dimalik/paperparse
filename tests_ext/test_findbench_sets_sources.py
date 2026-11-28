@@ -133,3 +133,14 @@ def test_parquet_without_pyarrow_is_a_named_error(tmp_path, monkeypatch):
     (tmp_path / "x.parquet").write_bytes(b"PAR1")
     with pytest.raises(SourceFormatError, match="pyarrow"):
         ss.rows(tmp_path / "x.parquet", ["a"])
+
+
+def test_redirect_to_another_host_drops_the_token():
+    import urllib.request
+    h = ss.AuthDropRedirect()
+    req = urllib.request.Request("https://huggingface.co/datasets/x/resolve/main/f",
+                                 headers={"Authorization": "Bearer hf_secret", "User-Agent": "u"})
+    other = h.redirect_request(req, None, 302, "Found", {}, "https://cdn-lfs.hf.co/x/f?sig=1")
+    assert "Authorization" not in other.headers and other.get_header("User-agent") == "u"
+    same = h.redirect_request(req, None, 302, "Found", {}, "https://huggingface.co/api/resolve-cache/x/f")
+    assert same.get_header("Authorization") == "Bearer hf_secret"

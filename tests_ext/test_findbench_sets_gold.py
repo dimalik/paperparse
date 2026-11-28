@@ -11,9 +11,10 @@ from paperparse_ext.findbench import gold_core, review
 from paperparse_ext.findbench.sets_common import hkey, make_record, query_sha256, write_set
 
 
-def _r(qid, set_, type_="T6"):
+def _r(qid, set_, type_="T6", raw_ok=True):
+    src = {"paper_ids": [f"p{qid}"], **({"raw_answerable": raw_ok} if set_ == "qs-c" else {})}
     return make_record(qid=qid, set_=set_, type_=type_, target="paper", query=f"q {qid}", origin="human",
-                       source={"paper_ids": [f"p{qid}"]}, paper_ids=[f"p{qid}"])
+                       source=src, paper_ids=[f"p{qid}"])
 
 
 def _sets(n_l=1):
@@ -34,6 +35,16 @@ def test_assemble_fills_g_b_from_qs_c_raw_and_records_it():
     assert len({q["qid"] for q in core}) == len(core)
     short, info2 = gold_core.assemble(_sets(n_l=1), 20261127)  # qs-c 60: only 20 left after G-a
     assert not info2["complete"] and info2["buckets"]["G-b"] == {"size": 30, "n": 21, "complete": False}
+
+
+def test_g_a_prefers_answerable_raw_sentences_and_counts_the_fill():
+    sets = _sets(n_l=40)
+    sets["qs-c"] = [_r(f"c{i}", "qs-c", raw_ok=(i % 2 == 0)) for i in range(60)]
+    core, info = gold_core.assemble(sets, 20261127)
+    ga = [q["qid"] for q in core if q["bucket"] == "G-a"]
+    assert ga == [f"c{i}" for i in range(0, 60, 2)] + [f"c{i}" for i in range(1, 20, 2)]
+    assert info["substitutions"][0] == {"bucket": "G-a", "from": "qs-c", "variant": "raw_answerable not true",
+                                        "n": 10, "qids": [f"c{i}" for i in range(1, 20, 2)]}
 
 
 def test_complete_core_and_g_c_from_t2():

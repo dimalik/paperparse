@@ -79,11 +79,6 @@ ABSTRACT_CHARS = 2000
 _SENT_RE = re.compile(r"(?<=[.!?])\s+")  # = corpus.chunker._SENT_RE (split_sentences)
 _NUM_MARKER = re.compile(r"\[(\d{1,4}(?:\s*[,;–—-]\s*\d{1,4})*)\]")
 _YEAR_PAREN = re.compile(r"\((?:[^()]*?)\b(?:19|20)\d\d[a-z]?\b(?:[^()]*?)\)")
-# brackets left with nothing but connectors / punctuation / et al.
-_EMPTY = re.compile(r"[\(\[]\s*(?:(?:and|&|et|al\.?|[,;:.]|e\.g\.,?|see|cf\.)\s*)*[\)\]]", re.I)
-_CONNECTORS = re.compile(r"(?:\s*(?:,|;|\band\b|&)\s*){2,}")
-_LEAD = re.compile(r"^\s*(?:(?:and|&|,|;|:)\s*)+", re.I)
-_DANGLING = re.compile(r"\s+(?:and|&)\s*(?=[,.;:!?)]|$)", re.I)
 _SPACE_PUNCT = re.compile(r"\s+([,.;:!?)])")
 _NAME = re.compile(r"\b[A-ZÀ-Þ][A-Za-zÀ-ÿ'’\-]+")
 _NOT_NAMES = {"And", "Et", "Al", "In", "The", "Proc", "Proceedings", "Vol", "Eds", "Ed", "Jr", "Sr", "Van", "Von",
@@ -125,51 +120,68 @@ def _marker_items(text: str) -> int:
     return n
 
 
-def author_surnames(ref_text: str, title_span=None, meta_authors=()) -> list[str]:
-    """Surnames of a reference's author part (the raw text before its title; without a title, before
-    the first year) plus those of ``meta_authors`` (``"First Last"`` names)."""
+def author_surnames(ref_text: str, title_span=None, meta_authors=(), authors_head: str | None = None) -> list[str]:
+    """Surnames of a reference's author part (the raw text before its title) plus ``authors_head`` and
+    those of ``meta_authors`` (``"First Last"`` names). Without a title span the raw text is not read
+    (no reliable author part): only ``authors_head`` and ``meta_authors``."""
+    names = [authors_head] if authors_head else []
     t = ref_text or ""
     if title_span and isinstance(title_span, (list, tuple)) and title_span[0] > 0:
-        seg = t[:title_span[0]]
-    else:
-        m = re.search(r"\b(?:19|20)\d\d", t)
-        seg = t[:m.start()] if m else t[:120]
-    seg = re.sub(r"^\s*\[[^\]]*\]\s*", "", seg)
-    names = [w for w in _NAME.findall(seg) if w not in _NOT_NAMES and not re.fullmatch(r"[A-Z]\.?", w)]
+        seg = re.sub(r"^\s*\[[^\]]*\]\s*", "", t[:title_span[0]])
+        names += [w for w in _NAME.findall(seg) if w not in _NOT_NAMES and not re.fullmatch(r"[A-Z]\.?", w)
+                  and not (w.isupper() and len(w) > 1 and w.upper() in {"AND", "ET", "AL", "IN", "THE"})]
     for a in meta_authors or ():
         parts = str(a).replace(",", " ").split()
         if parts:
             names.append(parts[-1])
-    return list(dict.fromkeys(n.strip("'’-") for n in names if len(n.strip("'’-")) >= 2))
+    out: dict = {}
+    for n in names:
+        n = (n or "").strip("'’-")
+        if len(n) >= 2:
+            out.setdefault(n.lower(), n[:1].upper() + n[1:] if n.islower() else n)
+    return list(out.values())
+
+
+_S = "\x01"  # a removal sentinel (index_text uses \x00 for its own stash)
+_CONN = r"(?:\s|,|;|&|\band\b)"
+_RUN = re.compile(_S + r"(?:" + _CONN + r"*" + _S + r")*")
+_SUP = re.compile(r"<sup>.*?</sup>|\^\{[^}]*\}", re.I | re.S)
+_EMPTY_S = re.compile(r"[\(\[]\s*(?:(?:and|&|et|al\.?|[,;:.]|e\.g\.,?|see|cf\.)\s*)*" + _S +
+                      r"\s*(?:(?:and|&|et|al\.?|[,;:.])\s*)*[\)\]]", re.I)
 
 
 def clean_sentence(sentence: str, spans, surname=None) -> str:
-    """The sentence without the marker spans (offsets relative to the sentence; merged first), Markdown
-    emphasis, other numeric markers / year parentheses, the surnames (one or a list) with ``et al.`` /
-    possessive, and the leftovers of author lists (see the module notes)."""
+    """The sentence without the marker spans (offsets relative to the sentence; merged first),
+    ``<sup>…</sup>`` superscripts, Markdown emphasis, other numeric markers / year parentheses and the
+    surnames (one or a list) with ``et al.`` / possessive. Every removal leaves a sentinel; connectors
+    (``,`` ``;`` ``and`` ``&``) are collapsed only between sentinels, a bracket holding nothing but a
+    sentinel and connectors goes, and a comma right after a removal that follows a word goes — ordinary
+    ", and" prose elsewhere stays as written."""
     from ..corpus.chunker import index_text
     names = [surname] if isinstance(surname, str) else list(surname or [])
     s = sentence
     for a, b in reversed(merge_spans(spans)):
         a, b = max(0, a), min(len(s), b)
         if a < b:
-            s = s[:a] + " " + s[b:]
+            s = s[:a] + f" {_S} " + s[b:]
+    s = _SUP.sub(f" {_S} ", s)
     s = index_text(s)  # Markdown emphasis (a run-in ``**Heading**``) removed, maths kept
-    s = _NUM_MARKER.sub(" ", s)
-    s = _YEAR_PAREN.sub(" ", s)
+    s = _NUM_MARKER.sub(f" {_S} ", s)
+    s = _YEAR_PAREN.sub(f" {_S} ", s)
     for n in sorted({x for x in names if x}, key=len, reverse=True):
         tail = r"(?:\s+et\s+al\.?)?(?:'s|’s)?"
         if len(n) >= 3:
-            s = re.sub(r"(?i)\b" + re.escape(n) + r"\b" + tail, " ", s)
+            s = re.sub(r"(?i)\b" + re.escape(n) + r"\b" + tail, f" {_S} ", s)
         else:  # a short surname ("He", "Li") only as a citation: before et al. / and / & / 's
-            s = re.sub(r"\b" + re.escape(n) + r"\b(?=\s+(?:et\s+al|and\b|&)|['’]s)" + tail, " ", s)
-    s = re.sub(r"\bet\s+al\.?(?:'s|’s)?", " ", s)
+            s = re.sub(r"\b" + re.escape(n) + r"\b(?=\s+(?:et\s+al|and\b|&)|['’]s)" + tail, f" {_S} ", s)
+    s = re.sub(r"\bet\s+al\.?(?:'s|’s)?", f" {_S} ", s)
     for _ in range(3):
-        s = _EMPTY.sub(" ", s)
-        s = _CONNECTORS.sub(" ", s)
-        s = _DANGLING.sub(" ", s)
+        s = _RUN.sub(_S, s)
+        s = _EMPTY_S.sub(f" {_S} ", s)
+    s = re.sub(r"(?<=[A-Za-z0-9])\s*" + _S + r"\s*[,;]", f" {_S}", s)  # "shown by <removed>, bidirectional"
+    s = re.sub(r"^\s*" + _S + r"\s*(?:(?:,|;|and|&)\s*)*", "", s)  # nothing left before the first words
+    s = s.replace(_S, " ")
     s = _SPACE_PUNCT.sub(r"\1", " ".join(s.split()))
-    s = _LEAD.sub("", s)
     return s.strip()
 
 
@@ -252,9 +264,8 @@ def candidates(corpus) -> tuple[list[dict], dict]:
                 e = ents.get(o) or {}
                 raw_ref = (refs[o].get("text") or "") if 0 <= o < len(refs) else ""
                 names += author_surnames(raw_ref, e.get("title_span"),
-                                         papers[q]["authors"] if e.get("paper_id") == q else ())
-                if e.get("authors_head"):
-                    names.append(str(e["authors_head"]))
+                                         papers[q]["authors"] if e.get("paper_id") == q else (),
+                                         str(e["authors_head"]) if e.get("authors_head") else None)
             names = list(dict.fromkeys(n for n in names if n))
             ent = next((ents[m["ordinal"]] for m in ms if (ents.get(m.get("ordinal")) or {}).get("paper_id") == q), {})
             raw = clean_sentence(sent, rel, names)

@@ -29,7 +29,8 @@ def test_evidence_mapping_keeps_exact_and_reflowed_drops_unrelated(tmp_path_fact
     assert recs == se.build(c, src)[0]
     assert "p000-b006" in by["q-exact"]["gold"]["block_ids"]  # the parser block of para(1), chunker-independent
     assert by["q-exact"]["ease"]["containment"] > 0.5
-    assert by["q-exact"]["scopes"] == ["in_paper", "corpus_wide"]
+    assert {tuple(q["scopes"]) for q in recs} == {("in_paper",)}  # the whole QASPER / QASA family
+    assert by["q-exact"]["source"]["context_dependent"] is False  # information only
     assert st["negative_probe"]["false_maps"] == 0
 
 
@@ -39,6 +40,6 @@ def test_absent_sources_give_nothing(tmp_path_factory, tmp_path):
     assert recs == [] and st["qasper"] == {"present": False}
 
 
-def test_context_dependent_questions_are_in_paper_only():
+def test_context_dependent_is_information_only():
     assert se.context_dependent("What dataset do they use?") and se.context_dependent("How big is the proposed model?")
     assert not se.context_dependent("How does widget latency grow with batch size?")

@@ -24,8 +24,8 @@ Files a loader reads (``SOURCES[name]["load"]``, paths relative to ``<cache>/<na
 ``fetch(source, cache)``: Hugging Face sources are listed through ``/api/datasets/<repo>/tree/<revision>
 ?recursive=1`` and downloaded from ``/datasets/<repo>/resolve/<revision>/<path>`` (files matching the
 source's patterns; ``dataset_infos.json`` and the like never match); URL sources are downloaded as
-given. ``HF_TOKEN`` (when set) is sent as a bearer token to huggingface.co only and never logged (CiteME
-is gated). Every request is retried on 429 / 5xx / a broken exchange (``Retry-After`` honoured, at
+given. ``HF_TOKEN`` (when set) is sent as a bearer token to huggingface.co only (a redirect to another
+host drops it: ``AuthDropRedirect``) and never logged (CiteME is gated). Every request is retried on 429 / 5xx / a broken exchange (``Retry-After`` honoured, at
 most ``RETRY_AFTER_MAX`` s); ``http.client.HTTPException`` becomes ``OSError``. ``<cache>/<source>/
 fetch.json`` lists the files with their sha256. Only on request (``paperparse-findbench sets fetch``);
 the stage never opens a socket.
@@ -40,13 +40,14 @@ import json
 import os
 import re
 import time
+import urllib.request
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from .sets_common import SourceFormatError, file_sha256, guard_path, open_text, read_bytes, read_jsonl
 
 __all__ = ["SOURCES", "files", "rows", "litsearch", "qasper", "qasa", "spiqa", "probe_items", "fetch", "present",
-           "LOAD_EXT", "RETRY_AFTER_MAX"]
+           "LOAD_EXT", "RETRY_AFTER_MAX", "AuthDropRedirect"]
 
 HF = "https://huggingface.co"
 QASA_RAW = "https://raw.githubusercontent.com/lgresearch/QASA/main/data"
@@ -295,14 +296,27 @@ def probe_items(cache: Path, source: str) -> dict | None:
 
 # --- download (on request only) ------------------------------------------------------------------
 
+class AuthDropRedirect(urllib.request.HTTPRedirectHandler):
+    """Follows a redirect but drops ``Authorization`` when it leaves the host (the Hugging Face CDN
+    gets no token)."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
+        if new is not None and urlsplit(newurl).hostname != urlsplit(req.full_url).hostname:
+            for k in [k for k in new.headers if k.lower() == "authorization"]:
+                del new.headers[k]
+            new.unredirected_hdrs.pop("Authorization", None)
+        return new
+
+
 def _urllib_get(url: str, headers: dict) -> tuple[int, dict, bytes]:  # pragma: no cover - network
     import http.client
     import urllib.error
-    import urllib.request
     req = urllib.request.Request(url, headers=headers)
+    opener = urllib.request.build_opener(AuthDropRedirect())
     try:
         try:
-            with urllib.request.urlopen(req, timeout=300) as r:
+            with opener.open(req, timeout=300) as r:
                 return r.status, dict(r.headers), r.read()
         except urllib.error.HTTPError as e:
             return e.code, dict(e.headers or {}), e.read() or b""

@@ -11,12 +11,10 @@ when F1 ≥ ``MIN_F1`` (0.8). A question keeps its mapped records as ``gold.chun
 dropped and counted. ``type: T2``, ``target: passage`` (``table`` / ``figure`` when only floats map),
 ``origin: human``; qids are stable hashes of the published question id; at most ``PER_PAPER`` (3)
 questions per paper (seeded); ``gold.block_ids`` = the mapped records' blocks; ``ease`` against the
-mapped records. A question that leans on "the paper" ("what dataset do they use?",
-``context_dependent``) carries ``scopes: ["in_paper"]`` (the runner's in-paper variant only; G-c
-uses it there), the others ``["in_paper", "corpus_wide"]``.
-
-Negative probe (advisory, C-175): the evidence of the next matched paper (sorted) mapped against this
-paper's units; the share that reaches ``MIN_F1`` is ``false_map_rate``.
+mapped records. Every QASPER / QASA record carries ``scopes: ["in_paper"]``: the questions were written by people
+reading that one paper, so only the runner's in-paper variant uses them (G-c too).
+``source.context_dependent`` (the wording leans on "the paper": "what dataset do they use?") is
+information only.
 """
 
 from __future__ import annotations
@@ -33,13 +31,15 @@ _FLOAT = re.compile(r"^\s*FLOAT SELECTED:\s*", re.I)
 _FLOAT_LABEL = re.compile(r"^\s*(?:\*\*)?(Table|Tab\.|Figure|Fig\.)\s*\d", re.I)
 
 
+# QASPER and QASA questions were written by people reading one paper: in-paper only (ruling of the
+# PKG-180 delta review), whether or not the wording leans on "the paper".
+SCOPES = ("in_paper",)
 _DEICTIC = re.compile(r"\b(?:they|their|them|the authors?|this (?:paper|work|study|article|model|method|approach|"
                       r"dataset|system|task)|the (?:proposed|presented|introduced) \w+|our|we|in this)\b", re.I)
 
 
 def context_dependent(question: str) -> bool:
-    """A question that leans on "the paper" (QASPER questions were written from title and abstract:
-    "what dataset do they use?"): only meaningful inside its paper (``scopes: ["in_paper"]``)."""
+    """Information only: the question's wording leans on "the paper" ("what dataset do they use?")."""
     return bool(_DEICTIC.search(question or ""))
 
 
@@ -143,7 +143,7 @@ def build(corpus, sources: dict[str, list[dict] | None]) -> tuple[list[dict], di
                 block_ids=[b for c in got for b in (kind_of[c].get("block_ids") or [])],
                 ease_=ease(r["question"], "\n\n".join(kind_of[c].get("body") or "" for c in got),
                            corpus.papers[pid]["title"]),
-                scopes=["in_paper"] if context_dependent(r["question"]) else ["in_paper", "corpus_wide"]))
+                scopes=list(SCOPES)))
             st["kept"] = st.get("kept", 0) + 1
     # negative probe: another paper's evidence must not map here
     pids = sorted(matched)

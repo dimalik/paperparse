@@ -2,9 +2,11 @@
 
 Buckets (sizes from ``CORE_BUCKETS``, overridable for tests through ``index.json: benchsets.core``):
 
-- G-a: the first 40 of QS-C (its order is stratified by category);
-- G-b: 30 seeded QS-L queries; a shortfall is filled from QS-C raw (the next QS-C queries after G-a)
-  and listed in ``substitutions``;
+- G-a: the first 40 of QS-C (its order is stratified by category) whose raw sentence the local model
+  judged answerable from the cited paper's title + abstract (``source.raw_answerable``); a shortfall is
+  filled from the other QS-C queries and listed in ``substitutions``;
+- G-b: 30 seeded QS-L queries; a shortfall is filled from QS-C raw (the QS-C queries not in G-a, in
+  order) and listed in ``substitutions``;
 - G-c: 30 seeded QS-Q queries; a shortfall is filled from QS-G T2 (seeded) — "gap filled by generated
   T2" — and listed;
 - G-d: the first 50 of QS-R.
@@ -65,10 +67,21 @@ def assemble(sets: dict[str, list[dict]], seed, sizes: dict | None = None) -> tu
     qc, ql, qq, qr = (list(sets.get(k) or []) for k in ("qs-c", "qs-l", "qs-q", "qs-r"))
     t2 = [q for q in sets.get("qs-g") or [] if q.get("type") == "T2"]
     subs = []
-    ga = [_tag(q, "G-a") for q in qc[:sizes["G-a"]]]
+    # G-a: citing sentences judged answerable from the cited paper's title + abstract first (QS-C order),
+    # the others only to fill a shortfall (counted as a substitution)
+    good = [q for q in qc if (q.get("source") or {}).get("raw_answerable") is True]
+    ga = [_tag(q, "G-a") for q in good[:sizes["G-a"]]]
+    if len(ga) < sizes["G-a"]:
+        taken = {q["qid"] for q in ga}
+        fill = [_tag(q, "G-a") for q in qc if q["qid"] not in taken][:sizes["G-a"] - len(ga)]
+        if fill:
+            subs.append({"bucket": "G-a", "from": "qs-c", "variant": "raw_answerable not true", "n": len(fill),
+                         "qids": [q["qid"] for q in fill]})
+        ga += fill
+    in_ga = {q["qid"] for q in ga}
     gb = [_tag(q, "G-b") for q in sorted(ql, key=lambda q: hkey(seed, "G-b", q["qid"]))[:sizes["G-b"]]]
     if len(gb) < sizes["G-b"]:
-        fill = [_tag(q, "G-b") for q in qc[sizes["G-a"]:][:sizes["G-b"] - len(gb)]]
+        fill = [_tag(q, "G-b") for q in qc if q["qid"] not in in_ga][:sizes["G-b"] - len(gb)]
         if fill:
             subs.append({"bucket": "G-b", "from": "qs-c", "variant": "raw", "n": len(fill),
                          "qids": [q["qid"] for q in fill]})

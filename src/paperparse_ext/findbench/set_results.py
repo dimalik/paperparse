@@ -8,8 +8,10 @@ rows, else the rows above the pipe separator, else (inferred) the rows before th
 A table qualifies with ≥ ``MIN_NUMERIC`` (6) numeric data cells and when it is not a hyperparameter /
 configuration / statistics table (``config_table``: caption cues, a ``Value``-like column, most row
 labels naming training settings; counted ``tables_config``). A cell can be sampled when it is numeric
-with ≥ ``MIN_SIG`` (3) significant digits and has row and column labels holding a letter
-(``cell_ok``). One seeded cell per table.
+with ≥ ``MIN_SIG`` (3) significant digits and has row and column labels holding a letter, each naming
+exactly one row / column (``cell_ok``; a grouped first column — repeated labels next to a label column —
+gives row labels ``group › row``; other repeats are dropped, counted ``cells_ambiguous_label``). One seeded
+cell per table.
 
 The local model writes "results for <task> on <dataset or language>, <metric>" naming the row's method
 or model and the column's condition, from the caption (without its "Table n" label), the labels and the
@@ -243,23 +245,34 @@ def table_cells(table: dict, caption: str) -> list[dict]:
             if x and (not parts or parts[-1] != x):
                 parts.append(x)
         labels.append(" / ".join(parts))
+    rows = [r for r, _ in info["rows"]]
+    heads = {r: at(r, 0) for r in rows}
+    first = 1
+    if len(set(heads.values())) < len(heads) and width > 2 and all(
+            at(r, 1).strip() and not is_numeric(at(r, 1)) for r in rows):
+        # a grouped first column (a rowspan group, repeated labels): the row label is the first two cells
+        heads = {r: f"{at(r, 0)} › {at(r, 1)}" if at(r, 0) != at(r, 1) else at(r, 0) for r in rows}
+        first = 2
+    row_n = Counter(heads.values())
+    col_n = Counter(labels[first:])
     out = []
-    for r, _ in info["rows"]:
-        head = at(r, 0)
-        for c in range(1, width):
+    for r in rows:
+        for c in range(first, width):
             if org(r, c) != (r, c):
                 continue
             v = at(r, c)
             if v and is_numeric(v):
-                out.append({"row": r, "col": c, "text": v, "row_header": head, "col_header": labels[c]})
+                out.append({"row": r, "col": c, "text": v, "row_header": heads[r], "col_header": labels[c],
+                            "unique_label": row_n[heads[r]] == 1 and col_n[labels[c]] == 1})
     return out
 
 
 def cell_ok(x: dict) -> bool:
-    """A samplable cell: ≥ ``MIN_SIG`` significant digits and a row and a column label that are words,
-    not numbers (a row labelled ``3`` or ``0`` names nothing a query could ask for)."""
+    """A samplable cell: its row label and its column label each name exactly one row / column of the
+    table (``unique_label``), ≥ ``MIN_SIG`` significant digits, and labels that are words, not numbers
+    (a row labelled ``3`` or ``0`` names nothing a query could ask for)."""
     rh, ch = x["row_header"].strip(), x["col_header"].strip()
-    return (sig_chars(x["text"]) >= MIN_SIG and bool(rh) and bool(ch) and not is_numeric(rh)
+    return (x.get("unique_label", True) and sig_chars(x["text"]) >= MIN_SIG and bool(rh) and bool(ch) and not is_numeric(rh)
             and not is_numeric(ch) and any(c.isalpha() for c in rh) and any(c.isalpha() for c in ch))
 
 
@@ -312,6 +325,7 @@ def candidates(corpus, seed, *, pool_max: int = POOL_MAX) -> tuple[list[dict], d
             if config_table(cap, cells):
                 c["tables_config"] += 1
                 continue
+            c["cells_ambiguous_label"] += sum(1 for x in cells if not x["unique_label"])
             ok = [x for x in cells if cell_ok(x)]
             if not ok:
                 c["tables_no_cell"] += 1
@@ -323,6 +337,7 @@ def candidates(corpus, seed, *, pool_max: int = POOL_MAX) -> tuple[list[dict], d
                         "block_ids": list(rec.get("block_ids") or []), "body": rec.get("body") or "", "caption": cap,
                         "context": (rec.get("context") or "")[:CONTEXT_CHARS], "cell": cell,
                         "row_labels": list(dict.fromkeys(x["row_header"] for x in cells if x["row_header"].strip())),
+                        # (labels are unique per row / column for the sampled cell, so the round trip can name it)
                         "col_labels": list(dict.fromkeys(x["col_header"] for x in cells if x["col_header"].strip())),
                         "category": category_of(papers[pid]), "title": papers[pid]["title"]})
     return out, dict(sorted(c.items()))

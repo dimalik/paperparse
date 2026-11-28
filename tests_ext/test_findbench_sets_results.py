@@ -103,3 +103,22 @@ def test_round_trip_mismatch_drops(tmp_path_factory, tmp_path):
     prompts = [b["messages"][1]["content"] for _, b, _ in f.chat_calls if "results for <task>" in b["messages"][1]["content"]]
     assert prompts and all("Name the row's method or model" in p for p in prompts)
     assert all(not re.search(r"\b2\d\.\d\b", p.split("Where the paper mentions")[0].split("Caption:")[1]) for p in prompts)
+
+
+def test_grouped_first_column_and_repeated_labels():
+    md = ("| Group | Model | BLEU | chrF |\n|---|---|---|---|\n| small | base | 27.4 | 55.1 |\n"
+          "| small | ours | 29.8 | 57.3 |\n| large | base | 30.4 | 58.1 |\n| large | ours | 31.6 | 59.0 |")
+    cells = sr.table_cells({"md": md, "html": ""}, "T")
+    assert {c["row_header"] for c in cells} == {"small › base", "small › ours", "large › base", "large › ours"}
+    assert all(c["unique_label"] and c["col"] >= 2 for c in cells)
+    md2 = ("| Model | BLEU | BLEU |\n|---|---|---|\n| base | 27.4 | 55.1 |\n| base | 29.8 | 57.3 |\n"
+           "| ours | 31.2 | 58.8 |")
+    cells2 = sr.table_cells({"md": md2, "html": ""}, "T")
+    assert cells2 and not any(sr.cell_ok(c) for c in cells2)  # repeated row label "base", column label "BLEU"
+    html = ("<table><thead><tr><th>Group</th><th>Model</th><th>BLEU</th></tr></thead><tbody>"
+            "<tr><td rowspan='2'>small</td><td>base</td><td>27.4</td></tr><tr><td>ours</td><td>29.8</td></tr>"
+            "<tr><td rowspan='2'>large</td><td>base</td><td>30.4</td></tr><tr><td>ours</td><td>31.6</td></tr>"
+            "</tbody></table>")
+    cells3 = sr.table_cells({"md": "", "html": html}, "T")
+    assert sorted(c["row_header"] for c in cells3) == ["large › base", "large › ours", "small › base", "small › ours"]
+    assert all(sr.cell_ok(c) for c in cells3)

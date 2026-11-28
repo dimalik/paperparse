@@ -112,11 +112,6 @@ def settings(cfg: dict) -> dict:
     return out
 
 
-def _prompts() -> dict:
-    from ..findbench import set_citation, set_generated, set_results
-    return {**set_generated.PROMPTS, **set_citation.PROMPTS, **set_results.PROMPTS}
-
-
 _PRIVATE = ("set_known.py", "set_citation.py", "set_litsearch.py", "set_generated.py", "set_evidence.py",
             "set_spiqa.py", "set_results.py", "set_user.py", "set_probe.py", "gold_core.py", "sets_llm.py")
 

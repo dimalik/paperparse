@@ -37,7 +37,7 @@ def test_hub_is_rejected(tmp_path_factory, monkeypatch):
 def test_clean_sentence_rules():
     s = "As Smith et al. [12] showed (Smith et al., 2020), the widget scheduler beats random baselines."
     out = sc.clean_sentence(s, [(s.index("[12]"), s.index("[12]") + 4)], "smith")
-    assert out == "As showed, the widget scheduler beats random baselines."
+    assert out == "As showed the widget scheduler beats random baselines."
     md = "  One. Two words here! Three?"
     assert [md[a:b] for a, b in sc.sentence_spans(md)] == ["One.", "Two words here!", "Three?"]
 
@@ -134,3 +134,22 @@ def test_rewrite_naming_an_author_is_refused():
     assert "author" in sc.check_rewrite("which paper by Babbage shows memory savings for widget models?", "T",
                                         ["Babbage"])
     assert sc.check_rewrite("which paper shows memory savings for large widget models?", "T", ["Babbage"]) is None
+
+
+@pytest.mark.parametrize("sent,spans,names,expected", [
+    ("We compare accuracy, recall, and precision of He et al. [3] on cats, dogs, and birds.", [(56, 59)], ["He"],
+     "We compare accuracy, recall, and precision of on cats, dogs, and birds."),
+    ("Sparse adapters, and widget routing, reduce memory and latency [4] on many tasks.", [(63, 66)], ["Smith"],
+     "Sparse adapters, and widget routing, reduce memory and latency on many tasks."),
+    ("BERT<sup>12</sup> improves results, and RoBERTa<sup>3,4</sup> follows.", [], [],
+     "BERT improves results, and RoBERTa follows."),
+])
+def test_connectors_collapse_only_next_to_removals(sent, spans, names, expected):
+    assert sc.clean_sentence(sent, spans, names) == expected
+
+
+def test_no_title_span_reads_only_authors_head_and_arxiv_authors():
+    assert sc.author_surnames("AND SO ON, THE BOOK OF THINGS 2019", None, (), None) == []
+    assert sc.author_surnames("[7] Some Random Words Here. 2019", None, ["Ada Lovelace"], "babbage") == [
+        "Babbage", "Lovelace"]
+    assert "And" not in sc.author_surnames("A. Smith AND B. Jones. Title. 2019", [26, 32], (), None)
