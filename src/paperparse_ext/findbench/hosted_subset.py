@@ -24,7 +24,10 @@ import math
 from pathlib import Path
 
 __all__ = ["SCHEMA", "SUBSET_FILE", "DEFAULT_SUBSET_MIN", "build_subset", "write_subset", "load_subset",
-           "subset_path", "read_sets", "gold_papers", "ids_sha256", "hosted_config", "MODES"]
+           "subset_path", "read_sets", "gold_papers", "ids_sha256", "hosted_config", "MODES", "read_gold",
+           "stale_reasons", "STALE"]
+
+STALE = "not comparable: subset stale"
 
 SCHEMA = "paperparse-hosted-subset/1"
 SUBSET_FILE = "bench/hosted-subset.json"
@@ -97,6 +100,52 @@ def gold_papers(q: dict, chunk_owner=None) -> set:
     return out
 
 
+def read_gold(queries, store, sets) -> set:
+    """Every gold paper of the non-dropped queries of ``sets``. ValueError when record gold (``chunk_ids``) needs the
+    corpus store and none is given (the subset would miss those papers)."""
+    want = set(sets)
+
+    def owner(cids):
+        got = store.get_chunks(cids)
+        return {c: (r or {}).get("paper_id") for c, r in got.items()}
+
+    gold: set = set()
+    for q in queries:
+        if q.get("status") == "dropped" or not (set(q.get("_sets") or [q.get("set")]) & want):
+            continue
+        if store is None and (q.get("gold") or {}).get("chunk_ids"):
+            raise ValueError(f"query {q.get('qid')} has record gold (chunk_ids) but there is no corpus.sqlite to map "
+                             f"them to papers: run the lex stage first")
+        gold |= gold_papers(q, owner if store is not None else None)
+    return gold
+
+
+def stale_reasons(root: Path, subset: dict, *, store=None, queries=None, skipped: dict | None = None) -> list[str]:
+    """Why H no longer anchors the comparison: a gold paper of the read sets (recomputed now) that is a pilot paper
+    but not in H, or queries the subset arms skipped (``skipped``: ``{variant: subset_skipped}``)."""
+    from paperparse_ext.index.stage_inventory import kept_rows
+
+    from .ladder import load_bench
+    out = []
+    if queries is None:
+        queries, _ = load_bench(root)
+    try:
+        gold = read_gold(queries, store, subset.get("sets") or read_sets())
+    except ValueError as e:
+        return [str(e)]
+    try:
+        pilot = {r["paper_id"] for r in kept_rows(root)}
+    except (OSError, ValueError):
+        pilot = set(gold)
+    miss = sorted((gold & pilot) - set(subset.get("paper_ids") or []))
+    if miss:
+        out.append(f"{len(miss)} gold paper(s) of the read sets are not in H (e.g. {miss[:3]}): make the subset again")
+    sk = {k: v for k, v in (skipped or {}).items() if v}
+    if sk:
+        out.append("queries skipped on H (gold outside the subset): " + ", ".join(f"{k} {v}" for k, v in sorted(sk.items())))
+    return out
+
+
 def build_subset(root: Path, *, subset_min: int | None = None, store=None, queries=None, sweeps_file=None) -> dict:
     """The subset record (see the module notes); ``store``: the corpus (record gold → papers)."""
     from paperparse_ext.index.stage_inventory import kept_rows, sample_key
@@ -112,21 +161,7 @@ def build_subset(root: Path, *, subset_min: int | None = None, store=None, queri
     if queries is None:
         queries, _ = load_bench(root)
     sets = read_sets(sweeps_file)
-    want = set(sets)
-
-    def owner(cids):
-        if store is None:
-            return {}
-        got = store.get_chunks(cids) if hasattr(store, "get_chunks") else {}
-        return {c: (r or {}).get("paper_id") for c, r in got.items()}
-
-    gold: set = set()
-    for q in queries:
-        if q.get("status") == "dropped":
-            continue
-        if not (set(q.get("_sets") or [q.get("set")]) & want):
-            continue
-        gold |= gold_papers(q, owner)
+    gold = read_gold(queries, store, sets)
     pilot = [r["paper_id"] for r in kept_rows(root)]
     pset = set(pilot)
     inside = sorted(gold & pset)

@@ -163,7 +163,8 @@ def test_hosted_arms_in_3_16_after_the_key_check_and_l3_as_the_fallback(report):
     assert check in s316 and s316.index(check) < s316.index("embed-batch prepare --index")
     for where, sec in (("$PP_INDEX", s316), ("$PP_LOCAL", appendix)):
         assert sec.index(f"hosted-subset --index {where}") < sec.index("embed-batch prepare --index") < \
-            sec.index("give each" if where == "$PP_INDEX" else "results are in") < sec.index("embed-batch ingest --index")
+            sec.index("give each" if where == "$PP_INDEX" else "results are in") < \
+            sec.index(f"embed-batch ingest --index {where} --model openai")
         for m, d, usd in (("openai/text-embedding-3-small@1024", "openai--text-embedding-3-small@1024", 2),
                           ("openai/text-embedding-3-large@1024", "openai--text-embedding-3-large@1024", 10),
                           ("google/gemini-embedding-001@1536", "google--gemini-embedding-001@1536", 11)):
@@ -178,7 +179,9 @@ def test_hosted_arms_in_3_16_after_the_key_check_and_l3_as_the_fallback(report):
     assert HOSTED_CAPS == {"openai/text-embedding-3-small": 4.0, "openai/text-embedding-3-large": 22.0,
                            "google/gemini-embedding-001": 26.0}  # the approved caps are unchanged
     assert report["hosted_key_check"] is True
-    assert report["hosted_usd"] + report["bakeoff_usd"] == 24.0
+    assert report["hosted_usd"] + report["bakeoff_usd"] == pytest.approx(24.01)  # + the 20-text Gemini test batch
+    assert "--out $PP_INDEX/batch/gemini-test --limit 20 --max-usd 0.01" in s316
+    assert s316.index("--limit 20") < s316.index("--model openai/text-embedding-3-small@1024")
     assert report["laptop_hosted_usd"] + report["laptop_bakeoff_usd"] == 24.0
     named = [ln for ln in text.splitlines() if "API_KEY" in ln and not ln.startswith(("**", "-", " ", "`"))]
     assert all(RC.KEY_CHECK.match(ln.strip()) for ln in named if not ln.startswith(("The ", "First"))), named

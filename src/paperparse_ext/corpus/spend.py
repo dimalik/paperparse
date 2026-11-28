@@ -31,7 +31,7 @@ import uuid
 from pathlib import Path
 
 __all__ = ["MONTH_CAP", "COMMAND_CAP", "BULK_CEILING", "CapExceeded", "Budget", "default_ledger", "month_spent",
-           "bulk_spent", "SCOPES", "pending_reservations"]
+           "bulk_spent", "SCOPES", "pending_reservations", "refuse_home_under_tests"]
 
 MONTH_CAP = 2.00
 COMMAND_CAP = 0.50
@@ -43,9 +43,20 @@ class CapExceeded(RuntimeError):
     pass
 
 
+def refuse_home_under_tests(var: str) -> None:
+    """Tests never touch the real home cache or ledger: under pytest a default path needs ``var`` set (the test
+    trees' conftest sets it to a temporary file)."""
+    if os.environ.get("PYTEST_CURRENT_TEST") is not None:
+        raise RuntimeError(f"under pytest {var} must point at a temporary file (the real ~/.cache/paperparse is "
+                           f"never used by tests)")
+
+
 def default_ledger() -> Path:
     env = os.environ.get("PAPERPARSE_SPEND_LEDGER")
-    return Path(env) if env else Path.home() / ".cache/paperparse/corpus/spend-ledger.jsonl"
+    if env:
+        return Path(env)
+    refuse_home_under_tests("PAPERPARSE_SPEND_LEDGER")
+    return Path.home() / ".cache/paperparse/corpus/spend-ledger.jsonl"
 
 
 def _month(ts: float | None = None) -> str:
@@ -66,11 +77,13 @@ def _lines(ledger: Path) -> list[dict]:
     return out
 
 
-def pending_reservations(ledger: Path) -> dict:
-    """``{reservation_id: its pending line}`` of every committed reservation not settled yet."""
+def pending_reservations(ledger: Path, **match) -> dict:
+    """``{reservation_id: its pending line}`` of every committed reservation not settled yet (``match``: only lines
+    whose fields equal these values, e.g. ``inputs_digest``)."""
     lines = _lines(ledger)
     settled = {e.get("settles") for e in lines if e.get("settles")}
-    return {e["reservation_id"]: e for e in lines if e.get("reservation_id") and e["reservation_id"] not in settled}
+    return {e["reservation_id"]: e for e in lines if e.get("reservation_id") and e["reservation_id"] not in settled
+            and all(e.get(k) == v for k, v in match.items())}
 
 
 def _amount(e: dict, pending: dict) -> float:
@@ -180,16 +193,21 @@ class Budget:
             self._committed[rid] = float(worst_usd)
             return rid
 
-    def settle(self, rid: str, cost_usd: float, **entry) -> None:
-        """Settle reservation ``rid`` with the actual cost (a new ledger line ``settles: rid``). A reservation this
-        command committed becomes this command's spend; an earlier command's (a resumed job) only moves the
-        ledger totals read at start (the ceiling), never this command's own cap."""
+    def settle(self, rid: str, cost_usd: float, **entry) -> bool:
+        """Settle reservation ``rid`` with the actual cost (a new ledger line ``settles: rid``); ``False`` and no line
+        when ``rid`` is not pending in the ledger (already settled, or unknown). A reservation this command committed
+        becomes this command's spend; an earlier command's (a resumed job) only moves the ledger totals read at start
+        (the ceiling), never this command's own cap."""
         with self._lock:
+            pend = pending_reservations(self.ledger)
+            if rid not in pend:
+                self._committed.pop(rid, None)
+                return False
             worst = self._committed.pop(rid, None)
             if worst is not None:
                 self.spent += float(cost_usd)
             else:
-                prev = float((pending_reservations(self.ledger).get(rid) or {}).get("reserved_usd") or 0.0)
+                prev = float((pend.get(rid) or {}).get("reserved_usd") or 0.0)
                 if self.scope == "bulk":
                     self._bulk_start += float(cost_usd) - prev
                 else:
@@ -197,6 +215,7 @@ class Budget:
             e = {"ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "month": _month(),
                  "cost_usd": round(float(cost_usd), 8), "settles": rid, **entry}
             self._append(e)
+            return True
 
     def record(self, worst_usd: float, cost_usd: float, **entry) -> None:
         """Release the reservation and append the actual cost to the ledger."""

@@ -46,7 +46,7 @@ def first_line(g4: dict, subset: dict | None = None, verdict: str | None = None)
     if subset is not None:
         line += f" on the hosted subset ({len(subset.get('paper_ids') or [])} papers)"
         if verdict != "comparable":
-            line += f" — {NOT_COMPARABLE}" if verdict == NOT_COMPARABLE else f" — calibration {verdict}"
+            line += f" — {verdict}" if str(verdict).startswith("not comparable") else f" — calibration {verdict}"
     return line
 
 
@@ -62,7 +62,9 @@ def calibration(ev, local, on_h: dict, *, tol: float = CAL_TOL, ratio: float = C
         return out
     oks = []
     for metric, sets in ((NDCG, RECORD_SETS), (R20, PAPER_SETS)):
-        qs = ev.qids(sets)
+        qs = set(ev.qids(sets))
+        for a in ran:  # the queries every compared arm scored, on both sides (the subset skips some)
+            qs &= set(ev.scored.get(a) or {}) & set(ev.scored.get(on_h[a]) or {})
         full = {a: ev.mean(a, metric, qs) for a in ran}
         sub = {a: ev.mean(on_h[a], metric, qs) for a in ran}
         if any(full[a].get("mean") is None or sub[a].get("mean") is None for a in ran):
@@ -100,7 +102,7 @@ def _arm_row(ev, name: str) -> dict:
 
 
 def bakeoff_report(ev, local: Sequence[str], hosted: Sequence[str], extras: dict | None = None, *,
-                   subset: dict | None = None, local_on_h: dict | None = None) -> dict:
+                   subset: dict | None = None, local_on_h: dict | None = None, stale: list | None = None) -> dict:
     """The bake-off table and selection on ``ev`` (``gates.Evidence``); ``extras``: ``{arm: {cut_share,
     cost_usd, model}}``. ``subset`` (the hosted subset record) with ``local_on_h`` (``{local arm: its name on H}``):
     ``hosted`` are arms scored on H; the hosted lead is measured against the chosen local arm on H and the
@@ -112,6 +114,9 @@ def bakeoff_report(ev, local: Sequence[str], hosted: Sequence[str], extras: dict
     if subset is not None:
         on_h = dict(local_on_h or {})
         cal = calibration(ev, list(local), on_h)
+        if stale:  # PKG-191 review: H no longer anchors the read sets' gold, or queries were skipped on it
+            from .hosted_subset import STALE
+            cal.update(verdict=STALE, stale=list(stale))
         lead = []
         ref = on_h.get(g.get("choice") or "")
         for h in hosted:
@@ -241,14 +246,20 @@ def _bakeoff(root: Path, store, *, max_usd: float = 1.0, ledger: Path | None = N
     from .ladder import QVECS_DIR
     from .run import CachedEmbedder, QvecCache
     cache = QvecCache(root / QVECS_DIR)
-    run_variants(store, queries, variants, root / RUNS_DIR,
-                 embedders={v["name"]: (CachedEmbedder(cache, v["embedder"]), "") for v in variants}, log=log)
+    ran = run_variants(store, queries, variants, root / RUNS_DIR,
+                       embedders={v["name"]: (CachedEmbedder(cache, v["embedder"]), "") for v in variants}, log=log)
+    stale = None
+    if subset is not None:
+        from .hosted_subset import stale_reasons
+        stale = stale_reasons(root, subset, store=store, queries=queries,
+                              skipped={k: (m or {}).get("subset_skipped") for k, m in ran.items() if k.endswith(ON_H)})
+        notes += [f"hosted subset: {r}" for r in stale]
     ev = Evidence.load(root, queries, links=links, info=info)
     for v in variants:
         e = extras.setdefault(v["name"], {})
         e.update(model=v["embedder"], cut_share=_cut_share(root, v["embedder"]),
                  cost_usd=(extras.get(v["embedder"]) or {}).get("cost_usd", 0.0))
-    rep = bakeoff_report(ev, local, hosted, extras, subset=subset, local_on_h=local_on_h)
+    rep = bakeoff_report(ev, local, hosted, extras, subset=subset, local_on_h=local_on_h, stale=stale)
     rep["notes"] = notes
     rep["cost_usd"] = round(budget.spent, 6)
     rep["max_usd"] = max_usd

@@ -167,14 +167,13 @@ def test_partial_results_with_error_lines_then_retry(sidx, ledger):
     harness(b, bad=bad)
     rc, out, _ = _ingest(sidx, SMALL)
     assert rc == 1 and out["error"]["code"] == "partial" and out["error"]["missing"] == 4
-    retry = [json.loads(x) for x in (b / "retry" / "requests-retry-0001.jsonl").read_text().splitlines()]
+    retry = [json.loads(x) for x in (b / "retry" / "round-02" / "requests-retry-0001.jsonl").read_text().splitlines()]
     assert {F.line_id(x) for x in retry} == bad
     assert man["reservation_id"] in pending_reservations(ledger)  # not settled while incomplete
-    harness(b, pattern="requests-retry-*.jsonl", src=b / "retry", name_suffix="")
+    harness(b, pattern="requests-retry-*.jsonl", src=b / "retry" / "round-02", name_suffix="-r2")
     rc, out, err = _ingest(sidx, SMALL)
     assert rc == 0, (out, err)
-    assert out["missing"] == 0 and not pending_reservations(ledger)
-    assert not list((b / "retry").glob("*.jsonl"))
+    assert out["missing"] == 0 and not pending_reservations(ledger) and out["cut_inputs"] == 4
 
 
 def test_wrong_ids_store_nothing(sidx, ledger):
@@ -274,3 +273,152 @@ def test_parity_sample_through_openrouter_is_advisory(sidx, ledger, monkeypatch)
         t = f.read_text(encoding="utf-8", errors="replace")
         assert not any(k in t for k in keys), f
     assert not any(k in json.dumps(out) + err for k in keys)
+
+
+# --- PKG-191 review --------------------------------------------------------------------------------------------
+
+def _round(b, n):
+    return b / "retry" / f"round-{n:02d}"
+
+
+def test_a_permanently_refused_input_is_retried_with_half_the_cut_then_rejected(sidx, ledger):
+    _prepare(sidx, SMALL)
+    b = _bdir(sidx, SMALL)
+    first = json.loads((b / "requests-0001.jsonl").read_text().splitlines()[0])
+    bad = {first["custom_id"]}
+    orig = F.line_text(first)
+    harness(b, bad=bad)
+    rc, out, _ = _ingest(sidx, SMALL)
+    assert rc == 1 and out["error"]["code"] == "partial"
+    r2 = [json.loads(x) for x in (_round(b, 2) / "requests-retry-0001.jsonl").read_text().splitlines()]
+    assert [F.line_id(x) for x in r2] == [first["custom_id"]] and F.line_text(r2[0]) == orig[:len(orig) // 2]
+    harness(b, pattern="*.jsonl", src=_round(b, 2), bad=bad, name_suffix="-r2")
+    rc, out, _ = _ingest(sidx, SMALL)
+    assert rc == 1 and out["error"]["code"] == "partial"
+    r3 = json.loads((_round(b, 3) / "requests-retry-0001.jsonl").read_text().splitlines()[0])
+    assert F.line_text(r3) == orig[:len(orig) // 2][:len(orig) // 4]
+    harness(b, pattern="*.jsonl", src=_round(b, 3), bad=bad, name_suffix="-r3")
+    rc, out, _ = _ingest(sidx, SMALL)
+    assert rc == 1 and out["error"]["code"] == "input_rejected"  # three submissions: stop, never partial again
+    item = out["error"]["rejected"][0]
+    assert item["text_sha256"] == first["custom_id"] and item["attempts"] == 3 and item["chunk_ids"]
+    assert item["last_error"] == "input rejected"
+    rc, out, _ = _ingest(sidx, SMALL)  # idempotent: still rejected, no new round
+    assert out["error"]["code"] == "input_rejected" and not _round(b, 4).exists()
+
+
+def test_a_refused_input_that_fits_after_the_cut_is_counted_as_cut(sidx, ledger):
+    _prepare(sidx, SMALL)
+    b = _bdir(sidx, SMALL)
+    first = json.loads((b / "requests-0001.jsonl").read_text().splitlines()[0])
+    harness(b, bad={first["custom_id"]})
+    assert _ingest(sidx, SMALL)[0] == 1
+    harness(b, pattern="*.jsonl", src=_round(b, 2), name_suffix="-r2")
+    rc, out, err = _ingest(sidx, SMALL)
+    assert rc == 0, (out, err)
+    assert out["cut_inputs"] == 1 and out["cut_ids"] == [first["custom_id"]]
+
+
+def test_settle_happens_once_even_without_ingest_json(sidx, ledger):
+    _prepare(sidx, SMALL)
+    b = _bdir(sidx, SMALL)
+    harness(b)
+    assert _ingest(sidx, SMALL)[0] == 0
+    (b / "ingest.json").unlink()
+    rc, out, _ = _ingest(sidx, SMALL)
+    assert rc == 0
+    assert len([x for x in ledger.read_text().splitlines() if '"settles"' in x]) == 1
+    from paperparse_ext.corpus.spend import Budget
+    assert Budget(ledger, scope="bulk", command_cap=1.0).settle(out["settled"], 5.0) is False  # no-op
+
+
+@pytest.mark.parametrize("usage,source,warn", [
+    ({"cost_usd": -1}, "result usage tokens", "not a finite amount"),
+    ({"cost_usd": "nan"}, "result usage tokens", "not a finite amount"),
+    ({"cost_usd": 99.0}, "usage.json", "exceeds the prepared --max-usd"),
+    ({"cost_usd": 0.001}, "usage.json", None),
+])
+def test_usage_json_is_checked(sidx, ledger, usage, source, warn):
+    _prepare(sidx, SMALL)
+    b = _bdir(sidx, SMALL)
+    harness(b)
+    (b / "results" / "usage.json").write_text(json.dumps(usage))
+    rc, out, _ = _ingest(sidx, SMALL)
+    assert rc == 0 and out["cost_source"].startswith(source)
+    if warn:
+        assert any(warn in w for w in out["warnings"])
+    else:
+        assert out["warnings"] == [] and out["cost_usd"] == 0.001
+
+
+def test_a_crash_after_booking_reuses_the_pending_reservation(sidx, ledger, monkeypatch):
+    from paperparse_ext.index import embed_batch as EB
+    real = EB._readme
+
+    def crash(m):
+        raise RuntimeError("killed after booking")
+    monkeypatch.setattr(EB, "_readme", crash)
+    rc, out, _ = _prepare(sidx, SMALL)
+    assert rc != 0
+    monkeypatch.setattr(EB, "_readme", real)
+    (_bdir(sidx, SMALL) / "manifest.json").unlink(missing_ok=True)
+    rc, man, _ = _prepare(sidx, SMALL)
+    assert rc == 0
+    books = [json.loads(x) for x in ledger.read_text().splitlines() if '"reservation_id"' in x]
+    assert len(books) == 1 and books[0]["reservation_id"] == man["reservation_id"]
+    assert books[0]["inputs_digest"] == man["inputs_digest"]
+
+
+def test_refused_vectors_are_billed_and_another_model_is_refused(sidx, ledger):
+    rc, man, _ = _prepare(sidx, SMALL)
+    b = _bdir(sidx, SMALL)
+    harness(b, width=10)
+    rc, out, _ = _ingest(sidx, SMALL)
+    assert rc == 1 and out["error"]["lines_billed"] == man["counts"]["lines"]
+    for f in (b / "results").glob("*.jsonl"):
+        f.unlink()
+    harness(b)
+    for f in (b / "results").glob("*.jsonl"):
+        rows = [json.loads(x) for x in f.read_text().splitlines()]
+        for r in rows:
+            r["response"]["body"]["model"] = "text-embedding-3-large"
+        f.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    rc, out, _ = _ingest(sidx, SMALL)
+    assert rc == 1 and "answered by model 'text-embedding-3-large'" in out["error"]["errors_sample"][0]
+
+
+def test_a_limited_test_batch_stores_and_settles_without_the_stage(sidx, ledger):
+    _subset(sidx)
+    rc, man, err = run("embed-batch", "prepare", "--index", sidx, "--model", GEM, "--papers",
+                       sidx / "bench" / "hosted-subset.json", "--out", sidx / "batch" / "gemini-test", "--limit", "20",
+                       "--max-usd", "0.01")
+    assert rc == 0, err
+    assert man["counts"]["lines"] == 20 and man["limit"] == 20 and man["counts"]["queries_requested"] == 0
+    harness(sidx / "batch" / "gemini-test")
+    rc, out, err = _ingest(sidx, GEM) if False else run("embed-batch", "ingest", "--index", sidx, "--model", GEM,
+                                                         "--results", sidx / "batch" / "gemini-test")
+    assert rc == 0, (out, err)
+    assert out["stage"]["note"].startswith("test batch") and not (sidx / "vectors" / slug(GEM)).exists()
+    assert not pending_reservations(ledger)
+
+
+def test_query_task_type_is_in_the_qvec_tag_not_the_embed_hash(sidx):
+    from paperparse_ext.findbench.run import _model_tag
+    from paperparse_ext.index import stage_embed
+    from paperparse_ext.index.layout import Layout
+    from paperparse_ext.index.stages import Context, load_config
+    L = Layout(sidx)
+    st = stage_embed.STAGE.instance({"model": GEM}, {})
+    model = st.inputs(Context(L, load_config(L), st, {}))["instance"]["model"]
+    assert model["doc_task_type"] == "RETRIEVAL_DOCUMENT" and "query_task_type" not in model
+    assert _model_tag(GEM).endswith("|query_task=RETRIEVAL_QUERY") and "query_task" not in _model_tag(SMALL)
+
+
+def test_tests_never_reach_the_home_cache(monkeypatch):
+    from paperparse_ext.corpus.spend import default_ledger
+    monkeypatch.delenv("PAPERPARSE_EMBED_CACHE")
+    monkeypatch.delenv("PAPERPARSE_SPEND_LEDGER")
+    with pytest.raises(RuntimeError, match="under pytest"):
+        default_cache_path()
+    with pytest.raises(RuntimeError, match="under pytest"):
+        default_ledger()

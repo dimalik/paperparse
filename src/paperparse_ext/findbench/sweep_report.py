@@ -161,6 +161,8 @@ def render_md(rep: dict, split: dict | None = None) -> str:
                     vd = r.get("vs_default") or {}
                     tag = " (default)" if r.get("default") else (" (comparison, never selected)"
                                                                  if r.get("comparison") else "")
+                    if r.get("on_subset"):
+                        tag += " (on H)"
                     L.append(f"| {r['arm']}{tag} {TUNING_LABEL} | {_n(r.get('mean'))} | {_iv(r.get('ci'))} | "
                              f"{_n(vd.get('diff'))} | {_iv(vd.get('interval'))} | {_n(r.get('n_units'))} | "
                              f"{r.get('status')} | {json.dumps(r.get('secondary') or {})} |")
@@ -183,6 +185,22 @@ def render_md(rep: dict, split: dict | None = None) -> str:
             if sel.get("skipped"):
                 L.append(f"- skipped candidates {TUNING_LABEL}: " + "; ".join(f"{x['arm']} ({x['why']})"
                                                                               for x in sel["skipped"]))
+        hs = s.get("hosted_subset")
+        if hs:  # PKG-191: the hosted comparison arms against the default re-scored on the same subset
+            L += ["", f"### Hosted comparison on the subset H ({hs.get('n')} papers, sha256 "
+                      f"{str(hs.get('sha256'))[:12]}; {hs.get('metric')})", ""]
+            if hs.get("stale"):
+                L.append(f"**not comparable: subset stale** — {'; '.join(hs['stale'])}")
+                L.append("")
+            ref = hs.get("default_on_subset")
+            L += [f"| arm (on H) | {hs.get('metric')} | n | units | vs {ref or 'default on H'} | interval |",
+                  "|---|---|---|---|---|---|"]
+            for a, r in (hs.get("rows") or {}).items():
+                vd = r.get("vs_default_on_subset") or {}
+                L.append(f"| {a} | {_n(r.get('mean'))} | {_n(r.get('n'))} | {_n(r.get('n_units'))} | "
+                         f"{_n(vd.get('diff')) if a != ref else '(reference)'} | {_iv(vd.get('interval'))} |"
+                         if r.get("status") != "absent" else f"| {a} | – | – | – | absent | – |")
+            L.append("")
         h = _held(s)
         if h:
             L.append(f"- held-out: {h.get('metric')} {_n(h.get('diff'))} {_iv(h.get('interval'))}, "

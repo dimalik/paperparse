@@ -26,9 +26,10 @@ PKG-20261128-191 (hosted comparison arms, cheaply): ``direct_provider`` (``opena
 ``direct_model`` name the provider's own API (batch processing at half price, ``corpus/batch_embed.py``, and its
 direct interactive endpoint for query vectors and the parity check); ``batch_price_per_token`` is the batch price
 and ``price_checked`` says when and where the prices were last checked. ``doc_task_type`` / ``query_task_type``
-(Gemini: ``RETRIEVAL_DOCUMENT`` / ``RETRIEVAL_QUERY``) change the vectors, so they are hashed with the arm
-(``stage_embed.HASHED_SPEC_FIELDS``; ``None`` values are left out of the hash, so arms without a task type keep
-their input hash) and they are part of the embedding cache's id (``cache_id``): a vector made without the task type
+(Gemini: ``RETRIEVAL_DOCUMENT`` / ``RETRIEVAL_QUERY``) change the vectors: the document task type is hashed with the
+arm (``stage_embed.HASHED_SPEC_FIELDS``; left out when ``None``, so arms without one keep their input hash) and is
+part of the embedding cache's id (``cache_id``); the query task type is part of the query vectors' model tag
+(``findbench.run._model_tag``): a vector made without the task type
 (e.g. through OpenRouter, which has no task-type field) is never reused for the arm. OpenRouter cannot send a task
 type, so an arm with one runs only through its direct provider.
 """

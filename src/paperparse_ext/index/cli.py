@@ -247,6 +247,8 @@ def _build() -> argparse.ArgumentParser:
     p.add_argument("--results", metavar="DIR", help="ingest: the batch directory (its results/ holds the provider's "
                                                     "result files; default <index>/batch/<arm>)")
     p.add_argument("--wave-tokens", type=_positive, metavar="N", help="prepare: estimated tokens per request file")
+    p.add_argument("--limit", type=_positive, metavar="N", help="prepare: a test batch of the first N record texts "
+                                                                "(its own --out; ingest runs no embed stage)")
     p.add_argument("--max-usd", type=float, metavar="X", help="prepare: the cap the worst-case reservation is booked "
                                                               "under (at most the arm's approved cap)")
     p = cmd("latency", "G-REL: the regression queries through the CLI as subprocesses with the release defaults")
@@ -518,7 +520,7 @@ def _embed_batch(a) -> int:
             return _fail("usage", "embed-batch prepare needs --max-usd (the reservation is booked under it)", EXIT_USAGE)
         code, out = EB.prepare(Path(a.index), a.model, papers=_index_relative(a.index, a.papers),
                                out=Path(a.out) if a.out else None, wave_tokens=a.wave_tokens, max_usd=a.max_usd,
-                               log=_say)
+                               limit=a.limit, log=_say)
     else:
         code, out = EB.ingest(Path(a.index), a.model, results=Path(a.results) if a.results else None, log=_say)
     _print(out)

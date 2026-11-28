@@ -19,7 +19,8 @@ another stage (``lex`` / ``chunk`` / ``ctx`` / ``embed`` / ``ann``) are returned
 selectable arm missing a prerequisite leaves the sweep ``pending: needs <what>`` (the server to start, or the
 exact command when it already runs). Arms whose lists or kinds the index does not have are ``not applicable``
 (named). Hosted comparison arms are never embedded here: they read vectors and query vectors made beforehand by
-the embed stage's hosted path and the bake-off (own $ cap), and run only with ``allow_hosted``. Every arm runs
+``embed-batch prepare / ingest`` (or the embed stage's OpenRouter path) and the bake-off (own $ cap), and run
+only with ``allow_hosted``. Every arm runs
 through ``_execute`` (stores, embedders, rerankers: one helper for every sweep, S-X included). Any selectable arm
 that failed, stopped part-way or was skipped makes the sweep ``failed`` (exit 1; its lines kept, retried on the
 next run). New pools are judged (top 5; top 20 for G150) when a judge answers; ``--where S`` requires one; without
@@ -362,7 +363,7 @@ def prerequisites(root: Path, v: dict, services: Services, texts: Sequence[str],
         sp = models.spec(mid)
         base_set = _set_name(v)
         if not (root / "vectors" / base_set / "meta.json").is_file():
-            if not sp.local:  # never embedded here (C-rules PKG-186): the embed stage's hosted path, own cap
+            if not sp.local:  # never embedded here (C-rules PKG-186): embed-batch (or run embed), own cap
                 from .hosted_subset import subset_path
                 papers = f" --papers {idx}/bench/hosted-subset.json" if subset_path(root).is_file() else ""
                 needs.append(Need(f"hosted vector set vectors/{base_set}/ (made beforehand)", None,
@@ -699,7 +700,7 @@ def _subset_arms(ctx: _Ctx, kept: list, variants: list) -> dict | None:
     for a in comp:
         a["variant"]["paper_subset"] = SUBSET_FILE
     info = {"file": SUBSET_FILE, "sha256": sub["sha256"], "n": len(sub["paper_ids"]), "arms": [a["name"] for a in comp],
-            "default_on_subset": None}
+            "default_on_subset": None, "_subset": sub}
     if d is not None and (d.get("variant") or {}).get("first_stage") in ("exact", "flat"):
         dv = {**copy.deepcopy(d["variant"]), "name": d["name"] + "@H", "paper_subset": SUBSET_FILE}
         kept.append({"name": dv["name"], "values": dict(d["values"]), "changed": [], "default": False,
@@ -709,8 +710,16 @@ def _subset_arms(ctx: _Ctx, kept: list, variants: list) -> dict | None:
     return info
 
 
-def _subset_rows(sweep: dict, ev, info: dict) -> dict:
-    """Each comparison arm against the default re-scored on the hosted subset (primary metric, selection queries)."""
+def _subset_rows(sweep: dict, ev, info: dict, meta: dict | None = None, ctx=None) -> dict:
+    """Each comparison arm against the default re-scored on the hosted subset (primary metric, selection queries);
+    ``stale``: why H no longer anchors the comparison (then labelled not comparable)."""
+    info = dict(info)
+    sub = info.pop("_subset", None)
+    if sub is not None and ctx is not None:
+        from .hosted_subset import stale_reasons
+        names = info["arms"] + ([info["default_on_subset"]] if info.get("default_on_subset") else [])
+        info["stale"] = stale_reasons(ctx.root, sub, store=ctx.store, queries=ctx.queries,
+                                      skipped={k: ((meta or {}).get(k) or {}).get("subset_skipped") for k in names})
     metric = sweep.get("primary_metric")
     qids = S._primary_qids(sweep, ev)
     ref = info.get("default_on_subset")
@@ -912,7 +921,7 @@ def _eval_search(ctx: _Ctx, sweep: dict, base: dict, inv: dict, acc: dict, *, fi
     adoption = S.confirm(sweep, sel, ev)
     rec = _finish(rec, sel, adoption, run_a, jm, sweep)
     if sub_info:
-        rec["hosted_subset"] = _subset_rows(sweep, ev, sub_info)
+        rec["hosted_subset"] = _subset_rows(sweep, ev, sub_info, meta, ctx)
     if rec.get("dropped") and not any(a["selectable"] and not a.get("default") for a in run_a) and \
             rec.get("status") in (None, "default kept"):
         rec.update(status="default kept", why=f"no candidate left: {len(rec['not_applicable'])} arm(s) not applicable, "
@@ -1732,13 +1741,17 @@ def preflight(root: Path, cfg: dict, *, where: str = "S", allow_hosted: bool = F
     checks["hosted"] = est
     if est.get("total_usd"):
         missing = [m for m, x in est["arms"].items() if not x["vectors_present"]]
+        scope = ("the hosted subset's papers" if est.get("subset_papers") else
+                 "the full pilot (no bench/hosted-subset.json yet: the subset cuts it)")
+        cmds = sorted({(x.get("command") or "").split(" --model")[0] for x in est["arms"].values() if x.get("command")})
+        how = " or ".join(cmds) or "paperparse-index embed-batch prepare"
         if not allow_hosted:
             warnings.append(f"hosted comparison arms are not run without --allow-hosted; their vectors would cost "
-                            f"${est['total_usd']:.2f} [est.] through the embed stage's hosted path")
+                            f"${est['total_usd']:.2f} [est., {scope}] through {how}")
         else:
-            errors.append(f"hosted comparison arms {missing} have no vectors: make them first with the embed stage's "
-                          f"hosted path (paperparse-index run embed --model <id> --max-usd X; estimate "
-                          f"${est['total_usd']:.2f}), or drop --allow-hosted if that exceeds the cap")
+            errors.append(f"hosted comparison arms {missing} have no vectors: make them first ("
+                          f"{'; '.join(x['command'] for m, x in sorted(est['arms'].items()) if x.get('command'))}; "
+                          f"estimate ${est['total_usd']:.2f} for {scope}), or drop --allow-hosted if that exceeds the cap")
             if est["total_usd"] > max_usd:
                 errors.append(f"hosted estimate ${est['total_usd']:.2f} > --max-usd {max_usd:g}: drop --allow-hosted")
     return {"errors": errors, "warnings": warnings, "checks": checks}

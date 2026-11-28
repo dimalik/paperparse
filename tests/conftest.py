@@ -56,3 +56,12 @@ def _reset_llm_limiters():
     reset_limiters()
     yield
     reset_limiters()
+
+
+@pytest.fixture(autouse=True)
+def _no_home_cache(monkeypatch, tmp_path_factory):
+    """PKG-191 review: the embedding cache and the spend ledger are temporary files in every test (the code refuses
+    the real ~/.cache/paperparse under pytest)."""
+    d = tmp_path_factory.mktemp("no-home-cache")
+    monkeypatch.setenv("PAPERPARSE_EMBED_CACHE", str(d / "embed-cache.sqlite"))
+    monkeypatch.setenv("PAPERPARSE_SPEND_LEDGER", str(d / "ledger.jsonl"))

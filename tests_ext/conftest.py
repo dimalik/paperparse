@@ -16,6 +16,27 @@ def synth_doc(synth_pdf) -> Document:
     return make_document(synth_pdf, hard=True)
 
 
+_HOME_CACHE = [Path.home() / ".cache/paperparse/corpus" / n for n in ("embed-cache.sqlite", "spend-ledger.jsonl")]
+
+
+def _stamp(p: Path):
+    try:
+        st = p.stat()
+        return (st.st_size, st.st_mtime_ns)
+    except OSError:
+        return None
+
+
+@pytest.fixture(scope="session", autouse=True)
+def _home_cache_untouched():
+    """PKG-191 review: no test writes the real embedding cache or spend ledger (checked over the whole session; the
+    code also refuses a default path under pytest: spend.refuse_home_under_tests)."""
+    before = {p: _stamp(p) for p in _HOME_CACHE}
+    yield
+    changed = [str(p) for p in _HOME_CACHE if _stamp(p) != before[p]]
+    assert not changed, f"tests touched the real home cache: {changed}"
+
+
 @pytest.fixture(autouse=True)
 def _corpus_offline(monkeypatch, tmp_path_factory):
     """Corpus tests never see the real OpenRouter key, ledger or embedding cache."""

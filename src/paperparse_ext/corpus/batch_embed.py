@@ -25,7 +25,7 @@ from typing import Iterable, Sequence
 import numpy as np
 
 __all__ = ["MAX_REQUESTS", "MAX_BYTES", "GEMINI_TASK_FIELD", "GEMINI_DIM_FIELD", "request_line", "waves",
-           "parse_line", "validate_vector", "est_tokens", "FORMATS"]
+           "parse_line", "validate_vector", "est_tokens", "FORMATS", "with_text"]
 
 MAX_REQUESTS = 50_000
 MAX_BYTES = 190 << 20       # below OpenAI's 200 MB file limit (Gemini's is 2 GB)
@@ -84,22 +84,34 @@ def line_text(line: dict) -> str:
     return line["request"]["content"]["parts"][0]["text"]
 
 
-def parse_line(x: dict) -> tuple[str | None, list | None, int | None, str | None]:
-    """A result line of either provider: ``(id, vector | None, usage tokens | None, error | None)``."""
+def with_text(line: dict, text: str) -> dict:
+    """A copy of a request line with another text (a retry with a shorter cut)."""
+    x = json.loads(json.dumps(line))
+    if "body" in x:
+        x["body"]["input"] = text
+    else:
+        x["request"]["content"]["parts"][0]["text"] = text
+    return x
+
+
+def parse_line(x: dict) -> tuple[str | None, list | None, int | None, str | None, str | None]:
+    """A result line of either provider: ``(id, vector | None, usage tokens | None, error | None, model | None)``
+    (``model``: the model the provider names in its answer, OpenAI only)."""
     if not isinstance(x, dict):
-        return None, None, None, "not an object"
+        return None, None, None, "not an object", None
     if "custom_id" in x:  # OpenAI output / error file
         r = x.get("response") if isinstance(x.get("response"), dict) else {}
         body = r.get("body") if isinstance(r.get("body"), dict) else {}
         if x.get("error") or r.get("status_code") not in (200, None) or not body.get("data"):
             e = x.get("error") or body.get("error") or {}
             return x["custom_id"], None, None, str((e.get("message") if isinstance(e, dict) else e)
-                                                    or f"status {r.get('status_code')}")
+                                                    or f"status {r.get('status_code')}"), None
         d = body["data"][0] if isinstance(body["data"], list) and body["data"] else {}
         u = body.get("usage") if isinstance(body.get("usage"), dict) else {}
         tok = u.get("prompt_tokens") or u.get("total_tokens")
         return (x["custom_id"], d.get("embedding") if isinstance(d, dict) else None,
-                int(tok) if isinstance(tok, (int, float)) and not isinstance(tok, bool) else None, None)
+                int(tok) if isinstance(tok, (int, float)) and not isinstance(tok, bool) else None, None,
+                body.get("model") if isinstance(body.get("model"), str) else None)
     key = x.get("key")
     if key is None and isinstance(x.get("metadata"), dict):
         key = x["metadata"].get("key")
@@ -109,10 +121,10 @@ def parse_line(x: dict) -> tuple[str | None, list | None, int | None, str | None
         emb = r["embeddings"][0]
     if x.get("error") or not emb:
         e = x.get("error") or x.get("status") or {}
-        return key, None, None, str((e.get("message") if isinstance(e, dict) else e) or "no embedding")
+        return key, None, None, str((e.get("message") if isinstance(e, dict) else e) or "no embedding"), None
     u = r.get("usageMetadata") or x.get("usageMetadata") or {}
     tok = u.get("promptTokenCount") if isinstance(u, dict) else None
-    return key, emb.get("values"), int(tok) if isinstance(tok, int) else None, None
+    return key, emb.get("values"), int(tok) if isinstance(tok, int) else None, None, None
 
 
 def validate_vector(v, spec) -> np.ndarray | str:

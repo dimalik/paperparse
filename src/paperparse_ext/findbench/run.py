@@ -411,6 +411,27 @@ def subset_ids(store, v: dict) -> tuple[set, str]:
     return set(rec["paper_ids"]), rec["sha256"]
 
 
+def _subset_vectors_mismatch(store, v: dict, sha: str) -> str | None:
+    """A hosted arm on the subset must read vectors made for exactly that subset (``meta.json papers.sha256``)."""
+    from paperparse_ext.corpus import models
+    if not v.get("embedder"):
+        return None
+    sp = models.spec(v["embedder"])
+    if sp.local or not sp.known:
+        return None  # local arms hold every pilot paper (an id outside the registry is not a comparison arm)
+    vset = vector_set_of(v)
+    mp = Path(getattr(store, "path", None) or ".").parent / "vectors" / vset / "meta.json"
+    try:
+        meta = json.loads(mp.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return f"vectors/{vset}/meta.json unreadable"
+    got = (meta.get("papers") or {}).get("sha256")
+    if got != sha:
+        return (f"vectors/{vset} were made for {'another subset' if got else 'no subset'} ({str(got)[:12]}), not "
+                f"{sha[:12]}: embed the arm again for the current bench/hosted-subset.json")
+    return None
+
+
 def _all_papers(store) -> list[str]:
     conn = getattr(store, "conn", None)
     if conn is None:
@@ -542,7 +563,8 @@ def _model_tag(model_id: str) -> str:
             rev = ((prof.get("profiles") or {}).get(sp.serve_profile) or {}).get("revision")
         except (OSError, ValueError, ImportError):
             rev = None
-    return f"{sp.model_id}|{rev or sp.api_model}|max_tokens={sp.max_tokens}"
+    tag = f"{sp.model_id}|{rev or sp.api_model}|max_tokens={sp.max_tokens}"
+    return tag + (f"|query_task={sp.query_task_type}" if sp.query_task_type else "")  # PKG-191 (Gemini)
 
 
 class QvecCache:
@@ -970,7 +992,7 @@ def run_variants(store, queries: Sequence[dict], variants: Sequence[dict], out: 
         sub_ids, outside = None, None
         if v.get("paper_subset"):
             try:
-                sub_ids, _ = subset_ids(st, v)
+                sub_ids, sub_sha = subset_ids(st, v)
                 outside = [p for p in _all_papers(st) if p not in sub_ids]
             except (ValueError, OSError) as e:
                 vm.update(status="failed", reason=f"paper_subset: {e}")
@@ -981,7 +1003,13 @@ def run_variants(store, queries: Sequence[dict], variants: Sequence[dict], out: 
                 vm.update(status="failed", reason=f"paper_subset: {len(outside)} papers outside the subset; at most "
                                                   f"{MAX_ROWS} can be excluded")
                 continue
-            vm["paper_subset"] = {"file": v["paper_subset"], "n": len(sub_ids), "excluded": len(outside)}
+            why = _subset_vectors_mismatch(st, v, sub_sha)
+            if why:
+                vm.update(status="failed", reason=f"paper_subset: {why}")
+                say(f"{name}: failed ({vm['reason']})")
+                continue
+            vm["paper_subset"] = {"file": v["paper_subset"], "n": len(sub_ids), "excluded": len(outside),
+                                  "sha256": sub_sha}
             vm["subset_skipped"] = 0
         owners: dict = {}
 

@@ -98,7 +98,11 @@ Transport = Callable[[str, dict, str], "tuple[int, dict]"]
 
 def default_cache_path() -> Path:
     env = os.environ.get("PAPERPARSE_EMBED_CACHE")
-    return Path(env) if env else Path.home() / ".cache/paperparse/corpus/embed-cache.sqlite"
+    if env:
+        return Path(env)
+    from .spend import refuse_home_under_tests
+    refuse_home_under_tests("PAPERPARSE_EMBED_CACHE")
+    return Path.home() / ".cache/paperparse/corpus/embed-cache.sqlite"
 
 
 def load_key(key_file: Path | None = None) -> str | None:

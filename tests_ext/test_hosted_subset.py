@@ -255,3 +255,122 @@ def test_hosted_estimate_counts_the_subset_chunk_dense_kinds_at_the_mode_price(t
     assert e["arms"][SMALL]["mode"] == "batch" and e["arms"][SMALL]["price_per_token"] == \
         models.spec(SMALL).batch_price_per_token
     assert "embed-batch prepare" in e["arms"][SMALL]["command"] and "--papers" in e["arms"][SMALL]["command"]
+
+
+def _bakeoff_index(tmp_path, sub_n=5, hosted_sha=None):
+    from ann_helpers import clustered, records, write_db, write_vectors
+    from paperparse_ext.findbench.ladder import QVECS_DIR
+    from paperparse_ext.findbench.run import QvecCache
+    root = tmp_path / "idx"
+    root.mkdir()
+    recs = records(100, rows_per_paper=10)
+    store = write_db(root / "corpus.sqlite", recs)
+    sub = sorted({r["paper_id"] for r in recs})[:sub_n]
+    hrecs = [r for r in recs if r["paper_id"] in sub]
+    for name, mid, rs, seed, dim, extra in (
+            ("qwen3-embedding-0.6b", "qwen3-embedding-0.6b", recs, 1, 1024, {}),
+            ("qwen3-embedding-4b", "qwen3-embedding-4b", recs, 3, 2560, {}),
+            ("openai--text-embedding-3-large@1024", "openai/text-embedding-3-large@1024", hrecs, 2, 1024,
+             {"papers": {"sha256": hosted_sha or HS.ids_sha256(sub), "n": sub_n}})):
+        write_vectors(root / "vectors" / name, rs, clustered(len(rs), dim, seed=seed), model_id=mid, **extra)
+    sdir = root / "bench" / "sets"
+    sdir.mkdir(parents=True)
+    qs = [{"qid": f"g{i}", "set": "qs-g", "type": "T2", "target": "passage", "origin": "llm", "query": f"text {i}",
+           "gold": {"chunk_ids": [recs[i]["chunk_id"]], "paper_ids": [recs[i]["paper_id"]], "sections": []}}
+          for i in range(0, 100, 4)]
+    (sdir / "qs-g.jsonl").write_text("".join(json.dumps(x) + "\n" for x in qs))
+    (sdir / "manifest.json").write_text(json.dumps({"sets": {"qs-g": {"n": len(qs), "counts": True, "minimum": 1}}}))
+    cache = QvecCache(root / QVECS_DIR)
+    rng = np.random.default_rng(0)
+    for mid, dim in (("qwen3-embedding-0.6b", 1024), ("qwen3-embedding-4b", 2560)):
+        cache.add(mid, {cache.key_for(mid, x["query"]): rng.standard_normal(dim) for x in qs})
+    return root, store, recs, sub, qs
+
+
+def test_offline_bakeoff_on_the_hosted_subset(tmp_path, monkeypatch):
+    """The bake-off's run with a subset: hosted arms only on H (vectors of H only), local arms on both; H misses gold
+    papers of the read sets, so the calibration is labelled stale."""
+    from embed_helpers import FakeEndpoint
+    from paperparse_ext.findbench.bakeoff import bakeoff
+    from paperparse_ext.findbench.ladder import inventory, plan_step
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    root, store, recs, sub, qs = _bakeoff_index(tmp_path)
+    vs, notes = plan_step(2, inventory(root, store), {"chosen": {}})
+    assert not any("text-embedding-3-large" in v["name"] for v in vs) and any("hosted subset only" in n for n in notes)
+    code, rep = bakeoff(root, store, max_usd=1.0, ledger=tmp_path / "l.jsonl", transport=FakeEndpoint(1024))
+    assert code == 2 and "hosted subset only" in rep["error"]  # no subset file
+    HS.write_subset(root, {"schema": HS.SCHEMA, "paper_ids": sub, "sha256": HS.ids_sha256(sub), "counts": {"gold": 5}})
+    code, rep = bakeoff(root, store, max_usd=1.0, ledger=tmp_path / "l.jsonl", transport=FakeEndpoint(1024))
+    assert code == 0, rep
+    arms = {a["arm"]: a for a in rep["arms"]}
+    hosted = "dense-exact-text-embedding-3-large@1024@H"
+    assert arms[hosted]["kind"] == "hosted (comparison, on H)" and "dense-exact-text-embedding-3-large@1024" not in arms
+    assert arms["dense-exact-qwen3-embedding-0.6b@H"]["kind"] == "local (re-scored on H)"
+    assert arms[hosted]["n"] == sum(q["gold"]["paper_ids"][0] in sub for q in qs) == 13
+    assert arms["dense-exact-qwen3-embedding-0.6b"]["n"] == len(qs)
+    cal = rep["calibration"]
+    assert cal["verdict"] == HS.STALE and any("not in H" in r for r in cal["stale"])
+    assert any("skipped on H" in r for r in cal["stale"])
+    # calibration means use the queries both sides scored (13), never the 25 of the full pilot alone
+    m = next(iter(cal["metrics"].values()))
+    assert all(x["n"] == 13 for x in m["full"].values())
+    store.close()
+
+
+def test_a_hosted_arm_with_vectors_of_another_subset_fails(tmp_path, monkeypatch):
+    from embed_helpers import FakeEndpoint
+    from paperparse_ext.findbench.bakeoff import bakeoff
+    monkeypatch.setenv("OPENROUTER_API_KEY", "test-key")
+    root, store, recs, sub, qs = _bakeoff_index(tmp_path, hosted_sha="f" * 64)
+    HS.write_subset(root, {"schema": HS.SCHEMA, "paper_ids": sub, "sha256": HS.ids_sha256(sub), "counts": {"gold": 5}})
+    code, rep = bakeoff(root, store, max_usd=1.0, ledger=tmp_path / "l.jsonl", transport=FakeEndpoint(1024))
+    hosted = "dense-exact-text-embedding-3-large@1024@H"
+    row = next(a for a in rep["arms"] if a["arm"] == hosted)
+    assert row["status"] == "failed"
+    meta = json.loads((root / "bench" / "runs" / "run-meta.json").read_text())
+    assert "another subset" in meta["variants"][hosted]["reason"]
+    store.close()
+
+
+def test_record_gold_without_a_store_refuses_the_subset(sub_idx):
+    idx, pids = sub_idx
+    q = {"qid": "x", "set": "qs-g", "_sets": ["qs-g"], "gold": {"paper_ids": [pids[0]], "chunk_ids": ["c1"]}}
+    with pytest.raises(ValueError, match="record gold"):
+        HS.build_subset(idx, subset_min=10, queries=[q])
+
+
+def test_sweeps_md_renders_the_subset_table_and_tags_on_h_rows():
+    from paperparse_ext.findbench import sweep as S
+    from paperparse_ext.findbench.sweep_report import build, render_md
+    from paperparse_ext.index.layout import repo_root
+    cfg = S.load(repo_root() / S.DEFAULT_FILE)
+    sid = next(s["id"] for s in cfg["sweeps"] if s.get("comparison"))
+    rows = [{"arm": f"{sid}:default", "default": True, "mean": 0.5, "status": "ok", "vs_default": None},
+            {"arm": f"{sid}:hosted", "comparison": True, "on_subset": True, "mean": 0.6, "status": "ok",
+             "vs_default": None}]
+    hs = {"file": HS.SUBSET_FILE, "sha256": "ab" * 32, "n": 2000, "metric": "primary_ndcg@10",
+          "default_on_subset": f"{sid}:default@H", "stale": [],
+          "rows": {f"{sid}:hosted": {"mean": 0.6, "n": 40, "n_units": 30,
+                                     "vs_default_on_subset": {"diff": 0.07, "interval": [0.02, 0.11]}},
+                   f"{sid}:default@H": {"mean": 0.53, "n": 40, "n_units": 30}}}
+    state = {"sweeps": {sid: {"status": "default kept", "why": "x", "selection": {"table": rows, "metric": "m"},
+                              "hosted_subset": hs}}}
+    md = render_md(build(cfg, state))
+    assert f"| {sid}:hosted (comparison, never selected) (on H) " in md
+    assert "### Hosted comparison on the subset H (2000 papers" in md
+    assert f"| {sid}:hosted | 0.6000 | 40 | 30 | 0.0700 | [+0.0200, +0.1100] |" in md
+    assert f"| {sid}:default@H | 0.5300 | 40 | 30 | (reference) |" in md
+    hs["stale"] = ["3 gold paper(s) of the read sets are not in H"]
+    assert "**not comparable: subset stale**" in render_md(build(cfg, state))
+
+
+def test_an_on_h_row_has_no_full_default_comparison():
+    from paperparse_ext.findbench.sweep import _row
+    qs = {f"q{i}": {"qid": f"q{i}", "_sets": ["qs-g"]} for i in range(10)}
+    ev = G.Evidence(scored={"d": {k: {G.NDCG: 0.5} for k in qs}, "h": {k: {G.NDCG: 0.6} for k in qs}}, qmap=qs,
+                    units={k: k for k in qs}, counts={"qs-g": True})
+    sw = {"id": "S-E", "secondary": []}
+    r = _row(ev, sw, {"name": "h", "values": {}, "comparison": True, "variant": {"paper_subset": HS.SUBSET_FILE}},
+             "d", G.NDCG, set(qs))
+    assert r["vs_default"] is None and r["on_subset"] is True
+    assert _row(ev, sw, {"name": "h", "values": {}}, "d", G.NDCG, set(qs))["vs_default"]["diff"] == pytest.approx(0.1)

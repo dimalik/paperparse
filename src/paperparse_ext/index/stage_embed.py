@@ -73,7 +73,7 @@ digest and the trimmed kinds are.
 
 The input hash covers only what changes stored bytes: the chunk shards, the selection keys, the text
 form and variant, and the model's ``provider, api_model, native_dim, dims, doc_template, max_tokens,
-send_dimensions`` (plus ``doc_task_type`` / ``query_task_type`` when set). Query templates, prices and serve profiles are written to ``meta.json`` as
+send_dimensions`` (plus ``doc_task_type`` when set; the query task type is part of the query vectors' tag). Query templates, prices and serve profiles are written to ``meta.json`` as
 information. Heavy modules are imported inside functions. The code hash is this module plus
 ``VECTORS_FORMAT`` and ``EMBED_FORMAT``.
 """
@@ -121,8 +121,10 @@ DEFAULT_DENSE_KINDS = ("paper", "passage", "table", "equation", "figure")
 KNOWN_KINDS = DEFAULT_DENSE_KINDS + ("section", "context", "cite_context", "table_row", "card0", "card1")
 EQUATION_MODES = ("all", "numbered", "none")
 HASHED_SPEC_FIELDS = ("provider", "api_model", "native_dim", "dims", "doc_template", "max_tokens", "send_dimensions",
-                      "doc_task_type", "query_task_type")
-_OPTIONAL_HASHED = ("doc_task_type", "query_task_type")  # hashed only when set: other arms keep their input hash
+                      "doc_task_type")
+# hashed only when set: other arms keep their input hash. The query task type changes no stored vector: it is part of
+# the query vectors' model tag (findbench.run._model_tag) instead.
+_OPTIONAL_HASHED = ("doc_task_type",)
 MODES = ("interactive", "external")  # external: vectors from embed-batch ingest (the cache), no endpoint
 # Hosted comparison arms and their approved per-command caps (design §0.5, user decision U2).
 HOSTED_CAPS = {"openai/text-embedding-3-small": 4.0, "openai/text-embedding-3-large": 22.0,

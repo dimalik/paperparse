@@ -402,8 +402,9 @@ scripts/paperparse-findbench sweep plan --index $PP_INDEX --where S
 **Takes:** seconds.
 **Writes:** nothing.
 **Check:** exit 0; stderr lists every sweep with its needs and estimates, then `total [est.]` and
-`preflight errors: 0`. A warning that the hosted comparison arms are not run (with their estimate in $: the subset's
-dense-search records at the batch price) is expected: the optional step 3.16 makes their vectors.
+`preflight errors: 0`. A warning that the hosted comparison arms are not run (with their estimate in $) is expected: that
+estimate is for the full pilot's dense-search records at the batch price; the subset made in 3.16 cuts it to about
+40 %, and 3.16's `prepare` lines print the subset's own estimate.
 **If it fails:** exit 2 lists preflight errors: reference vectors / rerank references missing → step 2.6; `$PP_VLLM`
 version differs from the lock → step 2.3; disk → stop and send the plan output. Exit 3: wrong `$PP_INDEX`.
 
@@ -426,25 +427,49 @@ test -n "${OPENROUTER_API_KEY:-}" && echo "hosted key: present" || echo "hosted 
 **Check:** it prints `present` or `absent`; either way run the next block (absent: ingest notes the parity as not run).
 **If it fails:** nothing can fail here. Never type, export or print a key to make it pass.
 
-Only if 3.15 printed a hosted estimate of at most $56. The subset, then one batch directory per arm:
+Only if 3.15 printed a hosted estimate of at most $56. The subset, then one tiny Gemini test batch (20 texts) that
+shows the harness accepts the Gemini request fields before the full files are submitted:
 
 ```bash
 scripts/paperparse-findbench hosted-subset --index $PP_INDEX
+scripts/paperparse-index embed-batch prepare --index $PP_INDEX --model google/gemini-embedding-001@1536 --papers $PP_INDEX/bench/hosted-subset.json --out $PP_INDEX/batch/gemini-test --limit 20 --max-usd 0.01
+```
+**Takes:** seconds.
+**Writes:** `bench/hosted-subset.json`; `batch/gemini-test/` (one request file of 20 lines, `manifest.json`,
+`README.md`, `results/`); one pending bulk ledger line (a fraction of a cent).
+**Check:** `hosted-subset` exits 0 and prints `counts` with `total` ≈ 2000 and `gold` > 0; `prepare` exits 0 with
+`counts.lines` 20.
+**If it fails:** `hosted-subset` exit 2 `no_gold`, or a message about record gold without `corpus.sqlite`: 3.10 or 3.3
+did not finish; stop and send.
+
+Give `$PP_INDEX/batch/gemini-test/` to the harness skill (it submits the file as its README says and writes the
+result into its `results/`); when it reports the job finished:
+
+```bash
+scripts/paperparse-index embed-batch ingest --index $PP_INDEX --model google/gemini-embedding-001@1536 --results $PP_INDEX/batch/gemini-test
+```
+**Takes:** seconds.
+**Writes:** 20 vectors in the embedding cache, `batch/gemini-test/ingest.json`, the settled ledger line.
+**Check:** exit 0 with `missing` 0 and `stage.note` naming a test batch.
+**If it fails:** the harness reports the Gemini job or its lines rejected (a field name), or ingest exits 1: do not run
+the gemini lines below; note the harness's message for the owner and continue with the OpenAI lines.
+
+Then one batch directory per arm:
+
+```bash
 scripts/paperparse-index embed-batch prepare --index $PP_INDEX --model openai/text-embedding-3-small@1024 --papers $PP_INDEX/bench/hosted-subset.json --out $PP_INDEX/batch/openai--text-embedding-3-small@1024 --max-usd 2
 scripts/paperparse-index embed-batch prepare --index $PP_INDEX --model openai/text-embedding-3-large@1024 --papers $PP_INDEX/bench/hosted-subset.json --out $PP_INDEX/batch/openai--text-embedding-3-large@1024 --max-usd 10
 scripts/paperparse-index embed-batch prepare --index $PP_INDEX --model google/gemini-embedding-001@1536 --papers $PP_INDEX/bench/hosted-subset.json --out $PP_INDEX/batch/google--gemini-embedding-001@1536 --max-usd 11
 ```
 **Takes:** seconds to a minute per line.
-**Writes:** `bench/hosted-subset.json`; per arm `batch/<arm>/` with `requests-*.jsonl`, `queries-*.jsonl`,
-`manifest.json`, `README.md` and an empty `results/`; one pending bulk ledger line per arm (its worst case).
-**Check:** `hosted-subset` exits 0 and prints `counts` with `total` ≈ 2000 and `gold` > 0; each `prepare` exits 0 and
-prints its `estimate_usd` (under its `--max-usd`) and the files.
-**If it fails:** `hosted-subset` exit 2 `no_gold`: 3.10 did not finish; stop and send. `prepare` exit 2 `estimate` or
-`cap`: nothing was booked; skip that arm and note it.
+**Writes:** per arm `batch/<arm>/` with `requests-*.jsonl`, `queries-*.jsonl`, `manifest.json`, `README.md` and an
+empty `results/`; one pending bulk ledger line per arm (its worst case).
+**Check:** each `prepare` exits 0 and prints its `estimate_usd` (under its `--max-usd`) and the files.
+**If it fails:** `prepare` exit 2 `estimate` or `cap`: nothing was booked; skip that arm and note it.
 
 Now give each `$PP_INDEX/batch/<arm>/` directory to the harness skill: it submits every request file as the README
-there says and writes the provider's result files into that directory's `results/`. Wait until it reports every job
-finished (usually under an hour; the providers allow 24 h for OpenAI and 48 h for Gemini). Then:
+there says (one file after another, within the provider's enqueued-token limit) and writes the provider's result files
+into that directory's `results/`. Wait until it reports every job finished (usually under an hour; the providers allow 24 h for OpenAI and 48 h for Gemini). Then:
 
 ```bash
 scripts/paperparse-index embed-batch ingest --index $PP_INDEX --model openai/text-embedding-3-small@1024 --results $PP_INDEX/batch/openai--text-embedding-3-small@1024
@@ -462,8 +487,10 @@ lines, the bake-off table with its calibration (local arms on the full pilot and
 true, or `not run`: note it); `bakeoff` exits 0 and its table names the calibration verdict (`comparable` or `not
 comparable at subset size`); the last line exits 0 with `preflight errors: 0`. Then run 3.17's second block (the one
 with `--allow-hosted`).
-**If it fails:** ingest exit 1 `partial`: some results are missing or refused; give `batch/<arm>/retry/` to the harness
-skill the same way (its results go into the same `results/`), then run that ingest line again (it is idempotent).
+**If it fails:** ingest exit 1 `partial`: some results are missing or refused; give the `batch/<arm>/retry/round-NN/`
+directory it names to the harness skill the same way (its results go into the same `results/`), then run that ingest
+line again (it is idempotent; refused inputs go again with half their characters). Exit 1 `input_rejected`: an input
+got no vector in three submissions; skip that arm and send the message (it names the chunk ids).
 Exit 1 `wrong_ids`: the results directory holds files of another batch: nothing was stored; send the message. Exit 3:
 the directory was not prepared. An arm that cannot be finished: skip it and note it; the last line then exits 2
 naming an arm without vectors: run 3.17's first block.
@@ -1102,7 +1129,8 @@ for the three arms and the bake-off (the $56 ceiling).
 ledger lines, the bake-off table with its calibration, `gates.G-PAR-fallback`, the user's audit applied to judgments
 and the core gold.
 **Check:** each ingest exits 0 with `missing` 0 and `stage.gate` `pass`; every other line exits 0.
-**If it fails:** ingest exit 1 `partial`: submit `batch/<arm>/retry/` the same way, then ingest again. The hosted parity
+**If it fails:** ingest exit 1 `partial`: submit the `batch/<arm>/retry/round-NN/` it names the same way, then ingest
+again; `input_rejected`: skip that arm. The hosted parity
 refuses without consent (deny by default): enable the fallback with `defaults set` only if the owner approves. The
 sheets: exit 2 names the malformed row.
 

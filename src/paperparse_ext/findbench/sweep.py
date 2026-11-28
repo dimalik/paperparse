@@ -612,7 +612,10 @@ def _p95(ev, name: str, stage: str = "total") -> float | None:
 
 def _row(ev, sweep, arm, default_name, metric, qids) -> dict:
     m = ev.mean(arm["name"], metric, qids) if ev.has(arm["name"]) else {"mean": None, "n": 0}
-    c = ev.cmp(arm["name"], default_name, metric, qids) if (ev.has(arm["name"]) and ev.has(default_name)) else {}
+    # PKG-191: an arm scored on the hosted subset is never compared with the full-pilot default (see hosted_subset)
+    on_h = bool((arm.get("variant") or {}).get("paper_subset") or arm.get("on_subset"))
+    c = ev.cmp(arm["name"], default_name, metric, qids) if (not on_h and ev.has(arm["name"]) and
+                                                            ev.has(default_name)) else {}
     sec = {}
     for s in sweep.get("secondary") or []:
         if s.startswith("p95"):
@@ -623,7 +626,7 @@ def _row(ev, sweep, arm, default_name, metric, qids) -> dict:
     if sweep.get("twin") and ev.has(arm["name"] + TWIN_SUFFIX):
         sec[f"{metric} ({TWIN_SUFFIX[1:]})"] = ev.mean(arm["name"] + TWIN_SUFFIX, metric, qids).get("mean")
     return {"arm": arm["name"], "values": arm["values"], "default": bool(arm.get("default")),
-            "selectable": bool(arm.get("selectable")), "comparison": bool(arm.get("comparison")),
+            "selectable": bool(arm.get("selectable")), "comparison": bool(arm.get("comparison")), "on_subset": on_h,
             "status": (ev.ops.get(arm["name"]) or {}).get("status", "absent") if not ev.has(arm["name"]) else "ok",
             "mean": m.get("mean"), "ci": [m.get("lo"), m.get("hi")] if m.get("lo") is not None else None,
             "n": m.get("n"), "n_units": m.get("n_units"),
