@@ -61,6 +61,19 @@
    "backend": "vllm",
    "note": "K2 of design 85k section 6: an 8B-class second profile if llm-qwen3.8-27b is too slow; not chosen, not required. Fill hf_id, revision, dir, served_model_name, port_base and args before use (index.json enrich.serve_profile = llm-small)."
   },
+  "llm-laptop-gguf": {
+   "role": "llm",
+   "backend": "llama.cpp",
+   "laptop_only": true,
+   "model_id": "qwen3.8-27b-gguf",
+   "hf_id": "unsloth/Qwen3.8-27B-GGUF",
+   "file": "Qwen3.8-27B-UD-Q4_K_XL.gguf",
+   "revision": "4ca720788d1e01f1bff70c033e0d0028fd02e502",
+   "served_model_name": "unsloth/Qwen3.8-27B-GGUF/Qwen3.8-27B-UD-Q4_K_XL.gguf",
+   "port_base": 9931,
+   "health": "/health",
+   "note": "the laptop's own llama-server on :9931, the LLM role of the rehearsal (scripts/index-rehearsal.sh, PKG-185); never used on the server. serve-model.sh does not start it; stages reach it with --endpoint http://127.0.0.1:9931/v1. served_model_name is the id that server lists under /v1/models when started with -m unsloth/Qwen3.8-27B-GGUF/Qwen3.8-27B-UD-Q4_K_XL.gguf (its log names that path; not yet checked against a running server); if it lists another id, restart it with --alias unsloth/Qwen3.8-27B-GGUF/Qwen3.8-27B-UD-Q4_K_XL.gguf"
+  },
   "rerank-qwen3-0.6b": {
    "role": "rerank",
    "model_id": "qwen3-reranker-0.6b",

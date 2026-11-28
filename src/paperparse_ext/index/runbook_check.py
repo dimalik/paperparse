@@ -1,0 +1,509 @@
+"""Check the operator runbook against the built command-line tools (PKG-20261127-185).
+
+``python -m paperparse_ext.index.runbook_check [--runbook FILE] [--no-help]`` reads every fenced ``bash`` block of
+``docs/RUNBOOK-h100-index-85k.md`` and
+
+- parses every command of the repository's tools with their real ``argparse`` parsers (``paperparse-index`` incl.
+  ``plan`` / ``init --config`` and ``python -m paperparse_ext.index``, ``paperparse-findbench`` (both parsers),
+  ``paperparse-corpus``, ``paperparse-corpus-remote``), checks ``serve-model.sh`` profiles and actions against
+  ``serve/profiles.json``, ``hf download`` lines against the profiles' ids, revisions and weight directories, and the
+  vLLM install line against ``serve/vllm.lock`` (the version is read from the lock, never written out);
+- refuses: a path under the home directories, this machine's user or host name, anything naming the parsing environment, a key,
+  ``--force``, a ``for`` / ``while`` loop (each command is written out), and a model name outside a ``serve-model.sh``
+  profile argument, ``hf download`` arguments and — in the visit-1 sections and Appendix L only — the value of
+  ``--model``; the hosted caps add up to at most the $56 ceiling;
+- requires the four lines **Takes / Writes / Check / If it fails** after every ``bash`` block, the ``preflight``
+  step, and no conditional about the server's network, GPUs or disk in the operator's sections;
+- runs ``--help`` of every script the runbook names (and of each subcommand used) unless ``--no-help``.
+
+Prints one JSON object; exit 0 when nothing is wrong, 1 otherwise.
+"""
+
+from __future__ import annotations
+
+import argparse
+import getpass
+import io
+import json
+import os
+import re
+import shlex
+import socket
+import subprocess
+import sys
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+
+__all__ = ["RUNBOOK", "VARS", "FOUR", "blocks", "split_commands", "check_command", "check_runbook", "help_checks",
+           "main", "HOSTED_CEILING_USD"]
+
+RUNBOOK = Path("docs") / "RUNBOOK-h100-index-85k.md"
+FOUR = ("**Takes:**", "**Writes:**", "**Check:**", "**If it fails:**")
+HOSTED_CEILING_USD = 56.0
+HOME_ROOT = "/" + "home" + "/"  # spelled so that this file itself names no machine path
+# values the parsers see for the runbook's variables (shapes only; nothing is run)
+VARS = {"PP_REPO": "/srv/pp/repo", "PP_PARSED": "/srv/pp/parsed", "PP_INDEX": "/srv/pp/index",
+        "PP_SAMPLE": "/srv/pp/sample", "PP_MODELS": "/srv/pp/models", "PP_VLLM": "/srv/pp/env-vllm",
+        "PP_OUT": "/srv/pp/out", "PP_GPUS": "0,1", "PP_EXPECTED": "85000", "PP_EMBEDDER": "qwen3-embedding-4b",
+        "PP_EMBED_PROFILE": "embed-qwen3-4b", "PP_TEXT_FORM": "hdr", "PP_LLM_PROFILE": "llm-qwen3.8-27b",
+        "PP_RERANK_PROFILE": "rerank-qwen3-4b", "PP_SERVER": "server", "PP_LOCAL": "/srv/laptop/sample",
+        "PP_REPO_REMOTE": "/srv/pp/repo", "OPENROUTER_API_KEY": "", "HOME": "/srv/pp"}
+SUBSHELLS = {"llm_eps": "--endpoint http://127.0.0.1:8412/v1"}
+SEPARATORS = {";", "&&", "||", "|", "&"}
+SKIP_FIRST = {"export", "eval", "read", "unset", "cd", "mkdir", "cp", "tar", "ls", "du", "df", "env", "grep", "sort",
+              "tail", "head", "wc", "echo", "test", "curl", "nvidia-smi", "git", "python3", "python3.12", "sed",
+              "llm_eps", "source", "cat"}
+LOOP_WORDS = {"for", "while", "until", "do", "done", "if", "then", "fi"}
+VISIT1_SECTIONS = ("0", "1", "2", "3", "4", "L")
+# phrases that would hedge about the machine (the owner confirmed network, GPUs and disk)
+HEDGES = [r"\b(no|without) (internet|network|outbound)", r"\bfewer GPUs\b", r"\bcannot reach\b",
+          r"\bif (the )?(server|machine) (has|is) (no|not)\b", r"\bnot enough (GPUs|disk|memory)\b",
+          r"\bon the laptop instead\b", r"\blaptop alternative\b"]
+FUNC_DEF = re.compile(r"^\s*[A-Za-z_][A-Za-z0-9_]*\(\)\s*\{")
+ASSIGN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+KEY_VALUE = re.compile(r"(sk-[A-Za-z0-9_-]{8,}|API_KEY=\S+|hf_[A-Za-z0-9]{20,})")
+
+
+def _repo() -> Path:
+    from .layout import repo_root
+    return repo_root()
+
+
+# --- the document -------------------------------------------------------------------------------------------
+
+def blocks(text: str) -> list[dict]:
+    """Every fenced block: ``{lang, start (line number of the fence), body, section, after (the lines that follow)}``.
+    ``section`` is the number of the enclosing ``## N.`` heading (``L`` for the appendix)."""
+    lines = text.splitlines()
+    out, section, i = [], "", 0
+    while i < len(lines):
+        ln = lines[i]
+        m = re.match(r"^## (?:(\d+)\.|Appendix (\w+))", ln)
+        if m:
+            section = m.group(1) or m.group(2)
+        if ln.startswith("```"):
+            lang = ln[3:].strip()
+            j = i + 1
+            while j < len(lines) and not lines[j].startswith("```"):
+                j += 1
+            k = j + 1
+            while k < len(lines) and not lines[k].strip():
+                k += 1
+            para = []
+            while k < len(lines) and lines[k].strip() and not lines[k].startswith(("```", "#")):
+                para.append(lines[k])
+                k += 1
+            after = [x for x in para if x.startswith("**")][:4]
+            if para and not para[0].startswith("**"):
+                after = []
+            out.append({"lang": lang, "start": i + 1, "body": "\n".join(lines[i + 1:j]), "section": section,
+                        "after": after})
+            i = j + 1
+            continue
+        i += 1
+    return out
+
+
+def _subshells(line: str) -> tuple[str, list[str]]:
+    """``line`` with every ``$(…)`` replaced (``llm_eps`` by endpoint options, others by a word) and the inner texts."""
+    out, inner, i = [], [], 0
+    while i < len(line):
+        if line.startswith("$(", i):
+            depth, j = 1, i + 2
+            while j < len(line) and depth:
+                if line.startswith("$(", j):
+                    depth += 1
+                    j += 2
+                    continue
+                if line[j] == "(":
+                    depth += 1
+                elif line[j] == ")":
+                    depth -= 1
+                j += 1
+            body = line[i + 2:j - 1]
+            inner.append(body)
+            head = body.strip().split()[0] if body.strip() else ""
+            rep = SUBSHELLS.get(head, "SUBST")
+            if head == "llm_eps" and "judge-endpoint" in body:
+                rep = "--judge-endpoint http://127.0.0.1:8412/v1"
+            if "serve/vllm.lock" in body:
+                rep = "LOCKVERSION"
+            out.append(rep)
+            i = j
+            continue
+        out.append(line[i])
+        i += 1
+    return "".join(out), inner
+
+
+def _expand(tok: str) -> str:
+    def rep(m):
+        return VARS.get(m.group(1) or m.group(2), m.group(0))
+    return re.sub(r"\$\{(\w+)\}|\$(\w+)", rep, tok)
+
+
+def split_commands(body: str) -> list[dict]:
+    """The commands of a block: ``{raw, argv, expanded, inner}`` (continuations joined, comments dropped, split at
+    ``;``, ``&&``, ``||``, ``|``, ``&``; leading ``NAME=value`` assignments kept in ``env``)."""
+    logical, cur = [], ""
+    for ln in body.splitlines():
+        if ln.rstrip().endswith("\\"):
+            cur += ln.rstrip()[:-1] + " "
+            continue
+        logical.append(cur + ln)
+        cur = ""
+    if cur:
+        logical.append(cur)
+    out = []
+    for line in logical:
+        if not line.strip() or line.strip().startswith("#"):
+            continue
+        if FUNC_DEF.match(line):
+            out.append({"raw": line.strip(), "argv": [], "env": {}, "kind": "function", "inner": []})
+            continue
+        text, inner = _subshells(line)
+        lex = shlex.shlex(text, posix=True, punctuation_chars=";&|")
+        lex.whitespace_split = True
+        lex.commenters = "#"
+        try:
+            toks = list(lex)
+        except ValueError as e:
+            out.append({"raw": line.strip(), "argv": [], "env": {}, "kind": "unparsable", "error": str(e),
+                        "inner": inner})
+            continue
+        seg: list[str] = []
+        for t in toks + [";"]:
+            if t in SEPARATORS:
+                if seg:
+                    env = {}
+                    while seg and ASSIGN.match(seg[0]) and seg[0] != "=":
+                        k, _, v = seg.pop(0).partition("=")
+                        env[k] = v
+                    out.append({"raw": line.strip(), "argv": seg, "env": env, "kind": "command", "inner": inner})
+                seg = []
+            else:
+                seg.append(t)
+    return out
+
+
+# --- one command ---------------------------------------------------------------------------------------------
+
+def _parse(parser, argv: list[str]) -> str | None:
+    out, err = io.StringIO(), io.StringIO()
+    try:
+        with redirect_stdout(out), redirect_stderr(err):
+            parser.parse_args(argv)
+    except SystemExit as e:
+        if e.code not in (0, None):
+            return (err.getvalue().strip().splitlines() or [f"exit {e.code}"])[-1]
+    except Exception as e:  # noqa: BLE001 - the CLIs' own usage errors (JSON on stdout instead of argparse's text)
+        return f"{type(e).__name__}: {e}"
+    return None
+
+
+def _index_check(argv: list[str]) -> str | None:
+    from . import cli, config
+    if not argv:
+        return "no subcommand"
+    if argv[0] == "plan":
+        return _parse(config.build_plan_parser(), argv[1:])
+    if argv[0] == "init" and any(a == "--config" or a.startswith("--config=") for a in argv[1:]):
+        err = _parse(config.build_init_parser(), argv[1:])
+        if err:
+            return err
+        cfgi = argv.index("--config") + 1 if "--config" in argv else None
+        if cfgi and cfgi < len(argv):
+            f = _repo() / argv[cfgi]
+            if f.name == "index-85k-full.json" and not f.is_file():  # written by `sweep emit-config` before visit 2
+                f = f.with_name("index-85k-full.template.json")
+            if not f.is_file():
+                return f"--config {argv[cfgi]}: no such file in the repository"
+            if not f.name.endswith(".template.json") and f.name != "index-85k-full.json":
+                try:
+                    config.load_config_file(f)
+                except config.ConfigError as e:
+                    return str(e)
+        return None
+    err = _parse(cli._build(), argv)
+    if err:
+        return err
+    if argv[0] == "run":
+        from .stages import registry
+        if argv[1] not in {s.name for s in registry()}:
+            return f"run {argv[1]}: no such stage"
+        if "--steps" in argv:
+            from ..findbench.ladder import parse_steps
+            try:
+                parse_steps(argv[argv.index("--steps") + 1])
+            except ValueError as e:
+                return f"--steps: {e}"
+        if "--types" in argv:
+            from .stage_ann import _types_option
+            from .stages import StageError
+            try:
+                _types_option(argv[argv.index("--types") + 1])
+            except StageError as e:
+                return f"--types: {e}"
+        if "--model" in argv:
+            from ..corpus import models
+            try:
+                models.spec(argv[argv.index("--model") + 1])
+            except ValueError as e:
+                return f"--model: {e}"
+    if argv[0] == "rerank-smoke" and "--profile" in argv:
+        p = argv[argv.index("--profile") + 1]
+        if (_profiles().get(p) or {}).get("role") != "rerank":
+            return f"--profile {p}: not a rerank profile"
+    return None
+
+
+def _findbench_check(argv: list[str]) -> str | None:
+    from ..findbench import eval_cli, sets_cli
+    if argv and argv[0] in ("ladder", "bakeoff", "regress", "audit-apply", "add-set", "sweep"):
+        return _parse(eval_cli.build_parser(), argv)
+    return _parse(sets_cli._parser(), argv)
+
+
+def _corpus_check(argv: list[str]) -> str | None:
+    from ..corpus import cli
+    return _parse(cli._build(), argv)
+
+
+def _remote_check(argv: list[str]) -> str | None:
+    if argv[:1] == ["serve-status"]:
+        return None if len(argv) == 1 else "serve-status takes no arguments"
+    if any(a.startswith("--corpus") or a.startswith("--db") for a in argv):
+        return "the remote wrapper refuses --corpus / --db"
+    return _corpus_check(argv)
+
+
+def _profiles() -> dict:
+    try:
+        return json.loads((_repo() / "serve" / "profiles.json").read_text(encoding="utf-8"))["profiles"]
+    except (OSError, ValueError, KeyError):
+        return {}
+
+
+def _serve_check(argv: list[str]) -> str | None:
+    if len(argv) < 2:
+        return "serve-model.sh needs <profile> <action>"
+    prof, action, rest = argv[0], argv[1], argv[2:]
+    if prof not in _profiles():
+        return f"serve-model.sh: unknown profile {prof}"
+    if (_profiles()[prof] or {}).get("laptop_only"):
+        return f"serve-model.sh: profile {prof} is laptop-only"
+    if action not in ("start", "stop", "status"):
+        return f"serve-model.sh: unknown action {action}"
+    i = 0
+    while i < len(rest):
+        if rest[i] == "--gpus" and i + 1 < len(rest) and re.fullmatch(r"\d+(,\d+)*", rest[i + 1]):
+            i += 2
+        elif rest[i] == "--print-cmd":
+            i += 1
+        else:
+            return f"serve-model.sh: unexpected argument {rest[i]}"
+    return None
+
+
+def _hf_check(argv: list[str], raw_argv: list[str]) -> str | None:
+    if argv[:1] != ["download"] or len(argv) < 2:
+        return "hf: only `hf download REPO --revision REV --local-dir $PP_MODELS/DIR` is used"
+    repo_id = argv[1]
+    opts = dict(zip(argv[2::2], argv[3::2]))
+    raw_opts = dict(zip(raw_argv[2::2], raw_argv[3::2]))
+    match = [p for p in _profiles().values() if p.get("hf_id") == repo_id and p.get("dir")]
+    if not match:
+        return f"hf download {repo_id}: no serve profile has this hf_id"
+    p = match[0]
+    if opts.get("--revision") != p.get("revision"):
+        return f"hf download {repo_id}: --revision {opts.get('--revision')} != the profile's {p.get('revision')}"
+    if raw_opts.get("--local-dir") != f"$PP_MODELS/{p['dir']}":
+        return f"hf download {repo_id}: --local-dir must be $PP_MODELS/{p['dir']}"
+    return None
+
+
+def _model_names() -> set[str]:
+    from ..corpus import models
+    from ..corpus.rerank import RERANK_MODELS
+    names = set(models.MODELS) | set(RERANK_MODELS) | set(models.HOSTED_ARMS)
+    for p in _profiles().values():
+        for k in ("model_id", "hf_id", "served_model_name"):
+            if p.get(k):
+                names.add(p[k])
+    return {n for n in names if n}
+
+
+def _is_model(tok: str, names: set[str]) -> bool:
+    t = tok.split("@", 1)[0]
+    return tok in names or t in names
+
+
+def check_command(cmd: dict, section: str = "") -> tuple[str, str | None]:
+    """``(program, error or None)`` for one command of ``split_commands``."""
+    raw = cmd["raw"]
+    if cmd["kind"] == "function":
+        return "function", None
+    if cmd["kind"] == "unparsable":
+        return "?", f"cannot split: {cmd.get('error')}"
+    for pat, what in ((HOME_ROOT, "a path under the home directories"), (r"(?i)chandra", "the parsing environment"),
+                      (r"0\.17\.0", "the old vLLM version"), (r"--force\b", "--force")):
+        if re.search(pat, raw):
+            return "?", f"names {what}"
+    user = getpass.getuser()
+    if user and re.search(rf"\b{re.escape(user)}\b", raw):
+        return "?", "names this machine's user"
+    host = socket.gethostname().split(".")[0]
+    if host and host != "localhost" and re.search(rf"\b{re.escape(host)}\b", raw):
+        return "?", "names this machine's host"
+    if KEY_VALUE.search(raw):
+        return "?", "holds a key"
+    raw_argv = cmd["argv"]
+    argv = [_expand(a) for a in raw_argv]
+    if not argv:
+        return "?", None
+    head = raw_argv[0]
+    if head in LOOP_WORDS:
+        return head, "a shell loop or condition: write each command out"
+    names = _model_names()
+    prog, rest, raw_rest = head, argv[1:], raw_argv[1:]
+    if head == "$PP_VLLM/bin/python" and raw_argv[1:3] == ["-m", "paperparse_ext.index"]:
+        prog, rest, raw_rest = "paperparse-index", argv[3:], raw_argv[3:]
+    elif head == "scripts/paperparse-index":
+        prog = "paperparse-index"
+    # model names: only as serve-model.sh profiles (not model names), hf download arguments, and --model values in
+    # the visit-1 sections / Appendix L
+    if not (head == "$PP_VLLM/bin/hf"):
+        for i, t in enumerate(raw_rest):
+            if not _is_model(t, names):
+                continue
+            prev = raw_rest[i - 1] if i else ""
+            if prev == "--model" and section in VISIT1_SECTIONS:
+                continue
+            return prog, f"model name {t!r} outside the allowed places"
+    if prog == "paperparse-index":
+        return prog, _index_check(rest)
+    if head == "scripts/paperparse-findbench":
+        return head, _findbench_check(rest)
+    if head == "scripts/paperparse-corpus":
+        return head, _corpus_check(rest)
+    if head == "scripts/paperparse-corpus-remote":
+        return head, _remote_check(rest)
+    if head == "scripts/serve-model.sh":
+        return head, _serve_check(rest)
+    if head == "$PP_VLLM/bin/hf":
+        return head, _hf_check(rest, raw_rest)
+    if head in ("$PP_VLLM/bin/pip", ".venv/bin/pip"):
+        pins = [t for t in raw_rest if t.startswith("vllm==") or t.startswith("vllm>")]
+        if pins and not ("serve/vllm.lock" in raw or "LOCKVERSION" in " ".join(argv)):
+            return head, "the vLLM version must be read from serve/vllm.lock"
+        if pins and any(re.search(r"vllm==\d", t) for t in raw_rest):
+            return head, "the vLLM version is written out instead of read from serve/vllm.lock"
+        return head, None
+    return head, None
+
+
+# --- the whole runbook ---------------------------------------------------------------------------------------
+
+def check_runbook(path: str | Path | None = None) -> dict:
+    p = Path(path) if path else _repo() / RUNBOOK
+    text = p.read_text(encoding="utf-8")
+    errors: list[str] = []
+    bs = blocks(text)
+    n_cmd = n_tool = 0
+    scripts: dict[str, set] = {}
+    hosted_usd, bakeoff_usd, preflight = 0.0, 0.0, False
+    for b in bs:
+        if b["lang"] != "bash":
+            continue
+        heads = [ln.split("**")[1] for ln in b["after"] if ln.startswith("**")]
+        if [ln[:len(f)] for ln, f in zip(b["after"], FOUR)] != list(FOUR):
+            errors.append(f"line {b['start']}: the block is not followed by {', '.join(FOUR)} (found {heads})")
+        for c in split_commands(b["body"]):
+            n_cmd += 1
+            prog, err = check_command(c, b["section"])
+            if err:
+                errors.append(f"line {b['start']}: {c['raw'][:120]}: {err}")
+            if prog in ("paperparse-index", "scripts/paperparse-findbench", "scripts/paperparse-corpus",
+                        "scripts/paperparse-corpus-remote", "scripts/serve-model.sh", "$PP_VLLM/bin/hf"):
+                n_tool += 1
+            argv = c["argv"]
+            if argv and argv[0].startswith("scripts/"):
+                scripts.setdefault(argv[0], set())
+                if argv[0] != "scripts/serve-model.sh" and len(argv) > 1 and not argv[1].startswith("-"):
+                    scripts[argv[0]].add(argv[1])
+            if prog == "paperparse-index" and "preflight" in argv:
+                preflight = True
+            if "--max-usd" in argv and b["section"] != "L":
+                usd = float(argv[argv.index("--max-usd") + 1])
+                if "embed" in argv:
+                    hosted_usd += usd
+                elif "bakeoff" in argv:
+                    bakeoff_usd += usd
+                elif "--allow-hosted" in argv and usd > HOSTED_CEILING_USD:
+                    errors.append(f"line {b['start']}: --max-usd {usd:g} above the ${HOSTED_CEILING_USD:g} ceiling")
+            for inner in c["inner"]:  # a tool command inside $(…) is checked too
+                for ic in split_commands(inner):
+                    if ic["argv"] and ic["argv"][0].startswith("scripts/"):
+                        n_cmd += 1
+                        _, ierr = check_command(ic, b["section"])
+                        if ierr:
+                            errors.append(f"line {b['start']}: $({inner[:80]}): {ierr}")
+    if hosted_usd + bakeoff_usd > HOSTED_CEILING_USD:
+        errors.append(f"hosted caps add up to ${hosted_usd + bakeoff_usd:g} > ${HOSTED_CEILING_USD:g}")
+    if not preflight:
+        errors.append("no `paperparse-index preflight` step")
+    operator = text.split("## Appendix L", 1)[0]
+    for pat in HEDGES:
+        m = re.search(pat, operator, flags=re.IGNORECASE)
+        if m:
+            errors.append(f"a conditional about the machine's resources: {m.group(0)!r}")
+    return {"runbook": str(p), "bash_blocks": sum(1 for b in bs if b["lang"] == "bash"), "commands": n_cmd,
+            "tool_commands": n_tool, "hosted_usd": hosted_usd, "bakeoff_usd": bakeoff_usd,
+            "scripts": {k: sorted(v) for k, v in sorted(scripts.items())}, "errors": errors}
+
+
+def help_checks(scripts: dict[str, list[str]], *, extra: tuple = ("scripts/index-rehearsal.sh",)) -> list[str]:
+    """``--help`` of every script (and of every subcommand the runbook uses); returns the failures."""
+    repo = _repo()
+    env = {k: v for k, v in os.environ.items() if not k.startswith("PP_") and not k.startswith("PAPERPARSE_")}
+    todo = [(s, []) for s in sorted(set(scripts) | set(extra))]
+    todo += [(s, [sub]) for s, subs in sorted(scripts.items()) for sub in subs
+             if not s.endswith("paperparse-corpus-remote")]  # the wrapper's help is its own; subcommands run remotely
+    bad = []
+    for script, sub in todo:
+        exe = repo / script
+        if not exe.is_file():
+            bad.append(f"{script}: missing")
+            continue
+        try:
+            r = subprocess.run(["bash", str(exe), *sub, "--help"], cwd=repo, env=env, capture_output=True, text=True,
+                               timeout=180)
+        except subprocess.TimeoutExpired:
+            bad.append(f"{script} {' '.join(sub)} --help: timed out")
+            continue
+        if script.endswith("serve-model.sh"):  # its usage line is its help (exit 2 by design)
+            if "usage" not in (r.stderr + r.stdout).lower():
+                bad.append(f"{script} --help: no usage text (exit {r.returncode})")
+            continue
+        if r.returncode != 0 or not (r.stdout + r.stderr).strip():
+            bad.append(f"{script} {' '.join(sub)} --help: exit {r.returncode}: {(r.stderr or r.stdout)[-300:]}")
+    return bad
+
+
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(prog="runbook_check", description=__doc__.split("\n")[0])
+    ap.add_argument("--runbook", help=f"default {RUNBOOK} of this checkout")
+    ap.add_argument("--no-help", action="store_true", help="skip running --help of the scripts")
+    a = ap.parse_args(argv)
+    rep = check_runbook(a.runbook)
+    if not a.no_help:
+        rep["help_failures"] = help_checks(rep["scripts"])
+        rep["errors"] += rep["help_failures"]
+    print(json.dumps(rep, ensure_ascii=False, indent=1))
+    for e in rep["errors"]:
+        print(f"ERROR {e}", file=sys.stderr)
+    return 0 if not rep["errors"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

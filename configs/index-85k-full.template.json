@@ -1,0 +1,19 @@
+{
+ "_comment": "Server visit 2, the full build (design 85k §10; PKG-185). Not usable as it is. `paperparse-findbench sweep emit-config --index <sample> --template configs/index-85k-full.template.json --out configs/index-85k-full.json` fills every sweep placeholder (the sweep knob named after the colon) from the adopted sweep state and adds sweeps_sha256, sweeps_adopted and resweep; the review then replaces the three review placeholders (rich, dense_kinds, results) by hand in configs/index-85k-full.json, which is committed and tagged. `init --config` refuses a file that still holds a placeholder. vector_form, text_form, first_stage, card_profile and rerank are recorded for the reader: the release's defaults come from sweeps_adopted.",
+ "seed": 20261127,
+ "shard_papers": 1000,
+ "rich": "{{review:rich}}",
+ "equation_dense": "all",
+ "embedders": ["{{sweep:embedder}}"],
+ "text_forms": ["{{sweep:text_form}}"],
+ "dense_kinds": "{{review:dense_kinds}}",
+ "ann": {"types": ["{{sweep:ann.type}}"]},
+ "enrich": {"serve_profile": "llm-qwen3.8-27b", "model": "Qwen/Qwen3.8-27B"},
+ "results": {"mode": "{{review:results}}"},
+ "reranker": "{{sweep:rerank_model}}",
+ "vector_form": {"dims": "{{sweep:dims}}", "precision": "{{sweep:precision}}"},
+ "text_form": "{{sweep:text_form}}",
+ "first_stage": "{{sweep:ann.type}}",
+ "card_profile": "{{sweep:card_profile}}",
+ "rerank": {"model": "{{sweep:rerank_model}}", "pool": "{{sweep:rerank_pool}}"}
+}

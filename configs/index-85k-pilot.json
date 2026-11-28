@@ -1,0 +1,16 @@
+{
+ "_comment": "Server visit 1, the pilot (design 85k §10; PKG-185). `scripts/paperparse-index init --index $PP_INDEX --config configs/index-85k-pilot.json --parsed $PP_PARSED --expected $PP_EXPECTED --workers 64`. Every local arm is stored at its native width; text forms other than hdr, chunk and lexical variants, ANN grids and the rerank arms are built by the bench ladder and the sweeps (configs/sweeps-85k.json). No path, no key.",
+ "sample": 5000,
+ "seed": 20261127,
+ "shard_papers": 1000,
+ "rich": true,
+ "equation_dense": "all",
+ "embedders": ["qwen3-embedding-0.6b", "qwen3-embedding-4b", "qwen3-embedding-8b"],
+ "text_forms": ["hdr", "nohdr", "hdr_ctx", "hdr_llm"],
+ "dense_kinds": ["paper", "passage", "table", "equation", "figure", "section", "cite_context", "table_row"],
+ "ann": {"types": ["hnsw", "binary", "ivfpq"]},
+ "enrich": {"serve_profile": "llm-qwen3.8-27b", "model": "Qwen/Qwen3.8-27B"},
+ "results": {"mode": "tuples"},
+ "reranker": "qwen3-reranker-4b",
+ "rerank_profiles": ["rerank-qwen3-4b", "rerank-nemotron-8b", "rerank-qwen3-8b"]
+}
