@@ -1,6 +1,8 @@
-"""PKG-20261128-187: the provider transport — spacing across clients, S2 keyless / key blocking, waiting,
-the cache (positive and negative), the OpenAlex allowance, network errors and credential hygiene; the
-download client's guards with a real loopback server. Offline (fake transports, injected clock)."""
+"""PKG-20261128-187 / -190: the provider transport — spacing across clients, S2 backoff (keyed and
+keyless) and the 403 key fallback, waiting, the cache (positive and negative, POST bodies), the OpenAlex
+allowance (server headers, units, daily_budget 429, the /rate-limit sync, the local fallback), network
+errors and credential hygiene; the download client's guards with a real loopback server. Offline (fake
+transports, injected clock)."""
 
 from __future__ import annotations
 
@@ -63,31 +65,86 @@ def test_spacing_keyless_keyed_openalex_and_across_clients(env):
     a.get(f"{OAW}/W100")
     b.get(f"{OAW}/W200")
     a.get(f"{OAW}/W300")
-    assert gaps(tr.calls) == [0.2, 0.2]
+    assert gaps(tr.calls) == [0.05, 0.05]  # keyed OpenAlex: 0.05 s
+    tr.calls.clear()
+    k = client(env, "openalex", NONE)
+    k.get(f"{OAW}/W100", {"n": 1})
+    k.get(f"{OAW}/W100", {"n": 2})
+    assert gaps(tr.calls) == [0.12]  # keyless OpenAlex: 0.12 s
     st = json.loads((env["dir"] / "provider-state.json").read_text())
     assert set(st) == {"s2", "openalex"} and "last_request_at" in st["openalex"]
 
 
-def test_keyed_429_resends_keyless_and_blocks_the_key(env):
+class _Rng:
+    def __init__(self, v):
+        self.v = v
+
+    def random(self):
+        return self.v
+
+
+def test_keyed_429_keeps_the_key_and_backs_off_exponentially(env):
     tr, clock = env["tr"], env["clock"]
-    tr.fail["api.semanticscholar.org"] = [429]
-    c = client(env, "s2")
-    assert c.auth == "key"
+    tr.fail["api.semanticscholar.org"] = [429, 429, 429]
+    c = client(env, "s2", rng=_Rng(0.0))
+    assert c.auth == "key" and c.tries == T.S2_TRIES_KEY == 6
     recs = S2(c).search("widgets")
-    assert recs and c.auth == "keyless_after_429"
-    first, second = tr.calls
-    assert first["headers"]["x-api-key"] == FAKE_S2 and "x-api-key" not in second["headers"]
-    assert first["url"] == second["url"]
-    clock.advance(1800)
-    c2 = client(env, "s2")  # a later command, within the hour
-    assert c2.auth == "keyless_after_429"
+    assert recs and c.auth == "key" and len(tr.calls) == 4 and c.notes == []
+    assert all(x["headers"]["x-api-key"] == FAKE_S2 for x in tr.calls)  # no keyless fallback after a 429
+    assert len({x["url"] for x in tr.calls}) == 1
+    assert [round(b - a, 6) for a, b in zip([x["t"] for x in tr.calls], [x["t"] for x in tr.calls][1:])] == \
+        [1.1, 2.0, 4.0]  # backoff 1, 2, 4 s; the first stretched to the 1.1 s spacing
+    st = json.loads((env["dir"] / "provider-state.json").read_text())
+    assert "s2_key_blocked_until" not in st["s2"] and FAKE_S2 not in json.dumps(st)
+    c2 = client(env, "s2")  # a later command: still keyed (no stored key block)
     S2(c2).search("gadgets")
-    assert "x-api-key" not in tr.calls[-1]["headers"]
-    clock.advance(1801)
-    c3 = client(env, "s2")
-    S2(c3).search("more gadgets")
-    assert c3.auth == "key" and tr.calls[-1]["headers"]["x-api-key"] == FAKE_S2
-    assert FAKE_S2 not in (env["dir"] / "provider-state.json").read_text()
+    assert c2.auth == "key" and tr.calls[-1]["headers"]["x-api-key"] == FAKE_S2
+
+
+def test_s2_tries_jitter_and_budget_cap(env):
+    tr, clock = env["tr"], env["clock"]
+    tr.fail["api.semanticscholar.org"] = [429] * 6
+    c = client(env, "s2", rng=_Rng(1.0))
+    with pytest.raises(ProviderDegraded) as e:
+        S2(c).search("q1")
+    assert e.value.status == 429 and len(tr.calls) == 6
+    assert clock.sleeps == [1.25, 2.5, 5.0, 10.0, 20.0]  # 1, 2, 4, 8, 16 s × (1 + 0.25 jitter); all > spacing
+    assert c.budget.left == pytest.approx(60 - 38.75)
+    clock.advance(T.COOLDOWN_429 + 1)
+    tr.calls.clear()
+    tr.fail["api.semanticscholar.org"] = [500] * 5
+    k = client(env, "s2", NONE, rng=_Rng(0.5))
+    with pytest.raises(ProviderDegraded):
+        S2(k).search("q2")
+    assert len(tr.calls) == T.S2_TRIES_KEYLESS == 5 and all("x-api-key" not in x["headers"] for x in tr.calls)
+    assert gaps(tr.calls) == [3.0, 3.0, 4.5, 9.0]  # keyless: the 3 s spacing, then 4 × 1.125, 8 × 1.125
+    tr.calls.clear()
+    clock.sleeps.clear()
+    tr.fail["api.semanticscholar.org"] = [503] * 6
+    capped = client(env, "s2", rng=_Rng(0.0), budget=WaitBudget(2.5))
+    with pytest.raises(ProviderDegraded) as e:
+        S2(capped).search("q3")
+    assert "budget" in str(e.value) and len(tr.calls) == 3 and capped.budget.left == 0
+    assert [x for x in clock.sleeps if x not in (0.1, 1.1)] == [1.0, 1.5]  # 2 s capped to the 1.5 s left
+
+
+def test_keyed_403_falls_back_to_keyless_for_the_command(env):
+    tr = env["tr"]
+    tr.fail["api.semanticscholar.org"] = [403]
+    c = client(env, "s2")
+    recs = S2(c).search("widgets")
+    assert recs and c.auth == "keyless_after_403" and len(tr.calls) == 2
+    assert tr.calls[0]["headers"]["x-api-key"] == FAKE_S2 and "x-api-key" not in tr.calls[1]["headers"]
+    assert c.notes and "403" in c.notes[0] and FAKE_S2 not in c.notes[0]
+    S2(c).search("gadgets")  # the rest of the command: keyless, 3 s apart
+    assert "x-api-key" not in tr.calls[-1]["headers"] and gaps(tr.calls)[-1] == 3.0 and c.tries == 5
+    c2 = client(env, "s2")  # the next command tries the key again
+    S2(c2).search("more gadgets")
+    assert c2.auth == "key" and tr.calls[-1]["headers"]["x-api-key"] == FAKE_S2
+    tr.fail["api.semanticscholar.org"] = [403, 403]
+    with pytest.raises(T.ProviderError) as e:  # keyless answered 403 too: a plain failure
+        S2(client(env, "s2")).search("refused")
+    assert T.status_text(e.value) == "failed: 403"
 
 
 def test_retry_after_waited_or_stored(env):
@@ -162,18 +219,23 @@ def test_allowance_and_cap_echo(env):
     assert T.status_text(e.value) == "allowance_exhausted" and tr.calls == []
     assert OpenAlex(keyless).lookup("openalex", "W100")["ids"]["openalex"] == "W100"  # cost 0: still sent
     assert len(tr.calls) == 1
-    tr.oa_cost = "0.0005"
-    OpenAlex(client(env, "openalex")).search("gadgets")  # keyed: cap 1.0
+    tr.oa_cost = "50"
+    tr.oa_headers = {"X-RateLimit-Limit": "100000", "X-RateLimit-Remaining": "99950"}
+    keyed = client(env, "openalex")
+    OpenAlex(keyed).search("gadgets")  # keyed: cap 1.0; 50 credits counted as 0.0005 USD
     assert cat.usage("openalex", T.utc_day(clock.time()))["cost_units"] == pytest.approx(0.08)
+    assert keyed.allowance() == {"used_usd": 0.0005, "cap_usd": 1.0, "from": "server", "unit": "credits"}
+    assert keyless.allowance()["from"] == "estimate"  # the snapshot is a keyed one
 
 
 def test_incomplete_read_is_a_network_error(env):
     tr = env["tr"]
-    tr.fail["api.semanticscholar.org"] = [http.client.IncompleteRead(b"x"), "network", http.client.IncompleteRead(b"")]
+    tr.fail["api.semanticscholar.org"] = [http.client.IncompleteRead(b"x"), "network", http.client.IncompleteRead(b""),
+                                          "network", http.client.IncompleteRead(b"y")]
     c = client(env, "s2", NONE)
     with pytest.raises(ProviderDegraded) as e:
         S2(c).search("widgets")
-    assert e.value.status == "network" and len(tr.calls) == 3 and T.status_text(e.value) == "degraded: network"
+    assert e.value.status == "network" and len(tr.calls) == 5 and T.status_text(e.value) == "degraded: network"
 
 
 def test_credentials_only_to_their_hosts_and_never_stored(env, capsys):
@@ -347,13 +409,13 @@ def test_api_redirect_is_refused_and_no_credential_reaches_another_host(env):
 
 def test_429_stores_retry_at_also_on_the_last_try_and_a_cooldown_without_retry_after(env):
     tr, clock = env["tr"], env["clock"]
-    tr.fail["api.semanticscholar.org"] = [429, 429, (429, {"retry-after": "900"}, b"")]
+    tr.fail["api.semanticscholar.org"] = [429, 429, 429, 429, (429, {"retry-after": "900"}, b"")]
     with pytest.raises(ProviderDegraded):
         S2(client(env, "s2", NONE)).search("q1")
     st = json.loads((env["dir"] / "provider-state.json").read_text())
     assert st["s2"]["retry_at"] == pytest.approx(clock.time() + 900)
     clock.advance(901)
-    tr.fail["api.semanticscholar.org"] = [429, 429, 429]
+    tr.fail["api.semanticscholar.org"] = [429] * 5
     with pytest.raises(ProviderDegraded):
         S2(client(env, "s2", NONE)).search("q2")
     st = json.loads((env["dir"] / "provider-state.json").read_text())
@@ -368,19 +430,157 @@ def test_429_stores_retry_at_also_on_the_last_try_and_a_cooldown_without_retry_a
     assert json.loads((env["dir"] / "provider-state.json").read_text())["s2"]["retry_at"] <= clock.time()
 
 
-@pytest.mark.parametrize("header, counted", [("nan", 0.001), ("inf", 0.001), ("-0.5", 0.001), ("2", 0.001),
-                                             ("abc", 0.001), ("0.0005", 0.0005)])
-def test_cost_header_only_finite_and_in_range(env, header, counted):
+@pytest.mark.parametrize("header, limit, counted", [
+    ("nan", "0.1", 0.001), ("inf", "0.1", 0.001), ("-0.5", "0.1", 0.001), ("2", "0.1", 0.001), ("abc", "0.1", 0.001),
+    ("0.0005", "0.1", 0.0005),            # USD: Limit 0.10 = the keyless allowance
+    ("50", "10000", 0.0005),              # credits: Limit 10 000 credits = $0.10
+    ("200000", "10000", 0.001),           # credits worth more than $1: the estimate
+    ("0.0005", None, 0.001),              # no Limit and no stored unit: the estimate
+    ("0.0005", "10", 0.001),              # Limit 10 (a per-second limit, not a budget): not used
+])
+def test_credits_used_header_units(env, header, limit, counted):
     env["tr"].oa_cost = header
+    if limit is not None:
+        env["tr"].oa_headers = {"X-RateLimit-Limit": limit}
     OpenAlex(client(env, "openalex", NONE)).search("widgets")
     assert env["cat"].usage("openalex", T.utc_day(env["clock"].time()))["cost_units"] == pytest.approx(counted)
+    st = json.loads((env["dir"] / "provider-state.json").read_text())["openalex"]
+    assert st.get("budget_unit") == {"0.1": "usd", "10000": "credits"}.get(limit)
+    assert "budget" not in st  # no Remaining header: no snapshot
+
+
+def test_credits_used_unit_remembered_from_an_earlier_limit(env):
+    tr, cat, clock = env["tr"], env["cat"], env["clock"]
+    tr.oa_headers = {"X-RateLimit-Limit": "100000", "X-RateLimit-Remaining": "90000"}
+    OpenAlex(client(env, "openalex")).lookup("openalex", "W100")
+    tr.oa_headers, tr.oa_cost = {}, "100"
+    OpenAlex(client(env, "openalex")).search("widgets")  # only Credits-Used: the stored unit (credits)
+    assert cat.usage("openalex", T.utc_day(clock.time()))["cost_units"] == pytest.approx(0.001)
+
+
+def test_server_budget_stops_below_20_percent_and_wins_over_the_estimate(env):
+    tr, cat, clock = env["tr"], env["cat"], env["clock"]
+    cat.add_usage("openalex", T.utc_day(clock.time()), 50, 0.95)  # the local estimate is past 80 %
+    tr.oa_headers = {"X-RateLimit-Limit": "100000", "X-RateLimit-Remaining": "20150", "X-RateLimit-Reset": "43200"}
+    tr.oa_cost = "100"
+    c = client(env, "openalex")
+    with pytest.raises(AllowanceExhausted):  # no snapshot yet: the local estimate decides
+        OpenAlex(c).search("widgets")
+    assert tr.calls == []
+    OpenAlex(c).lookup("openalex", "W100")  # free: sent; its headers give the snapshot
+    st = json.loads((env["dir"] / "provider-state.json").read_text())["openalex"]
+    assert st["budget"] == {"limit": 100000.0, "remaining": 20150.0, "unit": "credits", "day": "2026-11-28",
+                            "keyed": True, "at": pytest.approx(clock.time()), "reset_at": pytest.approx(clock.time()
+                                                                                                        + 43200)}
+    assert c.allowance() == {"used_usd": 0.7985, "cap_usd": 1.0, "from": "server", "unit": "credits"}
+    assert OpenAlex(c).search("widgets")  # 20150 − 100 ≥ 20 000: sent although the estimate is past 80 %
+    tr.oa_headers["X-RateLimit-Remaining"] = "20050"
+    OpenAlex(c).citing("W100")  # 10 credits: 20 150 − 10 ≥ 20 000; the answer says 20 050 are left
+    n = len(tr.calls)
+    with pytest.raises(AllowanceExhausted) as e:  # 20 050 − 100 < 20 000
+        OpenAlex(c).search("gadgets")
+    assert len(tr.calls) == n and T.status_text(e.value) == "allowance_exhausted"
+    assert e.value.cap == 1.0 and e.value.used == pytest.approx(0.7995)
+    assert OpenAlex(c).citing("W100", limit=3)  # a cheaper call still fits (20 050 − 10)
+    clock.advance(43201)  # past the reset (and the UTC day): the snapshot no longer holds
+    assert c.allowance()["from"] == "estimate"
+
+
+def test_daily_budget_429_holds_until_the_reset_without_retries(env):
+    tr, clock = env["tr"], env["clock"]
+    tr.fail["api.openalex.org"] = [(429, {"X-RateLimit-Reset": "3600"}, b'{"reason": "daily_budget"}')]
+    c = client(env, "openalex")
+    with pytest.raises(AllowanceExhausted) as e:
+        OpenAlex(c).search("widgets")
+    assert len(tr.calls) == 1 and clock.sleeps == [] and T.status_text(e.value) == "allowance_exhausted"
+    st = json.loads((env["dir"] / "provider-state.json").read_text())["openalex"]
+    assert st["retry_at"] == pytest.approx(clock.time() + 3600) and st["retry_reason"] == "daily_budget"
+    with pytest.raises(AllowanceExhausted):  # a later command, even a free lookup: nothing sent
+        OpenAlex(client(env, "openalex")).lookup("openalex", "W100")
+    assert len(tr.calls) == 1
+    clock.advance(3601)
+    assert OpenAlex(client(env, "openalex")).lookup("openalex", "W100")
+    tr.fail["api.openalex.org"] = [(429, {}, b'{"reason": "daily_budget", "message": "x"}')]
+    with pytest.raises(AllowanceExhausted):
+        OpenAlex(client(env, "openalex")).search("gadgets")
+    st = json.loads((env["dir"] / "provider-state.json").read_text())["openalex"]
+    assert st["retry_at"] == pytest.approx(T.next_utc_midnight(clock.time()))
+    assert T.utc_day(st["retry_at"]) == "2026-11-29" and T.utc_day(st["retry_at"] - 1) == "2026-11-28"
+
+
+@pytest.mark.parametrize("reason", ["requests_per_second", "broad_boolean_query", "wide_or_filter", "semantic_search",
+                                    None])
+def test_per_second_429_reasons_honour_retry_after_and_retry(env, reason):
+    tr, clock = env["tr"], env["clock"]
+    body = json.dumps({"reason": reason}).encode() if reason else b"not json"
+    tr.fail["api.openalex.org"] = [(429, {"Retry-After": "1"}, body)]
+    assert OpenAlex(client(env, "openalex")).search("widgets")
+    assert len(tr.calls) == 2 and 1.0 in clock.sleeps
+    st = json.loads((env["dir"] / "provider-state.json").read_text())["openalex"]
+    assert st.get("retry_reason") is None
+
+
+def test_rate_limit_sync_once_per_client_before_the_first_paid_call(env):
+    tr = env["tr"]
+    tr.oa_headers = {"X-RateLimit-Limit": "100000", "X-RateLimit-Remaining": "19000"}
+    c = client(env, "openalex", rate_limit_sync=True)
+    assert OpenAlex(c).lookup("openalex", "W100")  # free: no sync
+    assert [x["path"] for x in tr.calls] == ["/works/W100"]
+    tr.calls.clear()
+    with pytest.raises(AllowanceExhausted):  # the sync's headers say 19 %: the search is not sent
+        OpenAlex(c).search("widgets")
+    assert [x["path"] for x in tr.calls] == ["/rate-limit"] and c.requests == 2
+    assert tr.calls[0]["headers"]["Authorization"] == f"Bearer {FAKE_OA}"
+    tr.oa_headers["X-RateLimit-Remaining"] = "90000"
+    OpenAlex(c).lookup("openalex", "W200")  # any answer refreshes the snapshot
+    OpenAlex(c).search("widgets")
+    OpenAlex(c).search("gadgets")
+    assert [x["path"] for x in tr.calls].count("/rate-limit") == 1  # once per client (one command)
+    tr.calls.clear()
+    tr.fail["api.openalex.org"] = [429]  # a failed sync is ignored and stores no cooldown
+    c2 = client(env, "openalex", rate_limit_sync=True)
+    assert OpenAlex(c2).search("more widgets")
+    assert [x["path"] for x in tr.calls] == ["/rate-limit", "/works"]
+    tr.calls.clear()
+    c3 = client(env, "openalex", rate_limit_sync=True)
+    OpenAlex(c3).search("more widgets")  # cached: nothing sent, no sync
+    assert tr.calls == [] and c3.cached == 1
+    assert env["cat"].conn.execute("SELECT count(*) FROM provider_cache WHERE request LIKE '%rate-limit%'"
+                                   ).fetchone()[0] == 0
+
+
+def test_openalex_key_in_the_authorization_header_only(env):
+    tr = env["tr"]
+    OpenAlex(client(env, "openalex")).search("widgets")
+    call = tr.calls[0]
+    assert call["headers"]["Authorization"] == f"Bearer {FAKE_OA}" and "api_key" not in call["params"]
+    assert FAKE_OA not in call["url"]
+    OpenAlex(client(env, "openalex", NONE)).search("gadgets")
+    assert "Authorization" not in tr.calls[-1]["headers"]
+
+
+def test_post_body_in_the_cache_key(env):
+    tr = env["tr"]
+    s2 = client(env, "s2", NONE)
+    url = f"{S2G}/batch"
+    a = s2.post(url, {"fields": "title"}, {"ids": ["a" * 40]})
+    b = s2.post(url, {"fields": "title"}, {"ids": ["b" * 40]})
+    c = s2.post(url, {"fields": "title"}, {"ids": ["a" * 40]})
+    assert [x["method"] for x in tr.calls] == ["POST", "POST"] and not a.cached and not b.cached and c.cached
+    assert tr.calls[0]["headers"]["Content-Type"] == "application/json" and tr.calls[0]["body"] == {"ids": ["a" * 40]}
+    assert a.body[0]["paperId"] == "a" * 40 and b.body[0]["paperId"] == "b" * 40
+    g = s2.get(f"{S2G}/{'a' * 40}", {"fields": "title"})
+    assert not g.cached  # GET and POST never share a key
+    rows = [json.loads(r[0]) for r in env["cat"].conn.execute("SELECT request FROM provider_cache")]
+    posts = [r for r in rows if r["method"] == "POST"]
+    assert len(posts) == 2 and all(len(r["body"]) == 64 for r in posts)  # the body's sha256, not the body
 
 
 def test_spacing_sleep_is_clamped_when_the_clock_moved_back(env):
     (env["dir"] / "provider-state.json").write_text(json.dumps({"openalex": {"last_request_at": env["clock"].time()
                                                                               + 3 * 86400}}))
     OpenAlex(client(env, "openalex", NONE)).search("widgets")
-    assert env["clock"].sleeps == [0.2]
+    assert env["clock"].sleeps == [0.12]
 
 
 def test_api_body_is_bounded(env, monkeypatch):
@@ -476,6 +676,48 @@ def test_api_same_origin_redirect_is_followed_with_its_headers():
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_api_post_cross_origin_redirect_is_refused():
+    seen_b = []
+
+    class B(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):  # noqa: N802
+            seen_b.append(self.path)
+            self.send_response(200)
+            self.end_headers()
+
+        do_GET = do_POST
+
+        def log_message(self, *a):
+            pass
+
+    def make_a(port_b):
+        class A(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):  # noqa: N802
+                n = int(self.headers.get("Content-Length") or 0)
+                self.rfile.read(n)
+                self.send_response(int(self.path.rsplit("/", 1)[-1]))
+                self.send_header("Location", f"http://localhost:{port_b}/elsewhere")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            def log_message(self, *a):
+                pass
+        return A
+
+    sa, sb = _servers(make_a, B)
+    try:
+        for code in (302, 307, 308):
+            st, h, body = T.http_transport("POST", f"http://127.0.0.1:{sa.server_address[1]}/batch/{code}",
+                                           {"x-api-key": FAKE_S2, "Content-Type": "application/json"},
+                                           b'{"ids": []}', 5)
+            assert st == code
+    finally:
+        for s_ in (sa, sb):
+            s_.shutdown()
+            s_.server_close()
+    assert seen_b == []
 
 
 def test_redirect_origin_rule():

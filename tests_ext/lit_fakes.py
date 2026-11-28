@@ -51,19 +51,25 @@ def _nf():
 
 
 class FakeTransport:
-    """The JSON APIs. ``calls``: ``[{method, url, host, path, params, headers, t}]`` (``t``: the fake
-    clock's wall time when sent). ``fail``: ``{host: [status | (status, headers, body) | "network" |
-    exception, ...]}`` answered first, in order. ``oa_search``: ``{query: [W-ids]}`` (default
-    ``search_order``); ``s2_search``: ``{query: [paperIds]}``."""
+    """The JSON APIs. ``calls``: ``[{method, url, host, path, params, headers, body, t}]`` (``t``: the fake
+    clock's wall time when sent; ``body`` the parsed JSON body of a POST). ``fail``: ``{host: [status |
+    (status, headers, body) | "network" | exception, ...]}`` answered first, in order. ``oa_search``:
+    ``{query: [W-ids]}`` (default ``search_order``); ``s2_search``: ``{query: [paperIds]}``. ``oa_cost``:
+    the ``X-RateLimit-Credits-Used`` header; ``oa_headers``: more headers on every OpenAlex answer.
+    OpenAlex lists: ``filter=doi:a|b``, ``filter=cites:W1|W2`` (newest first, ``referenced_works`` from
+    ``openalex_citing.json``), ``per_page`` and ``cursor`` paging (``meta.count`` / ``next_cursor``);
+    ``GET /rate-limit``. S2: ``POST /paper/batch``."""
 
     def __init__(self, clock: FakeClock | None = None, oa_cost: str | None = None):
         self.clock = clock
         self.calls: list[dict] = []
         self.fail: dict[str, list] = {}
         self.oa_cost = oa_cost
+        self.oa_headers: dict = {}
         self.oa_search: dict[str, list] = {}
         self.s2_search: dict[str, list] = {}
         self.works = {**OA["works"], **OA_CITING["works"]}
+        self.citing = {k: list(v) for k, v in OA_CITING["citing"].items()}
 
     def urls(self, host: str | None = None) -> list[str]:
         return [c["url"] for c in self.calls if host is None or c["host"] == host]
@@ -72,7 +78,8 @@ class FakeTransport:
         u = urllib.parse.urlsplit(url)
         params = dict(urllib.parse.parse_qsl(u.query, keep_blank_values=True))
         self.calls.append({"method": method, "url": url, "host": u.hostname, "path": urllib.parse.unquote(u.path),
-                           "params": params, "headers": dict(headers), "t": self.clock.time() if self.clock else None})
+                           "params": params, "headers": dict(headers),
+                           "body": json.loads(body) if body else None, "t": self.clock.time() if self.clock else None})
         queue = self.fail.get(u.hostname)
         if queue:
             st = queue.pop(0)
@@ -86,6 +93,8 @@ class FakeTransport:
         if u.hostname == "api.openalex.org":
             return self._openalex(urllib.parse.unquote(u.path), params)
         if u.hostname == "api.semanticscholar.org":
+            if method == "POST":
+                return self._s2_batch(urllib.parse.unquote(u.path), params, json.loads(body))
             return self._s2(urllib.parse.unquote(u.path), params)
         if u.hostname == "api.unpaywall.org":
             doi = urllib.parse.unquote(u.path)[len("/v2/"):].lower()
@@ -93,18 +102,43 @@ class FakeTransport:
             return _ok(body) if body else _nf()
         raise AssertionError(f"unexpected URL {url}")
 
+    def _work(self, w, refs=False):
+        x = dict(self.works[w])
+        if refs:
+            x["referenced_works"] = [f"https://openalex.org/{c}" for c, citers in self.citing.items() if w in citers]
+        return x
+
+    def _page(self, order, params, hdr, refs=False):
+        per = int(params.get("per_page", 25))
+        cur = params.get("cursor")
+        start = 0 if cur in (None, "*") else int(cur)
+        page = order[start:start + per]
+        meta = {"count": len(order)}
+        if cur is not None:
+            meta["next_cursor"] = str(start + per) if start + per < len(order) else None
+        return _ok({"meta": meta, "results": [self._work(w, refs) for w in page]}, hdr)
+
     def _openalex(self, path, params):
-        hdr = {"x-ratelimit-cost-usd": self.oa_cost} if self.oa_cost else {}
+        hdr = {"x-ratelimit-credits-used": self.oa_cost} if self.oa_cost else {}
+        hdr.update(self.oa_headers)
         works = self.works
+        if path == "/rate-limit":
+            return _ok({"note": "fake"}, hdr)
         if path == "/works":
             if "search" in params:
                 order = self.oa_search.get(params["search"], OA["search_order"])
                 return _ok({"meta": {"count": len(order)}, "results": [works[w] for w in order]}, hdr)
             f = params.get("filter", "")
             if f.startswith("cites:"):
-                wid = f.split(",")[0][len("cites:"):]
-                order = OA_CITING["citing"].get(wid, [])
-                return _ok({"meta": {"count": len(order)}, "results": [works[w] for w in order]}, hdr)
+                wids = f.split(",")[0][len("cites:"):].split("|")
+                order = list(dict.fromkeys(c for w in wids for c in self.citing.get(w, [])))
+                order.sort(key=lambda c: -(works[c].get("publication_year") or 0))
+                return self._page(order, params, hdr, refs="referenced_works" in params.get("select", ""))
+            if f.startswith("doi:"):
+                want = [v.lower().removeprefix("https://doi.org/") for v in f[len("doi:"):].split("|")]
+                order = [w for w, x in works.items()
+                         if (x.get("doi") or "").lower().removeprefix("https://doi.org/") in want]
+                return self._page(order, params, hdr)
             raise AssertionError(f"unexpected OpenAlex list {params}")
         if path.startswith("/works/"):
             ref = path[len("/works/"):]
@@ -137,11 +171,24 @@ class FakeTransport:
             rows = S2C["citations"].get(pid)
             if rows is None and self._paper(pid) is None:
                 return _nf()
+            if rows is None:  # the same paper under another id form
+                me = self._paper(pid)["paperId"]
+                rows = next((r for k, r in S2C["citations"].items()
+                             if (self._paper(k) or {}).get("paperId") == me), None)
             return _ok({"offset": 0, "data": [{"citingPaper": papers[r["paper"]], "contexts": r["contexts"],
                                                "intents": r["intents"], "isInfluential": r["isInfluential"]}
                                               for r in rows or []]})
         p = self._paper(rest)
         return _ok(p) if p else _nf()
+
+
+    def _s2_batch(self, path, params, body):
+        if path != "/graph/v1/paper/batch":
+            raise AssertionError(f"unexpected S2 POST {path}")
+        ids = body.get("ids") if isinstance(body, dict) else None
+        if not isinstance(ids, list) or len(ids) > 500:
+            return 400, {}, b'{"error": "bad ids"}'
+        return _ok([self._paper(i) for i in ids])
 
 
 class FakeDownloads:

@@ -56,6 +56,13 @@
    "year": 2024,
    "authors": [{"name": "Someone Else"}],
    "externalIds": {"DOI": "10.1000/revisited"}
+  },
+  "ffffffffffffffffffffffffffffffffffffffff": {
+   "paperId": "ffffffffffffffffffffffffffffffffffffffff",
+   "title": "Alpha Widgets for Italian",
+   "year": 2024,
+   "authors": [{"name": "Ada Lovelace"}],
+   "externalIds": {"ArXiv": "2402.00001"}
   }
  },
  "references": {

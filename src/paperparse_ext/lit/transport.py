@@ -7,32 +7,53 @@ providers ``s2``, ``openalex``, ``unpaywall`` (JSON APIs, ``get``) and ``arxiv``
 usage); ``state`` a ``ProviderState`` over ``provider-state.json``.
 
 - **Spacing** (seconds between two requests, across processes: ``provider-state.json`` is read,
-  updated and replaced under ``flock``): S2 1.1 with a key, 3.0 without; OpenAlex 0.2; Unpaywall 1.0;
-  downloads per host — ``arxiv.org`` 3.0, every other host 1.0.
-- **Semantic Scholar auth.** Keyless works. A keyed request answered 429 is re-sent once without the key
-  and the key is blocked for ``S2_KEY_BLOCK_S`` (stored in the state); while it is blocked every S2
-  request is keyless. ``auth``: ``key`` | ``keyless`` | ``keyless_after_429``.
-- **Retries.** 429, 5xx and network errors (``OSError``, ``http.client.HTTPException``) are retried:
-  ``TRIES`` tries; ``Retry-After`` is honoured, else 2, 4 s. The sleeps of one command share one
-  ``WaitBudget`` (60 s): a ``Retry-After`` beyond what is left is not waited — ``retry_at`` is stored
-  and the call raises ``ProviderWaiting``; no later command sends to that provider (or download host)
-  before ``retry_at``. A backoff beyond the budget raises ``ProviderDegraded``. Every 429 that carries
-  ``Retry-After`` stores ``retry_at`` (also on the last try); a 429 without it on the last try stores a
-  ``COOLDOWN_429`` (120 s) cooldown.
-- **Cache** (``provider_cache``): key = sha256 of method, URL, sorted parameters and body with every
-  credential and the e-mail removed. Only status 200 is cached (TTL by kind: ``search`` 7 d, ``lookup``
-  30 d, ``citing`` 7 d); HTTP 400 is negative-cached for 1 day (a repeat returns the same 400 without a
-  request); 404, 403 and every other status are never cached. ``fresh`` skips reading.
-- **OpenAlex allowance** per UTC day: $0.10 without a key, $1.00 with ``OPENALEX_API_KEY`` (``cap_usd``);
-  a call whose estimate would pass ``ALLOWANCE_STOP`` (80 %) of it is not sent (``AllowanceExhausted``).
-  A 200 adds its estimate, or the ``x-ratelimit-cost-usd`` header when it is a finite number in 0..1.
-  The usage is counted in the catalog the client is given — the session corpus's — so the allowance is
-  per session-corpus directory (``$PAPERPARSE_SESSION_CORPUS``), not per machine.
+  updated and replaced under ``flock``): S2 1.1 with a key, 3.0 without — one slot for every S2 endpoint
+  (the keyed limit is 1 rps over all endpoints together); OpenAlex 0.05 with a key (30 rps), 0.12 without
+  (10 rps); Unpaywall 1.0; downloads per host — ``arxiv.org`` 3.0, every other host 1.0.
+- **Semantic Scholar auth.** Keyless works. A keyed request answered 429 keeps the key and backs off (below);
+  there is no keyless fallback after a 429 and no stored key block. Only a 403 to a keyed request (a key
+  S2 refuses) re-sends that request without the key, and the rest of the command stays keyless
+  (``notes`` says so; the session commands copy it into ``degraded``). ``auth``: ``key`` | ``keyless`` |
+  ``keyless_after_403``.
+- **Retries.** 429, 5xx and network errors (``OSError``, ``http.client.HTTPException``) are retried.
+  ``Retry-After`` is honoured (all providers). Without it: S2 jittered exponential backoff
+  ``S2_BACKOFF`` (1, 2, 4, 8, 16 s, each × 1..1.25), each wait capped by what is left of the command's
+  wait budget — ``S2_TRIES_KEY`` (6) tries with a key, ``S2_TRIES_KEYLESS`` (5) without; every other
+  provider ``TRIES`` (3) tries with 2, 4 s (a backoff beyond the budget raises ``ProviderDegraded``).
+  The sleeps of one command share one ``WaitBudget`` (60 s): a ``Retry-After`` beyond what is left is not
+  waited — ``retry_at`` is stored and the call raises ``ProviderWaiting``; no later command sends to that
+  provider (or download host) before ``retry_at``. Every 429 that carries ``Retry-After`` stores
+  ``retry_at`` (also on the last try); a 429 without it on the last try stores a ``COOLDOWN_429`` (120 s)
+  cooldown.
+- **OpenAlex 429 bodies.** ``reason: daily_budget`` → nothing is retried: ``retry_at`` = now +
+  ``X-RateLimit-Reset`` (else the next UTC midnight) with ``retry_reason: daily_budget``, and the call (and
+  every later one before ``retry_at``) raises ``AllowanceExhausted``. Every other reason
+  (``requests_per_second``, ``broad_boolean_query``, ``wide_or_filter``, ``semantic_search``) is a
+  per-second limit: ``Retry-After`` is honoured and the request retried.
+- **Cache** (``provider_cache``): key = sha256 of method, URL, sorted parameters and the body's sha256 (POST)
+  with every credential and the e-mail removed. Only status 200 is cached (TTL by kind: ``search`` 7 d,
+  ``lookup`` 30 d, ``citing`` 7 d); HTTP 400 is negative-cached for 1 day (a repeat returns the same 400
+  without a request); 404, 403 and every other status are never cached. ``fresh`` skips reading.
+- **OpenAlex allowance.** The server's view wins: after every OpenAlex response ``X-RateLimit-Limit`` and
+  ``X-RateLimit-Remaining`` are stored in the state (``openalex.budget``: limit, remaining, unit, UTC day,
+  keyed, ``reset_at`` from ``X-RateLimit-Reset``). The unit is detected by comparing Limit with the known
+  allowance (``allowance_cap``): Limit / cap ≥ ``OA_CREDITS_RATIO`` → credits (1 credit = ``CREDIT_USD``),
+  0.1..10 → USD, anything else (for example a per-second limit) → the headers are not used; the detected
+  unit is stored (``openalex.budget_unit``). A paid call (estimate > 0) is not sent when the stored
+  snapshot (same UTC day, same auth, before ``reset_at``) says Remaining − estimate < ``OA_BUDGET_STOP``
+  (20 %) of Limit (``AllowanceExhausted``). Only without a snapshot the local estimate applies: $0.10 per UTC
+  day without a key, $1.00 with ``OPENALEX_API_KEY``, a call whose estimate would pass ``ALLOWANCE_STOP``
+  (80 %) is not sent; the usage is counted in the catalog the client is given (per session-corpus
+  directory). A 200 adds ``X-RateLimit-Credits-Used`` in USD (converted with the detected unit) when it
+  is a finite number in 0..1 USD, else its estimate. ``rate_limit_sync=True``: before the first paid call
+  of the client (one command) one free ``GET /rate-limit`` (one try, never cached, failures ignored)
+  refreshes the snapshot from its headers (its body is not read). ``allowance()`` → ``{used_usd, cap_usd,
+  from: server | estimate, unit}``.
 - **API responses**: a redirect is followed only within the same origin (scheme, host, port); any other
   is refused (the 3xx comes back as that status: ``failed: 30x``), so no credential header or parameter
   ever reaches a second host and https is never downgraded; bodies are read up to ``MAX_API_BYTES``.
 - **Credentials**: the S2 key only as header ``x-api-key`` to ``api.semanticscholar.org``; the OpenAlex key
-  only as parameter ``api_key`` to ``api.openalex.org``; the e-mail only as parameter ``email`` to
+  only as header ``Authorization: Bearer`` to ``api.openalex.org``; the e-mail only as parameter ``email`` to
   ``api.unpaywall.org``. None is stored in the cache, the state, or any exception text (scrubbed);
   ``repr`` shows presence only. No ``mailto``, no contact detail in the user agent.
 - **Downloads** (``stream(url, max_bytes)``): ``http`` / ``https`` only, no user-info in the URL, no
@@ -42,6 +63,9 @@ usage); ``state`` a ``ProviderState`` over ``provider-state.json``.
   connection, and the connection goes to the vetted address. An unparsable URL is ``bad_url``; an
   https → http redirect is ``downgrade``. Reading stops after ``max_bytes`` + 1 bytes; one ``stream``
   call (all hops and retries) ends at ``DOWNLOAD_DEADLINE``.
+
+``get(url, params, …)`` and ``post(url, params, json_body, …)`` (POST: the JSON body with
+``Content-Type: application/json``; the same opener and redirect rule).
 
 A JSON transport is ``(method, url, headers, body | None, timeout) -> (status, headers, body_bytes)``
 with lower-case header names; it raises ``OSError`` on a network failure. A download transport is
@@ -55,7 +79,9 @@ import hashlib
 import http.client
 import ipaddress
 import json
+import math
 import os
+import random
 import re
 import socket
 import ssl
@@ -74,7 +100,8 @@ __all__ = ["vet_url", "url_ok", "MAX_API_BYTES", "COOLDOWN_429", "DOWNLOAD_DEADL
            "ProviderWaiting", "AllowanceExhausted", "DownloadRefused", "ProviderState", "WaitBudget",
            "http_transport", "download_transport", "resolve_host", "SPACING", "TTL", "USER_AGENT", "allowance_cap",
            "utc_day", "S2_HOST", "OPENALEX_HOST", "UNPAYWALL_HOST", "SHADOW_HOSTS", "status_text", "PROVIDERS",
-           "MAX_WAIT_S", "S2_KEY_BLOCK_S", "host_spacing"]
+           "MAX_WAIT_S", "host_spacing", "S2_BACKOFF", "S2_TRIES_KEY", "S2_TRIES_KEYLESS", "OA_BUDGET_STOP",
+           "CREDIT_USD", "OA_CREDITS_RATIO", "OPENALEX_RATE_LIMIT", "next_utc_midnight"]
 
 USER_AGENT = "paperparse-lit/0.1"
 S2_HOST = "api.semanticscholar.org"
@@ -83,8 +110,8 @@ UNPAYWALL_HOST = "api.unpaywall.org"
 API_PROVIDERS = ("s2", "openalex", "unpaywall")
 DOWNLOAD_PROVIDERS = ("arxiv", "acl", "download")
 PROVIDERS = API_PROVIDERS + DOWNLOAD_PROVIDERS
-SPACING = {"s2": 1.1, "s2_keyless": 3.0, "openalex": 0.2, "unpaywall": 1.0, "arxiv": 3.0, "acl": 1.0,
-           "download": 1.0}
+SPACING = {"s2": 1.1, "s2_keyless": 3.0, "openalex": 0.05, "openalex_keyless": 0.12, "unpaywall": 1.0,
+           "arxiv": 3.0, "acl": 1.0, "download": 1.0}
 DAY = 86400.0
 TTL = {"search": 7 * DAY, "lookup": 30 * DAY, "citing": 7 * DAY}
 NEGATIVE_TTL = DAY  # HTTP 400 only
@@ -93,7 +120,15 @@ BACKOFF = (2.0, 4.0, 8.0)
 MAX_RETRY_AFTER = 600.0
 MAX_WAIT_S = 60.0     # one command never sleeps more than this in total on retries
 MAX_RETRY_AT = DAY    # a stored retry_at is at most this far ahead
-S2_KEY_BLOCK_S = 3600.0
+S2_BACKOFF = (1.0, 2.0, 4.0, 8.0, 16.0)  # jittered (× 1..1.25), each capped by the wait budget left
+S2_JITTER = 0.25
+S2_TRIES_KEY = 6       # the first send and one per S2_BACKOFF step
+S2_TRIES_KEYLESS = 5
+OA_BUDGET_STOP = 0.2   # a paid OpenAlex call is not sent when Remaining − estimate < 20 % of Limit
+CREDIT_USD = 0.00001   # one OpenAlex credit
+OA_CREDITS_RATIO = 1000.0  # Limit / allowance cap at or above this: the headers count credits
+OA_USD_RATIO = (0.1, 10.0)  # Limit / allowance cap in this range: the headers count USD
+OPENALEX_RATE_LIMIT = "https://api.openalex.org/rate-limit"
 ALLOWANCE_USD = {True: 1.00, False: 0.10}  # OpenAlex daily allowance with / without a key
 ALLOWANCE_STOP = 0.8
 TIMEOUT = 30.0
@@ -206,15 +241,46 @@ def allowance_cap(has_key: bool) -> float:
     return ALLOWANCE_USD[bool(has_key)]
 
 
-def _cost_header(headers: dict) -> float | None:
-    """The provider's cost of the call, when it is a finite number in 0..1 (else the estimate is used)."""
-    import math
+def _num(headers: dict, name: str) -> float | None:
+    """A header as a finite number ≥ 0, else None."""
     try:
-        v = headers.get("x-ratelimit-cost-usd")
+        v = headers.get(name)
         f = float(v) if v not in (None, "") else None
     except (TypeError, ValueError):
         return None
-    return f if f is not None and math.isfinite(f) and 0.0 <= f <= 1.0 else None
+    return f if f is not None and math.isfinite(f) and f >= 0.0 else None
+
+
+def _budget_unit(limit: float | None, has_key: bool) -> str | None:
+    """``credits`` | ``usd`` | None: what OpenAlex's ``X-RateLimit-*`` budget headers count, judged by
+    comparing Limit with the known daily allowance ($1 = 100 000 credits with a key, $0.10 without)."""
+    if limit is None or limit <= 0:
+        return None
+    ratio = limit / allowance_cap(has_key)
+    if ratio >= OA_CREDITS_RATIO:
+        return "credits"
+    if OA_USD_RATIO[0] <= ratio <= OA_USD_RATIO[1]:
+        return "usd"
+    return None
+
+
+def _usd(unit: str) -> float:
+    return CREDIT_USD if unit == "credits" else 1.0
+
+
+def next_utc_midnight(ts: float) -> float:
+    d = datetime.fromtimestamp(ts, timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    return d.timestamp() + DAY
+
+
+def _oa_reason(raw: bytes) -> str | None:
+    """The ``reason`` of an OpenAlex 429 body, when the body is a JSON object with a string reason."""
+    try:
+        d = json.loads(raw.decode("utf-8")) if raw else None
+    except (UnicodeDecodeError, ValueError):
+        return None
+    r = d.get("reason") if isinstance(d, dict) else None
+    return r if isinstance(r, str) else None
 
 
 def _retry_after(headers: dict) -> float | None:
@@ -243,8 +309,9 @@ class WaitBudget:
 
 
 class ProviderState:
-    """``provider-state.json``: ``{slot: {last_request_at, retry_at, s2_key_blocked_until}}`` (epoch
-    seconds); a slot is a provider or ``host:<name>`` for downloads. Every change is a read-modify-write
+    """``provider-state.json``: ``{slot: {last_request_at, retry_at, retry_reason}}`` (epoch seconds; the
+    ``openalex`` slot also ``budget`` and ``budget_unit``); a slot is a provider or ``host:<name>`` for
+    downloads. Every change is a read-modify-write
     under ``flock`` on ``<file>.lock`` with an atomic replace. No credential is ever stored."""
 
     def __init__(self, path: str | Path):
@@ -447,8 +514,8 @@ def url_ok(url) -> bool:
 
 class Client:
     def __init__(self, provider: str, catalog, state: ProviderState, transport=None, clock=time,
-                 credentials=None, fresh: bool = False, tries: int = TRIES, budget: WaitBudget | None = None,
-                 resolver=None):
+                 credentials=None, fresh: bool = False, tries: int | None = None, budget: WaitBudget | None = None,
+                 resolver=None, rng=None, rate_limit_sync: bool = False):
         if provider not in PROVIDERS:
             raise ValueError(f"unknown provider {provider!r}")
         self.provider = provider
@@ -457,18 +524,23 @@ class Client:
         self._transport = transport
         self.clock = clock
         self.fresh = fresh
-        self.tries = max(1, int(tries))
+        self._tries = max(1, int(tries)) if tries is not None else None
         self.budget = budget if budget is not None else WaitBudget()
         self._resolver = resolver or resolve_host
+        self._rng = rng or random.Random()
+        self.rate_limit_sync = bool(rate_limit_sync) and provider == "openalex"
+        self._synced = False
         name = _CRED.get(provider)
         self._secret = ((credentials.get(name) if credentials is not None and name else None) or None)
         self._all_secrets = [v for v in ((credentials.get(n) if credentials is not None else None)
                                          for n in _CRED.values()) if v]
         self.requests = 0
         self.cached = 0
+        self.notes: list[str] = []
+        self._key_refused = False
         self.auth = None
         if provider == "s2":
-            self.auth = "keyless" if not self._secret else ("keyless_after_429" if self._key_blocked() else "key")
+            self.auth = "key" if self._secret else "keyless"
 
     def __repr__(self) -> str:  # never show the credential
         return f"Client(provider={self.provider!r}, credential={self._secret is not None})"
@@ -479,6 +551,17 @@ class Client:
     def has_key(self) -> bool:
         return self._secret is not None
 
+    @property
+    def tries(self) -> int:
+        return self._tries_for(bool(self._secret) and not self._key_refused)
+
+    def _tries_for(self, keyed: bool) -> int:
+        if self._tries is not None:
+            return self._tries
+        if self.provider == "s2":
+            return S2_TRIES_KEY if keyed else S2_TRIES_KEYLESS
+        return TRIES
+
     # allowance
     def today(self) -> str:
         return utc_day(self.clock.time())
@@ -487,7 +570,85 @@ class Client:
         return self.catalog.usage(self.provider, self.today())
 
     def cap_usd(self) -> float | None:
-        return allowance_cap(self.has_key) if self.provider == "openalex" else None
+        return self.allowance()["cap_usd"] if self.provider == "openalex" else None
+
+    def _snapshot(self) -> dict | None:
+        """The server's budget snapshot when it still holds: same UTC day, same auth, before its reset."""
+        b = self.state.slot("openalex").get("budget")
+        if not isinstance(b, dict):
+            return None
+        now = self.clock.time()
+        lim, rem, unit = b.get("limit"), b.get("remaining"), b.get("unit")
+        if b.get("day") != utc_day(now) or b.get("keyed") is not self.has_key or unit not in ("usd", "credits"):
+            return None
+        if not all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in (lim, rem)) or lim <= 0:
+            return None
+        reset = b.get("reset_at")
+        if isinstance(reset, (int, float)) and now >= reset:
+            return None
+        return b
+
+    def allowance(self) -> dict:
+        """``{used_usd, cap_usd, from, unit}``: the server's snapshot (``from: server``) when one holds,
+        else the local estimate (``from: estimate``)."""
+        snap = self._snapshot() if self.provider == "openalex" else None
+        if snap:
+            k = _usd(snap["unit"])
+            return {"used_usd": round(max(0.0, snap["limit"] - snap["remaining"]) * k, 6),
+                    "cap_usd": round(snap["limit"] * k, 6), "from": "server", "unit": snap["unit"]}
+        return {"used_usd": round(self.usage_today()["cost_units"], 6), "cap_usd": allowance_cap(self.has_key),
+                "from": "estimate", "unit": None}
+
+    def _check_allowance(self, cost_units: float) -> None:
+        snap = self._snapshot()
+        if snap:
+            k = _usd(snap["unit"])
+            if snap["remaining"] - cost_units / k < OA_BUDGET_STOP * snap["limit"] - 1e-12:
+                a = self.allowance()
+                raise AllowanceExhausted(self.provider, a["used_usd"], a["cap_usd"])
+            return
+        used = self.usage_today()["cost_units"]
+        cap = allowance_cap(self.has_key)
+        if used + cost_units > cap * ALLOWANCE_STOP + 1e-12:
+            raise AllowanceExhausted(self.provider, used, cap)
+
+    def _note_budget(self, rh: dict) -> str | None:
+        """Store the server's budget headers (under the state lock); the unit of this response's counts
+        (detected now or earlier), or None."""
+        lim, rem, reset = _num(rh, "x-ratelimit-limit"), _num(rh, "x-ratelimit-remaining"), \
+            _num(rh, "x-ratelimit-reset")
+        unit = _budget_unit(lim, self.has_key)
+        now = self.clock.time()
+        with self.state.locked() as d:
+            e = d.setdefault("openalex", {})
+            if unit:
+                e["budget_unit"] = unit
+                if rem is not None and rem <= lim * 1.0001:
+                    e["budget"] = {"limit": lim, "remaining": rem, "unit": unit, "day": utc_day(now),
+                                   "keyed": self.has_key, "at": round(now, 6),
+                                   "reset_at": round(now + reset, 6) if reset is not None and reset <= DAY else None}
+            known = e.get("budget_unit")
+        return known if known in ("usd", "credits") else None
+
+    def _cost(self, rh: dict, unit: str | None) -> float | None:
+        """``X-RateLimit-Credits-Used`` in USD, when the unit is known and the value is in 0..1 USD."""
+        v = _num(rh, "x-ratelimit-credits-used")
+        if v is None or unit is None:
+            return None
+        usd = v * _usd(unit)
+        return usd if usd <= 1.0 else None
+
+    def sync_rate_limit(self) -> bool:
+        """One free ``GET /rate-limit`` (one try, never cached; a 429 without ``Retry-After`` stores no
+        cooldown): its headers refresh the budget snapshot. Every failure is ignored (the call that
+        needed it runs its own checks)."""
+        if self.provider != "openalex":
+            return False
+        try:
+            r = self._request("GET", OPENALEX_RATE_LIMIT, {}, {}, None, "lookup", 0.0, use_cache=False, tries=1)
+        except ProviderError:
+            return False
+        return r.status == 200
 
     def _scrub(self, text: str) -> str:
         for s in self._all_secrets:
@@ -495,14 +656,14 @@ class Client:
                 text = text.replace(v, "***")
         return text
 
-    def _key_blocked(self) -> bool:
-        until = self.state.slot("s2").get("s2_key_blocked_until")
-        return isinstance(until, (int, float)) and self.clock.time() < until
-
     # spacing, waiting
     def _check_retry_at(self, slot: str) -> None:
-        until = self.state.slot(slot).get("retry_at")
-        if isinstance(until, (int, float)) and self.clock.time() < until:
+        e = self.state.slot(slot)
+        until = e.get("retry_at")
+        if isinstance(until, (int, float)) and self.clock.time() < until - 1e-3:  # retry_at is rounded to 1 µs
+            if e.get("retry_reason") == "daily_budget":
+                a = self.allowance()
+                raise AllowanceExhausted(self.provider, a["cap_usd"], a["cap_usd"])
             raise ProviderWaiting(self.provider, until)
 
     def _space(self, slot: str, spacing: float) -> None:
@@ -517,18 +678,25 @@ class Client:
                     now = self.clock.time()
             e["last_request_at"] = round(now, 6)
 
-    def _last_try(self, slot: str, status, rh: dict, err: str):
+    def _last_try(self, slot: str, status, rh: dict, err: str, cooldown: bool = True):
         """The error after the last try; a 429 stores ``retry_at`` (its ``Retry-After``, else
-        ``COOLDOWN_429``) so the next command does not ask again at once."""
+        ``COOLDOWN_429`` unless ``cooldown`` is off) so the next command does not ask again at once."""
         if status == 429:
             ra = _retry_after(rh)
-            wait = min(ra, MAX_RETRY_AT) if ra is not None else COOLDOWN_429
-            self._set(slot, retry_at=round(self.clock.time() + wait, 6))
+            wait = min(ra, MAX_RETRY_AT) if ra is not None else (COOLDOWN_429 if cooldown else None)
+            if wait is not None:
+                self._set(slot, retry_at=round(self.clock.time() + wait, 6), retry_reason=None)
         return ProviderDegraded(self.provider, status, err)
 
     def _set(self, slot: str, **fields) -> None:
         with self.state.locked() as d:
             d.setdefault(slot, {}).update(fields)
+
+    def _backoff(self, attempt: int) -> float:
+        if self.provider == "s2":
+            b = S2_BACKOFF[min(attempt, len(S2_BACKOFF) - 1)]
+            return b * (1.0 + S2_JITTER * self._rng.random())
+        return BACKOFF[min(attempt, len(BACKOFF) - 1)]
 
     def _retry_wait(self, slot: str, attempt: int, rh: dict, status) -> None:
         """Sleep before the next try, or raise when the wait does not fit this command's budget."""
@@ -537,14 +705,18 @@ class Client:
             ra = min(ra, MAX_RETRY_AT)
             until = self.clock.time() + ra
             if status == 429 or ra > min(self.budget.left, MAX_RETRY_AFTER):
-                self._set(slot, retry_at=round(until, 6))
+                self._set(slot, retry_at=round(until, 6), retry_reason=None)
             if ra > min(self.budget.left, MAX_RETRY_AFTER):
                 raise ProviderWaiting(self.provider, until)
             self.clock.sleep(ra)
             self.budget.take(ra)
             return
-        b = BACKOFF[min(attempt, len(BACKOFF) - 1)]
-        if b > self.budget.left:
+        b = self._backoff(attempt)
+        if self.provider == "s2":  # capped by what is left of the budget
+            if self.budget.left <= 0:
+                raise ProviderDegraded(self.provider, status, "retry budget used up")
+            b = min(b, self.budget.left)
+        elif b > self.budget.left:
             raise ProviderDegraded(self.provider, status, "retry budget used up")
         self.clock.sleep(b)
         self.budget.take(b)
@@ -552,17 +724,30 @@ class Client:
     # JSON requests
     def get(self, url: str, params: dict | None = None, headers: dict | None = None, kind: str = "lookup",
             cost_units: float = 0.0) -> Response:
+        return self._request("GET", url, params, headers, None, kind, cost_units)
+
+    def post(self, url: str, params: dict | None = None, json_body=None, headers: dict | None = None,
+             kind: str = "lookup", cost_units: float = 0.0) -> Response:
+        """POST ``json_body`` (as JSON). The cache key carries the body's sha256."""
+        body = json.dumps(json_body, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+        return self._request("POST", url, params, headers, body, kind, cost_units)
+
+    def _request(self, method: str, url: str, params: dict | None, headers: dict | None, body: bytes | None,
+                 kind: str, cost_units: float, use_cache: bool = True, tries: int | None = None) -> Response:
         if self.provider not in API_PROVIDERS:
             raise ValueError(f"{self.provider} is a download client (use stream)")
         if kind not in TTL:
             raise ValueError(f"unknown kind {kind!r}")
+        if method not in ("GET", "POST"):
+            raise ValueError(f"unsupported method {method!r}")
         params = {k: str(v) for k, v in (params or {}).items() if v is not None and k not in _SECRET_PARAMS}
         headers = {k: v for k, v in (headers or {}).items() if k.lower() not in _SECRET_HEADERS}
-        request = json.dumps({"method": "GET", "url": url, "params": sorted(params.items()), "body": None},
+        request = json.dumps({"method": method, "url": url, "params": sorted(params.items()),
+                              "body": hashlib.sha256(body).hexdigest() if body is not None else None},
                              sort_keys=True)
         key = hashlib.sha256(request.encode()).hexdigest()
         now = self.clock.time()
-        if not self.fresh:
+        if use_cache and not self.fresh:
             hit = self.catalog.cache_get(self.provider, key)
             t = _ts(hit["fetched_at"]) if hit else None
             if hit and t is not None:
@@ -575,52 +760,68 @@ class Client:
         host = urllib.parse.urlsplit(url).hostname or ""
         if self.provider == "unpaywall" and not self._secret:
             raise ProviderUnavailable(self.provider, "no_email")
-        if self.provider == "openalex" and cost_units > 0:
-            used = self.usage_today()["cost_units"]
-            cap = allowance_cap(self.has_key)
-            if used + cost_units > cap * ALLOWANCE_STOP + 1e-12:
-                raise AllowanceExhausted(self.provider, used, cap)
         slot = self.provider
+        if self.provider == "openalex" and cost_units > 0:
+            if self.rate_limit_sync and not self._synced:
+                self._synced = True
+                self.sync_rate_limit()
+            self._check_retry_at(slot)
+            self._check_allowance(cost_units)
         self._check_retry_at(slot)
         keyed = bool(self._secret) and host == _HOST[self.provider] and \
-            not (self.provider == "s2" and self._key_blocked())
+            not (self.provider == "s2" and self._key_refused)
         transport = self._transport or http_transport
         attempt = 0
         while True:
             send_params = dict(params)
             send_headers = {"User-Agent": USER_AGENT, "Accept": "application/json", **headers}
+            if body is not None:
+                send_headers["Content-Type"] = "application/json"
             if keyed and self.provider == "openalex":
-                send_params["api_key"] = self._secret
+                send_headers["Authorization"] = f"Bearer {self._secret}"
             if keyed and self.provider == "unpaywall":
                 send_params["email"] = self._secret
             if keyed and self.provider == "s2":
                 send_headers["x-api-key"] = self._secret
             full = url + ("?" + urllib.parse.urlencode(send_params) if send_params else "")
-            spacing = SPACING[self.provider]
-            if self.provider == "s2" and not keyed:
-                spacing = SPACING["s2_keyless"]
+            if self.provider == "s2":
+                spacing = SPACING["s2"] if keyed else SPACING["s2_keyless"]
+            elif self.provider == "openalex":
+                spacing = SPACING["openalex"] if keyed else SPACING["openalex_keyless"]
+            else:
+                spacing = SPACING[self.provider]
             self._space(slot, spacing)
             err = ""
             try:
-                status, rh, raw = transport("GET", full, send_headers, None, TIMEOUT)
+                status, rh, raw = transport(method, full, send_headers, body, TIMEOUT)
                 rh = {str(k).lower(): v for k, v in (rh or {}).items()}
             except (OSError, http.client.HTTPException) as e:
                 status, rh, raw = "network", {}, b""
                 err = self._scrub(f"{type(e).__name__}: {e}")
             self.requests += 1
-            cost = _cost_header(rh)
+            cost = None
+            if self.provider == "openalex" and status != "network":
+                cost = self._cost(rh, self._note_budget(rh))
             if cost is None:
                 cost = cost_units if status == 200 else 0.0
             self.catalog.add_usage(self.provider, utc_day(self.clock.time()), 1, cost)
-            if status == 429 and keyed and self.provider == "s2":
-                self._set("s2", s2_key_blocked_until=round(self.clock.time() + S2_KEY_BLOCK_S, 6))
-                keyed = False
-                self.auth = "keyless_after_429"
-                continue  # the same request once more, without the key
+            if status == 403 and keyed and self.provider == "s2":
+                keyed = False  # a key S2 refuses: this request and the rest of the command without it
+                self._key_refused = True
+                self.auth = "keyless_after_403"
+                self.notes.append("s2: the API key was refused (403); this command continued without the key")
+                continue
+            if status == 429 and self.provider == "openalex" and _oa_reason(raw) == "daily_budget":
+                reset = _num(rh, "x-ratelimit-reset")
+                t = self.clock.time()
+                until = t + reset if reset is not None and 0 < reset <= DAY else next_utc_midnight(t)
+                self._set(slot, retry_at=round(until, 6), retry_reason="daily_budget")
+                a = self.allowance()
+                raise AllowanceExhausted(self.provider, a["cap_usd"], a["cap_usd"])
             if status == "network" or status == 429 or (isinstance(status, int) and status >= 500):
                 attempt += 1
-                if attempt >= self.tries:
-                    raise self._last_try(slot, status, rh, err)
+                if attempt >= (tries if tries is not None else self._tries_for(keyed)):
+                    raise self._last_try(slot, status, rh, err, cooldown=use_cache)
                 self._retry_wait(slot, attempt - 1, rh, status)
                 self._check_retry_at(slot)
                 continue
@@ -635,8 +836,10 @@ class Client:
         if status == 200:
             if parsed is None:
                 raise ProviderError(self.provider, 200, "response is not JSON")
-            self.catalog.cache_put(self.provider, key, request, 200, json.dumps(parsed, ensure_ascii=False), stamp)
-        elif status == 400:
+            if use_cache:
+                self.catalog.cache_put(self.provider, key, request, 200, json.dumps(parsed, ensure_ascii=False),
+                                       stamp)
+        elif status == 400 and use_cache:
             self.catalog.cache_put(self.provider, key, request, 400, "", stamp)
         return Response(int(status), parsed, rh, cached=False)
 
@@ -684,7 +887,7 @@ class Client:
                 self.catalog.add_usage(self.provider, utc_day(self.clock.time()), 1, 0.0)
                 if status == "network" or status == 429 or (isinstance(status, int) and status >= 500):
                     attempt += 1
-                    if attempt >= self.tries:
+                    if attempt >= self._tries_for(False):
                         raise self._last_try(slot, status, rh, err)
                     self._retry_wait(slot, attempt - 1, rh, status)
                     continue

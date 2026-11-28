@@ -10,9 +10,16 @@ main index is opened read-only and never written; no model call, no paid call.
   by RRF; judged candidates dropped before the cut; the best ``k`` recorded (round ``kind: "lookup"``)
   with ``sources`` = the providers that returned them.
 - ``session newer [-k 30] [--per-seed 25] [--year-from Y] [--source s2|openalex]…``: forward citations of
-  the relevant candidates (at most ``NEWER_SEEDS``, untried first): OpenAlex ``cites:`` (newest first) and
-  S2 ``/citations``; ordered by linking seeds, then year (newest first, unknown last), cited-by count,
-  key; round ``kind: "newer"``; the seeds go to ``newer_tried`` whether or not a round is written.
+  the relevant candidates (at most ``NEWER_SEEDS``, untried first); ordered by linking seeds, then year
+  (newest first, unknown last), cited-by count, key; round ``kind: "newer"``; the seeds go to
+  ``newer_tried`` whether or not a round is written. Batched (PKG-20261128-190): S2 — the seeds' ids in one
+  ``POST /paper/batch`` when there are several (a seed S2 does not know gets no ``/citations`` call; a seed
+  known only by its S2 id gains the DOI / arXiv id S2 lists, for OpenAlex), then ``/citations`` per seed
+  with ``publicationDateOrYear=Y:`` (and the local year check kept); OpenAlex — the seeds without a W-id
+  resolved together (``filter=doi:…|…``; one value: the free single lookup), then one
+  ``filter=cites:W1|…|Wn`` list (``referenced_works`` attributes each citing work to its seeds,
+  ``--per-seed`` per seed). ``per_page`` (100) is shared: with ``OPENALEX_API_KEY`` cursor pages are read
+  (at most ``OA_MAX_PAGES``); without it a note in ``degraded`` says when citing works were left unread.
 - ``session fetch KEY… [--force] [--retry] [--no-parse]``: at most ``MAX_FETCH_KEYS`` keys, at most
   ``MAX_FETCHED`` downloaded or parsed per session (``--no-parse`` included; a key is counted in the
   session's ``fetched`` under the fetch lock before its work starts; it is released — whoever reserved it —
@@ -28,8 +35,12 @@ requested source answered). Output fields from the papers or the providers (``ti
 ``context``, ``authors``, ``venue``) are quoted material.
 
 A source that answers ``degraded`` or ``waiting_until`` is not asked again in the same command (the other
-phrasings or seeds skip it; ``skipped`` counts them and a top-level ``degraded`` note names it). The
-OpenAlex allowance is counted in the session corpus's catalog, so it holds per ``SIDE`` directory.
+phrasings or seeds skip it; ``skipped`` counts the calls not sent and a top-level ``degraded`` note names
+it). OpenAlex ``used_usd`` / ``cap_usd`` come from the server's ``X-RateLimit-*`` headers when they were
+seen today (``allowance_from: server``; one free ``GET /rate-limit`` per command before the first paid
+call), else from the local estimate counted in the session corpus's catalog (``allowance_from:
+estimate``). An S2 key refused with 403 is dropped for the rest of the command (``auth:
+keyless_after_403`` and a ``degraded`` note).
 The Semantic Scholar half of ``session newer`` (``/citations``) is **unverified** live: the PKG-187 smoke
 got a 429 from the keyless search and never reached it.
 
@@ -133,7 +144,8 @@ class _Env:
         if provider not in self._clients:
             tr = DOWNLOAD_TRANSPORT if provider in ("arxiv", "acl", "download") else TRANSPORT
             self._clients[provider] = Client(provider, self.cat, self.state, tr, CLOCK, self.creds, fresh=self.fresh,
-                                             budget=self.budget, resolver=RESOLVER)
+                                             budget=self.budget, resolver=RESOLVER,
+                                             rate_limit_sync=provider == "openalex")
         return self._clients[provider]
 
     @property
@@ -162,7 +174,7 @@ class _Env:
 def _status_obj(name: str) -> dict:
     base = {"ran": False, "status": None, "auth": None, "requests": None, "cached": None, "skipped": None}
     if name == "openalex":
-        base.update(used_usd=None, cap_usd=None)
+        base.update(used_usd=None, cap_usd=None, allowance_from=None)
     return base
 
 
@@ -188,7 +200,11 @@ def _source_status(env: _Env, name: str, answered: int, errors: list, skipped: i
     out = {"ran": True, "status": st, "auth": c.auth if name == "s2" else ("key" if c.has_key else "keyless"),
            "requests": c.requests, "cached": c.cached, "skipped": skipped}
     if name == "openalex":
-        out.update(used_usd=round(c.usage_today()["cost_units"], 6), cap_usd=c.cap_usd())
+        a = c.allowance()
+        out.update(used_usd=a["used_usd"], cap_usd=a["cap_usd"], allowance_from=a["from"])
+    for n in c.notes:
+        if n not in env.degraded:
+            env.degraded.append(n)
     return out
 
 
@@ -420,7 +436,8 @@ def newer(a, corpus: Path) -> int:
         raise S.BadInput("per_seed", f"an integer in 1..{MAX_PER_SEED}")
     srcs = _sources(a)
     params = {"k": a.k, "per_seed": a.per_seed, "year_from": a.year_from, "sources": srcs, "max_seeds": NEWER_SEEDS,
-              "s2_year_filter": "local" if a.year_from is not None else None}
+              "s2_year_filter": ({"publicationDateOrYear": f"{a.year_from}:", "local_check": True}
+                                 if a.year_from is not None and "s2" in srcs else None)}
     rel = S.relevant(s)
     tried = set(s["newer_tried"])
     seeds = ([p for p in rel if p not in tried] + [p for p in rel if p in tried])[:NEWER_SEEDS]
@@ -464,35 +481,85 @@ def newer(a, corpus: Path) -> int:
                 if d["context"] is None and isinstance(ctx, str):
                     d["context"] = {"text": ctx[:CONTEXT_CHARS], "seed": seed, "source": name}
 
+        def stopped(name) -> bool:
+            return bool(errors[name]) and _stops(errors[name][-1])
+
+        seed_ids: dict = {}
         for seed in seeds:
-            ids = _seed_ids(env, s, seed)
+            ids = dict(_seed_ids(env, s, seed))
             if not (ids.get("arxiv") or ids.get("doi") or ids.get("openalex") or ids.get("s2")):
                 without.append(seed)
                 continue
-            if "openalex" in srcs and errors["openalex"] and _stops(errors["openalex"][-1]):
-                skipped["openalex"] += 1
-            elif "openalex" in srcs:
+            seed_ids[seed] = ids
+        live = list(seed_ids)
+
+        # S2, step 1: the seeds' ids in one batch (several seeds); not found → no /citations call
+        s2_ref: dict = {}
+        if "s2" in srcs:
+            for seed in live:
+                sc = next((x for x in ("s2", "arxiv", "doi") if seed_ids[seed].get(x)), None)
+                if sc:
+                    s2_ref[seed] = (sc, seed_ids[seed][sc])
+            if len(s2_ref) > 1:
                 try:
-                    w = ids.get("openalex")
-                    if not w:
-                        for sc in ("doi", "arxiv"):
-                            if ids.get(sc):
-                                r = providers["openalex"].lookup(sc, ids[sc])
-                                if r:
-                                    w = r["ids"].get("openalex")
-                                    break
-                    if w:
-                        take("openalex", seed, providers["openalex"].citing(w, a.per_seed, a.year_from))
+                    recs = providers["s2"].lookup_many(list(s2_ref.values()))
+                    answered["s2"] += 1
+                    for seed, rec in zip(list(s2_ref), recs):
+                        if rec is None or not rec["ids"].get("s2"):
+                            s2_ref[seed] = None
+                            continue
+                        s2_ref[seed] = ("s2", rec["ids"]["s2"])
+                        ids = seed_ids[seed]
+                        if not (ids.get("doi") or ids.get("arxiv")):  # known only by its S2 id: S2's DOI / arXiv
+                            for x in ("doi", "arxiv"):
+                                if rec["ids"].get(x):
+                                    ids[x] = rec["ids"][x]
+                except ProviderError as e:
+                    errors["s2"].append(e)
+
+        # OpenAlex: the seeds without a W-id resolved together, then one cites:W1|…|Wn list
+        if "openalex" in srcs:
+            ws = {seed: seed_ids[seed]["openalex"] for seed in live if seed_ids[seed].get("openalex")}
+            need = [(seed, sc, seed_ids[seed][sc]) for seed in live if seed not in ws
+                    for sc in ("doi", "arxiv") if seed_ids[seed].get(sc)]
+            if need:
+                try:
+                    got = providers["openalex"].resolve([(sc, v) for _, sc, v in need])
                     answered["openalex"] += 1
+                    for seed, sc, v in need:  # the DOI first, then the arXiv DOI
+                        if seed not in ws and got.get((sc, v)):
+                            ws[seed] = got[(sc, v)]
                 except ProviderError as e:
                     errors["openalex"].append(e)
-            if "s2" in srcs and errors["s2"] and _stops(errors["s2"][-1]):
-                skipped["s2"] += 1
-            elif "s2" in srcs:
-                sc = next(x for x in ("s2", "arxiv", "doi", "openalex") if ids.get(x))
+            if ws and stopped("openalex"):
+                skipped["openalex"] += 1
+            elif ws:
                 try:
-                    if sc != "openalex":
-                        take("s2", seed, providers["s2"].citing(sc, ids[sc], a.per_seed))
+                    by_w, info = providers["openalex"].citing_many(list(dict.fromkeys(ws.values())), a.per_seed,
+                                                                   a.year_from, paged=env.client("openalex").has_key)
+                    answered["openalex"] += 1
+                    for seed, w in ws.items():
+                        take("openalex", seed, by_w.get(w, []))
+                    if info["truncated"]:
+                        env.degraded.append(
+                            f"openalex: {info['read']} of {info['count']} citing works read "
+                            + ("(page limit reached)" if env.client("openalex").has_key else
+                               "(no OPENALEX_API_KEY: one shared page of 100, no cursor paging)")
+                            + "; some seeds may have fewer than --per-seed")
+                except ProviderError as e:
+                    errors["openalex"].append(e)
+
+        # S2, step 2: /citations per seed
+        if "s2" in srcs:
+            for seed in live:
+                ref = s2_ref.get(seed)
+                if ref is None:
+                    continue
+                if stopped("s2"):
+                    skipped["s2"] += 1
+                    continue
+                try:
+                    take("s2", seed, providers["s2"].citing(ref[0], ref[1], a.per_seed, year_from=a.year_from))
                     answered["s2"] += 1
                 except ProviderError as e:
                     errors["s2"].append(e)
@@ -500,7 +567,7 @@ def newer(a, corpus: Path) -> int:
                       if n in srcs and (answered[n] or errors[n]) else _status_obj(n)) for n in SOURCE_NAMES}
         _skip_notes(env, status)
         with_ids = [p for p in seeds if p not in without]
-        if with_ids and not any(answered.values()):
+        if with_ids and not any(answered[n] or not errors[n] for n in srcs):  # every source only failed
             S.note_newer(corpus, sid, seeds)
             return _unavailable(sid, status, {"params": params, "seeds": seeds, "seeds_without_ids": without,
                                               "identity": env.guard.stats.as_dict()})

@@ -159,11 +159,11 @@ def test_lookup_rrf_hand_computed_and_judged_never_returned(fx):
 def test_one_source_failing_and_both_failing(fx):
     corpus, tr = fx["corpus"], fx["tr"]
     _start(corpus, "fail")
-    tr.fail["api.semanticscholar.org"] = [500, 500, 500]
+    tr.fail["api.semanticscholar.org"] = [500] * 5  # keyless S2: 5 tries
     rc, o, _ = _cli("session", "lookup", "widgets", "--session", "fail", "--corpus", corpus)
     assert rc == 0 and o["sources"]["s2"]["status"] == "degraded: 500" and o["sources"]["openalex"]["status"] == "ok"
-    tr.fail["api.semanticscholar.org"] = [500, 500, 500]
-    tr.fail["api.openalex.org"] = [503, 503, 503]
+    tr.fail["api.semanticscholar.org"] = [500] * 5
+    tr.fail["api.openalex.org"] = [503] * 4  # the /rate-limit sync (one try, ignored), then 3 tries
     rc, o, _ = _cli("session", "lookup", "gadgets", "--fresh", "--session", "fail", "--corpus", corpus)
     assert rc == 5 and o["error"]["code"] == "sources_unavailable"
     assert o["error"]["sources"]["s2"]["ran"] and o["error"]["sources"]["openalex"]["ran"]
@@ -274,7 +274,9 @@ def test_credentials_never_leak_and_email_only_to_unpaywall(fx, monkeypatch):
     _start(corpus, "cr")
     tr.fail["api.semanticscholar.org"] = [429]
     rc, o, err = _cli("session", "lookup", "widgets", "--session", "cr", "--corpus", corpus)
-    assert rc == 0 and o["sources"]["s2"]["auth"] == "keyless_after_429" and o["sources"]["openalex"]["cap_usd"] == 1.0
+    assert rc == 0 and o["sources"]["s2"]["auth"] == "key" and o["sources"]["openalex"]["cap_usd"] == 1.0
+    assert all(c["headers"].get("x-api-key") == FAKE_S2 for c in tr.calls if c["host"] == "api.semanticscholar.org")
+    assert any(c["path"] == "/rate-limit" for c in tr.calls)
     x300 = _x(o, "old widgets")
     assert next(c for c in o["candidates"] if c["paper_id"] == x300)["have"] == "fetchable"
     fx["dl"].routes["https://example.org/old.pdf"] = (404, {}, b"")
@@ -361,11 +363,11 @@ def test_repeated_429_skips_s2_for_the_command_and_cools_down_across_commands(fx
     rc, o, _ = _cli("session", "lookup", "q1", "--q", "q2", "--q", "q3", "--q", "q4", "--session", "h429",
                     "--corpus", corpus)
     s2 = o["sources"]["s2"]
-    assert rc == 0 and len(_s2_calls(tr)) == 3 and s2["requests"] == 3 and s2["skipped"] == 3
+    assert rc == 0 and len(_s2_calls(tr)) == 5 and s2["requests"] == 5 and s2["skipped"] == 3
     assert s2["status"] == "degraded: 429" and o["sources"]["openalex"]["status"] == "ok"
     assert any(d.startswith("s2 skipped for the rest of this command") for d in o["degraded"])
     rc, o, _ = _cli("session", "lookup", "q5", "--q", "q6", "--session", "h429", "--corpus", corpus)
-    assert len(_s2_calls(tr)) == 3  # the next command sends nothing to S2 within the cooldown
+    assert len(_s2_calls(tr)) == 5  # the next command sends nothing to S2 within the cooldown
     assert o["sources"]["s2"]["status"].startswith("waiting_until: ") and o["sources"]["s2"]["skipped"] == 1
     clock.advance(121)
     tr.fail["api.semanticscholar.org"] = []
@@ -379,7 +381,7 @@ def test_partial_source_status_has_one_prefix(fx):
     corpus, tr = fx["corpus"], fx["tr"]
     _start(corpus, "part")
     ok_body = json.dumps({"total": 1, "data": [lit_fakes.S2P["papers"]["a" * 40]]}).encode()
-    tr.fail["api.semanticscholar.org"] = [(200, {}, ok_body), 500, 500, 500]
+    tr.fail["api.semanticscholar.org"] = [(200, {}, ok_body)] + [500] * 5
     rc, o, _ = _cli("session", "lookup", "q1", "--q", "q2", "--source", "s2", "--session", "part", "--corpus", corpus)
     assert rc == 0 and o["sources"]["s2"]["status"] == "degraded: 500"
 
@@ -471,3 +473,94 @@ def test_fetch_slot_kept_after_a_parse_failure_with_a_held_pdf(fx):
     assert S.load(corpus, "slot2")["fetched"] == [x100]  # the PDF is held: the slot stays
     rc, o, _ = _cli("session", "fetch", x100, "--session", "slot2", "--corpus", corpus)
     assert o["results"][0]["status"] == "parsed" and S.load(corpus, "slot2")["fetched"] == [x100]
+
+
+# --- PKG-20261128-190: batching, provider year filter, S2 403, OpenAlex budget echo -----------------
+
+def _newer_setup(corpus, sid):
+    _start(corpus, sid)
+    _cli("session", "search", "widgets", "-k", "4", "--mode", "bm25", "--session", sid, "--corpus", corpus)
+    rc, o, _ = _cli("session", "lookup", "widgets", "--session", sid, "--corpus", corpus)
+    x100 = _x(o, "widgets from arxiv")
+    s = S.load(corpus, sid)
+    _judge(corpus, sid, {p: (REL if p in (A, x100) else OUT) for p in s["candidates"]})
+    return x100
+
+
+def test_newer_batches_s2_ids_and_openalex_cites(fx):
+    corpus, tr = fx["corpus"], fx["tr"]
+    x100 = _newer_setup(corpus, "nb")
+    tr.calls.clear()
+    rc, o, _ = _cli("session", "newer", "--year-from", "2018", "--session", "nb", "--corpus", corpus)
+    assert rc == 0 and set(o["seeds"]) == {A, x100}
+    s2 = [c for c in tr.calls if c["host"] == "api.semanticscholar.org"]
+    assert [c["method"] for c in s2] == ["POST", "GET", "GET"]
+    assert sorted(s2[0]["body"]["ids"]) == sorted(["ARXIV:2402.00001", "a" * 40])  # both seeds in one batch
+    assert sorted(c["path"] for c in s2[1:]) == sorted([f"/graph/v1/paper/{'a' * 40}/citations",
+                                                        f"/graph/v1/paper/{'f' * 40}/citations"])
+    assert all(c["params"]["publicationDateOrYear"] == "2018:" for c in s2[1:])
+    oa = [c for c in tr.calls if c["host"] == "api.openalex.org"]
+    cites = [c for c in oa if c["params"].get("filter", "").startswith("cites:")]
+    assert len(cites) == 1 and set(cites[0]["params"]["filter"].split(",")[0][6:].split("|")) == {"W100", "W700"}
+    assert "referenced_works" in cites[0]["params"]["select"]
+    assert [c["path"] for c in oa if c["path"].startswith("/works/")] == ["/works/doi:10.48550/arxiv.2402.00001"]
+    assert o["params"]["s2_year_filter"] == {"publicationDateOrYear": "2018:", "local_check": True}
+    titles = [c["title"] for c in o["candidates"]]
+    assert titles == ["Citing widgets with context", "Citing widgets in OpenAlex", "Newer widgets in six languages",
+                      "Another citing work"]
+    assert o["sources"]["openalex"]["allowance_from"] == "estimate" and "degraded" not in o
+
+
+def test_newer_s2_unknown_seed_gets_no_citations_call(fx, monkeypatch):
+    import lit_fakes
+
+    corpus, tr = fx["corpus"], fx["tr"]
+    x100 = _newer_setup(corpus, "nu")
+    monkeypatch.delitem(lit_fakes.S2P["papers"], "f" * 40)  # S2 does not know seed A
+    tr.calls.clear()
+    rc, o, _ = _cli("session", "newer", "--source", "s2", "--session", "nu", "--corpus", corpus)
+    assert rc == 0 and o["params"]["s2_year_filter"] is None
+    paths = [c["path"] for c in tr.calls]
+    assert paths == ["/graph/v1/paper/batch", f"/graph/v1/paper/{'a' * 40}/citations"]
+    assert o["sources"]["s2"]["status"] == "ok" and o["sources"]["openalex"]["ran"] is False
+
+
+def test_newer_openalex_truncation_note_without_key(fx, monkeypatch):
+    from paperparse_ext.lit import sources as SRC
+
+    corpus = fx["corpus"]
+    _newer_setup(corpus, "nt")
+    monkeypatch.setattr(SRC, "OA_PER_PAGE", 2)
+    rc, o, _ = _cli("session", "newer", "--per-seed", "2", "--source", "openalex", "--session", "nt",
+                    "--corpus", corpus)
+    assert rc == 0 and any(d.startswith("openalex: 2 of 3 citing works read (no OPENALEX_API_KEY")
+                           for d in o["degraded"])
+
+
+def test_newer_s2_key_refused_403_is_a_degraded_note(fx, monkeypatch):
+    corpus, tr = fx["corpus"], fx["tr"]
+    monkeypatch.setattr(X, "CREDENTIALS", Credentials({"S2_API_KEY": FAKE_S2}))
+    _newer_setup(corpus, "n403")
+    tr.calls.clear()
+    tr.fail["api.semanticscholar.org"] = [403]
+    rc, o, err = _cli("session", "newer", "--source", "s2", "--session", "n403", "--corpus", corpus)
+    s2 = [c for c in tr.calls if c["host"] == "api.semanticscholar.org"]
+    assert rc == 0 and o["sources"]["s2"]["auth"] == "keyless_after_403" and o["sources"]["s2"]["status"] == "ok"
+    assert s2[0]["headers"].get("x-api-key") == FAKE_S2 and all("x-api-key" not in c["headers"] for c in s2[1:])
+    assert any("403" in d and "without the key" in d for d in o["degraded"])
+    assert FAKE_S2 not in json.dumps(o) + err
+
+
+def test_lookup_echoes_the_server_budget(fx):
+    corpus, tr = fx["corpus"], fx["tr"]
+    _start(corpus, "bud")
+    tr.oa_headers = {"X-RateLimit-Limit": "10000", "X-RateLimit-Remaining": "7500", "X-RateLimit-Reset": "40000"}
+    rc, o, _ = _cli("session", "lookup", "widgets", "--source", "openalex", "--session", "bud", "--corpus", corpus)
+    st = o["sources"]["openalex"]
+    assert rc == 0 and st["allowance_from"] == "server" and st["cap_usd"] == 0.1 and st["used_usd"] == 0.025
+    assert [c["path"] for c in tr.calls] == ["/rate-limit", "/works"] and st["requests"] == 2
+    tr.oa_headers["X-RateLimit-Remaining"] = "1900"
+    tr.calls.clear()
+    rc, o, _ = _cli("session", "lookup", "gadgets", "--source", "openalex", "--session", "bud", "--corpus", corpus)
+    assert rc == 5 and o["error"]["sources"]["openalex"]["status"] == "allowance_exhausted"
+    assert [c["path"] for c in tr.calls] == ["/rate-limit"]  # the sync saw 19 %: the search was not sent

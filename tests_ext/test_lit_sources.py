@@ -130,3 +130,127 @@ def test_unexpected_container_is_reported(env):
     with pytest.raises(ProviderError) as ei:
         s2(env).search("widgets")
     assert ei.value.status == 400
+
+
+# --- PKG-20261128-190: batching, provider year filter ------------------------------------------------
+
+def test_select_fields():
+    from paperparse_ext.lit import sources as SRC
+    assert "display_name" not in SRC.OPENALEX_SELECT.split(",") and "title" in SRC.OPENALEX_SELECT.split(",")
+    assert openalex_record({"id": "https://openalex.org/W9", "display_name": "Only a display name"})["title"] == \
+        "Only a display name"  # the parser still reads it when present
+
+
+def test_s2_batch_size_shrinks_for_heavy_fields():
+    from paperparse_ext.lit.sources import S2_FIELDS, s2_batch_size
+    assert s2_batch_size("paperId,title,year") == 500
+    assert s2_batch_size(S2_FIELDS) == 200  # abstract
+    assert s2_batch_size("title,citations.title,citations.year") == 10
+    assert s2_batch_size("title,embedding.specter_v2") == 100
+
+
+def test_s2_batch_chunks_nulls_and_order(env):
+    _, _, tr, _ = env
+    src = s2(env, Credentials())
+    ids = ["ARXIV:2301.01234"] + [f"DOI:10.9999/none-{i}" for i in range(420)] + [B, "ARXIV:2301.01234"]
+    out = src.batch(ids)
+    posts = [c for c in tr.calls if c["method"] == "POST"]
+    assert [len(c["body"]["ids"]) for c in posts] == [200, 200, 22]  # duplicates sent once; abstract → 200
+    assert all(c["path"] == "/graph/v1/paper/batch" and c["params"]["fields"].endswith(",openAccessPdf")
+               for c in posts)
+    assert len(out) == len(ids) and out[0]["ids"]["s2"] == A and out[-1]["ids"]["s2"] == A
+    assert out[-2]["ids"]["s2"] == B and all(r is None for r in out[1:-2])
+    assert all(c["t"] is not None for c in posts) and len(tr.calls) == 3
+
+
+def test_s2_batch_400_is_retried_id_by_id_and_bad_shapes_raise(env):
+    _, _, tr, _ = env
+    src = s2(env, Credentials())
+    tr.fail["api.semanticscholar.org"] = [(400, {}, b'{"error": "bad"}'), (400, {}, b"{}")]
+    out = src.batch(["NOPE:x", "ARXIV:2301.01234", B])  # the second 400 answers the lone NOPE:x
+    assert [c["method"] for c in tr.calls] == ["POST", "GET", "GET", "GET"]
+    assert out[0] is None and out[1]["ids"]["s2"] == A and out[2]["ids"]["s2"] == B
+    tr.fail["api.semanticscholar.org"] = [(200, {}, b'[null]')]
+    with pytest.raises(ProviderError) as ei:
+        src.batch([A, C])
+    assert ei.value.status == "unexpected_response"
+
+
+def test_s2_lookup_many(env):
+    _, _, tr, _ = env
+    src = s2(env, Credentials())
+    one = src.lookup_many([("arxiv", "2301.01234")])
+    assert one[0]["ids"]["s2"] == A and tr.calls[-1]["method"] == "GET"
+    many = src.lookup_many([("arxiv", "2301.01234"), ("openalex", "W1"), ("doi", "10.1000/gadget"),
+                            ("doi", "10.1000/none")])
+    assert [r and r["ids"]["s2"] for r in many] == [A, None, B, None]
+    assert tr.calls[-1]["method"] == "POST" and tr.calls[-1]["body"] == {
+        "ids": ["ARXIV:2301.01234", "DOI:10.1000/gadget", "DOI:10.1000/none"]}
+
+
+def test_s2_citations_year_filter(env):
+    _, _, tr, _ = env
+    src = s2(env, Credentials())
+    src.citing("s2", A, limit=5000, year_from=2024)
+    p = tr.calls[-1]["params"]
+    assert p["publicationDateOrYear"] == "2024:" and p["limit"] == "1000"
+    src.citing("s2", A, limit=5)
+    assert "publicationDateOrYear" not in tr.calls[-1]["params"]
+
+
+def test_openalex_resolve_in_one_or_filter(env):
+    _, _, tr, _ = env
+    src = oa(env)
+    got = src.resolve([("doi", "10.1000/GADGET"), ("arxiv", "2301.01234"), ("doi", "10.1000/nothing")])
+    assert got == {("doi", "10.1000/GADGET"): "W200", ("arxiv", "2301.01234"): "W100"}
+    assert len(tr.calls) == 1 and tr.calls[0]["path"] == "/works"
+    p = tr.calls[0]["params"]
+    assert p["filter"] == ("doi:https://doi.org/10.1000/gadget|https://doi.org/10.48550/arxiv.2301.01234|"
+                           "https://doi.org/10.1000/nothing")
+    assert p["select"] == "id,doi" and p["per_page"] == "100" and "mailto" not in p
+    tr.calls.clear()
+    assert src.resolve([("arxiv", "2301.01234")]) == {("arxiv", "2301.01234"): "W100"}  # one value: free lookup
+    assert tr.calls[0]["path"] == "/works/doi:10.48550/arxiv.2301.01234"
+    tr.calls.clear()
+    src.resolve([("doi", "10.1000/a,b"), ("doi", "10.1000/old"), ("doi", "10.1000/gadget")])
+    assert [c["path"] for c in tr.calls] == ["/works/doi:10.1000/a,b", "/works"]  # a comma: looked up alone
+
+
+def test_openalex_resolve_chunks_at_100(env, monkeypatch):
+    from paperparse_ext.lit import sources as SRC
+    _, _, tr, _ = env
+    monkeypatch.setattr(SRC, "OA_OR_MAX", 2)
+    oa(env).resolve([("doi", f"10.1000/x{i}") for i in range(5)])
+    assert [c["params"]["filter"].count("|") + 1 for c in tr.calls] == [2, 2, 1]
+
+
+def test_openalex_citing_many_attributes_locally(env):
+    _, _, tr, _ = env
+    by, info = oa(env).citing_many(["W100", "W700"], per_work=25, year_from=2020)
+    assert len(tr.calls) == 1
+    p = tr.calls[0]["params"]
+    assert p["filter"] == "cites:W100|W700,from_publication_date:2020-01-01" and p["per_page"] == "50"
+    assert p["select"].endswith(",referenced_works") and p["sort"] == "publication_date:desc" and "cursor" not in p
+    assert [r["ids"]["openalex"] for r in by["W100"]] == ["W400", "W500"]
+    assert [r["ids"]["openalex"] for r in by["W700"]] == ["W600", "W400"]
+    assert info == {"calls": 1, "read": 3, "count": 3, "truncated": False}
+    by, _ = oa(env).citing_many(["W100", "W700"], per_work=1)
+    assert [r["ids"]["openalex"] for r in by["W100"]] == ["W400"] and len(by["W700"]) == 1  # per seed
+
+
+def test_openalex_citing_many_shared_page_truncation_and_cursor(env, monkeypatch):
+    from paperparse_ext.lit import sources as SRC
+    _, _, tr, _ = env
+    monkeypatch.setattr(SRC, "OA_PER_PAGE", 2)
+    by, info = oa(env, Credentials()).citing_many(["W100", "W700"], per_work=2)  # no key: one page
+    assert len(tr.calls) == 1 and info["truncated"] and (info["read"], info["count"]) == (2, 3)
+    assert [r["ids"]["openalex"] for r in by["W100"]] == ["W400"]
+    tr.calls.clear()
+    by, info = oa(env, Credentials({"OPENALEX_API_KEY": "k"})).citing_many(["W100", "W700"], per_work=2, paged=True)
+    assert [c["params"].get("cursor") for c in tr.calls] == ["*", "2"]
+    assert [r["ids"]["openalex"] for r in by["W100"]] == ["W400", "W500"] and not info["truncated"]
+    monkeypatch.setattr(SRC, "OA_MAX_PAGES", 1)
+    tr.calls.clear()
+    by, info = oa(env, Credentials({"OPENALEX_API_KEY": "k"})).citing_many(["W100", "W700"], per_work=2, paged=True,
+                                                                           year_from=2001)
+    assert len(tr.calls) == 1 and info["truncated"]
