@@ -143,6 +143,18 @@ class Catalog(Protocol):
 
     def counts(self) -> dict: ...
 
+    # provider cache and usage
+    def cache_get(self, provider: str, key_sha256: str) -> dict | None:
+        """``{request, fetched_at, status, body}`` or None."""
+
+    def cache_put(self, provider: str, key_sha256: str, request: str, status: int, body: str,
+                  fetched_at: str) -> None: ...
+
+    def usage(self, provider: str, day: str) -> dict:
+        """``{requests, cost_units}`` of one UTC day (zeros when nothing was counted)."""
+
+    def add_usage(self, provider: str, day: str, requests: int, cost_units: float) -> None: ...
+
 
 class SqliteCatalog:
     def __init__(self, path: str | Path):
@@ -340,6 +352,28 @@ class SqliteCatalog:
         if (w["abstract"] or "").strip():
             return "abstract"
         return "nothing"
+
+    # provider cache and usage
+    def cache_get(self, provider: str, key_sha256: str) -> dict | None:
+        r = self.conn.execute("SELECT request, fetched_at, status, body FROM provider_cache "
+                              "WHERE provider = ? AND key_sha256 = ?", (provider, key_sha256)).fetchone()
+        return None if r is None else dict(r)
+
+    def cache_put(self, provider: str, key_sha256: str, request: str, status: int, body: str,
+                  fetched_at: str) -> None:
+        self.conn.execute("INSERT OR REPLACE INTO provider_cache(provider, key_sha256, request, fetched_at, status, "
+                          "body) VALUES (?,?,?,?,?,?)", (provider, key_sha256, request, fetched_at, status, body))
+
+    def usage(self, provider: str, day: str) -> dict:
+        r = self.conn.execute("SELECT requests, cost_units FROM provider_usage WHERE provider = ? AND day = ?",
+                              (provider, day)).fetchone()
+        return {"requests": r[0], "cost_units": r[1]} if r else {"requests": 0, "cost_units": 0.0}
+
+    def add_usage(self, provider: str, day: str, requests: int, cost_units: float) -> None:
+        self.conn.execute(
+            "INSERT INTO provider_usage(provider, day, requests, cost_units) VALUES (?,?,?,?) "
+            "ON CONFLICT(provider, day) DO UPDATE SET requests = requests + excluded.requests, "
+            "cost_units = cost_units + excluded.cost_units", (provider, day, int(requests), float(cost_units)))
 
 
 def open_catalog(path: str | Path) -> SqliteCatalog:

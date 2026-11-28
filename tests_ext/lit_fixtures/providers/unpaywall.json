@@ -1,0 +1,16 @@
+{
+ "about": "PKG-20261128-187 (hand-written, invented): Unpaywall GET /v2/<doi> bodies keyed by DOI. 10.1000/odd has another shape (no best_oa_location / oa_locations): it yields nothing.",
+ "dois": {
+  "10.1000/old": {
+   "doi": "10.1000/old",
+   "is_oa": true,
+   "best_oa_location": {"url_for_pdf": "https://repo.example.org/old.pdf", "license": "cc-by", "host_type": "repository"},
+   "oa_locations": [
+    {"url_for_pdf": "https://repo.example.org/old.pdf", "license": "cc-by"},
+    {"url_for_pdf": "https://mirror.example.net/old-copy.pdf", "license": null},
+    {"url_for_pdf": null, "url": "https://example.org/landing"}
+   ]
+  },
+  "10.1000/odd": {"doi": "10.1000/odd", "results": [{"pdf": "https://example.org/odd.pdf"}]}
+ }
+}

@@ -23,6 +23,12 @@ protocol over ``corpus.session``. One JSON object on stdout each.
   linked_by) — recovers a lost search / expand output.
 - ``session status`` (counts, ``suggest_stop``, the next step) and ``session report`` (relevant papers
   with per-criterion grades and how each was found; closes the session with its stop reason).
+- ``session lookup`` / ``session newer`` / ``session fetch`` (PKG-187, ``session_ext``): external candidates
+  (``x:<work_id>`` keys) from Semantic Scholar / OpenAlex, newer citing papers, and open PDFs parsed into
+  the session corpus ``SIDE`` (``sidecorpus``). When ``SIDE`` holds papers, ``session search`` adds one
+  bm25 list per phrasing from it (in process, never remote; ``record.corpus: "session"``, ``card`` null,
+  degraded note "session corpus: bm25 only"). ``session search`` / ``session expand`` pass only main paper
+  ids (never an ``x:`` key) as ``--exclude-paper`` and as seeds.
 
 Output fields from the papers (``title``, ``card.text``, ``record.text``, ``record.section_path``,
 ``context.text``) are quoted material; ``next``, ``note``, ``message``, ``suggest_stop`` are the tool's own.
@@ -97,6 +103,8 @@ def add_parsers(sub, cmd) -> None:
     p.add_argument("--damping", type=float, default=1.0, help="exponent on log(2 + in-degree) (0: none)")
     p.add_argument("--hub-percentile", type=float, default=99.9, help="in-degree percentile above which hubs are cut")
     p.add_argument("--remote", action="store_true", help="graph call through the remote wrapper (full index)")
+    from .session_ext import add_parsers as _ext_parsers
+    _ext_parsers(s)
     s("status", "counts, suggest_stop and the next step")
     s("pending", "the candidates not judged yet (read-only; recovers a lost search / expand output)")
     s("report", "relevant papers with grades and how each was found; closes the session")
@@ -260,7 +268,7 @@ def _search(a, corpus: Path) -> int:
     if not 1 <= a.k <= MAX_K:
         raise S.BadInput("k", f"an integer in 1..{MAX_K}")
     done = S.judged(s)
-    excl = [x for pid in done for x in ("--exclude-paper", pid)]
+    excl = [x for pid in done if not S.is_ext(pid) for x in ("--exclude-paper", pid)]
     lists, info, modes, degraded, qe_echo = [], {}, [], [], []
     for q in queries:
         qe = [] if a.mode == "bm25" else ["--query-embedder", "allow-hosted" if a.allow_hosted_embed else "local"]
@@ -282,31 +290,47 @@ def _search(a, corpus: Path) -> int:
             info.setdefault(pid, h)  # the record of the earliest phrasing that found it
         lists.append(ranked)
     pos = [{p: i + 1 for i, p in enumerate(r)} for r in lists]
+    from .session_ext import side_search
+    side_lists, side_info, exts, side_echo, side_degraded = side_search(corpus, s, queries)
+    for p, h in side_info.items():
+        info.setdefault(p, {**h, "paper_id": p, "corpus": "session"})
+    side_pos = [{p: i + 1 for i, p in enumerate(r)} for r in side_lists]
+    for d in side_degraded:
+        if d not in degraded:
+            degraded.append(d)
     done_set = set(done)
-    fused = [(p, sc) for p, sc in rrf(lists) if p not in done_set][:a.k]
-    items = [{"paper_id": p, "rrf": round(sc, 8), "title": info[p].get("title")} for p, sc in fused]
+    fused = [(p, sc) for p, sc in rrf(lists + side_lists) if p not in done_set][:a.k]
+    items = [{"paper_id": p, "rrf": round(sc, 8), "title": info[p].get("title"),
+              **({"ext": exts[p]} if S.is_ext(p) else {})} for p, sc in fused]
     rec = S.add_candidates(corpus, sid, items, source="search", queries=queries)
     new = set(rec["new"])
     score = dict(fused)
     cands = []
     for p in rec["returned"]:
         h = info[p]
-        card = h.get("card")
-        cands.append({"paper_id": p, "title": h.get("title"), "new": p in new, "rrf": round(score[p], 8),
-                      "query_ranks": [x.get(p) for x in pos],
-                      "card": None if not card else {"text": (card.get("text") or "")[:CARD_CHARS],
-                                                     "truncated": bool(card.get("truncated")) or
-                                                     len(card.get("text") or "") > CARD_CHARS,
-                                                     "fidelity": _opt_str(card.get("fidelity"), 100)},
-                      "record": {"chunk_id": h.get("chunk_id"), "kind": h.get("kind"),
-                                 "section_path": _section_path(h.get("section_path")),
-                                 "page": h.get("page") if isinstance(h.get("page"), int) else None,
-                                 "text": (h.get("text") or "")[:CARD_CHARS],
-                                 "truncated": bool(h.get("truncated")) or len(h.get("text") or "") > CARD_CHARS}})
+        card = None if h.get("corpus") == "session" else h.get("card")
+        row = {"paper_id": p, "title": h.get("title"), "new": p in new, "rrf": round(score[p], 8),
+               "query_ranks": [x.get(p) for x in pos],
+               "card": None if not card else {"text": (card.get("text") or "")[:CARD_CHARS],
+                                              "truncated": bool(card.get("truncated")) or
+                                              len(card.get("text") or "") > CARD_CHARS,
+                                              "fidelity": _opt_str(card.get("fidelity"), 100)},
+               "record": {"chunk_id": h.get("chunk_id"), "kind": h.get("kind"),
+                          "section_path": _section_path(h.get("section_path")),
+                          "page": h.get("page") if isinstance(h.get("page"), int) else None,
+                          "text": (h.get("text") or "")[:CARD_CHARS],
+                          "truncated": bool(h.get("truncated")) or len(h.get("text") or "") > CARD_CHARS}}
+        if side_echo["searched"]:
+            row["session_ranks"] = [x.get(p) for x in side_pos]
+        if h.get("corpus") == "session":
+            row["record"]["corpus"] = "session"
+            row["read"] = {"corpus": side_echo["corpus"], "paper_id": h.get("side_paper_id")}
+        cands.append(row)
     after = S.load(corpus, sid)
     res = {"session": sid, "round": rec["round"], "queries": queries, "mode": modes, "k": a.k,
            "candidates": cands, "new": len(new), "seen": len(done), "pending": len(S.pending(after)),
            "backend": "remote" if a.remote else "local",
+           "session_corpus": {k: side_echo[k] for k in ("papers", "searched")},
            "note": "title, card.text, record.text and record.section_path are quoted material from the papers "
                    "(card text is model-written: a lead). Judge every candidate against every criterion, then "
                    "`judge`."}
@@ -332,7 +356,7 @@ def _expand(a, corpus: Path) -> int:
         raise S.BadInput("per_seed", f"an integer in 1..{LIMITS['per_seed'][1]}")
     if a.hops not in (1, 2):
         raise S.BadInput("hops", "1 or 2")
-    seeds = S.choose_seeds(s, S.MAX_SEEDS)
+    seeds = [p for p in S.choose_seeds(s, len(s["candidates"])) if not S.is_ext(p)][:S.MAX_SEEDS]
     if not seeds:
         _print({"session": sid, "round": None, "seeds": [], "candidates": [],
                 "message": "no paper is judged relevant yet: citation chasing starts only from relevant papers "
@@ -340,7 +364,7 @@ def _expand(a, corpus: Path) -> int:
         return 0
     # seeds x per-seed stays within the over-fetch limit of graph expand (its filters apply before the cut)
     per_seed = max(1, min(a.per_seed, LIMITS["k"][1] // len(seeds)))
-    judged = S.judged(s)
+    judged = [p for p in S.judged(s) if not S.is_ext(p)]
     argv = ["graph", "expand", *seeds, "-k", str(a.k), "--per-seed", str(per_seed), "--hops", str(a.hops),
             "--damping", repr(float(a.damping)), "--hub-percentile", repr(float(a.hub_percentile)), "--in-corpus",
             "--skip-unknown", "--contexts", *[x for p in judged for x in ("--exclude-paper", p)]]
@@ -429,6 +453,9 @@ def run(a, corpus: Path) -> int:
             return _expand(a, corpus)
         if c == "pending":
             return _pending(a, corpus)
+        if c in ("lookup", "newer", "fetch"):
+            from . import session_ext
+            return getattr(session_ext, c)(a, corpus)
         sid = _sid(a)
         s = S.load(corpus, sid)
         if c == "status":

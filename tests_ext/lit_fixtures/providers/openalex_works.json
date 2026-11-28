@@ -1,0 +1,79 @@
+{
+ "about": "PKG-20261126-156: OpenAlex work objects (shape of GET /works/<id> with select=...,best_oa_location), keyed by W-id. Search returns search_order; citing returns citing_order.",
+ "search_order": ["W100", "W200", "W300"],
+ "citing_order": ["W400", "W500"],
+ "works": {
+  "W100": {
+   "id": "https://openalex.org/W100",
+   "doi": "https://doi.org/10.48550/arXiv.2301.01234",
+   "title": "Widgets from arXiv",
+   "display_name": "Widgets from arXiv",
+   "publication_year": 2023,
+   "authorships": [{"author": {"display_name": "Ada Lovelace"}}, {"author": {"display_name": "Charles Babbage"}}],
+   "primary_location": {"landing_page_url": "https://arxiv.org/abs/2301.01234", "source": {"display_name": "arXiv (Cornell University)"}},
+   "cited_by_count": 12,
+   "referenced_works": ["https://openalex.org/W200", "https://openalex.org/W300"],
+   "related_works": ["https://openalex.org/W200", "https://openalex.org/W300"],
+   "abstract_inverted_index": {"We": [0], "study": [1], "widgets.": [2]},
+   "open_access": {"is_oa": true, "oa_url": "https://arxiv.org/abs/2301.01234"},
+   "best_oa_location": {"pdf_url": "https://arxiv.org/pdf/2301.01234", "license": "cc-by", "is_oa": true},
+   "type": "preprint",
+   "topics": [],
+   "relevance_score": 51.2
+  },
+  "W200": {
+   "id": "https://openalex.org/W200",
+   "doi": "https://doi.org/10.1000/gadget",
+   "title": "Gadget theory",
+   "publication_year": 2019,
+   "authorships": [{"author": {"display_name": "Grace Hopper"}}],
+   "primary_location": {"source": {"display_name": "Journal of Gadgets"}},
+   "cited_by_count": 300,
+   "referenced_works": [],
+   "related_works": [],
+   "abstract_inverted_index": null,
+   "open_access": {"is_oa": false, "oa_url": null},
+   "best_oa_location": null,
+   "type": "article",
+   "relevance_score": 20.0
+  },
+  "W300": {
+   "id": "https://openalex.org/W300",
+   "doi": "https://doi.org/10.1000/old",
+   "title": "Old widgets",
+   "publication_year": 2001,
+   "authorships": [{"author": {"display_name": "Alan Turing"}}],
+   "primary_location": null,
+   "cited_by_count": 5,
+   "referenced_works": [],
+   "related_works": [],
+   "abstract_inverted_index": {"An": [0], "old": [1], "study.": [2]},
+   "open_access": {"is_oa": true, "oa_url": "https://example.org/old.pdf"},
+   "best_oa_location": {"pdf_url": "", "license": null},
+   "type": "article",
+   "relevance_score": 3.0
+  },
+  "W400": {
+   "id": "https://openalex.org/W400",
+   "doi": "https://doi.org/10.1000/citing",
+   "title": "Citing widgets in OpenAlex",
+   "publication_year": 2024,
+   "authorships": [{"author": {"display_name": "Edsger Dijkstra"}}],
+   "cited_by_count": 2,
+   "referenced_works": ["https://openalex.org/W100"],
+   "related_works": [],
+   "type": "article"
+  },
+  "W500": {
+   "id": "https://openalex.org/W500",
+   "doi": null,
+   "title": "Another citing work",
+   "publication_year": 2018,
+   "authorships": [],
+   "cited_by_count": 40,
+   "referenced_works": ["https://openalex.org/W100"],
+   "related_works": [],
+   "type": "article"
+  }
+ }
+}

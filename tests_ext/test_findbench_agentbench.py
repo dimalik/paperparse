@@ -195,3 +195,158 @@ def test_cli_errors_and_blind_guard(bench):
     with redirect_stderr(io.StringIO()), pytest.raises(SystemExit) as e:
         main(["agent-score", "--queries", str(bench["q"]), "--judgments", str(bench["j"])])
     assert e.value.code == 2  # neither --sessions nor --run
+
+
+# --- PKG-20261128-187: external candidates, by_source, G-AG-X ------------------------------------
+
+def _x(i, ids, sources=("s2",)):
+    wid = f"w{i:012x}"
+    return {"paper_id": f"x:{wid}", "sources": list(sources), "ext": {"work_id": wid, "year": 2025, "ids": ids}}
+
+
+GOOD = {"a": 2, "b": 2}
+
+
+def test_external_candidates_match_by_any_identifier(tmp_path):
+    corpus = tmp_path / "c"
+    q = _lines(tmp_path / "q.jsonl", [
+        {"qid": "e1", "gold": {"paper_ids": [], "ext_ids": ["arxiv:2501.00001"]}},
+        {"qid": "e2", "gold": {"paper_ids": ["g9"]}},
+    ])
+    j = _lines(tmp_path / "j.jsonl", [{"qid": "e2", "paper_id": "doi:10.1000/WIDGET", "grade": 2}])
+    for sid in ("e1", "e2"):
+        S.start(corpus, "need", CRIT, sid)
+        S.add_candidates(corpus, sid, [_x(1, {"arxiv": "2501.00001", "doi": "10.1000/widget"})], queries=["q"],
+                         kind="lookup")
+        S.judge(corpus, sid, [{"paper_id": "x:w000000000001", "judgments": GOOD}])
+    res = AB.agent_score(queries_path=q, judgments_path=j, sessions_dir=corpus / "sessions")
+    per = {r["qid"]: r for r in res["result"]["per_query"]}
+    assert per["e1"]["recall@50"] == 1.0 and per["e1"]["unjudged_all"] == 0  # the gold arXiv token
+    assert per["e2"]["recall@50"] == 0.5  # truth {g9, doi:10.1000/widget}; found by its DOI
+    assert per["e2"]["by_source"] == {"local": 0, "external": 1, "both": 0}
+    bad = _lines(tmp_path / "bad.jsonl", [{"qid": "e2", "paper_id": "isbn:12345", "grade": 2}])
+    with pytest.raises(ValueError, match="judgment line 1: unknown identifier scheme 'isbn'"):
+        AB.agent_score(queries_path=q, judgments_path=bad, sessions_dir=corpus / "sessions")
+    bad = _lines(tmp_path / "bad2.jsonl", [{"qid": "e2", "paper_id": "x:w000000000001", "grade": 2}])
+    with pytest.raises(ValueError, match="unknown identifier scheme 'x'"):
+        AB.agent_score(queries_path=q, judgments_path=bad, sessions_dir=corpus / "sessions")
+    bq = _lines(tmp_path / "bq.jsonl", [{"qid": "e1", "gold": {"paper_ids": [], "ext_ids": ["arxiv:nonsense"]}}])
+    with pytest.raises(ValueError, match="gold.ext_ids"):
+        AB.agent_score(queries_path=bq, judgments_path=j, sessions_dir=corpus / "sessions")
+
+
+def test_by_source_hand_computed(tmp_path):
+    corpus = tmp_path / "c"
+    q = _lines(tmp_path / "q.jsonl", [{"qid": "s1", "gold": {"paper_ids": ["g", "p"], "ext_ids": ["doi:10.1000/x"]}},
+                                      {"qid": "s2", "gold": {"paper_ids": ["h"]}}])
+    j = _lines(tmp_path / "j.jsonl", [])
+    S.start(corpus, "need", CRIT, "s1")
+    S.add_candidates(corpus, "s1", [{"paper_id": "g"}, {"paper_id": "p"}, {"paper_id": "n"}], source="search",
+                     queries=["q"])
+    S.add_candidates(corpus, "s1", [_x(1, {"doi": "10.1000/x"}, ("s2", "openalex")), {"paper_id": "p", "sources": ["s2"]}],
+                     queries=["q"], kind="lookup")
+    S.judge(corpus, "s1", [{"paper_id": k, "judgments": GOOD} for k in ("g", "p", "x:w000000000001")]
+            + [{"paper_id": "n", "judgments": {"a": 0, "b": 0}}])
+    res = AB.agent_score(queries_path=q, judgments_path=j, sessions_dir=corpus / "sessions")
+    r = res["result"]
+    s1 = r["per_query"][0]
+    assert s1["by_source"] == {"local": 1, "external": 1, "both": 1} and s1["recall@50"] == 1.0
+    assert s1["external_only_recall@50"] == pytest.approx(1 / 3)
+    assert r["by_source"] == {"local": 1, "external": 1, "both": 1}
+    assert r["external_only_recall@50"] == pytest.approx((1 / 3 + 0) / 2, abs=1e-6)  # s2 has no session: 0
+
+
+def _arms(tmp_path, n, c_finds_ext=True, extra_c=False):
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    qs = [{"qid": f"q{i:02d}", "gold": {"paper_ids": [f"g{i}"], "ext_ids": [f"arxiv:2501.{10000 + i}"]}}
+          for i in range(n)]
+    q = _lines(tmp_path / "q.jsonl", qs)
+    j = _lines(tmp_path / "j.jsonl", [])
+    pool = _lines(tmp_path / "pool.jsonl", [])
+    for arm in ("B", "C"):
+        corpus = tmp_path / arm
+        for i in range(n):
+            qid = f"q{i:02d}"
+            S.start(corpus, "need", CRIT, qid)
+            items = [{"paper_id": f"g{i}", "sources": ["search"]}] if arm == "C" or i < n // 2 else \
+                [{"paper_id": f"o{i}", "sources": ["search"]}]
+            S.add_candidates(corpus, qid, items, queries=["q"], kind="search")
+            grades = [{"paper_id": items[0]["paper_id"], "judgments": GOOD if items[0]["paper_id"].startswith("g")
+                       else {"a": 0, "b": 0}}]
+            if arm == "C" and c_finds_ext:
+                S.add_candidates(corpus, qid, [_x(i + 1, {"arxiv": f"2501.{10000 + i}"})], queries=["q"], kind="lookup")
+                grades.append({"paper_id": f"x:w{i + 1:012x}", "judgments": GOOD})
+            if arm == "C" and extra_c and i == 0:
+                S.add_candidates(corpus, qid, [{"paper_id": "unpooled", "sources": ["s2"]}], queries=["q2"],
+                                 kind="lookup")
+                grades.append({"paper_id": "unpooled", "judgments": {"a": 1, "b": 0}})
+            S.judge(corpus, qid, grades)
+    return ["--sessions", tmp_path / "C" / "sessions", "--baseline-sessions", tmp_path / "B" / "sessions",
+            "--queries", q, "--judgments", j, "--judged", pool]
+
+
+def test_gate_x_not_decided_below_20(tmp_path):
+    rc, o = _run("agent-score", *_arms(tmp_path, 19))
+    g = o["gate"]
+    assert rc == 0 and g["name"] == "G-AG-X" and g["decided"] is False and g["pass"] is False and g["n"] == 19
+    assert o["warnings"] == ["G-AG-X not decided: 19 scored queries (< 20)"]
+    rc, o = _run("agent-score", *_arms(tmp_path / "again", 19), "--gate")
+    assert rc == 4 and o["error"]["code"] == "gate_not_decided"
+
+
+def test_gate_x_passes_and_fails_at_20(tmp_path):
+    args = _arms(tmp_path / "pass", 20)
+    rc, o = _run("agent-score", *args)
+    g = o["gate"]
+    # B: half the queries find g_i (recall 1/2 each) -> 0.25; C: g_i and the arXiv token -> 1.0
+    assert rc == 0 and g["pass"] is True and g["decided"] is True and g["recall_delta"] == pytest.approx(0.75)
+    assert g["precision_delta"] == pytest.approx(0.1 - 0.025) and "warnings" not in o
+    assert o["result"]["external_only_recall@50"] == pytest.approx(0.5)
+    assert o["baseline"]["by_source"] == {"local": 10, "external": 0, "both": 0}
+    rc, o = _run("agent-score", *args, "--gate")
+    assert rc == 0
+    same = _arms(tmp_path / "same", 20, c_finds_ext=False)
+    # make arm C equal to arm B: score B against itself
+    same[1] = same[3]
+    rc, o = _run("agent-score", *same)
+    assert rc == 0 and o["gate"]["pass"] is False and o["gate"]["recall_delta"] == 0
+    assert o["warnings"][0].startswith("G-AG-X failed")
+    rc, o = _run("agent-score", *same, "--gate")
+    assert rc == 1 and "error" not in o
+
+
+def test_gate_x_invalid_on_an_incomplete_pool_or_missing_session(tmp_path):
+    args = _arms(tmp_path / "pool", 20, extra_c=True)
+    rc, o = _run("agent-score", *args)
+    assert rc == 0 and o["gate"]["invalid"] == "unjudged: B 0, C 1" and o["gate"]["decided"] is False
+    assert o["warnings"] == ["G-AG-X invalid: unjudged: B 0, C 1"]
+    rc, o = _run("agent-score", *args, "--gate")
+    assert rc == 4 and o["error"]["code"] == "gate_invalid"
+    args = _arms(tmp_path / "miss", 20)
+    import shutil
+    shutil.rmtree(tmp_path / "miss" / "B" / "sessions" / "q03")
+    rc, o = _run("agent-score", *args, "--gate")
+    assert rc == 4 and o["gate"]["invalid"] == "missing: B 1, C 0"
+
+
+def test_gate_x_options_are_checked(bench, tmp_path):
+    rc, o = _run("agent-score", "--sessions", bench["sessions"], "--queries", bench["q"], "--judgments", bench["j"],
+                 "--baseline-sessions", bench["sessions"])
+    assert rc == 2 and "--judged" in o["error"]["message"]
+    rc, o = _run("agent-score", "--sessions", bench["sessions"], "--queries", bench["q"], "--judgments", bench["j"],
+                 "--gate")
+    assert rc == 2 and "--baseline-sessions" in o["error"]["message"]
+    with redirect_stderr(io.StringIO()), pytest.raises(SystemExit):
+        main(["agent-score", "--sessions", str(bench["sessions"]), "--queries", str(bench["q"]), "--judgments",
+              str(bench["j"]), "--baseline-run", str(bench["base"]), "--baseline-sessions", str(bench["sessions"])])
+
+
+def test_g_ag_output_keys_unchanged(bench):
+    weak = _complete_bench(bench)
+    pool = bench["tmp"] / "pool.jsonl"
+    pool.write_text("".join(json.dumps(x) + "\n" for x in [{"qid": "q1", "paper_id": "x1"},
+                                                              {"qid": "q2", "paper_id": "h9"}]))
+    rc, o = _run("agent-score", "--sessions", bench["sessions"], "--queries", bench["q"], "--judgments", bench["j"],
+                 "--judged", pool, "--baseline-run", weak)
+    assert set(o["gate"]) == {"name", "recall_delta", "precision_delta", "rule", "pass", "invalid"}
+    assert o["gate"]["name"] == "G-AG" and "warnings" not in o

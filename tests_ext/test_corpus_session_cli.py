@@ -148,7 +148,7 @@ def test_expand_uses_relevant_seeds_skips_known_and_links(corpus):
     assert o["params"]["per_seed"] == 50 and o["params"]["damping"] == 1.0 and o["params"]["hops"] == 1
     s = S.load(corpus, "t-expand")
     assert s["candidates"][C]["sources"] == ["expand"] and s["candidates"][C]["linked_by"] == got[C]["linked_by"]
-    assert s["rounds"][-1] == {"n": 2, "queries": [], "new_candidates": [C], "seeds": [B]}
+    assert s["rounds"][-1] == {"n": 2, "kind": "expand", "queries": [], "new_candidates": [C], "seeds": [B]}
     _judge(corpus, "t-expand", {C: REL})
     rc, o = _cli("session", "expand", "--session", "t-expand", "--corpus", corpus)
     got = {c["paper_id"]: c for c in o["candidates"]}
@@ -391,13 +391,17 @@ def test_reference_commands_parse_with_the_real_parsers():
 
     text = REF.read_text(encoding="utf-8")
     assert not text.startswith("---")  # no frontmatter
-    assert len(text.splitlines()) <= 80
+    assert len(text.splitlines()) <= 120
     assert ".config" not in text and ".env" not in text and "openrouter" not in text.lower()
+    for word in ("literature.env", "S2_API_KEY", "UNPAYWALL_EMAIL", "OPENALEX_API_KEY", "Claude Code", "Codex",
+                 "Hermes"):  # no credential path or name, no harness name
+        assert word not in text, word
     cmds = _fenced_commands(text)
     names = {(c, *w[:2]) if w[0] == "session" else (c, w[0]) for c, w in cmds}
     assert names >= {("C", "session", "start"), ("C", "session", "search"), ("C", "judge"), ("C", "session", "expand"),
                      ("C", "session", "status"), ("C", "session", "report"), ("C", "session", "pending"),
-                     ("F", "agent-score")}
+                     ("F", "agent-score"), ("C", "session", "lookup"), ("C", "session", "newer"),
+                     ("C", "session", "fetch")}
     for c, words in cmds:
         if c == "C":
             a = cli._build().parse_args(words)  # raises on any unknown option or missing argument

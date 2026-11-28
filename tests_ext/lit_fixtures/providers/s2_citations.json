@@ -1,0 +1,13 @@
+{
+ "about": "PKG-20261128-187 (hand-written, invented): Semantic Scholar /graph/v1/paper/<id>/citations rows (data[].citingPaper, contexts), keyed by the id form the client sends (ARXIV:<id>, DOI:<doi>, or the raw paperId); papers are in s2_papers.json.",
+ "citations": {
+  "ARXIV:2402.00001": [
+   {"paper": "cccccccccccccccccccccccccccccccccccccccc", "isInfluential": false, "intents": ["background"],
+    "contexts": ["Alpha widgets [3] showed that Italian widgets are small."]}
+  ],
+  "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": [
+   {"paper": "cccccccccccccccccccccccccccccccccccccccc", "isInfluential": false, "intents": ["result"],
+    "contexts": ["As shown by the widget paper, widgets are small."]}
+  ]
+ }
+}

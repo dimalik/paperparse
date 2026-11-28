@@ -6,8 +6,8 @@ and how it judged each candidate, so the agent's context stays small and the run
 File ``<corpus>/sessions/<sid>/find.json`` (schema ``paperparse-find-session/1``)::
 
     {schema, need, criteria: [{id, text, must}],
-     rounds: [{n, queries, new_candidates, seeds}], seeds_tried,
-     candidates: {paper_id: {first_round, sources, rrf, judgments, verdict, title?, linked_by?}},
+     rounds: [{n, kind, queries, new_candidates, seeds}], seeds_tried, newer_tried, fetched,
+     candidates: {paper_id: {first_round, sources, rrf, judgments, verdict, title?, linked_by?, ext?}},
      stopped}
 
 - ``rounds[].queries``: the phrasings of a search round; ``[]`` for an expansion round.
@@ -15,8 +15,16 @@ File ``<corpus>/sessions/<sid>/find.json`` (schema ``paperparse-find-session/1``
   expansion round started from (``[]`` for a search round). A search or an expansion that brings no
   new candidate records no round (its unjudged rows are still returned). ``seeds_tried``: every seed an
   expansion was attempted from, round or not, so a dry batch rotates to other seeds next time.
-- Files written before ``seeds`` / ``seeds_tried`` existed are migrated on read (both default to ``[]``).
-- ``candidates[].sources``: ``search`` and / or ``expand``; ``rrf``: the fused score of the round
+- ``rounds[].kind`` (PKG-187): ``search`` | ``expand`` | ``lookup`` (Semantic Scholar / OpenAlex search)
+  | ``newer`` (forward citations from the providers). ``newer_tried``: every seed ``session newer``
+  started from; ``fetched``: the candidates whose PDF ``session fetch`` parsed into the session corpus.
+- Files written before ``seeds`` / ``seeds_tried`` / ``kind`` / ``newer_tried`` / ``fetched`` existed are
+  migrated on read (lists default to ``[]``; ``kind`` is ``search`` when the round has queries, else
+  ``expand``).
+- Candidate keys: a paper of the main index is its ``paper_id``; any other (external) work is
+  ``x:<work_id>`` of the session corpus's catalog and carries ``ext: {work_id, year, ids}`` (exactly on
+  ``x:`` keys; the key never changes, also after the work was merged or parsed).
+- ``candidates[].sources``: ``search``, ``expand``, ``s2``, ``openalex``; ``rrf``: the fused score of the round
   that showed the paper (the best one; ``None`` for a paper reached only by citation);
   ``judgments``: ``{criterion_id: 0 | 1 | 2}``; ``verdict``: ``relevant`` | ``partial`` | ``out`` |
   ``None`` (not judged yet). ``title`` (as the command showed it) and ``linked_by`` (the seeds that link
@@ -28,8 +36,9 @@ Verdict rule (computed, never asked): ``relevant`` when every ``must`` criterion
 mean over all criteria is ≥ 1.0; ``partial`` when some criterion is ≥ 1; else ``out``.
 
 Stop rule (``stop_state``; the agent decides): ``suggest_stop`` when nothing is pending and the last
-round that had new candidates produced none judged ``relevant`` (``last_round_no_relevant``), or
-``MAX_ROUNDS`` rounds were done, or ``MAX_JUDGED`` candidates were judged.
+round that had new candidates produced none judged ``relevant`` (``last_round_no_relevant``, any kind),
+or ``MAX_ROUNDS`` ``search`` / ``expand`` rounds were done (``lookup`` / ``newer`` rounds do not count),
+or ``MAX_JUDGED`` candidates were judged.
 
 Every read validates the file (``validate``: key set, types, criteria, round / candidate references,
 verdicts); a broken file is a ``BadSession`` (exit 2) naming the field.
@@ -53,7 +62,8 @@ from pathlib import Path
 __all__ = ["SCHEMA", "MAX_ROUNDS", "MAX_JUDGED", "MAX_CRITERIA", "MAX_SEEDS", "SessionError", "SessionNotFound",
            "BadInput", "session_path", "start", "load", "add_candidates", "judge", "verdict", "mean_grade",
            "relevant", "pending", "judged", "stop_state", "summary", "report", "mark_stopped", "check_sid",
-           "parse_judgments", "validate", "BadSession", "pending_view", "choose_seeds", "note_seeds"]
+           "parse_judgments", "validate", "BadSession", "pending_view", "choose_seeds", "note_seeds",
+           "SOURCES", "KINDS", "is_ext", "ext_ref", "ext_tokens", "note_newer", "add_fetched", "LOCAL_KINDS"]
 
 SCHEMA = "paperparse-find-session/1"
 MAX_ROUNDS = 5
@@ -61,14 +71,50 @@ MAX_JUDGED = 150
 MAX_CRITERIA = 6
 MAX_SEEDS = 20
 MAX_TEXT = 2000  # a need or a criterion's text
-SOURCES = ("search", "expand")
+SOURCES = ("search", "expand", "s2", "openalex")
+KINDS = ("search", "expand", "lookup", "newer")
+LOCAL_KINDS = ("search", "expand")  # the rounds MAX_ROUNDS counts
+REF_ORDER = ("arxiv", "doi", "s2", "openalex", "acl")
 VERDICTS = ("relevant", "partial", "out")
 _SID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,79}")
 _CID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,31}")
-KEYS = frozenset({"schema", "need", "criteria", "rounds", "candidates", "stopped", "seeds_tried"})
-ROUND_KEYS = frozenset({"n", "queries", "new_candidates", "seeds"})
+KEYS = frozenset({"schema", "need", "criteria", "rounds", "candidates", "stopped", "seeds_tried", "newer_tried",
+                  "fetched"})
+ROUND_KEYS = frozenset({"n", "kind", "queries", "new_candidates", "seeds"})
 CAND_KEYS = frozenset({"first_round", "sources", "rrf", "judgments", "verdict"})
-CAND_OPTIONAL = frozenset({"title", "linked_by"})
+CAND_OPTIONAL = frozenset({"title", "linked_by", "ext"})
+EXT_KEYS = frozenset({"work_id", "year", "ids"})
+
+
+def is_ext(key) -> bool:
+    """An external candidate key (``x:<work_id>``)."""
+    return isinstance(key, str) and key.startswith("x:")
+
+
+def ext_ref(key: str, cand: dict) -> str:
+    """R14: an ``x:`` candidate's first identifier in the order arxiv, doi, s2, openalex, acl, written
+    ``scheme:value`` (normalised by ``lit.ids``); without any identifier the key itself."""
+    from ..lit.ids import norm_ident
+
+    ids = (cand.get("ext") or {}).get("ids") or {}
+    for s in REF_ORDER:
+        v = norm_ident(s, ids.get(s)) if ids.get(s) else None
+        if v:
+            return f"{s}:{v}"
+    return key
+
+
+def ext_tokens(cand: dict) -> list[str]:
+    """Every identifier of an ``x:`` candidate as ``scheme:value`` (normalised), ``REF_ORDER`` first."""
+    from ..lit.ids import SCHEMES, norm_ident
+
+    ids = (cand.get("ext") or {}).get("ids") or {}
+    out = []
+    for s in (*REF_ORDER, *[x for x in SCHEMES if x not in REF_ORDER]):
+        v = norm_ident(s, ids.get(s)) if ids.get(s) else None
+        if v:
+            out.append(f"{s}:{v}")
+    return out
 
 
 class SessionError(Exception):
@@ -164,12 +210,16 @@ def validate(s, **extra) -> dict:
         bad("file", "not a JSON object")
     if s.get("schema") != SCHEMA:
         bad("schema", f"expected {SCHEMA!r}")
-    # migration on read: files from before seeds / seeds_tried
+    # migration on read: files from before seeds / seeds_tried (PKG-183) and kind / newer_tried / fetched
     s.setdefault("seeds_tried", [])
+    s.setdefault("newer_tried", [])
+    s.setdefault("fetched", [])
     if isinstance(s.get("rounds"), list):
         for r in s["rounds"]:
             if isinstance(r, dict):
                 r.setdefault("seeds", [])
+                if "kind" not in r:
+                    r["kind"] = "search" if r.get("queries") else "expand"
     for k in sorted(KEYS - set(s)):
         bad(k, "missing")
     for k in sorted(set(s) - KEYS):
@@ -195,6 +245,8 @@ def validate(s, **extra) -> dict:
             bad(f, f"an object with exactly {sorted(ROUND_KEYS)}")
         if r["n"] != i + 1 or not _is_int(r["n"]):
             bad(f"{f}.n", f"must be {i + 1}")
+        if r["kind"] not in KINDS:
+            bad(f"{f}.kind", f"one of {KINDS}")
         for k in ("queries", "new_candidates", "seeds"):
             if not (isinstance(r[k], list) and (not r[k] or _str_list(r[k]))):
                 bad(f"{f}.{k}", "a list of non-empty strings")
@@ -226,11 +278,34 @@ def validate(s, **extra) -> dict:
             bad(f"{f}.title", "a string")
         if "linked_by" in c and not (isinstance(c["linked_by"], list) and all(isinstance(x, dict) for x in c["linked_by"])):
             bad(f"{f}.linked_by", "a list of objects")
-    if not (isinstance(s["seeds_tried"], list) and (not s["seeds_tried"] or _str_list(s["seeds_tried"]))):
-        bad("seeds_tried", "a list of paper ids")
+        _check_ext(p, c, f, bad)
+    for k in ("seeds_tried", "newer_tried", "fetched"):
+        if not (isinstance(s[k], list) and (not s[k] or _str_list(s[k]))):
+            bad(k, "a list of paper ids")
+    for p in s["fetched"]:
+        if p not in cands:
+            bad("fetched", f"{p!r} is not a candidate")
     if s["stopped"] is not None and not isinstance(s["stopped"], dict):
         bad("stopped", "null or an object")
     return s
+
+
+def _check_ext(p: str, c: dict, f: str, bad) -> None:
+    from ..lit.ids import WORK_ID_RE
+
+    if not is_ext(p):
+        if "ext" in c:
+            bad(f"{f}.ext", "only an external (x:) candidate carries ext")
+        return
+    e = c.get("ext")
+    if not isinstance(e, dict) or set(e) != EXT_KEYS:
+        bad(f"{f}.ext", f"an x: candidate carries ext {{{', '.join(sorted(EXT_KEYS))}}}")
+    if not (isinstance(e["work_id"], str) and WORK_ID_RE.fullmatch(e["work_id"]) and p == "x:" + e["work_id"]):
+        bad(f"{f}.ext.work_id", "a work id equal to the key without 'x:'")
+    if e["year"] is not None and not _is_int(e["year"]):
+        bad(f"{f}.ext.year", "an integer or null")
+    if not (isinstance(e["ids"], dict) and all(isinstance(k, str) and isinstance(v, str) for k, v in e["ids"].items())):
+        bad(f"{f}.ext.ids", "an object of strings")
 
 
 @contextmanager
@@ -301,7 +376,7 @@ def start(corpus: Path, need: str, criteria, sid: str | None = None) -> dict:
     sid = check_sid(sid) if sid is not None else "f-" + uuid.uuid4().hex[:12]
     path = session_path(corpus, sid)
     s = {"schema": SCHEMA, "need": need.strip(), "criteria": crit, "rounds": [], "candidates": {}, "stopped": None,
-         "seeds_tried": []}
+         "seeds_tried": [], "newer_tried": [], "fetched": []}
     with _locked(path):
         if path.exists():
             raise SessionError(f"find session {sid!r} exists ({path}); choose another --session", session=sid)
@@ -311,15 +386,26 @@ def start(corpus: Path, need: str, criteria, sid: str | None = None) -> dict:
 
 # --- candidates -----------------------------------------------------------------------------------
 
-def add_candidates(corpus: Path, sid: str, items: list[dict], *, source: str, queries: list[str],
-                   seeds: list[str] | None = None) -> dict:
-    """Record one round. ``items``: ``[{paper_id, rrf?, title?, linked_by?}]`` in the round's order.
-    Papers judged in the meantime are dropped from the round's output (``returned``); papers already in
-    the session gain ``source`` and keep their first round. ``seeds``: an expansion's seeds (always
+def add_candidates(corpus: Path, sid: str, items: list[dict], *, source: str | None = None, queries: list[str],
+                   seeds: list[str] | None = None, kind: str | None = None) -> dict:
+    """Record one round. ``items``: ``[{paper_id, rrf?, title?, linked_by?, sources?, ext?}]`` in the
+    round's order (``sources``: the item's own sources, else ``[source]``; ``ext``: required for an ``x:``
+    key). Papers judged in the meantime are dropped from the round's output (``returned``); papers already
+    in the session gain the sources and keep their first round. ``kind``: the round's kind (default
+    ``search`` for source ``search``, else ``expand``). ``seeds``: the round's seeds (an expansion's are
     added to ``seeds_tried``). A call that brings no new candidate records no round (``round`` None;
     ``returned`` still lists the unjudged papers it showed). Returns ``{round, new, returned}``."""
-    if source not in SOURCES:
+    if source is not None and source not in SOURCES:
         raise ValueError(f"source must be one of {SOURCES}")
+    kind = kind or ("search" if source == "search" else "expand")
+    if kind not in KINDS:
+        raise ValueError(f"kind must be one of {KINDS}")
+    for it in items:
+        srcs = it.get("sources") or ([source] if source else [])
+        if not srcs or any(x not in SOURCES for x in srcs):
+            raise ValueError(f"sources of {it.get('paper_id')!r} must be within {SOURCES}")
+        if is_ext(it["paper_id"]) != ("ext" in it):
+            raise ValueError(f"{it['paper_id']!r}: ext is given exactly for x: keys")
 
     def fn(s):
         n = len(s["rounds"]) + 1
@@ -327,18 +413,27 @@ def add_candidates(corpus: Path, sid: str, items: list[dict], *, source: str, qu
         new, returned = [], []
         for it in items:
             pid = it["paper_id"]
+            srcs = list(dict.fromkeys(it.get("sources") or [source]))
             c = cands.get(pid)
             if c is None:
-                c = cands[pid] = {"first_round": n, "sources": [source], "rrf": it.get("rrf"), "judgments": {},
+                c = cands[pid] = {"first_round": n, "sources": srcs, "rrf": it.get("rrf"), "judgments": {},
                                   "verdict": None}
                 if it.get("title"):
                     c["title"] = it["title"]
+                if "ext" in it:
+                    c["ext"] = it["ext"]
                 new.append(pid)
             else:
                 if c["verdict"] is not None:
                     continue  # judged meanwhile: never shown again
-                if source not in c["sources"]:
-                    c["sources"].append(source)
+                for x in srcs:
+                    if x not in c["sources"]:
+                        c["sources"].append(x)
+                if "ext" in it:  # identifiers learnt later (the key and work id never change)
+                    for k, v in it["ext"]["ids"].items():
+                        c["ext"]["ids"].setdefault(k, v)
+                    if c["ext"]["year"] is None:
+                        c["ext"]["year"] = it["ext"]["year"]
                 if it.get("rrf") is not None and (c.get("rrf") is None or it["rrf"] > c["rrf"]):
                     c["rrf"] = it["rrf"]
                 if it.get("title") and not c.get("title"):
@@ -349,12 +444,15 @@ def add_candidates(corpus: Path, sid: str, items: list[dict], *, source: str, qu
                     if x not in have:
                         have.append(x)
             returned.append(pid)
-        for p in seeds or []:
-            if p not in s["seeds_tried"]:
-                s["seeds_tried"].append(p)
+        tried = "newer_tried" if kind == "newer" else "seeds_tried"
+        if kind in ("expand", "newer"):
+            for p in seeds or []:
+                if p not in s[tried]:
+                    s[tried].append(p)
         if not new:
             return {"round": None, "new": [], "returned": returned}
-        s["rounds"].append({"n": n, "queries": list(queries), "new_candidates": new, "seeds": list(seeds or [])})
+        s["rounds"].append({"n": n, "kind": kind, "queries": list(queries), "new_candidates": new,
+                            "seeds": list(seeds or [])})
         s["stopped"] = None
         return {"round": n, "new": new, "returned": returned}
 
@@ -462,7 +560,7 @@ def pending(s: dict) -> list[str]:
 
 def choose_seeds(s: dict, limit: int = MAX_SEEDS) -> list[str]:
     """Relevant papers to expand from, best first; papers never used as seeds come before used ones."""
-    used = set(s["seeds_tried"]) | {p for r in s["rounds"] for p in r["seeds"]}
+    used = set(s["seeds_tried"]) | {p for r in s["rounds"] if r["kind"] == "expand" for p in r["seeds"]}
     rel = relevant(s)
     return ([p for p in rel if p not in used] + [p for p in rel if p in used])[:limit]
 
@@ -473,6 +571,25 @@ def note_seeds(corpus: Path, sid: str, seeds: list[str]) -> None:
         for p in seeds:
             if p not in s["seeds_tried"]:
                 s["seeds_tried"].append(p)
+    _update(corpus, sid, fn)
+
+
+def note_newer(corpus: Path, sid: str, seeds: list[str]) -> None:
+    """Add ``seeds`` to ``newer_tried`` (a ``session newer`` call, round or not)."""
+    def fn(s):
+        for p in seeds:
+            if p not in s["newer_tried"]:
+                s["newer_tried"].append(p)
+    _update(corpus, sid, fn)
+
+
+def add_fetched(corpus: Path, sid: str, key: str) -> None:
+    """Record that ``key``'s PDF was parsed into the session corpus."""
+    def fn(s):
+        if key not in s["candidates"]:
+            raise BadInput("key", f"{key!r} is not a candidate of this session")
+        if key not in s["fetched"]:
+            s["fetched"].append(key)
     _update(corpus, sid, fn)
 
 
@@ -498,7 +615,7 @@ def stop_state(s: dict) -> dict:
     if nothing_pending and last is not None and \
             not any(cands[p]["verdict"] == "relevant" for p in last["new_candidates"]):
         reasons.append("last_round_no_relevant")
-    if len(s["rounds"]) >= MAX_ROUNDS:
+    if sum(1 for r in s["rounds"] if r["kind"] in LOCAL_KINDS) >= MAX_ROUNDS:
         reasons.append("max_rounds")
     if len(judged(s)) >= MAX_JUDGED:
         reasons.append("max_judged")
@@ -522,9 +639,17 @@ def summary(s: dict, sid: str) -> dict:
     else:
         nxt = ("session expand (citations of the relevant papers), then a new session search with phrasings "
                "taken from the relevant papers")
+        kinds = {r["kind"] for r in s["rounds"]}
+        if "search" in kinds and "lookup" not in kinds:
+            nxt += "; session lookup (the same phrasings on Semantic Scholar / OpenAlex)"
+        if v["relevant"] and not set(relevant(s)) <= set(s["newer_tried"]):
+            nxt += "; session newer (newer papers citing the relevant ones)"
+    ext = {"lookup_rounds": sum(1 for r in s["rounds"] if r["kind"] == "lookup"),
+           "newer_rounds": sum(1 for r in s["rounds"] if r["kind"] == "newer"), "fetched": len(s["fetched"])}
     return {"session": sid, "need": s["need"], "criteria": s["criteria"], "rounds": len(s["rounds"]),
             "candidates": len(s["candidates"]), "judged": sum(v.values()), "pending": len(pend), **v, **st,
-            "limits": {"max_rounds": MAX_ROUNDS, "max_judged": MAX_JUDGED}, "stopped": s["stopped"], "next": nxt}
+            "limits": {"max_rounds": MAX_ROUNDS, "max_judged": MAX_JUDGED}, "external": ext,
+            "stopped": s["stopped"], "next": nxt}
 
 
 def mark_stopped(corpus: Path, sid: str) -> dict:
@@ -552,14 +677,18 @@ def report(s: dict, sid: str) -> dict:
     def row(pid):
         c = s["candidates"][pid]
         m = mean_grade(s["criteria"], c["judgments"])
-        return {"paper_id": pid, "title": c.get("title"), "verdict": c["verdict"], "grades": c["judgments"],
-                "mean": None if m is None else round(m, 4), "found_by": found(c)}
+        out = {"paper_id": pid, "title": c.get("title"), "verdict": c["verdict"], "grades": c["judgments"],
+               "mean": None if m is None else round(m, 4), "found_by": found(c)}
+        if is_ext(pid):
+            out["ids"] = c["ext"]["ids"]
+            out["ref"] = ext_ref(pid, c)
+        return out
 
     part = sorted((p for p, c in s["candidates"].items() if c["verdict"] == "partial"), key=lambda p: _rank_key(s, p))
     st = stop_state(s)
     return {"session": sid, "need": s["need"], "criteria": s["criteria"],
             "relevant": [row(p) for p in relevant(s)], "partial": [row(p) for p in part],
-            "rounds": [{"n": r["n"], "kind": "search" if r["queries"] else "expand", "queries": r["queries"],
+            "rounds": [{"n": r["n"], "kind": r["kind"], "queries": r["queries"],
                         "seeds": r["seeds"],
                         "new_candidates": len(r["new_candidates"]),
                         "relevant": sum(1 for p in r["new_candidates"]

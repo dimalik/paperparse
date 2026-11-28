@@ -30,6 +30,24 @@
   ``--baseline-run``) is incomplete: a paper of arm
   A's top 50 or of arm B's whole list was never judged (``unjudged: A n, B m``).
 
+External candidates (PKG-20261128-187):
+
+- An ``x:`` candidate of a session is scored under its ``ref`` (R14: its first identifier in the order
+  arxiv, doi, s2, openalex, acl, as ``scheme:value``; the key itself without one). ``--judgments``,
+  ``--judged`` and an optional ``gold.ext_ids`` list of a query line accept ``scheme:value`` tokens
+  (normalised with ``lit.ids.norm_ident``; an unknown scheme or an unreadable value is refused naming the
+  line). An ``x:`` candidate matches a gold or judged token by **any** of its identifiers.
+- Every session arm reports ``by_source``: for the truth papers in its top 50, how the candidate was found
+  — ``local`` (sources within ``search``, ``expand``), ``external`` (within ``s2``, ``openalex``), ``both``
+  — and ``external_only_recall@50`` = external / min(50, |truth|), mean over the scored queries.
+- ``--baseline-sessions DIR`` (exclusive with ``--baseline-run``; needs ``--sessions`` and ``--judged``):
+  arm B = the sessions of the protocol without external commands, arm C = ``--sessions``. Gate **G-AG-X**:
+  recall@50(C) − recall@50(B) ≥ ``GATE_X_RECALL`` and precision@20(C) − precision@20(B) ≥
+  ``GATE_X_PRECISION`` over the same scored queries; ``not decided`` below ``GATE_X_MIN_QUERIES`` scored
+  queries (each query counts as its own unit here: no split file is read); invalid on a missing session in
+  either arm or an incomplete pool (an unjudged pair is never grade 0). Advisory by default (exit 0, listed
+  under ``warnings``), blocking with ``--gate``.
+
 Every file is opened through ``sets_common.guard_path`` (blind sets are refused).
 """
 
@@ -39,12 +57,34 @@ import json
 from pathlib import Path
 
 __all__ = ["RECALL_K", "PRECISION_K", "GATE_RECALL", "GATE_PRECISION", "session_ranking", "load_sessions",
-           "load_run", "load_truth", "load_judged", "score_lists", "agent_score"]
+           "load_run", "load_truth", "load_judged", "score_lists", "agent_score", "norm_token", "GATE_X_RECALL",
+           "GATE_X_PRECISION", "GATE_X_MIN_QUERIES", "by_source"]
 
 RECALL_K = 50
 PRECISION_K = 20
 GATE_RECALL = 0.10
 GATE_PRECISION = -0.05
+GATE_X_RECALL = 0.05
+GATE_X_PRECISION = -0.05
+GATE_X_MIN_QUERIES = 20
+LOCAL_SOURCES = frozenset({"search", "expand"})
+EXTERNAL_SOURCES = frozenset({"s2", "openalex"})
+
+
+def norm_token(pid: str, where: str) -> str:
+    """A paper id as given, or a ``scheme:value`` token normalised (``ValueError`` naming ``where``)."""
+    from ..lit.ids import SCHEMES, norm_ident
+
+    if ":" not in pid:
+        return pid
+    scheme, _, value = pid.partition(":")
+    if scheme not in SCHEMES:
+        raise ValueError(f"{where}: unknown identifier scheme {scheme!r} in {pid!r} (schemes: {', '.join(SCHEMES)};"
+                         f" an x: key is session-local: write its identifier)")
+    v = norm_ident(scheme, value)
+    if not v:
+        raise ValueError(f"{where}: not a valid {scheme} identifier: {pid!r}")
+    return f"{scheme}:{v}"
 
 
 def session_ranking(s: dict) -> list[str]:
@@ -111,10 +151,7 @@ def load_truth(queries: list[dict], judgments: list[dict], min_grade: int = 2) -
     _queries(queries)
     truth = {}
     for q in queries:
-        g = (q.get("gold") or {}).get("paper_ids") or []
-        if not isinstance(g, list) or not all(isinstance(x, str) for x in g):
-            raise ValueError(f"query {q['qid']}: gold.paper_ids is not a list of ids")
-        truth[str(q["qid"])] = set(g)
+        truth[str(q["qid"])] = _gold(q)
     last: dict = {}
     for n, j in enumerate(judgments, 1):
         if not isinstance(j, dict):
@@ -122,6 +159,7 @@ def load_truth(queries: list[dict], judgments: list[dict], min_grade: int = 2) -
         qid, pid = str(j.get("qid")), j.get("paper_id")
         if not isinstance(pid, str) or not pid:
             raise ValueError(f"judgment line {n}: paper_id is not a non-empty string")
+        pid = norm_token(pid, f"judgment line {n}")
         if "relevant" in j:
             if not isinstance(j["relevant"], bool):
                 raise ValueError(f"judgment line {n}: relevant must be true or false, not {j['relevant']!r}")
@@ -139,14 +177,24 @@ def load_truth(queries: list[dict], judgments: list[dict], min_grade: int = 2) -
     return truth
 
 
+def _gold(q: dict) -> set:
+    g = (q.get("gold") or {}).get("paper_ids") or []
+    if not isinstance(g, list) or not all(isinstance(x, str) for x in g):
+        raise ValueError(f"query {q['qid']}: gold.paper_ids is not a list of ids")
+    x = (q.get("gold") or {}).get("ext_ids") or []
+    if not isinstance(x, list) or not all(isinstance(v, str) and ":" in v for v in x):
+        raise ValueError(f"query {q['qid']}: gold.ext_ids is not a list of scheme:value tokens")
+    return set(g) | {norm_token(v, f"query {q['qid']} gold.ext_ids") for v in x}
+
+
 def load_judged(queries: list[dict], judgments: list[dict], judged: list[dict] | None) -> dict[str, set]:
     """The judged pairs per query: gold ∪ judgment pairs ∪ the ``--judged`` pool."""
-    out = {str(q["qid"]): set((q.get("gold") or {}).get("paper_ids") or []) for q in queries}
+    out = {str(q["qid"]): _gold(q) for q in queries}
     for n, j in enumerate([*judgments, *(judged or [])], 1):
         if not isinstance(j, dict) or not isinstance(j.get("paper_id"), str):
             raise ValueError(f"judged line {n}: {{qid, paper_id}}")
         if str(j.get("qid")) in out:
-            out[str(j.get("qid"))].add(j["paper_id"])
+            out[str(j.get("qid"))].add(norm_token(j["paper_id"], f"judged line {n}"))
     return out
 
 
@@ -168,13 +216,54 @@ def score_lists(ranked: list[str], truth: set, judged: set | None = None) -> dic
     return out
 
 
+def _canon(s: dict, ranked: list[str], truth: set, judged: set) -> tuple[list[str], dict]:
+    """A session's ranked keys as scored names: a main paper id as is; an ``x:`` candidate as the first of
+    its identifiers that is a truth or judged token, else its ``ref``. Returns ``(names, {name: sources})``."""
+    from ..corpus.session import ext_ref, ext_tokens, is_ext
+
+    out, src = [], {}
+    for k in ranked:
+        c = s["candidates"][k]
+        name = k
+        if is_ext(k):
+            toks = ext_tokens(c)
+            name = next((t for t in toks if t in truth), None) or next((t for t in toks if t in judged), None) \
+                or ext_ref(k, c)
+        out.append(name)
+        src.setdefault(name, list(c["sources"]))
+    return out, src
+
+
+def by_source(names: list[str], sources: dict, truth: set) -> dict:
+    """``{local, external, both}`` over the truth papers in the top ``RECALL_K`` of a session list."""
+    out = {"local": 0, "external": 0, "both": 0}
+    for x in _dedupe(names)[:RECALL_K]:
+        if x not in truth:
+            continue
+        s = set(sources.get(x) or [])
+        if s <= LOCAL_SOURCES:
+            out["local"] += 1
+        elif s <= EXTERNAL_SOURCES:
+            out["external"] += 1
+        else:
+            out["both"] += 1
+    return out
+
+
 def _arm(lists: dict[str, list[str]], truth: dict[str, set], qids: list[str], judged: dict[str, set],
          sessions: dict | None = None) -> dict:
     per, missing = [], []
     for q in qids:
         if q not in lists:
             missing.append(q)
-        row = {"qid": q, "truth": len(truth[q]), **score_lists(lists.get(q, []), truth[q], judged[q])}
+        ranked, srcs = lists.get(q, []), None
+        if sessions is not None and q in sessions:
+            ranked, srcs = _canon(sessions[q], ranked, truth[q], judged[q])
+        row = {"qid": q, "truth": len(truth[q]), **score_lists(ranked, truth[q], judged[q])}
+        if sessions is not None:
+            bs = by_source(ranked, srcs or {}, truth[q])
+            row["by_source"] = bs
+            row["external_only_recall@50"] = bs["external"] / min(RECALL_K, len(truth[q]))
         if sessions is not None and q in sessions:
             s = sessions[q]
             row["rounds"] = len(s["rounds"])
@@ -191,18 +280,27 @@ def _arm(lists: dict[str, list[str]], truth: dict[str, set], qids: list[str], ju
     if sessions is not None:
         out["rounds_mean"] = mean("rounds")
         out["judged_mean"] = mean("judged")
+        out["by_source"] = {k: sum(r["by_source"][k] for r in per) for k in ("local", "external", "both")}
+        out["external_only_recall@50"] = mean("external_only_recall@50")
     return out
 
 
 def agent_score(*, queries_path: Path, judgments_path: Path, sessions_dir: Path | None = None,
                 run_path: Path | None = None, baseline_path: Path | None = None, min_grade: int = 2,
-                judged_path: Path | None = None) -> dict:
+                judged_path: Path | None = None, baseline_sessions_dir: Path | None = None,
+                gate_blocking: bool = False) -> dict:
     from .sets_common import read_jsonl
 
     if (sessions_dir is None) == (run_path is None):
         raise ValueError("give exactly one of --sessions and --run")
+    if baseline_path is not None and baseline_sessions_dir is not None:
+        raise ValueError("give at most one of --baseline-run and --baseline-sessions")
     if baseline_path is not None and judged_path is None:
         raise ValueError("--baseline-run needs --judged (the pooled pairs): the gate refuses an unchecked pool")
+    if baseline_sessions_dir is not None and (sessions_dir is None or judged_path is None):
+        raise ValueError("--baseline-sessions needs --sessions (arm C) and --judged (the pooled pairs)")
+    if gate_blocking and baseline_sessions_dir is None:
+        raise ValueError("--gate applies to G-AG-X (--baseline-sessions)")
     queries = read_jsonl(queries_path, skip_torn=False)
     judgments = read_jsonl(judgments_path, skip_torn=False) if judgments_path is not None else []
     pool = read_jsonl(judged_path, skip_torn=False) if judged_path is not None else None
@@ -244,4 +342,45 @@ def agent_score(*, queries_path: Path, judgments_path: Path, sessions_dir: Path 
         if why:
             gate["pass"], gate["invalid"] = False, "; ".join(why)
         res["gate"] = gate
+    if baseline_sessions_dir is not None:
+        bsess = load_sessions(baseline_sessions_dir)
+        base = _arm({sid: session_ranking(x) for sid, x in bsess.items()}, truth, qids, judged, bsess)
+        res["baseline"] = base
+        res["gate"] = _gate_x(res["result"], base, qids, gate_blocking)
+        if res["gate"]["warning"]:
+            res["warnings"] = [res["gate"]["warning"]]
     return res
+
+
+def _gate_x(c: dict, b: dict, qids: list[str], blocking: bool) -> dict:
+    """G-AG-X: arm C (external commands) against arm B (the PKG-183 protocol), both session arms."""
+    dr = None if c["recall@50"] is None or b["recall@50"] is None else round(c["recall@50"] - b["recall@50"], 6)
+    dp = None if c["precision@20"] is None or b["precision@20"] is None \
+        else round(c["precision@20"] - b["precision@20"], 6)
+    gate = {"name": "G-AG-X", "recall_delta": dr, "precision_delta": dp, "n": len(qids),
+            "min_queries": GATE_X_MIN_QUERIES,
+            "rule": f"recall@50 delta >= {GATE_X_RECALL} and precision@20 delta >= {GATE_X_PRECISION} "
+                    f"(arm C - arm B), at least {GATE_X_MIN_QUERIES} scored queries",
+            "advisory": not blocking, "decided": True, "invalid": None,
+            "pass": dr is not None and dp is not None and dr >= GATE_X_RECALL - 1e-12
+            and dp >= GATE_X_PRECISION - 1e-12}
+    why = []
+    if c["missing"] or b["missing"] or not qids:
+        why.append(f"missing: B {len(b['missing'])}, C {len(c['missing'])}" + ("" if qids else "; no scored query"))
+    ub = sum(x["unjudged_all"] for x in b["per_query"])
+    uc = sum(x["unjudged_all"] for x in c["per_query"])
+    if ub or uc:
+        why.append(f"unjudged: B {ub}, C {uc}")
+    if why:
+        gate["pass"], gate["invalid"], gate["decided"] = False, "; ".join(why), False
+    elif len(qids) < GATE_X_MIN_QUERIES:
+        gate["pass"], gate["decided"] = False, False
+    if gate["invalid"]:
+        gate["warning"] = f"G-AG-X invalid: {gate['invalid']}"
+    elif not gate["decided"]:
+        gate["warning"] = f"G-AG-X not decided: {len(qids)} scored queries (< {GATE_X_MIN_QUERIES})"
+    elif not gate["pass"]:
+        gate["warning"] = f"G-AG-X failed: recall delta {dr}, precision delta {dp}"
+    else:
+        gate["warning"] = None
+    return gate

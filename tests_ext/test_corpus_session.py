@@ -28,13 +28,16 @@ def test_round_trip_and_exact_field_set(tmp_path):
     res = _start(tmp_path)
     assert res["session"] == "s1" and (tmp_path / "sessions" / "s1" / "find.json").is_file()
     s = S.load(tmp_path, "s1")
-    assert set(s) == {"schema", "need", "criteria", "rounds", "candidates", "stopped", "seeds_tried"}
+    assert set(s) == {"schema", "need", "criteria", "rounds", "candidates", "stopped", "seeds_tried", "newer_tried",
+                      "fetched"}
+    assert s["newer_tried"] == [] and s["fetched"] == []
     assert s["schema"] == "paperparse-find-session/1" and s["stopped"] is None
     assert [set(c) for c in s["criteria"]] == [{"id", "text", "must"}] * 3 and s["criteria"][2]["must"] is False
     rec = S.add_candidates(tmp_path, "s1", _items("p1", "p2"), source="search", queries=["q one", "q two"])
     assert rec == {"round": 1, "new": ["p1", "p2"], "returned": ["p1", "p2"]}
     s = S.load(tmp_path, "s1")
-    assert s["rounds"] == [{"n": 1, "queries": ["q one", "q two"], "new_candidates": ["p1", "p2"], "seeds": []}]
+    assert s["rounds"] == [{"n": 1, "kind": "search", "queries": ["q one", "q two"], "new_candidates": ["p1", "p2"],
+                            "seeds": []}]
     c = s["candidates"]["p1"]
     assert set(c) == {"first_round", "sources", "rrf", "judgments", "verdict", "title"}
     assert c["first_round"] == 1 and c["sources"] == ["search"] and c["judgments"] == {} and c["verdict"] is None
@@ -45,7 +48,7 @@ def test_round_trip_and_exact_field_set(tmp_path):
     assert s["candidates"]["p3"]["sources"] == ["expand"] and s["candidates"]["p3"]["rrf"] is None
     assert s["candidates"]["p3"]["linked_by"] == [{"seed": "p1", "direction": "cites"}]
     assert s["candidates"]["p2"]["sources"] == ["search", "expand"] and s["candidates"]["p2"]["first_round"] == 1
-    assert s["rounds"][1] == {"n": 2, "queries": [], "new_candidates": ["p3"], "seeds": ["p1"]}
+    assert s["rounds"][1] == {"n": 2, "kind": "expand", "queries": [], "new_candidates": ["p3"], "seeds": ["p1"]}
     rec = S.add_candidates(tmp_path, "s1", [], source="expand", queries=[], seeds=["p2"])
     assert rec == {"round": None, "new": [], "returned": []} and len(S.load(tmp_path, "s1")["rounds"]) == 2
     rec = S.add_candidates(tmp_path, "s1", _items("p2"), source="search", queries=["again"])
@@ -343,3 +346,96 @@ def test_dry_expansions_rotate_through_more_than_20_relevant(tmp_path):
     assert len(second) == 20 and set(second[5:]) <= set(first)
     S.note_seeds(tmp_path, "s1", second[:5])  # e.g. a graph that knows none of them
     assert S.load(tmp_path, "s1")["seeds_tried"] == first + second[:5]
+
+
+# --- PKG-20261128-187: external candidates, round kinds, migration -------------------------------
+
+def _ext(i, ids=None):
+    wid = f"w{i:012x}"
+    return {"paper_id": f"x:{wid}", "title": f"External {i}", "ext": {"work_id": wid, "year": 2025, "ids": ids or {}}}
+
+
+def test_pkg183_files_load_with_kind_newer_tried_fetched(tmp_path):
+    from pathlib import Path
+
+    src = Path(__file__).parent / "session_fixtures" / "find-no-seeds.json"
+    p = S.session_path(tmp_path, "old183")
+    p.parent.mkdir(parents=True)
+    p.write_text(src.read_text())
+    s = S.load(tmp_path, "old183")
+    assert [r["kind"] for r in s["rounds"]] == ["search", "expand"]
+    assert s["newer_tried"] == [] and s["fetched"] == []
+    assert S.report(s, "old183")["rounds"][1]["kind"] == "expand"
+    S.add_candidates(tmp_path, "old183", [_ext(1)], source="openalex", queries=["q"], kind="lookup")
+    s2 = json.loads(p.read_text())
+    assert [r["kind"] for r in s2["rounds"]] == ["search", "expand", "lookup"] and s2["fetched"] == []
+
+
+def test_lookup_and_newer_rounds_do_not_count_for_max_rounds(tmp_path):
+    _start(tmp_path)
+    for r in range(5):
+        kind = "lookup" if r % 2 == 0 else "newer"
+        S.add_candidates(tmp_path, "s1", [{**_ext(r + 1), "sources": ["s2"]}], queries=[f"q{r}"] if kind == "lookup"
+                         else [], seeds=[], kind=kind)
+        _judge_all(tmp_path, "s1", [f"x:w{r + 1:012x}"], REL)
+    st = S.stop_state(S.load(tmp_path, "s1"))
+    assert st["suggest_stop"] is False and "max_rounds" not in st["stop_reasons"]
+    S.add_candidates(tmp_path, "s1", _items("late"), source="search", queries=["q"])
+    _judge_all(tmp_path, "s1", ["late"], {"topic": 0, "lang": 0, "data": 0})
+    st = S.stop_state(S.load(tmp_path, "s1"))
+    assert st["stop_reasons"] == ["last_round_no_relevant"]  # applies to every kind
+    sm = S.summary(S.load(tmp_path, "s1"), "s1")
+    assert sm["external"] == {"lookup_rounds": 3, "newer_rounds": 2, "fetched": 0}
+
+
+@pytest.mark.parametrize("mutate, field", [
+    (lambda s: s["candidates"]["a"].update(ext={"work_id": "w000000000001", "year": None, "ids": {}}),
+     "candidates.a.ext"),
+    (lambda s: s["candidates"]["x:w000000000001"].pop("ext"), "candidates.x:w000000000001.ext"),
+    (lambda s: s["candidates"]["x:w000000000001"]["ext"].update(work_id="w000000000002"),
+     "candidates.x:w000000000001.ext.work_id"),
+    (lambda s: s["candidates"]["x:w000000000001"]["ext"].update(ids={"doi": 5}), "candidates.x:w000000000001.ext.ids"),
+    (lambda s: s["rounds"][0].update(kind="web"), "rounds[0].kind"),
+    (lambda s: s.update(fetched=["nope"]), "fetched"),
+    (lambda s: s.update(newer_tried=[3]), "newer_tried"),
+])
+def test_validate_external_fields(tmp_path, mutate, field):
+    _start(tmp_path, "v")
+    S.add_candidates(tmp_path, "v", _items("a"), source="search", queries=["q"])
+    S.add_candidates(tmp_path, "v", [{**_ext(1), "sources": ["openalex"]}], queries=["q"], kind="lookup")
+    p = S.session_path(tmp_path, "v")
+    s = json.loads(p.read_text())
+    mutate(s)
+    p.write_text(json.dumps(s))
+    with pytest.raises(S.BadSession) as e:
+        S.load(tmp_path, "v")
+    assert e.value.extra["field"] == field
+
+
+def test_add_candidates_external_items_and_report_ref(tmp_path):
+    _start(tmp_path)
+    with pytest.raises(ValueError):
+        S.add_candidates(tmp_path, "s1", [{"paper_id": "x:w000000000001"}], source="s2", queries=["q"], kind="lookup")
+    with pytest.raises(ValueError):
+        S.add_candidates(tmp_path, "s1", [{"paper_id": "p", "sources": ["web"]}], queries=["q"], kind="lookup")
+    one = _ext(1, {"doi": "10.1000/X", "s2": "a" * 40})
+    S.add_candidates(tmp_path, "s1", [{**one, "sources": ["s2", "openalex"]}, {**_ext(2), "sources": ["s2"]}],
+                     queries=["q"], kind="lookup")
+    later = {**_ext(1, {"arxiv": "2501.00001"}), "sources": ["openalex"]}
+    S.add_candidates(tmp_path, "s1", [later], queries=[], seeds=["x:w000000000001"], kind="newer")
+    s = S.load(tmp_path, "s1")
+    c = s["candidates"]["x:w000000000001"]
+    assert c["sources"] == ["s2", "openalex"] and c["ext"]["ids"] == {"doi": "10.1000/X", "s2": "a" * 40,
+                                                                      "arxiv": "2501.00001"}
+    assert s["newer_tried"] == ["x:w000000000001"] and s["seeds_tried"] == []
+    assert S.ext_ref("x:w000000000001", c) == "arxiv:2501.00001"
+    assert S.ext_ref("x:w000000000002", s["candidates"]["x:w000000000002"]) == "x:w000000000002"
+    _judge_all(tmp_path, "s1", ["x:w000000000001"], REL)
+    rep = S.report(S.load(tmp_path, "s1"), "s1")
+    row = rep["relevant"][0]
+    assert row["ref"] == "arxiv:2501.00001" and row["ids"]["doi"] == "10.1000/X"
+    assert [r["kind"] for r in rep["rounds"]] == ["lookup"]
+    S.add_fetched(tmp_path, "s1", "x:w000000000001")
+    with pytest.raises(S.BadInput):
+        S.add_fetched(tmp_path, "s1", "x:w0000000000ff")
+    assert S.load(tmp_path, "s1")["fetched"] == ["x:w000000000001"]

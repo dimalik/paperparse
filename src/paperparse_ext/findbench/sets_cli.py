@@ -14,6 +14,9 @@
   recall@50 / precision@20 of find sessions (or a run file) against gold ∪ pooled judgments; with a
   baseline run, gate G-AG (exit 1 when it fails; exit 4 ``gate_invalid`` when an arm misses a query or,
   with ``--judged``, the pool is incomplete). PKG-20261127-183, ``findbench.agentbench``.
+  ``--baseline-sessions DIR [--gate]`` (PKG-20261128-187): gate G-AG-X of external candidates, arm C
+  (``--sessions``) against arm B (sessions without external commands); advisory (exit 0, ``warnings``)
+  unless ``--gate`` (exit 1 failed, exit 4 ``gate_invalid`` / ``gate_not_decided``).
 
 One JSON object on stdout; messages on stderr. Exit codes: 0 ok, 1 gate failed, 2 usage / bad sheet,
 3 not found, 5 service down.
@@ -62,7 +65,11 @@ def _parser() -> argparse.ArgumentParser:
     ag.add_argument("--judged", type=Path, metavar="FILE",
                     help="every pooled pair {qid, paper_id} sent to the judges (required with --baseline-run): "
                          "the gate refuses an incomplete pool")
-    ag.add_argument("--baseline-run", type=Path, metavar="FILE", help="arm A run lines: adds the G-AG gate")
+    base = ag.add_mutually_exclusive_group()
+    base.add_argument("--baseline-run", type=Path, metavar="FILE", help="arm A run lines: adds the G-AG gate")
+    base.add_argument("--baseline-sessions", type=Path, metavar="DIR",
+                      help="arm B sessions (no external commands): adds the advisory G-AG-X gate for --sessions")
+    ag.add_argument("--gate", action="store_true", help="make G-AG-X blocking (exit 1 / 4 instead of a warning)")
     ag.add_argument("--min-grade", type=int, default=2, choices=[1, 2], help="a judged grade >= this is relevant")
     return ap
 
@@ -148,7 +155,7 @@ def _agent_score(a) -> int:
     try:
         res = agent_score(queries_path=a.queries, judgments_path=a.judgments, sessions_dir=a.sessions,
                           run_path=a.run, baseline_path=a.baseline_run, min_grade=a.min_grade,
-                          judged_path=a.judged)
+                          judged_path=a.judged, baseline_sessions_dir=a.baseline_sessions, gate_blocking=a.gate)
     except FileNotFoundError as e:
         _print({"error": {"code": "not_found", "message": str(e)}})
         return 3
@@ -159,6 +166,17 @@ def _agent_score(a) -> int:
         _print({"error": {"code": "usage", "message": f"{type(e).__name__}: {e}"}})
         return 2
     gate = res.get("gate")
+    if gate and gate["name"] == "G-AG-X":
+        if gate["advisory"]:
+            _print(res)
+            return 0
+        if gate["invalid"] or not gate["decided"]:
+            code = "gate_invalid" if gate["invalid"] else "gate_not_decided"
+            res["error"] = {"code": code, "message": gate["warning"]}
+            _print(res)
+            return 4
+        _print(res)
+        return 0 if gate["pass"] else 1
     if gate and gate["invalid"]:
         res["error"] = {"code": "gate_invalid", "message": f"G-AG cannot be decided: {gate['invalid']}"}
         _print(res)
