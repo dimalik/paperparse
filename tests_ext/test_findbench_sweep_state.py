@@ -280,10 +280,15 @@ def test_new_judgments_or_another_judge_mode_reevaluate_a_final_sweep(idx, tmp_p
     k1 = S.load_state(idx)["sweeps"]["S-A"]["key"]
     SR.drive(idx, sweeps_file=f, where="L", judge="off", check_preflight=False)
     assert S.load_state(idx)["sweeps"]["S-A"]["key"] == k1
-    with (idx / "bench" / "judgments.jsonl").open("a") as fh:
+    with (idx / "bench" / "judgments.jsonl").open("a") as fh:  # another sweep's pair: this key is unchanged
         fh.write(json.dumps({"qid": "x", "chunk_id": "y", "grade": 1}) + "\n")
     SR.drive(idx, sweeps_file=f, where="L", judge="off", check_preflight=False)
-    assert S.load_state(idx)["sweeps"]["S-A"]["key"] != k1  # the judgments digest is part of the key
+    assert S.load_state(idx)["sweeps"]["S-A"]["key"] == k1
+    line = next(x for x in _lines(idx, "S-A:agg=max") if x["hits"])
+    with (idx / "bench" / "judgments.jsonl").open("a") as fh:  # one of its pooled pairs: the key changes
+        fh.write(json.dumps({"qid": line["qid"], "chunk_id": line["hits"][0]["chunk_id"], "grade": 1}) + "\n")
+    SR.drive(idx, sweeps_file=f, where="L", judge="off", check_preflight=False)
+    assert S.load_state(idx)["sweeps"]["S-A"]["key"] != k1
 
 
 # --- 9. re-check ------------------------------------------------------------------------------------

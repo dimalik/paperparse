@@ -304,8 +304,12 @@ def emit_config(cfg: dict, state: dict, template: dict, *, base: dict | None = N
         return x
     out = fill(copy.deepcopy(template))
     out["sweeps_sha256"] = cfg.get("sha256")
+    # build-specific first-stage tuning (ann_key, ef_search, nprobe) belongs to the pilot's builds: only the
+    # first-stage type travels; the full index's default build applies until its own S-N decides
     out["sweeps_adopted"] = {"values": copy.deepcopy(adopted),
-                             "params": copy.deepcopy((state.get("adopted") or {}).get("params") or {})}
+                             "params": {k: copy.deepcopy(v) for k, v in
+                                        ((state.get("adopted") or {}).get("params") or {}).items()
+                                        if k not in S.ANN_TUNED}}
     res = {}
     for s in cfg["sweeps"]:
         if not s.get("resweep_on_full"):

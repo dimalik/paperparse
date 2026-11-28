@@ -424,7 +424,7 @@
    "min_gain": 3,
    "where": "L",
    "est_gpu_hours": 0.0,
-   "note": "each switch toggled once around the current configuration; an addition is judged by the metric of the corresponding ladder keep gate (param_metrics), a removal is adopted when the default does not beat it by that gate's gain; equation_dense is an embedding setting (re-embed), not swept",
+   "note": "each switch toggled once around the current configuration; an addition is judged by the metric of the corresponding ladder keep gate (param_metrics), a removal is adopted when the default does not beat it by that gate's gain; equation_dense is an embedding setting (re-embed), not swept; iterated inside the sweep until no switch passes (each toggled at most once per run, ≤ 8 steps)",
    "param_metrics": {
     "kinds.section": {
      "metric": "primary_ndcg@10",
@@ -532,7 +532,8 @@
      "min_gain": 3,
      "gate": "G-KW2"
     }
-   }
+   },
+   "iterate": true
   },
   {
    "joint": false,

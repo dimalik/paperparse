@@ -56,6 +56,7 @@ __all__ = ["Services", "evaluate", "drive", "plan", "preflight", "hosted_estimat
 WHERE_RANK = {"L": 0, "Lg": 1, "S": 2}
 BYTES_MARGIN = 1 << 30
 EXIT_NOT_FOUND = 3
+RECHECK_PREFIX = "recheck:"
 TEST_SERVICES: dict | None = None   # tests: keyword overrides for ``Services`` inside the stage
 
 
@@ -212,7 +213,8 @@ def starting_state(root: Path, cfg: dict) -> tuple[dict, dict]:
     except (OSError, ValueError):
         return {"values": {}, "params": {}}, cfg
     sa = ic.get("sweeps_adopted") or {}
-    acc = {"values": dict(sa.get("values") or {}), "params": dict(sa.get("params") or {})}
+    acc = {"values": dict(sa.get("values") or {}),
+           "params": {k: v for k, v in (sa.get("params") or {}).items() if k not in S.ANN_TUNED}}
     res = ic.get("resweep") or {}
     if not res:
         return acc, cfg
@@ -445,8 +447,7 @@ class _Ctx:
         self.builds: list[dict] = []
         self.runs_dir = self.root / S.RUNS_DIR
         self.qdigest = _queries_digest(queries)
-        self.jdigest = _file_digest(self.root / "bench" / "judgments.jsonl",
-                                    self.root / "bench" / "judgments.human.jsonl")
+        self._judged = None  # all judgments, loaded once per evaluation (refreshed after judging)
 
 
 def _space(v: dict) -> str | None:
@@ -536,25 +537,28 @@ def _judge(ctx: _Ctx, names: Sequence[str]) -> dict:
     depths = {q["qid"]: 20 for q in ctx.queries if "core" in (q.get("_sets") or [])}
     pool = build_pool(tmp, ctx.queries, depth=5, depths=depths, judgments=ctx.root / "bench" / "judgments.jsonl")
     shutil.rmtree(tmp, ignore_errors=True)
+    from .judge import JudgeDown, JudgeSystematic
     stores = open_space_stores(ctx.root, {r["space"] for r in pool if r.get("space")})
     try:
         res = judge_pool(pool, ctx.store, ctx.root / "bench" / "judgments.jsonl", max_pairs=10 ** 9, endpoints=urls,
                          transport=ctx.services.judge_transport, log=ctx.services.log, stores=stores)
+    except (JudgeDown, JudgeSystematic) as e:  # the judgments so far are kept; the sweep waits (exit 5)
+        res = {"judged": None, "errors": 1, "down": f"{type(e).__name__}: {e}"}
     finally:
         for st in stores.values():
             st.close()
     refresh_manifest(ctx.root)
-    ctx.jdigest = _file_digest(ctx.root / "bench" / "judgments.jsonl", ctx.root / "bench" / "judgments.human.jsonl")
-    return {"pool": len(pool), **{k: res.get(k) for k in ("judged", "errors")}}
+    ctx._judged = None
+    return {"pool": len(pool), **{k: res.get(k) for k in ("judged", "errors", "down")}}
 
 
 def _evidence(ctx: _Ctx, names: Sequence[str]):
     """Scores of ``names`` with every judgment there is; coverage is always enforced (an unjudged pair is
     never grade 0)."""
     from .gates import Evidence
-    from .judge import load_all_judgments, load_runs
+    from .judge import load_runs
     runs = {k: v for k, v in load_runs(ctx.runs_dir).items() if k in set(names)}
-    ev = Evidence.load(ctx.root, ctx.queries, judged=load_all_judgments(ctx.root / "bench"), links=ctx.links,
+    ev = Evidence.load(ctx.root, ctx.queries, judged=_judged_all(ctx), links=ctx.links,
                        store=ctx.store, runs=runs, info=ctx.info, meta_path=ctx.runs_dir / "run-meta.json")
     return ev, runs
 
@@ -597,14 +601,21 @@ def _finish(rec: dict, sel: dict | None, adoption: dict | None, arms, judged_mod
     return rec
 
 
-def _not_final_judge(rec: dict, sel: dict, jm: str, note: dict | None) -> dict:
-    """C-rules PKG-186: a "not decided" caused by a missing judge or judge errors is never final."""
-    if sel.get("status") != "not decided":
-        return rec
+def _not_final_judge(rec: dict, sel: dict, jm: str, note: dict | None, *, required: bool = False) -> dict:
+    """C-rules PKG-186: any judge error makes the sweep pending; a "not decided" caused by a missing judge is never
+    final; held-out pools not fully judged wait while the judge is required."""
     errs = (note or {}).get("errors") or 0
-    if ("judged coverage" in (sel.get("why") or "") and jm != "judged") or errs:
-        return {**rec, "status": "pending", "servers": ["llm"],
-                "why": ("needs the judge: " if not errs else f"{errs} judge error(s): ") + (sel.get("why") or "")}
+    if errs or (note or {}).get("down"):
+        return {**rec, "status": "pending", "servers": ["llm"], "servers_up": [],
+                "why": f"{errs} judge error(s) ({(note or {}).get('down') or 'pairs not graded'}); rerun when the "
+                       f"judge answers"}
+    if sel.get("status") == "not decided" and "judged coverage" in (sel.get("why") or "") and jm != "judged":
+        return {**rec, "status": "pending", "servers": ["llm"], "servers_up": [],
+                "why": "needs the judge: " + (sel.get("why") or "")}
+    conf = (rec.get("adoption") or {}).get("confirmation") or ""
+    if required and "not fully judged" in conf:
+        return {**rec, "status": "pending", "servers": ["llm"], "servers_up": [],
+                "why": "held-out pools not fully judged (the judge is required): " + conf}
     return rec
 
 
@@ -645,13 +656,41 @@ def _variants_of(ctx: _Ctx, sweep: dict, base: dict, inv: dict, arms) -> tuple[l
     return kept, variants, notes
 
 
+def _judged_all(ctx: _Ctx) -> dict:
+    if ctx._judged is None:
+        from .judge import load_all_judgments
+        ctx._judged = load_all_judgments(ctx.root / "bench")
+    return ctx._judged
+
+
+def _pool_digest(ctx: _Ctx, names: Sequence[str]) -> str:
+    """The grades of this sweep's pooled pairs only (each arm's top 5, top 20 for G150, and the gold records):
+    a judgment of another sweep's pair never changes this sweep's key (C-rules PKG-186 delta)."""
+    from .judge import load_runs
+    runs = load_runs(ctx.runs_dir)
+    judged = _judged_all(ctx)
+    pairs = set()
+    for n in names:
+        for qid, line in (runs.get(n) or {}).items():
+            q = ctx.qmap.get(qid)
+            if q is None:
+                continue
+            depth = 20 if "core" in (q.get("_sets") or []) else 5
+            for h in line.get("hits", [])[:depth]:
+                pairs.add((qid, h.get("chunk_id")))
+            for cid in line.get("gold_chunk_ids") or (q.get("gold") or {}).get("chunk_ids") or []:
+                pairs.add((qid, cid))
+    return _key(grades=sorted((q, c, (judged.get(q) or {}).get(c)) for q, c in pairs))
+
+
 def _search_key(ctx: _Ctx, sweep: dict, base: dict, ref: dict, variants, jm: str) -> str:
     return _key(kind="search", sweep=S.sweep_sha256(sweep), base=base, ref=ref, split=ctx.split["sha256"],
-                queries=ctx.qdigest, judge=jm, judgments=ctx.jdigest, arms=_fingerprints(ctx, variants))
+                queries=ctx.qdigest, judge=jm, judgments=_pool_digest(ctx, [v["name"] for v in variants]),
+                arms=_fingerprints(ctx, variants))
 
 
 def _eval_search(ctx: _Ctx, sweep: dict, base: dict, inv: dict, acc: dict, *, fix=None, old: dict | None = None,
-                 pass_ref: dict | None = None) -> dict:
+                 pass_ref: dict | None = None, prefix: str = "") -> dict:
     """One search / index sweep (see the module notes)."""
     rec: dict = {"arms": [], "not_applicable": {}, "not_run": {}}
     if (sweep.get("requires") or {}).get("rerank") and not base.get("rerank"):
@@ -660,8 +699,10 @@ def _eval_search(ctx: _Ctx, sweep: dict, base: dict, inv: dict, acc: dict, *, fi
     state_like = {"adopted": {"values": pass_ref if pass_ref is not None else acc.get("values") or {}}}
     ref = S.reference_values(sweep, state_like, base)
     arms = S.expand(sweep, state_like, fix=fix, base=base)
-    if fix:
+    if fix is not None:
         arms = [a for a in arms if not a.get("comparison")]
+    for a in arms:  # a re-check runs under its own names: the walk's run files (and keys) are never touched
+        a["name"] = prefix + a["name"]
     if not ctx.services.allow_hosted:
         for a in [a for a in arms if a.get("comparison")]:
             rec["not_run"][a["name"]] = "hosted comparison arm: run with --allow-hosted (vectors made beforehand)"
@@ -718,7 +759,7 @@ def _eval_search(ctx: _Ctx, sweep: dict, base: dict, inv: dict, acc: dict, *, fi
     sel = S.select(sweep, ev, run_a + twins)
     adoption = S.confirm(sweep, sel, ev)
     rec = _finish(rec, sel, adoption, run_a, jm, sweep)
-    rec = _not_final_judge(rec, sel, jm, note)
+    rec = _not_final_judge(rec, sel, jm, note, required=ctx.services.judge == "require")
     for a in run_a:
         a.pop("variant", None)
     # the key after the run (artefacts and judgments may have been made by it)
@@ -866,6 +907,11 @@ def _eval_first_stage(ctx: _Ctx, sweep: dict, base: dict, inv: dict, acc: dict, 
                      "ann.hnsw.efSearch": c["ef_search"]})
     elif c["type"] == "ivfpq":
         vals.update({"ann.ivfpq.nlist": c["nlist"], "ann.ivfpq.m": c["m"], "ann.ivfpq.nprobe": c["nprobe"]})
+        grid_nl = list(sweep["params"].get("ann.ivfpq.nlist") or [])
+        if c["nlist"] not in grid_nl:  # clamped to this set's size: never emitted; the full build re-sweeps
+            dflt = sweep["default"].get("ann.ivfpq.nlist")  # around the design default (16 384) instead
+            vals["ann.ivfpq.nlist"] = dflt if dflt in grid_nl else (grid_nl[len(grid_nl) // 2] if grid_nl else None)
+            clamped["adopted_nlist"] = {"used_here": c["nlist"], "recorded": vals["ann.ivfpq.nlist"]}
     elif c["type"] == "binary":
         vals["ann.binary.rescore"] = c["rescore"]
     if "ann.rescore" in sweep["params"] and c["type"] != "binary":
@@ -899,7 +945,7 @@ def _eval_graph(ctx: _Ctx, sweep: dict, base: dict, inv: dict, acc: dict, old=No
     bv = dict(base, name=f"{sweep['id']}:base", target_from_query=True)
     jm = "gold"
     key = _key(kind="graph", sweep=S.sweep_sha256(sweep), base=base, split=ctx.split["sha256"], queries=ctx.qdigest,
-               judgments=ctx.jdigest, arms=_fingerprints(ctx, [bv]),
+               judgments=_pool_digest(ctx, [bv["name"]]), arms=_fingerprints(ctx, [bv]),
                graph=_file_digest(ctx.root / "refs" / "graph.npz"))
     if old is not None and old.get("key") == key and old.get("status") in S.FINAL:
         return {**old, "_current": True}
@@ -987,6 +1033,8 @@ def _run_one(ctx: _Ctx, sweep: dict, base: dict, inv: dict, acc: dict, old: dict
         return _eval_first_stage(ctx, sweep, base, inv, acc, old)
     if rule == "graph":
         return _eval_graph(ctx, sweep, base, inv, acc, old)
+    if sweep.get("iterate"):
+        return _iterate(ctx, sweep, base, inv, acc, old)
     rec = _eval_search(ctx, sweep, base, inv, acc, old=old if int(sweep.get("passes", 1)) == 1 else None)
     passes = int(sweep.get("passes", 1))
     if passes > 1:
@@ -1009,6 +1057,43 @@ def _run_one(ctx: _Ctx, sweep: dict, base: dict, inv: dict, acc: dict, old: dict
             return rec2
         rec["passes"] = [{k: rec.get(k) for k in ("status", "adopted_arm", "why")}]
     return rec
+
+
+MAX_ITERATE = 8
+
+
+def _iterate(ctx: _Ctx, sweep: dict, base: dict, inv: dict, acc: dict, old: dict | None) -> dict:
+    """S-T (ruling): adopt the first passing switch, then evaluate again around the new state with that switch held,
+    until no candidate passes; each switch toggled at most once per run, at most ``MAX_ITERATE`` steps."""
+    first = _eval_search(ctx, sweep, base, inv, acc, old=old)
+    if first.pop("_current", False):
+        return {**first, "_current": True}
+    if first.get("status") != "adopted":
+        return first
+    values = dict(first["adopted_values"])
+    ref0 = S.reference_values(sweep, {"adopted": {"values": acc.get("values") or {}}}, base)
+    held = {p: values[p] for p in sweep["params"] if S._canon(values[p]) != S._canon(ref0[p])}
+    steps = [{k: first.get(k) for k in ("adopted_arm", "why")}]
+    last = first
+    while len(steps) < MAX_ITERATE and len(held) < len(sweep["params"]):
+        base2 = apply_values(base, values, None, inv)
+        rec = _eval_search(ctx, sweep, base2, inv, acc, pass_ref=values, fix=dict(held))
+        if rec.get("status") not in S.FINAL:
+            return rec  # a later step cannot finish now: the sweep stays pending / failed (retried)
+        if rec.get("status") != "adopted":
+            break
+        new = {p: rec["adopted_values"][p] for p in sweep["params"]
+               if S._canon(rec["adopted_values"][p]) != S._canon(values[p])}
+        if not new:
+            break
+        values.update(new)
+        held.update(new)
+        steps.append({k: rec.get(k) for k in ("adopted_arm", "why")})
+        last = rec
+    out = dict(last)
+    out.update(status="adopted", adopted_values=values, adopted_arm=steps[-1]["adopted_arm"], steps=steps,
+               key=first["key"], why="; ".join(f"step {i + 1}: {st['adopted_arm']}" for i, st in enumerate(steps)))
+    return out
 
 
 def _walk(ctx: _Ctx, scope: set, services: Services) -> None:
@@ -1070,7 +1155,7 @@ def _recheck(ctx: _Ctx, services: Services) -> bool:
         prev = st["sweeps"].get(sid) or {}
         fix = {p: final["values"].get(p, sweep["default"][p]) for p in (sweep.get("recheck_fix") or [])}
         base, inv = base_variant(ctx.root, ctx.store, final)
-        rec = _eval_search(ctx, sweep, base, inv, final, fix=fix or None)
+        rec = _eval_search(ctx, sweep, base, inv, final, fix=fix, prefix=RECHECK_PREFIX)
         if rec.get("status") not in S.FINAL:
             out[sid] = {"status": "not run", "why": rec.get("why")}
             done = False
@@ -1394,71 +1479,102 @@ def preflight(root: Path, cfg: dict, *, where: str = "S", allow_hosted: bool = F
     return {"errors": errors, "warnings": warnings, "checks": checks}
 
 
+def _adopted_arm(root: Path) -> str | None:
+    """The dense arm the sweeps work on: the sweeps' adoption, else the ladder's choice."""
+    try:
+        v = (S.load_state(root).get("adopted") or {}).get("values") or {}
+        if v.get("embedder"):
+            return v["embedder"]
+        from .ladder import load_state
+        return (load_state(root).get("chosen") or {}).get("arm")
+    except Exception:  # noqa: BLE001 - no state: unknown
+        return None
+
+
 def _disk_estimate(root: Path, scope) -> int:
-    """Bytes the sweeps' artefacts may add, without those that exist: derived vector forms per expanded
-    (embedder, width, precision), binary codes, chunk-variant databases and vectors, lexical variant databases,
-    ann builds."""
+    """Bytes the sweeps' artefacts may add, without those that exist and counting each directory once: derived
+    vector forms per expanded (embedder, width, precision), binary codes, lexical variant databases, chunk-variant
+    shards, databases and vectors (the arm's own width; rows scaled by 400 / passage size and the overlap), and
+    ann builds (the adopted set's own rows and width)."""
     from paperparse_ext.corpus import models
     from paperparse_ext.corpus.vectors import slug
     root = Path(root)
     db = (root / "corpus.sqlite").stat().st_size if (root / "corpus.sqlite").is_file() else 0
-    rows: dict = {}
+    meta: dict = {}
     vdir = root / "vectors"
     for d in vdir.iterdir() if vdir.is_dir() else []:
         try:
             m = json.loads((d / "meta.json").read_text())
-            rows[d.name] = int(m.get("n") or 0)
+            meta[d.name] = (int(m.get("n") or 0), int(m.get("dim") or 0))
         except (OSError, ValueError):
             continue
-    n_any = max(rows.values()) if rows else 0
+    n_any = max((n for n, _ in meta.values()), default=0)
+    arm = _adopted_arm(root) or models.LOCAL_ARMS[0]
+    seen: set = set()
     total = 0
+
+    def add(key: str, nbytes: int, exists: bool):
+        nonlocal total
+        if key in seen or exists:
+            return
+        seen.add(key)
+        total += int(nbytes)
     for s in scope:
         p = s["params"]
         if "embedder" in p or "dims" in p or "precision" in p:
             for a in S.expand(s, {}):
                 v = a["values"]
-                mid = v.get("embedder")
+                mid = v.get("embedder", arm)
                 if not mid or not models.spec(mid).local:
                     continue
-                n = rows.get(slug(mid), n_any)
-                width = models.spec(mid).native_dim or 1024
+                n, width = meta.get(slug(mid), (n_any, models.spec(mid).native_dim or 1024))
+                width = width or models.spec(mid).native_dim or 1024
                 dims = v.get("dims")
                 dims = width if dims in (None, "native") or int(dims) >= width else int(dims)
                 prec = v.get("precision", "float16")
-                name = slug(mid) + (f"@{dims}" if dims != width else "") + (".i8" if prec == "int8" else "")
+                name = slug(mid) + (f"@{dims}" if dims != width else "")
                 if prec == "binary":
-                    total += 0 if (root / "ann" / name / "binary" / "sign").is_dir() else n * dims // 8
-                elif name != slug(mid) and not (vdir / name).is_dir():
-                    total += n * dims * 2
-        if p.get("tokenizer"):
-            for t in p["tokenizer"]:
-                nm = S.lex_variant_name(t)
-                if nm and not (root / f"corpus.{nm}.sqlite").is_file():
-                    total += db
+                    add(f"ann/{name}/binary", n * dims // 8, (root / "ann" / name / "binary" / "sign").is_dir())
+                    if name != slug(mid):
+                        add(f"vectors/{name}", n * dims * 2, (vdir / name).is_dir())
+                else:
+                    name += ".i8" if prec == "int8" else ""
+                    if name != slug(mid):
+                        add(f"vectors/{name}", n * dims * 2, (vdir / name).is_dir())
+        for t in p.get("tokenizer") or []:
+            nm = S.lex_variant_name(t)
+            if nm:
+                add(f"corpus.{nm}.sqlite", db, (root / f"corpus.{nm}.sqlite").is_file())
         if "chunk.max_tokens" in p:
+            n, width = meta.get(slug(arm), (n_any, models.spec(arm).native_dim or 1024))
+            width = width or models.spec(arm).native_dim or 1024
             for mt in p["chunk.max_tokens"]:
                 for ov in p.get("chunk.overlap") or [0.0]:
                     nm = S.chunk_variant_name(mt, ov)
                     if nm == "c400-o0":
                         continue
-                    if not (root / f"corpus.chunks.{nm}.sqlite").is_file():
-                        total += 2 * db  # chunk shards + its database
-                    for mid in models.LOCAL_ARMS[:1]:
-                        if not (vdir / f"{slug(mid)}+{nm}").is_dir():
-                            total += n_any * (models.spec(mid).native_dim or 1024) * 2
+                    scale = 400.0 / float(mt) * (1.0 + float(ov))
+                    add(f"chunks.{nm}", db * scale, (root / f"chunks.{nm}").is_dir())
+                    add(f"corpus.chunks.{nm}.sqlite", db * scale, (root / f"corpus.chunks.{nm}.sqlite").is_file())
+                    add(f"vectors/{slug(arm)}+{nm}", n * scale * width * 2, (vdir / f"{slug(arm)}+{nm}").is_dir())
         if s.get("rule") == "first_stage":
-            dim = 1024
+            n, dim = meta.get(slug(arm), (n_any, models.spec(arm).native_dim or 1024))
+            dim = dim or 1024
             for t in p.get("ann.type") or []:
-                nb = 1
                 if t == "hnsw":
-                    nb = len(p.get("ann.hnsw.M") or [1]) * len(p.get("ann.hnsw.efConstruction") or [1])
-                    per = dim + 2 * 32 * 4
+                    for m in p.get("ann.hnsw.M") or [32]:
+                        for efc in p.get("ann.hnsw.efConstruction") or [200]:
+                            key = f"M{m}-efc{efc}"
+                            add(f"ann/{slug(arm)}/hnsw/{key}", n * (dim + 2 * int(m) * 4),
+                                (root / "ann" / slug(arm) / "hnsw" / key).is_dir())
                 elif t == "ivfpq":
-                    nb = len(p.get("ann.ivfpq.nlist") or [1]) * len(p.get("ann.ivfpq.m") or [1])
-                    per = 128
+                    for nl in p.get("ann.ivfpq.nlist") or [16384]:
+                        for m in p.get("ann.ivfpq.m") or [128]:
+                            key = f"nlist{nl}-m{m}"
+                            add(f"ann/{slug(arm)}/ivfpq/{key}", n * int(m) + int(nl) * dim * 4,
+                                (root / "ann" / slug(arm) / "ivfpq" / key).is_dir())
                 else:
-                    per = dim // 8
-                total += n_any * per * nb
+                    add(f"ann/{slug(arm)}/binary", n * dim // 8, (root / "ann" / slug(arm) / "binary" / "sign").is_dir())
     return int(total)
 
 

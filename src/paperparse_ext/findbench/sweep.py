@@ -660,8 +660,10 @@ def _alt_test(sweep, ev, a: str, d: str) -> dict | None:
 
 
 def _must_not_lose(sweep, ev, a: str, d: str) -> tuple[dict, list]:
-    """``(losses, empty sets)``: the sets of ``must_not_lose`` losing more than their points (default 1), and the
-    entries with no counting selection query (reported, never a silent pass)."""
+    """``(losses, empty sets)``: the sets of ``must_not_lose`` losing more than their points (default 1) — or whose
+    pools are not fully judged for a judged metric (never decided on unjudged pairs) — and the entries with no
+    counting selection query (reported, never a silent pass)."""
+    from .gates import JUDGED_METRICS
     out, empty = {}, []
     for item in sweep["sets"].get("must_not_lose") or []:
         if isinstance(item, dict):
@@ -671,6 +673,9 @@ def _must_not_lose(sweep, ev, a: str, d: str) -> tuple[dict, list]:
         qids = _sets_qids(ev, sets, "select")
         if not qids:
             empty.append(f"{'+'.join(sets)}/{metric}")
+            continue
+        if metric in JUDGED_METRICS and ev.covered([a, d], qids) < 1.0:
+            out[f"{'+'.join(sets)}/{metric}"] = "pools not fully judged"
             continue
         c = ev.cmp(a, d, metric, qids)
         pts = float(item.get("points", MUST_NOT_LOSE_POINTS)) if isinstance(item, dict) else MUST_NOT_LOSE_POINTS
@@ -735,7 +740,10 @@ def test_candidate(sweep: dict, ev, arm: dict, default: dict) -> dict:
         if c.get("n") and c["diff"] < -pts * POINT - 1e-12:
             return {**res, "ok": False, "why": f"the bm25-only variant loses {c['diff']:+.4f}"}
     if sweep.get("human_sign"):
-        from .gates import _human_sign
+        from .gates import PAPER_SETS, RECORD_SETS, _human_sign
+        hq = ev.qids(RECORD_SETS, human=True) | ev.qids(PAPER_SETS, human=True)
+        if hq and ev.covered([a, d], hq) < 1.0:
+            return {**res, "ok": False, "why": "human-origin pools not fully judged (the sign is not decided)"}
         hs = _human_sign(ev, a, d)
         if hs["agrees"] is not True:
             return {**res, "ok": False, "why": "human-origin sign does not agree" if hs["agrees"] is False

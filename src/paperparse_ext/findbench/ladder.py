@@ -285,10 +285,13 @@ def _base(state: dict, inv: dict) -> dict:
     """The adopted configuration so far (``chosen``): the lists, kinds, arm, form and first stage."""
     c = state.get("chosen") or {}
     arm = c.get("arm")
+    # PKG-186: build-specific first-stage tuning (ann_key, ef_search, nprobe) is never carried into the base
     return {"arm": arm, "text_form": c.get("text_form") or "hdr", "first_stage": c.get("first_stage"),
             "lists": list(c.get("lists") or (["chunk-bm25", "chunk-dense"] if arm else ["chunk-bm25"])),
             "add_kinds": list(c.get("add_kinds") or []), "card_profile": c.get("card_profile"),
-            "agg": c.get("agg"), "params": dict(((inv.get("sweeps") or {}).get("adopted") or {}).get("params") or {})}
+            "agg": c.get("agg"), "params": {k: v for k, v in (((inv.get("sweeps") or {}).get("adopted") or {})
+                                                              .get("params") or {}).items()
+                                            if k not in ("ann_key", "ef_search", "nprobe")}}
 
 
 def _from_base(b: dict, name: str, step: int, **over) -> dict:
