@@ -337,7 +337,8 @@ def test_framework_code_is_hashed_and_manifests_record_git(tmp_path, monkeypatch
                 "refs": ({"stage_refs.py", "entry.py", "resolve.py", "mentions.py"},
                          ("CATALOG_FORMAT", "IDS_FORMAT", "INVENTORY_FORMAT", "REFS_FORMAT", "SHARD_FORMAT")),
                 "ann": ({"stage_ann.py"}, ("ANN_FORMAT", "VECTORS_FORMAT")),
-                "enrich": ({"stage_enrich.py"}, ()), "ctx": ({"stage_ctx.py"}, ())}
+                "enrich": ({"stage_enrich.py"}, ()), "ctx": ({"stage_ctx.py"}, ()),
+                "cards": ({"stage_cards.py"}, ("CARDS_FORMAT", "EMBED_FORMAT", "VECTORS_FORMAT"))}
     for s in stages.registry(reload=True):
         st = s.load()
         files = {p.name for p in st.code_files()}

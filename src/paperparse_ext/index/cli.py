@@ -114,10 +114,12 @@ def _build() -> argparse.ArgumentParser:
     p.add_argument("--adopt", action="store_true", help="meta: validate an existing meta/arxiv-meta.jsonl, no network")
     p.add_argument("--refetch-missing", action="store_true",
                    help="meta: ask again for ids whose cached single-id answer did not contain them")
-    p.add_argument("--model", metavar="ID", help="embed: the model id (corpus/models.py), e.g. qwen3-embedding-0.6b")
+    p.add_argument("--model", metavar="ID", help="embed: the model id (corpus/models.py), e.g. qwen3-embedding-0.6b; "
+                                                 "cards: embed the cards with this model (default index.json embedders)")
     p.add_argument("--text-form", metavar="FORM", help="embed: the text form (default hdr = text_embed)")
     p.add_argument("--endpoint", action="append", metavar="URL",
-                   help="embed: an OpenAI-compatible base URL (repeatable; default: serve-model.sh <profile> status)")
+                   help="embed / cards: an OpenAI-compatible base URL (repeatable; default: serve-model.sh <profile> "
+                        "status)")
     p.add_argument("--max-usd", type=float, metavar="X", help="embed: the cap for a hosted comparison arm (required)")
     p.add_argument("--variant", metavar="NAME", help="build a variant named in index.json (lex_variants, chunk_variants); embed: the chunk set chunks.<NAME>/")
     p.add_argument("--types", metavar="T,T", help="ann: first stages to build and measure (hnsw,binary,ivfpq)")

@@ -23,7 +23,7 @@ from .schema import lang_norm, norm_term, profile_id, validate
 
 __all__ = ["INDEX_SCHEMA", "DB_NAME", "StoreError", "enrich_dir", "db_path", "load_doc", "load_aliases",
            "alias", "query_norm", "current_profile", "record_path", "compute", "put", "get", "records",
-           "rebuild", "use", "status", "facets", "papers", "facts", "FACET_KINDS"]
+           "rebuild", "use", "status", "facets", "papers", "facts", "FACET_KINDS", "facet_postings", "facet_rows", "facet_values"]
 
 INDEX_SCHEMA = "paperparse-enrich-index/1"
 DB_NAME = "enrich.sqlite"
@@ -385,5 +385,87 @@ def facts(corpus: Path, task=None, dataset=None, language=None, metric=None, pap
             d["is_own"] = None if d["is_own"] is None else bool(d["is_own"])
             out.append(d)
         return out
+    finally:
+        con.close()
+
+
+# ---------------------------------------------------------------- read-only lookups (PKG-178)
+
+def _open_ro(corpus: Path) -> sqlite3.Connection | None:
+    """``enrich.sqlite`` read-only (never created, never written); None when it does not exist."""
+    p = db_path(corpus)
+    if not p.is_file():
+        return None
+    con = sqlite3.connect(f"file:{p}?mode=ro", uri=True)
+    con.row_factory = sqlite3.Row
+    return con
+
+
+def facet_postings(corpus: Path, pairs, limit: int | None = None) -> dict | None:
+    """For ``(kind, value)`` pairs (query n-grams, as typed): the value in the form the index stores
+    (``query_norm``: normalised, alias applied) and the papers holding it. Returns ``{"profile_id",
+    "n_papers" (indexed records), "values": {(kind, value): {"norm", "name", "papers": [paper ids
+    sorted]}}}`` with only the pairs that match; ``limit`` caps the papers per value (None: all).
+    None when there is no ``enrich.sqlite``. Read-only."""
+    con = _open_ro(corpus)
+    if con is None:
+        return None
+    try:
+        aliases = load_aliases(corpus)
+        want: dict = {}
+        for kind, value in pairs:
+            n = query_norm(aliases, kind, value)
+            if n:
+                want.setdefault((kind, n), []).append((kind, value))
+        n_papers = con.execute("SELECT count(*) FROM enrichment").fetchone()[0]
+        out: dict = {}
+        keys = sorted(want)
+        for i in range(0, len(keys), 400):
+            part = keys[i:i + 400]
+            cond = " OR ".join("(kind = ? AND norm = ?)" for _ in part)
+            got: dict = {}
+            for r in con.execute(f"SELECT kind, norm, paper_id, name FROM facet WHERE {cond} "
+                                 "ORDER BY kind, norm, paper_id", [x for kn in part for x in kn]):
+                g = got.setdefault((r["kind"], r["norm"]), {"papers": [], "names": set()})
+                g["papers"].append(r["paper_id"])
+                if r["name"]:
+                    g["names"].add(r["name"])
+            for kn, g in got.items():
+                papers = sorted(set(g["papers"]))
+                if limit is not None:
+                    papers = papers[:max(0, int(limit))]
+                for pair in want[kn]:
+                    out[pair] = {"norm": kn[1], "name": min(g["names"]) if g["names"] else kn[1], "papers": papers,
+                                 "df": len(set(g["papers"]))}
+        return {"profile_id": current_profile(corpus), "n_papers": n_papers, "values": out}
+    finally:
+        con.close()
+
+
+def facet_rows(corpus: Path) -> int | None:
+    """Rows of the facet table (None: no ``enrich.sqlite``). Read-only."""
+    con = _open_ro(corpus)
+    if con is None:
+        return None
+    try:
+        return con.execute("SELECT count(*) FROM facet").fetchone()[0]
+    finally:
+        con.close()
+
+
+def facet_values(corpus: Path, kind: str, match: str | None = None, limit: int = 100) -> list[dict] | None:
+    """``facets`` without writing anything (``enrich.sqlite`` opened read-only); None when it does not exist."""
+    con = _open_ro(corpus)
+    if con is None:
+        return None
+    try:
+        sql = "SELECT norm, MIN(name) AS name, COUNT(DISTINCT paper_id) AS papers FROM facet WHERE kind=?"
+        args: list = [kind]
+        if match:
+            sql += " AND instr(norm, ?) > 0"
+            args.append(norm_term(match))
+        sql += " GROUP BY norm ORDER BY papers DESC, norm LIMIT ?"
+        args.append(max(1, min(int(limit), 32_000)))
+        return [dict(r) for r in con.execute(sql, args)]
     finally:
         con.close()

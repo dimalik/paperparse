@@ -3,7 +3,8 @@
 Maintenance: add, rebuild, index (PKG-148, explicit ``--db``), embed, spend. On a corpus with vector
 shards for the model (an index directory), ``embed`` writes the records that lack a current vector
 as a delta part of the shards, through the query-side embedder (a local endpoint first; PKG-174).
-Reads: list, search, get-paper, get-section, get-object, get-chunk.
+Reads: list, search, get-paper, get-section, get-object, get-chunk, facets (PKG-178).
+``search --lists A,B --target T --card-profile P --agg A`` fuses named lists (PKG-178, ``search.LISTS``).
 Citation graph (PKG-175): graph related | path | co-cited | coupled | ppr | expand | stats (``refs.tools``).
 Paid calls (embed, query embedding, rerank) share hard caps: $0.50 per command, $2 per month.
 Exit codes: 0 ok, 1 partial failure (add, rebuild, index), 2 usage, 3 not found.
@@ -21,7 +22,7 @@ from .bundle import AddError, add_paper, corpus_dir, db_path, rebuild
 from .chunker import chunk_paper
 from .db import index_paper, open_db
 from .read import CorpusError, get_chunk, get_object, get_paper, get_section, list_papers, open_index
-from .search import MODES, search
+from .search import LISTS, MODES, TARGETS, search
 from .spend import COMMAND_CAP, MONTH_CAP, Budget, default_ledger, month_spent
 
 __all__ = ["main"]
@@ -102,6 +103,18 @@ def _build() -> argparse.ArgumentParser:
     p.add_argument("--planner", choices=["auto", "off"], default="auto",
                    help="lexical query planner (auto: on from 200 000 records)")
     p.add_argument("--params", help="search parameters as a JSON object (sweep knobs; echoed in the output)")
+    p.add_argument("--lists", metavar="A,B", help=f"fuse these named lists ({', '.join(LISTS)})")
+    p.add_argument("--target", choices=TARGETS, help="group hits into units of this target")
+    p.add_argument("--card-profile", choices=["card0", "card1"], help="card lists: this card profile "
+                                                                       "(default card1 when built, else card0)")
+    p.add_argument("--agg", choices=["best", "max", "sum3", "mean3", "sumlog"],
+                   help="records -> unit inside one list (alias of params.agg; default best)")
+    p = cmd("facets", "facet values of one kind (model-written, grounded; from enrich.sqlite)")
+    p.add_argument("--kind", required=True, help="task, dataset, language, method, metric, model_family, keyword "
+                                                 "or paper_type")
+    p.add_argument("--match", help="only values containing this text (normalised)")
+    p.add_argument("--limit", type=int, default=100)
+    p.add_argument("--db", help="index file whose directory holds enrich.sqlite (default the corpus)")
     p = cmd("list", "papers in the corpus, newest first")
     p.add_argument("--match", help="title substring")
     p.add_argument("--limit", type=int, default=50)
@@ -449,7 +462,9 @@ def _search(a, corpus: Path) -> int:
         try:
             res = search(store, a.query, k=a.k, kinds=a.kinds, paper_id=a.paper, max_chars=a.max_chars,
                          mode=a.mode, embedder=emb, embedder_error=why, reranker=reranker, group=a.group,
-                         pool=max(1, a.pool), filters=filters, planner=a.planner, params=params)
+                         pool=max(1, a.pool), filters=filters, planner=a.planner, params=params,
+                         lists=[x.strip() for x in a.lists.split(",") if x.strip()] if a.lists else None,
+                         target=a.target, card_profile=a.card_profile, agg=a.agg)
         except ValueError as e:
             return _fail("usage", str(e), 2)
         if a.rerank is not None and reranker is None:
@@ -459,6 +474,19 @@ def _search(a, corpus: Path) -> int:
     finally:
         store.close()
     _print(res)
+    return 0
+
+
+def _facets(a, corpus: Path) -> int:
+    from ..enrich.store import FACET_KINDS, current_profile, facet_values
+    if a.kind not in FACET_KINDS:
+        return _fail("usage", f"unknown facet kind {a.kind!r}; known: {list(FACET_KINDS)}", 2)
+    root = Path(a.db).parent if a.db else corpus
+    vals = facet_values(root, a.kind, a.match, a.limit)
+    if vals is None:
+        return _fail("not_found", f"no enrich.sqlite in {root} (no enrich profile)", 3)
+    _print({"kind": a.kind, "match": a.match, "fidelity": f"enrich:{current_profile(root)}",
+            "note": "model-written facet values (grounded items), not paper text", "values": vals})
     return 0
 
 
@@ -481,6 +509,8 @@ def main(argv: list[str] | None = None) -> int:
             return _index(a, corpus)
         if a.cmd == "search":
             return _search(a, corpus)
+        if a.cmd == "facets":
+            return _facets(a, corpus)
         if a.cmd == "embed":
             return _embed_cmd(a, corpus)
         if a.cmd == "spend":

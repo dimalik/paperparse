@@ -96,7 +96,7 @@ def write_snapshot(index: Path, path: Path | None = None) -> Path:
     return path
 
 
-ALL_STAGES = ("inventory", "bundle", "meta", "identity", "refs", "chunk", "lex", "embed", "ann", "enrich")
+ALL_STAGES = ("inventory", "bundle", "meta", "identity", "refs", "chunk", "lex", "embed", "ann", "enrich", "cards")
 FAKE_EMBED_URL = "http://fake-embed/v1"
 
 
@@ -110,6 +110,12 @@ def run_stage_offline(index: Path, stage: str, *extra) -> tuple[int, dict, str]:
 
         if "--model" not in extra:
             extra = (*extra, "--model", "qwen3-embedding-0.6b", "--endpoint", FAKE_EMBED_URL)
+        with fake_embed_env(FakeEndpoint(), Path(index).parent / "refvec-fake"):
+            return run("run", stage, "--index", index, *extra)
+    if stage == "cards" and "--model" not in extra:  # PKG-178: card vectors of the 0.6B arm, fake endpoint
+        from embed_helpers import FakeEndpoint, fake_embed_env
+
+        extra = (*extra, "--model", "qwen3-embedding-0.6b", "--endpoint", FAKE_EMBED_URL)
         with fake_embed_env(FakeEndpoint(), Path(index).parent / "refvec-fake"):
             return run("run", stage, "--index", index, *extra)
     if stage == "ann" and "--model" not in extra:  # PKG-174: the 0.6B arm's vectors; small: exact, no FAISS
